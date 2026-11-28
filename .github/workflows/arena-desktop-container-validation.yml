@@ -14,3 +14,6 @@ jobs:
       - run: cargo test -p linscp-service desktop_application_selects_container
       - run: cargo test -p linscp-service container_
       - run: cargo test -p linscp-engine container_
+      - run: cargo test -p linscp-tauri --lib
+      - if: runner.os == 'Windows'
+        run: cargo check -p linscp-tauri --features native-shell

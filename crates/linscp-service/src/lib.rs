@@ -13448,12 +13448,10 @@ mod tests {
 
     #[test]
     fn container_service_dispatch_lifecycle_and_key_session_roundtrip() {
-        use linscp_engine::container_credentials::ContainerSessionVault;
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("application.dat");
-        // Injection is test-only: production continues using the existing vault.
-        let mut service = CommanderService::new(dir.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
-        service.secret_vault = Arc::new(ContainerSessionVault::new_locked(dir.path(), &path).unwrap());
+        let app = tempfile::tempdir().unwrap();
+        let path = app.path().join("linscp.dat");
+        let service = CommanderService::desktop_application(dir.path().to_path_buf(), Arc::new(NativeLocalFs::new()), Ok(app.path().to_path_buf()));
         let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
         assert_eq!(service.dispatch(request("GET", "/api/vault/status", json!({}))).payload["vault"], "setup_required");
         assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
