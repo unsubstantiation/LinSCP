@@ -1,4 +1,4 @@
-//! Standalone encrypted container file operations; not yet used by the app.
+//! Encrypted application container file operations.
 //!
 //! A stable sidecar lock coordinates cooperating processes across atomic
 //! replacements. The directory must be trusted against arbitrary renames by

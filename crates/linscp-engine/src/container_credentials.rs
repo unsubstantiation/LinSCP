@@ -453,10 +453,9 @@ impl UnlockedCredentialContainer {
     }
 }
 
-/// Experimental bridge for existing SessionStore callers. This only routes
-/// session INI; key management, other protected files, backup and the service
-/// lifecycle are not switched to it yet. Never mix it with the live service
-/// until all those paths use the same container transaction boundary.
+/// Container-backed session, secret material and protected-domain storage.
+/// Desktop services use this bridge; full backup and other settings remain
+/// separate work and legacy full backup is explicitly disabled.
 pub struct ContainerSessionVault {
     root: std::path::PathBuf,
     path: std::path::PathBuf,
