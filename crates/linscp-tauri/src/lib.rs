@@ -34,7 +34,11 @@ impl Default for TauriBridge {
     fn default() -> Self {
         #[cfg(not(target_os = "android"))]
         {
-            Self::for_desktop_window(CommanderService::default())
+            let application_dir = std::env::current_exe()
+                .map_err(|error| error.to_string())
+                .and_then(|path| path.parent().map(std::path::Path::to_path_buf).ok_or_else(|| "Executable has no parent directory".to_string()));
+            Self::for_desktop_window(CommanderService::desktop_application(
+                linscp_platform::config_dir(), std::sync::Arc::new(linscp_platform::NativeLocalFs::new()), application_dir))
         }
         #[cfg(target_os = "android")]
         {

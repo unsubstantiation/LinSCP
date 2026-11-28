@@ -4,6 +4,27 @@
 //! module until their separate extraction, so this move preserves behavior.
 use super::*;
 
+// Startup errors must never silently select the legacy backend.
+pub(super) struct UnavailableContainerVault(pub String);
+impl SecretVault for UnavailableContainerVault {
+    fn load_master_key(&self, _: &Path) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::SecretVault(self.0.clone()))
+    }
+    fn load_or_create_master_key(&self, _: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>, linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::SecretVault(self.0.clone()))
+    }
+    fn supports_legacy_full_backup(&self) -> bool { false }
+}
+impl linscp_platform::ServiceSecretVault for UnavailableContainerVault {
+    fn status(&self, _: &Path) -> Result<&'static str, linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::SecretVault(self.0.clone()))
+    }
+    fn unlock_or_setup(&self, _: &Path, _: &str, _: &dyn SecretVault) -> Result<(), linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::SecretVault(self.0.clone()))
+    }
+    fn lock(&self) -> Result<(), linscp_platform::PlatformError> { Ok(()) }
+}
+
 impl CommanderService {
     pub(super) fn handle_vault_retry_lock(&self) -> ApiReply {
         match self.retry_config_lock() {
@@ -29,6 +50,10 @@ impl CommanderService {
             Ok(pending) => pending,
             Err(error) => return api_error(503, error),
         };
+        if pending && !self.secret_vault.supports_legacy_full_backup() {
+            if let Some(Value::String(password)) = body.get_mut("password") { zeroize::Zeroize::zeroize(password); }
+            return api_error(503, "An interrupted legacy restore cannot be recovered with the application container.");
+        }
         if pending && !matches!(self.secret_vault.status(&config_root), Ok("locked" | "unlocked")) {
             if let Some(Value::String(password)) = body.get_mut("password") { zeroize::Zeroize::zeroize(password); }
             return api_error(503, "Cannot recover restore: the existing password-wrapped vault key is missing or unavailable.");

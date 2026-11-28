@@ -198,6 +198,8 @@ pub struct CommanderService {
     // Held for the service lifetime: a second cooperating instance must not
     // read or write a directory while restore or recovery is in progress.
     config_lock: Arc<Mutex<Result<linscp_platform::ConfigDirectoryLock, String>>>,
+    preserve_config_directory: bool,
+    application_config_overlap: bool,
     // Remains set through unlock, journal recovery, reload and migration; the
     // journal alone disappears before the in-memory state is ready to use.
     recovery_gate: Arc<std::sync::atomic::AtomicBool>,
@@ -245,8 +247,31 @@ impl CommanderService {
         local_fs: Arc<dyn LocalFs>,
         secret_vault: Arc<dyn SecretVault>,
     ) -> Self {
-        let config_lock = linscp_platform::ConfigDirectoryLock::try_acquire(&config_root)
-            .map_err(|error| format!("Cannot open configuration: {error}"));
+        Self::construct(config_root, local_fs, secret_vault, false)
+    }
+
+    /// Construct the native desktop service without changing directory permissions.
+    pub fn desktop_application(config_root: PathBuf, local_fs: Arc<dyn LocalFs>, application_dir: Result<PathBuf, String>) -> Self {
+        // The legacy settings and single-instance helpers harden their parent
+        // directory. Refuse the overlapping layout until those stores are moved
+        // rather than changing the application's directory permissions.
+        let overlaps = application_dir.as_ref().ok().and_then(|dir| std::fs::canonicalize(dir).ok())
+            .zip(std::fs::canonicalize(&config_root).ok()).is_some_and(|(app, config)| app == config);
+        let mut service = Self::construct(config_root, local_fs, Arc::new(NativeSecretVault::new()), true)
+            .with_application_container(application_dir);
+        if overlaps {
+            service.application_config_overlap = true;
+            *service.config_lock.lock().expect("config lock mutex") = Err("Configuration directory must not be the application directory until remaining settings are moved into the application container.".into());
+        }
+        service
+    }
+
+    fn construct(config_root: PathBuf, local_fs: Arc<dyn LocalFs>, secret_vault: Arc<dyn SecretVault>, preserve_config_directory: bool) -> Self {
+        let config_lock = if preserve_config_directory {
+            linscp_platform::ConfigDirectoryLock::try_acquire_preserving_directory(&config_root)
+        } else {
+            linscp_platform::ConfigDirectoryLock::try_acquire(&config_root)
+        }.map_err(|error| format!("Cannot open configuration: {error}"));
         // A pending or unreadable journal means the files may be mixed. Do
         // not load preferences or modify temporary-key state before recovery.
         let recovery_needed = !matches!(linscp_engine::backup::restore_recovery_required(&config_root), Ok(false));
@@ -295,6 +320,8 @@ impl CommanderService {
             event_tx: Arc::new(Mutex::new(None)),
             session_key_lock: Arc::new(Mutex::new(())),
             config_lock: Arc::new(Mutex::new(config_lock)),
+            preserve_config_directory,
+            application_config_overlap: false,
             recovery_gate: Arc::new(std::sync::atomic::AtomicBool::new(recovery_needed)),
             config_activity: Arc::new(tokio::sync::RwLock::new(())),
             queue,
@@ -306,6 +333,21 @@ impl CommanderService {
             drop_staging_max_bytes: MAX_DROP_STAGING_BYTES,
             drop_staging_max_depth: MAX_DROP_STAGING_DEPTH,
         }
+    }
+
+    /// Use the application container for secrets. The directory is not created
+    /// or permission-modified here; failures are surfaced rather than falling
+    /// back to the legacy vault.
+    pub fn with_application_container(mut self, application_dir: Result<PathBuf, String>) -> Self {
+        let root = self.config_root();
+        let result = application_dir.and_then(|directory| {
+            linscp_engine::container_credentials::ContainerSessionVault::new_locked(&root, &directory.join("linscp.dat"))
+        });
+        self.secret_vault = match result {
+            Ok(vault) => Arc::new(vault),
+            Err(error) => Arc::new(vault::UnavailableContainerVault(format!("Cannot open application container: {error}"))),
+        };
+        self
     }
 
     /// Configures private drop-staging bounds (file count, total bytes, and
@@ -433,13 +475,17 @@ impl CommanderService {
     /// earlier startup contention has cleared. Ordinary IPC dispatch never
     /// calls this implicitly.
     pub fn retry_config_lock(&self) -> Result<(), String> {
+        if self.application_config_overlap { return Err("Configuration directory must not be the application directory until remaining settings are moved into the application container.".into()); }
         let mut guard = self.config_lock.lock().expect("config lock mutex");
         if guard.is_ok() {
             return Ok(());
         }
         let config_root = self.config_root();
-        let acquired = linscp_platform::ConfigDirectoryLock::try_acquire(&config_root)
-            .map_err(|error| format!("Cannot open configuration: {error}"))?;
+        let acquired = if self.preserve_config_directory {
+            linscp_platform::ConfigDirectoryLock::try_acquire_preserving_directory(&config_root)
+        } else {
+            linscp_platform::ConfigDirectoryLock::try_acquire(&config_root)
+        }.map_err(|error| format!("Cannot open configuration: {error}"))?;
         let recovery_needed = !matches!(
             linscp_engine::backup::restore_recovery_required(&config_root),
             Ok(false)
@@ -13378,6 +13424,27 @@ mod tests {
     use super::*;
     use linscp_platform::PlatformError;
     use linscp_types::{FileEntry, LocalRootEntry, ProtocolScheme};
+
+    #[test]
+    fn desktop_application_selects_container_and_fails_closed() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        assert_eq!(service.dispatch(request("GET", "/api/vault/status", json!({}))).payload["vault"], "setup_required");
+        assert!(!app.path().join("linscp.dat").exists());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"test password"}))).status, 200);
+        assert!(app.path().join("linscp.dat").is_file());
+        assert!(!config.path().join("sessions.key").exists());
+        drop(service);
+        let bad_config = tempfile::tempdir().unwrap();
+        let failed = CommanderService::desktop_application(bad_config.path().into(), Arc::new(NativeLocalFs::new()), Err("no executable directory".into()));
+        assert_ne!(failed.dispatch(request("POST", "/api/vault/unlock", json!({"password":"test password"}))).status, 200);
+        assert!(!bad_config.path().join("sessions.key").exists());
+        let overlap = CommanderService::desktop_application(app.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert!(!overlap.has_config_lock());
+        assert!(overlap.retry_config_lock().is_err());
+    }
 
     #[test]
     fn container_service_dispatch_lifecycle_and_key_session_roundtrip() {

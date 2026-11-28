@@ -473,7 +473,9 @@ impl ContainerSessionVault {
     /// Prepare a locked backend at a specified location; it does not create or
     /// overwrite a container until explicitly unlocked or set up.
     pub fn new_locked(root: &std::path::Path, path: &std::path::Path) -> Result<Self, String> {
-        let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+        // The config lock may currently be contended or its directory absent.
+        // Resolve the root when it is actually used, so lock retry can succeed.
+        let root = if root.is_absolute() { root.to_path_buf() } else { std::env::current_dir().map_err(|e| e.to_string())?.join(root) };
         let name = path.file_name().ok_or("Container requires a filename")?;
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
         let path = std::fs::canonicalize(parent).map_err(|e| e.to_string())?.join(name);
@@ -512,7 +514,7 @@ impl ContainerSessionVault {
 
     fn check_root(&self, root: &std::path::Path) -> Result<(), linscp_platform::PlatformError> {
         let actual = std::fs::canonicalize(root)?;
-        if actual != self.root {
+        if actual != std::fs::canonicalize(&self.root)? {
             return Err(linscp_platform::PlatformError::SecretVault("Container session belongs to a different configuration root".into()));
         }
         Ok(())

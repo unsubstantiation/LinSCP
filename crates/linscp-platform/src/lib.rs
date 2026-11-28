@@ -1204,7 +1204,20 @@ impl ConfigDirectoryLock {
     /// including on normal process termination, releases the OS lock. The OS
     /// also releases it if the process is killed.
     pub fn try_acquire(config_dir: &Path) -> Result<Self, PlatformError> {
-        create_private_dir(config_dir)?;
+        Self::acquire(config_dir, false)
+    }
+
+    /// Do not alter permissions of an existing configuration directory.
+    pub fn try_acquire_preserving_directory(config_dir: &Path) -> Result<Self, PlatformError> {
+        Self::acquire(config_dir, true)
+    }
+
+    fn acquire(config_dir: &Path, preserve_directory: bool) -> Result<Self, PlatformError> {
+        if preserve_directory && config_dir.is_dir() {
+            // In particular this may be the application directory.
+        } else {
+            create_private_dir(config_dir)?;
+        }
         let path = config_dir.join(".configuration.lock");
         let file = match std::fs::symlink_metadata(&path) {
             Ok(_) => open_private_file_no_follow(&path)?,
