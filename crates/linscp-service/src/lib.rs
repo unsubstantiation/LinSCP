@@ -199,7 +199,7 @@ pub struct CommanderService {
     // read or write a directory while restore or recovery is in progress.
     config_lock: Arc<Mutex<Result<linscp_platform::ConfigDirectoryLock, String>>>,
     preserve_config_directory: bool,
-    application_config_overlap: bool,
+    storage_startup_error: Option<String>,
     // Remains set through unlock, journal recovery, reload and migration; the
     // journal alone disappears before the in-memory state is ready to use.
     recovery_gate: Arc<std::sync::atomic::AtomicBool>,
@@ -260,8 +260,9 @@ impl CommanderService {
         let mut service = Self::construct(config_root, local_fs, Arc::new(NativeSecretVault::new()), true)
             .with_application_container(application_dir);
         if overlaps {
-            service.application_config_overlap = true;
-            *service.config_lock.lock().expect("config lock mutex") = Err("Configuration directory must not be the application directory until remaining settings are moved into the application container.".into());
+            let error = "Configuration directory must not be the application directory until remaining settings are moved into the application container.".to_string();
+            service.storage_startup_error = Some(error.clone());
+            *service.config_lock.lock().expect("config lock mutex") = Err(error);
         }
         service
     }
@@ -321,7 +322,7 @@ impl CommanderService {
             session_key_lock: Arc::new(Mutex::new(())),
             config_lock: Arc::new(Mutex::new(config_lock)),
             preserve_config_directory,
-            application_config_overlap: false,
+            storage_startup_error: None,
             recovery_gate: Arc::new(std::sync::atomic::AtomicBool::new(recovery_needed)),
             config_activity: Arc::new(tokio::sync::RwLock::new(())),
             queue,
@@ -345,7 +346,12 @@ impl CommanderService {
         });
         self.secret_vault = match result {
             Ok(vault) => Arc::new(vault),
-            Err(error) => Arc::new(vault::UnavailableContainerVault(format!("Cannot open application container: {error}"))),
+            Err(error) => {
+                let error = format!("Cannot open application container: {error}");
+                self.storage_startup_error = Some(error.clone());
+                *self.config_lock.lock().expect("config lock mutex") = Err(error.clone());
+                Arc::new(vault::UnavailableContainerVault(error))
+            }
         };
         self
     }
@@ -475,7 +481,7 @@ impl CommanderService {
     /// earlier startup contention has cleared. Ordinary IPC dispatch never
     /// calls this implicitly.
     pub fn retry_config_lock(&self) -> Result<(), String> {
-        if self.application_config_overlap { return Err("Configuration directory must not be the application directory until remaining settings are moved into the application container.".into()); }
+        if let Some(error) = &self.storage_startup_error { return Err(error.clone()); }
         let mut guard = self.config_lock.lock().expect("config lock mutex");
         if guard.is_ok() {
             return Ok(());

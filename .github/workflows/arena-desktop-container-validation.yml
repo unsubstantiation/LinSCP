@@ -16,4 +16,12 @@ jobs:
       - run: cargo test -p linscp-engine container_
       - run: cargo test -p linscp-tauri --lib
       - if: runner.os == 'Windows'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - if: runner.os == 'Windows'
+        run: npm --prefix ui ci --no-audit --no-fund
+      - if: runner.os == 'Windows'
+        run: npm --prefix ui run build
+      - if: runner.os == 'Windows'
         run: cargo check -p linscp-tauri --features native-shell
