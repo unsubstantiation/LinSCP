@@ -24,12 +24,15 @@ pathname races and same-account access remain possible.
 Queued remote drops use private per-drop staging batches under the configuration
 root. A failed upload keeps its staging for retry until the user clears it.
 Completed and cancelled uploads attempt cleanup; cleanup diagnostics are shown
-separately from the transfer outcome. Clearing finished tasks retries cleanup and
+separately from the transfer outcome. Failed uploads may have changed the remote
+destination, so inspect it and any remote temporary files before retrying. Clearing finished tasks retries cleanup and
 keeps any row whose cleanup still fails. Once cleanup starts, retry is refused:
 a partially deleted source is not a safe transfer source. A non-empty shared
 batch is left alone for its other tasks. Lock and successful restore also attempt
 to clear finished tasks; cleanup failures remain in the in-memory queue, without
-changing the result of an already completed lock or restore. Inspect the stated
+changing the result of an already completed lock or restore. Cleanup-only rows
+release their remote session; queue entries and paths remain in memory until
+cleared or the process exits. Inspect the stated
 path and remote destination before manually removing retained staging or retrying
 an upload. Staged copies may contain sensitive plaintext. Queue state and cleanup
 diagnostics are not durable: crashes or restart can leave orphan batches.
