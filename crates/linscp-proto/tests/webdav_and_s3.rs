@@ -615,6 +615,7 @@ struct MockS3State {
     next_ver: u64,
     next_upload: u64,
     fail_part_2_once: AtomicBool,
+    fail_abort: AtomicBool,
     part_1_uploads: AtomicUsize,
     last_create_bucket_xml: String,
     /// The headers of the last object write, so a case can prove that the
@@ -643,6 +644,7 @@ impl MockS3State {
             next_ver: 1,
             next_upload: 1,
             fail_part_2_once: AtomicBool::new(true),
+            fail_abort: AtomicBool::new(false),
             part_1_uploads: AtomicUsize::new(0),
             last_create_bucket_xml: String::new(),
             last_write_headers: BTreeMap::new(),
@@ -970,7 +972,9 @@ async fn handle_mock_s3(
                 .into_response();
         }
         if method == Method::DELETE {
-            state.lock().await.multiparts.remove(uid);
+            let mut guard = state.lock().await;
+            if guard.fail_abort.load(Ordering::SeqCst) { return StatusCode::INTERNAL_SERVER_ERROR.into_response(); }
+            guard.multiparts.remove(uid);
             return StatusCode::NO_CONTENT.into_response();
         }
     }
@@ -2078,6 +2082,11 @@ async fn s3_vault_checkpoint_resumes_across_connections_without_sidecar() {
     assert!(!root.path().join("s3_multipart_resume.json").exists());
     drop(first);
     let next = S3Session::connect(connect(), None, 0).await.unwrap();
+    state.lock().await.fail_abort.store(true, Ordering::SeqCst);
+    let error = upload_bytes(&next, "/alpha-bucket/releases/vault.bin", &vec![43; 21 * 1024], TransferRequest::default()).await.unwrap_err();
+    assert!(error.to_string().contains("abort was not confirmed"), "{error}");
+    assert_eq!(vault.records.lock().unwrap().len(), 1, "unconfirmed abort must retain its checkpoint");
+    state.lock().await.fail_abort.store(false, Ordering::SeqCst);
     upload_bytes(&next, "/alpha-bucket/releases/vault.bin", &data, TransferRequest::default()).await.unwrap();
     assert_eq!(state.lock().await.part_1_uploads.load(Ordering::SeqCst), 1);
     assert_eq!(download_bytes(&next, "/alpha-bucket/releases/vault.bin", TransferRequest::default()).await.unwrap(), data);
