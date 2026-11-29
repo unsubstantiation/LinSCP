@@ -7879,6 +7879,7 @@
         '<td>' + bar + '</td>' +
         '<td><span class="status status-' + status.toLowerCase().replace(/[^a-z]/g, '') + '">' +
         escapeHtml(t(status)) + '</span><br>' + actions.join(' ') +
+        (task.error ? '<div class="queue-operation-error">' + escapeHtml(task.error) + '</div>' : '') +
         (task.cleanup_error ? '<div class="queue-cleanup-error" role="alert">' + escapeHtml(task.cleanup_error) + '</div>' : '') + '</td>';
       if (task.error || task.cleanup_error) {
         row.title = [task.error, task.cleanup_error].filter(Boolean).join('\n');

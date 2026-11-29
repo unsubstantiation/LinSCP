@@ -1018,7 +1018,9 @@ impl QueueManager {
                             }
                             Err(err) => {
                                 t.status = "failed".to_string();
-                                t.error = Some(err);
+                                t.error = Some(if matches!(task.job, QueueJob::RemoteUpload { .. }) {
+                                    format!("{err} The remote upload may have partly or fully succeeded; inspect the destination and any temporary files before retrying.")
+                                } else { err });
                             }
                         }
                     }

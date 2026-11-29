@@ -3052,7 +3052,8 @@ function options(id) {
     cleanupRows[0].textContent.includes('Completed') && cleanupRows[0].textContent.includes('cleanup <img src=x> failed') &&
     !cleanupRows[0].querySelector('img') && !cleanupRows[0].textContent.includes('Retry'));
   check('partially cleaned cancellation cannot retry, but failed transfer can',
-    !cleanupRows[1].textContent.includes('Retry') && cleanupRows[2].textContent.includes('Retry'));
+    !cleanupRows[1].textContent.includes('Retry') && cleanupRows[1].textContent.includes('cancelled') &&
+    cleanupRows[2].textContent.includes('network failure') && cleanupRows[2].textContent.includes('Retry'));
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
 

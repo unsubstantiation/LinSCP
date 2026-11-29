@@ -21493,6 +21493,7 @@ mod tests {
         for _ in 0..200 { if !svc.queue.has_unfinished_work() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
         let row = svc.queue.snapshot().0.pop().unwrap();
         assert_eq!(row["status"], "Failed", "{row}");
+        assert!(row["error"].as_str().unwrap().contains("inspect the destination"));
         assert!(row["cleanup_error"].is_null());
         assert_eq!(row["retryable"], true);
         assert_eq!(std::fs::read(&stage).unwrap(), b"source");
