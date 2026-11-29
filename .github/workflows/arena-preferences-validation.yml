@@ -18,3 +18,4 @@ jobs:
       - run: cargo test -p linscp-proto vault_cleanup_record_keeps_ownership_lock_and_reuses_tombstone -- --nocapture
       - run: cargo test -p linscp-proto journal_lock_released_after_process_termination -- --nocapture
       - run: cargo test -p linscp-proto journal_rejects -- --nocapture
+      - run: cargo test -p linscp-proto --test webdav_and_s3 s3_vault_checkpoint_resumes -- --nocapture
