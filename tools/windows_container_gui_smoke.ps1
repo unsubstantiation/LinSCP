@@ -225,9 +225,10 @@ try {
     Set-ControlText 'Backup password:' 'backupPassword123'
     Click-Control 'Restore backup' 'Button'
     Wait-Condition 'restored backup' { (Vault-Hash) -ne $afterBackup } 90
+    [void](Wait-Control 'Full backup restored.')
     $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 2
     Wait-Condition 'restored site in session list' { $null -ne (Find-VisibleNameContaining 'smoke-site') } 60
-    if ($null -ne (Find-VisibleNameContaining 'after-backup-site')) { throw 'Restore retained the later site' }
+    if ($null -ne (Find-Control 'after-backup-site SFTP user@after.example.test' 'Button')) { throw 'Restore retained the later site' }
     Click-Control 'Options' 'Button'
     Click-Control 'Preferences...'
     Click-Control 'Confirmations & Logging'
