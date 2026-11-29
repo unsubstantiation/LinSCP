@@ -10,7 +10,9 @@ Each chunk is independently reviewable. Implement code where needed, add regress
 
 ### Chunk 1 — Portable desktop startup and vault lifecycle
 
-**Why:** Opening the executable is the primary desktop experience, but runtime dependencies and writable adjacent storage still constrain portability. Linux native setup, backup/restore and rekey were exercised; Windows native backup, site editing and rekey dialogs have not had equivalent end-to-end coverage. Encrypted temporary vault files can remain after a crash.
+**Progress:** Windows native site editing, full backup/restore and password change now have a GUI smoke, and Linux has a native two-process vault contention regression. See [container validation](application-container-primitive.md). Cross-filesystem and cross-OS moves, Windows native multi-instance behavior and real power-loss scenarios remain unverified.
+
+**Why:** Opening the executable is the primary desktop experience, but runtime dependencies and writable adjacent storage still constrain portability. Linux and Windows native setup, backup/restore and rekey are exercised in scoped CI smokes. Encrypted temporary vault files can remain after a crash.
 
 **Work:** Exercise copied executables from paths distinct from working and config directories on Windows and Linux, including first setup, saved-site editing, restart, wrong/correct passwords, backup/restore and password change. Review writable/read-only directory errors, multiple instances, orphan encrypted stages and executable moves. If automatic cleanup is added, prove ownership and avoid deleting active or unknown files; otherwise report safe manual recovery. Check remaining config-root state and backup boundaries without claiming the entire app is self-contained.
 

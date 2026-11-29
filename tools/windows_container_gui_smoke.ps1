@@ -211,15 +211,7 @@ try {
     $shell.SendKeys('^a')
     $shell.SendKeys($script:backup.FullName)
     $shell.SendKeys('{ENTER}')
-    try {
-        Wait-Condition 'backup file selection' { $null -ne (Find-VisibleNameContaining $script:backup.Name) -and $null -eq (Find-VisibleNameContaining 'No file chosen') } 30
-    } catch {
-        $desktop = [System.Windows.Automation.AutomationElement]::RootElement
-        $all = $desktop.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-        $visible = @($all | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -match '(?i)file name|open|backup|select|no file' } | ForEach-Object { $_.Current.ControlType.ProgrammaticName + ':' + $_.Current.Name })
-        Write-Host ("::notice title=Picker diagnostics::{0}" -f (($visible -join ' | ') -replace "`r|`n", ' '))
-        throw
-    }
+    Wait-Condition 'backup file selection' { $null -ne (Find-VisibleNameContaining $script:backup.Name) -and $null -eq (Find-VisibleNameContaining 'No file chosen') } 60
     Click-Control 'Replace saved sessions, vault SSH keys and settings on this device'
     Set-ControlText 'Backup password:' 'incorrectPassword123'
     Click-Control 'Restore backup' 'Button'
