@@ -3,12 +3,13 @@ from pathlib import Path
 import pyatspi
 root = Path(os.environ['RUNNER_TEMP']) / 'linscp-atspi'
 root.mkdir(exist_ok=True)
+home = root / 'home'; home.mkdir(exist_ok=True)
 appdir = root / 'app'; appdir.mkdir(exist_ok=True)
 config = root / 'config'; config.mkdir(exist_ok=True)
 subprocess.run(['cp', os.environ['GITHUB_WORKSPACE'] + '/target/release/linscp-gui', str(appdir / 'linscp-gui')], check=True)
-env = dict(os.environ, LINSCP_CONFIG_DIR=str(config), WEBKIT_DISABLE_COMPOSITING_MODE='1', WEBKIT_DISABLE_DMABUF_RENDERER='1', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='0')
+env = dict(os.environ, LINSCP_CONFIG_DIR=str(config), WEBKIT_DISABLE_COMPOSITING_MODE='1', WEBKIT_DISABLE_DMABUF_RENDERER='1', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='0', HOME=str(home))
 wm=subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-app=subprocess.Popen([str(appdir / 'linscp-gui')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+app=subprocess.Popen([str(appdir / 'linscp-gui')], env=env, cwd=str(home), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(90):
         p=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(app.pid),'--name','^LinSCP'],capture_output=True,text=True)
@@ -34,16 +35,37 @@ try:
         for obj in nodes(desktop):
             try:
                 name=obj.name or ''; role=obj.getRoleName()
-                if name and role in ['push button','text','password text','check box','combo box','menu item','label','dialog']: values.append(role+':'+name)
+                if name and role in ['push button','entry','text','password text','check box','combo box','menu item','label','dialog','file chooser']: values.append(role+':'+name)
             except Exception: pass
-        print('::notice title='+label+'::'+ ' | '.join(values)[:10000], flush=True)
-    site=find('Site Manager','push button')
-    if not site: raise RuntimeError('site manager missing')
-    act(site); time.sleep(3); dump('Site dialog')
-    subprocess.run(['xdotool','key','Escape'],check=True); time.sleep(2)
-    option=find('Options','combo box')
-    if not option: raise RuntimeError('options missing')
-    act(option); time.sleep(2); dump('Options menu')
+        print('::notice title='+label+'::'+ ' | '.join(values)[-10000:], flush=True)
+    def wait_for(predicate, label, seconds=45):
+        for _ in range(seconds * 5):
+            value=predicate()
+            if value: return value
+            time.sleep(.2)
+        dump('Timed out '+label)
+        raise RuntimeError('timeout: '+label)
+    def lookup(name): return wait_for(lambda: find(name),name)
+    def click(name): act(lookup(name))
+    def settext(name, value):
+        obj=lookup(name)
+        obj.queryEditableText().setTextContents(value)
+    click('Site Manager'); time.sleep(2); dump('Site fields')
+    settext('Site name:', 'smoke-site')
+    settext('Host name:', 'smoke.example.test')
+    settext('User Password:', 'site-secret-smoke')
+    before=(appdir / 'linscp.dat').read_bytes()
+    click('Save')
+    wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != before, 'saved site')
+    subprocess.run(['xdotool','key','Escape'],check=True); time.sleep(1)
+    click('Options'); click('Full application backup…'); time.sleep(1); dump('Backup dialog')
+    settext('Backup password:', 'independent backup password')
+    settext('Confirm password (export):', 'independent backup password')
+    click('Export encrypted backup')
+    backup=wait_for(lambda: next(home.glob('*.lscpbak'), None), 'backup export', 90)
+    data=backup.read_bytes()
+    if not data.startswith(b'LSCPBKC1') or b'site-secret-smoke' in data: raise RuntimeError('invalid or plaintext backup')
+    print('::notice title=Native backup::Saved encrypted backup through native GUI', flush=True)
 
 finally:
     app.terminate(); wm.terminate(); app.wait(); wm.wait()
