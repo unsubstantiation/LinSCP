@@ -253,6 +253,7 @@ impl CommanderService {
                 .write_bytes_atomic(&dest, bytes)
                 .map_err(|e| e.to_string())?;
         } else {
+            self.secret_vault.validate_container_export_destination(Path::new(&dest)).map_err(|e| e.to_string())?;
             linscp_platform::write_owner_only_file_atomic(Path::new(&dest), bytes)
                 .map_err(|e| e.to_string())?;
         }
