@@ -76,10 +76,12 @@ function Find-Control([string]$name, [string]$kind = '') {
 }
 function Find-VisibleNameContaining([string]$text) {
     $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($script:app.MainWindowHandle)
-    $elements = $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($item in $elements) {
-        if (-not $item.Current.IsOffscreen -and $item.Current.Name -like "*$text*") { return $item }
-    }
+    try {
+        $elements = $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        foreach ($item in $elements) {
+            if (-not $item.Current.IsOffscreen -and $item.Current.Name -like "*$text*") { return $item }
+        }
+    } catch { return $null } # WebView accessibility tree can be rebuilt after a native picker closes.
     return $null
 }
 function Wait-Control([string]$name, [string]$kind = '') {
