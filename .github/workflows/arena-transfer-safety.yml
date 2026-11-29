@@ -1,0 +1,19 @@
+name: Temporary transfer safety validation
+on:
+  push:
+    branches: [arena/5f69e9df-linscp]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p linscp-service editor_create_only -- --nocapture
+      - run: cargo test -p linscp-service -- --test-threads=1 --skip live_
+      - run: cargo test -p linscp-engine -p linscp-proto -- --nocapture
