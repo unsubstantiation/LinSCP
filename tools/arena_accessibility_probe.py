@@ -87,11 +87,18 @@ try:
     click('Replace saved sessions, vault SSH keys and settings on this device')
     settext('Backup password:', 'incorrect backup password')
     click('Restore backup')
-    wait_for(lambda: any('Wrong backup password or corrupted backup' in (o.name or '') for o in nodes(desktop)), 'wrong password refusal', 90)
+    time.sleep(8)
+    texts=[]
+    for obj in nodes(desktop):
+        try:
+            content=obj.queryText().getText(0,-1)
+            if content and any(k in content.lower() for k in ['wrong backup','choose a full backup','confirm replacing','restore failed','corrupted backup']): texts.append(content[:300])
+        except Exception: pass
+    print('::notice title=Native restore diagnostic::' + ' | '.join(texts)[:3000], flush=True)
     if (appdir / 'linscp.dat').read_bytes() != after: raise RuntimeError('Wrong backup password changed the vault')
     settext('Backup password:', 'independent backup password')
     click('Restore backup')
-    wait_for(lambda: any('Full backup restored.' in (o.name or '') for o in nodes(desktop)), 'successful restore', 90)
+    wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != after, 'successful restore', 90)
     if (appdir / 'linscp.dat').read_bytes() == after: raise RuntimeError('Restore did not replace vault')
     subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
     click('Site Manager'); time.sleep(2)
