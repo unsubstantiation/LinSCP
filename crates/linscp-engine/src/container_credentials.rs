@@ -1,8 +1,5 @@
-//! Experimental session and key records inside an encrypted container.
-//!
-//! This is not wired into CommanderService. Do not use this provisional schema
-//! as the application's active vault until all readers, key materialization,
-//! backup/restore, and lock/unlock paths use the same transaction boundary.
+//! Session records, key material and protected application state inside the
+//! encrypted desktop container. Full backup/restore remains a separate task.
 use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
