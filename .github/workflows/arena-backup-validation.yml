@@ -14,6 +14,8 @@ jobs:
       - run: cargo test -p linscp-service desktop_container_ -- --nocapture
       - run: cargo test -p linscp-engine backup -- --nocapture
       - run: cargo test -p linscp-service full_backup -- --nocapture
+      - run: cargo test -p linscp-engine -p linscp-platform -- --nocapture
+      - run: cargo test -p linscp-service -- --nocapture --test-threads=1 --skip live_
   ui:
     runs-on: ubuntu-latest
     steps:
