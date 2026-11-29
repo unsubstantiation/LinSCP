@@ -554,7 +554,7 @@ impl CommanderService {
             return false;
         }
         match req.path.split('?').next() {
-            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/retry-lock") => true,
+            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/retry-lock" | "/api/cleanup") => true,
             Some("/api/command/exec") => req
                 .body
                 .get("command")
@@ -8544,49 +8544,101 @@ impl CommanderService {
         }
         ApiReply { status: 200, payload: json!({"success": true}) }
     }
-    fn handle_cleanup_get(&self) -> ApiReply {
-        let cfg = self.state.lock().expect("m").config_root.clone();
-        let mut locs = ops::list_cleanup_locations(&cfg);
+    fn cleanup_locations(&self, cfg: &Path) -> Result<Vec<Value>, String> {
+        let mut locations = ops::list_cleanup_locations(cfg);
         if self.secret_vault.supports_session_material_transactions() {
-            // These entries refer to legacy files, not the encrypted container.
-            // Do not advertise them as a way to erase container data.
-            locs.retain(|entry| !is_container_cleanup_target(entry["id"].as_str().unwrap_or("")));
+            let entries = self.secret_vault.container_cleanup_catalog(cfg).map_err(|e| e.to_string())?
+                .ok_or("Container cleanup is unavailable")?;
+            // Deleting the underlying encryption key is not a category of
+            // this container: it would render every remaining record unreadable.
+            locations.retain(|entry| entry["id"].as_str() != Some("passwords"));
+            for location in &mut locations {
+                if let Some(entry) = entries.iter().find(|entry| location["id"].as_str() == Some(entry.id.as_str())) {
+                    location["exists"] = json!(entry.exists);
+                    location["bytes"] = json!(entry.bytes);
+                    location["path"] = json!("Encrypted application container");
+                    let label = match entry.id.as_str() {
+                        "sessions" => "Saved site profiles (managed keys are retained)",
+                        "hostkeys" => "Cached SSH server host keys",
+                        "workspaces" => "Named Commander workspaces",
+                        "bookmarks" => "Directory bookmarks",
+                        "commands" => "Custom Explorer commands",
+                        "preferences" => "Commander preferences",
+                        "presets" => "Transfer settings presets",
+                        "sync_state" => "Two-way synchronization baselines",
+                        "monitor" => "Server monitor settings",
+                        "auto_reconnect" => "Auto-reconnect session state",
+                        _ => return Err("Unexpected container cleanup category".into()),
+                    };
+                    location["label"] = json!(label);
+                }
+            }
         }
-        ApiReply{ status: 200, payload: json!({"success": true, "locations": locs, "any": locs.iter().any(|v| v.get("exists").and_then(|e| e.as_bool()).unwrap_or(false))})}
+        Ok(locations)
+    }
+
+    fn handle_cleanup_get(&self) -> ApiReply {
+        let cfg = self.config_root();
+        match self.cleanup_locations(&cfg) {
+            Ok(locs) => ApiReply{ status: 200, payload: json!({"success": true, "locations": locs, "any": locs.iter().any(|v| v.get("exists").and_then(|e| e.as_bool()).unwrap_or(false))})},
+            Err(error) => api_error(500, error),
+        }
     }
     fn handle_cleanup_post(&self, body: Value) -> ApiReply {
         if body.get("confirm").and_then(|v| v.as_bool()) != Some(true) {
             return ApiReply{ status: 400, payload: json!({"success": false, "error": "Removing stored data has to be confirmed."})};
         }
-        let ids: Vec<String> = body.get("ids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
-        if ids.is_empty() { return ApiReply{ status: 400, payload: json!({"success": false, "error": "Select at least one item to remove."})}; }
-        if self.secret_vault.supports_session_material_transactions() && ids.iter().any(|id| is_container_cleanup_target(id)) {
-            return api_error(409, "Cleanup of encrypted container data is not yet supported; no items were removed.");
+        let Some(raw_ids) = body.get("ids").and_then(Value::as_array) else { return api_error(400, "Select at least one item to remove."); };
+        let Some(ids) = raw_ids.iter().map(|value| value.as_str().map(str::to_string)).collect::<Option<Vec<_>>>() else { return api_error(400, "Invalid cleanup selection."); };
+        if ids.is_empty() { return api_error(400, "Select at least one item to remove."); }
+        let cfg = self.config_root();
+        if self.secret_vault.supports_session_material_transactions() {
+            let _guard = self.session_key_lock.lock().expect("session key lock");
+            let locations = match self.cleanup_locations(&cfg) { Ok(value) => value, Err(error) => return api_error(500, error) };
+            if ids.iter().any(|id| !locations.iter().any(|item| item["id"].as_str() == Some(id))) {
+                return api_error(400, "Unknown or unsupported cleanup target; no items were removed.");
+            }
+            let protected = ids.iter().any(|id| is_container_cleanup_target(id));
+            if protected && ids.iter().any(|id| !is_container_cleanup_target(id)) {
+                return api_error(400, "Clean encrypted settings and temporary files in separate requests; no items were removed.");
+            }
+            if protected {
+                if let Err(error) = self.ensure_full_restore_quiescent() { return api_error(409, error); }
+                let removed = match self.secret_vault.container_cleanup(&cfg, &ids) {
+                    Ok(Some(value)) => value,
+                    Ok(None) => return api_error(500, "Container cleanup is unavailable."),
+                    Err(error) => return api_error(500, format!("Container cleanup failed: {error}")),
+                };
+                if ids.iter().any(|id| id == "preferences") {
+                    self.queue.set_xml_log_path(None);
+                    self.state.lock().expect("state mutex").preferences = UserPreferences::default();
+                }
+                if ids.iter().any(|id| id == "auto_reconnect") {
+                    let mut state = self.state.lock().expect("state mutex");
+                    state.auto_retry_at.clear();
+                    state.auto_suspended.clear();
+                }
+                let removed: Vec<Value> = removed.into_iter().map(|item| {
+                    let label = locations.iter().find(|entry| entry["id"].as_str() == Some(item.id.as_str())).map(|entry| entry["label"].clone()).unwrap_or(Value::Null);
+                    json!({"id": item.id, "label": label, "path": "Encrypted application container", "removed": item.exists, "error": ""})
+                }).collect();
+                let locations = match self.cleanup_locations(&cfg) { Ok(value) => value, Err(error) => return api_error(500, format!("Cleanup completed but its updated catalog could not be read: {error}")) };
+                return ApiReply { status: 200, payload: json!({"success": true, "removed": removed, "locations": locations}) };
+            }
         }
         if ids.iter().any(|id| id == "external_edit") {
-            let drained: Vec<ExternalEditSession> = self
-                .state
-                .lock()
-                .expect("m")
-                .external_edits
-                .drain()
-                .map(|(_, e)| e)
-                .collect();
-            for entry in drained {
-                entry.closed.store(true, std::sync::atomic::Ordering::Release);
-            }
+            let drained: Vec<ExternalEditSession> = self.state.lock().expect("m").external_edits.drain().map(|(_, e)| e).collect();
+            for entry in drained { entry.closed.store(true, std::sync::atomic::Ordering::Release); }
         }
         if ids.iter().any(|id| id == "auto_reconnect") {
             let mut g = self.state.lock().expect("m");
             g.auto_retry_at.clear();
             g.auto_suspended.clear();
         }
-        let cfg = self.state.lock().expect("m").config_root.clone();
         match ops::execute_cleanup(&cfg, &ids) {
-            Ok(removed) => {
-                let mut locs = ops::list_cleanup_locations(&cfg);
-                if self.secret_vault.supports_session_material_transactions() { locs.retain(|entry| !is_container_cleanup_target(entry["id"].as_str().unwrap_or(""))); }
-                ApiReply{ status: 200, payload: json!({"success": true, "removed": removed, "locations": locs})}
+            Ok(removed) => match self.cleanup_locations(&cfg) {
+                Ok(locs) => ApiReply{ status: 200, payload: json!({"success": true, "removed": removed, "locations": locs})},
+                Err(error) => api_error(500, format!("Cleanup completed but its updated catalog could not be read: {error}")),
             },
             Err(e) => ApiReply{ status: 400, payload: json!({"success": false, "error": e})},
         }
@@ -13621,8 +13673,8 @@ mod tests {
         assert!(!config.path().join("sync").exists());
         let preview = service.dispatch_async(req("/api/sync/preview", body)).await;
         assert_eq!(preview.status, 200, "{}", preview.payload);
-        let denied = service.dispatch(req("/api/cleanup", json!({"confirm":true, "ids":["sync_state"]})));
-        assert_eq!(denied.status, 409);
+        let cleaned = service.dispatch(req("/api/cleanup", json!({"confirm":true, "ids":["sync_state"]})));
+        assert_eq!(cleaned.status, 200, "{}", cleaned.payload);
     }
 
     #[test]
@@ -13676,6 +13728,59 @@ mod tests {
         assert_eq!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").unwrap().unwrap(), vec![domain.clone()]);
         assert!(service.secret_vault.remove_protected_file(&path, &domain).unwrap());
         assert!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").unwrap().unwrap().is_empty());
+    }
+
+    #[test]
+    fn desktop_container_cleanup_is_atomic_and_survives_restart() {
+        use linscp_engine::sync_planner::{SyncState, SyncStateEntry};
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let req = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let saved = service.dispatch(req("POST", "/api/sessions/save", json!({"name":"site", "session":{"protocol":"sftp", "host":"example.test", "password":"secret"}})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let key = service.dispatch(req("POST", "/api/vault/keys/import", json!({"name":"fixture", "private_key":"private fixture"})));
+        assert_eq!(key.status, 200, "{}", key.payload);
+        let reference = key.payload["reference"].as_str().unwrap().to_owned();
+        let mut prefs = UserPreferences::default();
+        prefs.custom_install_scripts.insert("mosh".into(), "echo cleanup fixture".into());
+        assert_eq!(service.dispatch(req("POST", "/api/preferences", json!({"preferences":prefs}))).status, 200);
+        assert_eq!(service.dispatch(req("POST", "/api/bookmarks/save", json!({"side":"local", "name":"keep", "path":"/some/path"}))).status, 200);
+        let path = SyncState::state_path(config.path(), "cleanup fixture");
+        let mut baseline = SyncState::default();
+        baseline.update("file".into(), SyncStateEntry { local_time: 1, remote_time: 2, size: 3 });
+        baseline.save_with_vault(&path, service.secret_vault.as_ref()).unwrap();
+        let catalog = service.dispatch(req("GET", "/api/cleanup", json!({})));
+        assert_eq!(catalog.status, 200, "{}", catalog.payload);
+        let entries = catalog.payload["locations"].as_array().unwrap();
+        assert!(!entries.iter().any(|item| item["id"] == "passwords"));
+        for id in ["sessions", "preferences", "bookmarks", "sync_state"] {
+            assert_eq!(entries.iter().find(|item| item["id"] == id).unwrap()["exists"], true);
+        }
+        let before = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        let invalid = service.dispatch(req("POST", "/api/cleanup", json!({"confirm":true, "ids":["sessions", "not-real"]})));
+        assert_ne!(invalid.status, 200);
+        let mixed = service.dispatch(req("POST", "/api/cleanup", json!({"confirm":true, "ids":["sessions", "shell"]})));
+        assert_ne!(mixed.status, 200);
+        assert_eq!(std::fs::read(app.path().join("linscp.dat")).unwrap(), before);
+        let cleaned = service.dispatch(req("POST", "/api/cleanup", json!({"confirm":true, "ids":["sessions", "preferences", "sync_state"]})));
+        assert_eq!(cleaned.status, 200, "{}", cleaned.payload);
+        assert!(cleaned.payload["removed"].as_array().unwrap().iter().all(|item| item["removed"] == true));
+        assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
+        assert!(SyncState::load_with_vault(&path, service.secret_vault.as_ref()).unwrap().lookup("file").is_none());
+        assert!(SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap().sites().is_empty());
+        assert!(service.secret_vault.read_vault_material(config.path(), linscp_platform::VaultMaterialKind::SshPrivate, reference.strip_prefix("vaultkey://").unwrap()).is_ok());
+        assert_eq!(service.dispatch(req("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_ne!(service.dispatch(req("GET", "/api/cleanup", json!({}))).status, 200);
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert!(SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap().sites().is_empty());
+        assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
+        let bookmarks = service.dispatch(req("GET", "/api/bookmarks", json!({})));
+        assert_eq!(bookmarks.payload["bookmarks"]["local"][0]["name"], "keep");
+        assert!(SyncState::load_with_vault(&path, service.secret_vault.as_ref()).unwrap().lookup("file").is_none());
     }
 
     #[test]

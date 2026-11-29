@@ -325,6 +325,13 @@ pub struct VaultProtectedChange<'a> {
     pub value: &'a [u8],
 }
 
+/// Metadata for one logical category within an encrypted application container.
+pub struct ContainerCleanupEntry {
+    pub id: String,
+    pub exists: bool,
+    pub bytes: usize,
+}
+
 /// Platform-neutral `sessions.key` master-key vault. The key file itself is an
 /// owner-only private file; secrecy comes from the password wrap (`LSCPVLT1`),
 /// which is the only wrapping on every build.
@@ -363,6 +370,10 @@ pub trait SecretVault: Send + Sync {
     /// Enumerate a supported class of protected records, without exposing data.
     /// None means this backend does not handle the class.
     fn list_protected_domains(&self, _config_dir: &Path, _prefix: &str) -> Result<Option<Vec<String>>, PlatformError> { Ok(None) }
+    /// List and atomically remove supported logical cleanup categories.
+    /// None means the backend does not implement container cleanup.
+    fn container_cleanup_catalog(&self, _config_dir: &Path) -> Result<Option<Vec<ContainerCleanupEntry>>, PlatformError> { Ok(None) }
+    fn container_cleanup(&self, _config_dir: &Path, _ids: &[String]) -> Result<Option<Vec<ContainerCleanupEntry>>, PlatformError> { Ok(None) }
     /// Optional virtual key-material lookup; handled backends must not fall
     /// back to unrelated filesystem material for missing or locked entries.
     fn read_vault_material(&self, _config_dir: &Path, _kind: VaultMaterialKind, _id: &str) -> Result<VaultMaterialRead, PlatformError> {

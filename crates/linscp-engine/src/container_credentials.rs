@@ -87,6 +87,13 @@ fn valid_sync_domain(domain: &str) -> bool {
     domain.strip_prefix("sync:").is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
+const CLEANUP_CATEGORIES: &[(&str, &str)] = &[
+    ("hostkeys", "ssh-host-keys"), ("workspaces", "workspaces"),
+    ("bookmarks", "bookmarks"), ("commands", "custom-commands"),
+    ("preferences", "preferences"), ("presets", "transfer-presets"),
+    ("monitor", "monitor"), ("auto_reconnect", "auto-reconnect"),
+];
+
 impl Document {
     fn fresh() -> Self {
         let mut key = Zeroizing::new([0u8; 32]);
@@ -103,6 +110,24 @@ impl Document {
     fn encoded(&self) -> Result<Zeroizing<Vec<u8>>, String> {
         self.validate()?;
         Ok(Zeroizing::new(serde_json::to_vec(self).map_err(|e| e.to_string())?))
+    }
+
+    fn cleanup_catalog(&self) -> Result<Vec<linscp_platform::ContainerCleanupEntry>, String> {
+        let sessions = SessionStore::parse_ini(&self.sessions_ini, Some(&self.session_key()?))?;
+        let present = !sessions.sites().is_empty();
+        let mut entries = vec![linscp_platform::ContainerCleanupEntry {
+            id: "sessions".into(), exists: present, bytes: if present { self.sessions_ini.len() } else { 0 },
+        }];
+        for (id, domain) in CLEANUP_CATEGORIES {
+            let encoded = self.protected.get(*domain);
+            let bytes = encoded.map(|value| BASE64.decode(value).map(|v| Zeroizing::new(v).len()).map_err(|_| "Invalid protected container data")).transpose()?.unwrap_or(0);
+            entries.push(linscp_platform::ContainerCleanupEntry { id: (*id).into(), exists: encoded.is_some(), bytes });
+        }
+        let sync = self.protected.iter().filter(|(domain, _)| valid_sync_domain(domain)).collect::<Vec<_>>();
+        let mut bytes = 0usize;
+        for (_, value) in &sync { bytes = bytes.saturating_add(Zeroizing::new(BASE64.decode(value).map_err(|_| "Invalid protected container data")?).len()); }
+        entries.push(linscp_platform::ContainerCleanupEntry { id: "sync_state".into(), exists: !sync.is_empty(), bytes });
+        Ok(entries)
     }
 
     fn master_bytes(&self) -> Result<Zeroizing<[u8; 32]>, String> {
@@ -759,6 +784,40 @@ impl linscp_platform::SecretVault for ContainerSessionVault {
         let session = guard.as_ref().ok_or_else(|| Self::error("Vault is locked"))?;
         let document = session.read().map_err(Self::error)?;
         Ok(Some(document.protected.keys().filter(|key| valid_s3_cleanup_domain(key)).cloned().collect()))
+    }
+
+    fn container_cleanup_catalog(&self, root: &std::path::Path) -> Result<Option<Vec<linscp_platform::ContainerCleanupEntry>>, linscp_platform::PlatformError> {
+        self.check_root(root)?;
+        let guard = self.unlocked.lock().map_err(|_| Self::error("Container session is unavailable"))?;
+        let document = guard.as_ref().ok_or_else(|| Self::error("Vault is locked"))?.read().map_err(Self::error)?;
+        Ok(Some(document.cleanup_catalog().map_err(Self::error)?))
+    }
+
+    fn container_cleanup(&self, root: &std::path::Path, ids: &[String]) -> Result<Option<Vec<linscp_platform::ContainerCleanupEntry>>, linscp_platform::PlatformError> {
+        self.check_root(root)?;
+        let mut guard = self.unlocked.lock().map_err(|_| Self::error("Container session is unavailable"))?;
+        let session = guard.as_mut().ok_or_else(|| Self::error("Vault is locked"))?;
+        let mut document = session.read().map_err(Self::error)?;
+        let catalog = document.cleanup_catalog().map_err(Self::error)?;
+        // Validate the entire selection before changing anything.
+        for id in ids {
+            if !catalog.iter().any(|entry| entry.id == *id) { return Err(Self::error(format!("Unsupported container cleanup target '{id}'"))); }
+        }
+        let mut removed = Vec::new();
+        for id in ids {
+            let item = catalog.iter().find(|entry| entry.id == *id).expect("validated cleanup id");
+            if removed.iter().any(|entry: &linscp_platform::ContainerCleanupEntry| entry.id == *id) { continue; }
+            removed.push(linscp_platform::ContainerCleanupEntry { id: item.id.clone(), exists: item.exists, bytes: item.bytes });
+            if id == "sessions" { document.sessions_ini.zeroize(); }
+            else if id == "sync_state" {
+                let domains: Vec<_> = document.protected.keys().filter(|key| valid_sync_domain(key)).cloned().collect();
+                for domain in domains { if let Some(mut value) = document.protected.remove(&domain) { value.zeroize(); } }
+            } else if let Some((_, domain)) = CLEANUP_CATEGORIES.iter().find(|(name, _)| *name == id.as_str()) {
+                if let Some(mut value) = document.protected.remove(*domain) { value.zeroize(); }
+            }
+        }
+        if removed.iter().any(|entry| entry.exists) { session.write(&document).map_err(Self::error)?; }
+        Ok(Some(removed))
     }
 
     fn read_session_ini(&self, config_dir: &std::path::Path) -> Result<linscp_platform::SessionIniRead, linscp_platform::PlatformError> {
