@@ -8607,7 +8607,17 @@ impl CommanderService {
                 let removed = match self.secret_vault.container_cleanup(&cfg, &ids) {
                     Ok(Some(value)) => value,
                     Ok(None) => return api_error(500, "Container cleanup is unavailable."),
-                    Err(error) => return api_error(500, format!("Container cleanup failed: {error}")),
+                    Err(error) => {
+                        // Publication can have succeeded before a durability error.
+                        // Do not retain cached settings that may now be stale.
+                        let _ = self.secret_vault.lock();
+                        self.queue.set_xml_log_path(None);
+                        let mut state = self.state.lock().expect("state mutex");
+                        state.preferences = UserPreferences::default();
+                        state.auto_retry_at.clear();
+                        state.auto_suspended.clear();
+                        return api_error(500, format!("Container cleanup could not be confirmed: {error}. The vault was locked; unlock it and inspect the settings before retrying."));
+                    },
                 };
                 if ids.iter().any(|id| id == "preferences") {
                     self.queue.set_xml_log_path(None);
@@ -13667,6 +13677,7 @@ mod tests {
         let run = service.dispatch_async(req("/api/sync/run", body.clone())).await;
         assert_eq!(run.status, 200, "{}", run.payload);
         assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 409);
+        assert_eq!(service.dispatch(req("/api/cleanup", json!({"confirm":true, "ids":["sync_state"]}))).status, 409);
         service.queue.resume();
         wait_for_task(&service, "Completed").await;
         assert_eq!(std::fs::read(remote.path().join("private-name.txt")).unwrap(), b"payload");
@@ -13770,7 +13781,7 @@ mod tests {
         assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
         assert!(SyncState::load_with_vault(&path, service.secret_vault.as_ref()).unwrap().lookup("file").is_none());
         assert!(SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap().sites().is_empty());
-        assert!(service.secret_vault.read_vault_material(config.path(), linscp_platform::VaultMaterialKind::SshPrivate, reference.strip_prefix("vaultkey://").unwrap()).is_ok());
+        assert!(matches!(service.secret_vault.read_vault_material(config.path(), linscp_platform::VaultMaterialKind::SshPrivate, reference.strip_prefix("vaultkey://").unwrap()).unwrap(), linscp_platform::VaultMaterialRead::Plaintext(_)));
         assert_eq!(service.dispatch(req("POST", "/api/vault/lock", json!({}))).status, 200);
         assert_ne!(service.dispatch(req("GET", "/api/cleanup", json!({}))).status, 200);
         drop(service);

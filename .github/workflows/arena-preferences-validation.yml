@@ -19,3 +19,5 @@ jobs:
       - run: cargo test -p linscp-proto journal_lock_released_after_process_termination -- --nocapture
       - run: cargo test -p linscp-proto journal_rejects -- --nocapture
       - run: cargo test -p linscp-proto --test webdav_and_s3 s3_vault_ -- --nocapture
+      - run: cargo test -p linscp-engine -p linscp-proto -- --nocapture
+      - run: cargo test -p linscp-service -- --nocapture --test-threads=1 --skip live_
