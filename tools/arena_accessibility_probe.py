@@ -48,7 +48,7 @@ try:
     def lookup(name): return wait_for(lambda: find(name),name)
     def click(name): act(lookup(name))
     def settext(name, value):
-        obj=lookup(name)
+        obj=wait_for(lambda: find(name, 'entry') or find(name, 'password text'), name + ' input')
         obj.queryEditableText().setTextContents(value)
     click('Site Manager'); time.sleep(2); dump('Site fields')
     settext('Site name:', 'smoke-site')
