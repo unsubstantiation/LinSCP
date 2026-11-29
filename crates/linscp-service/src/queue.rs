@@ -115,6 +115,7 @@ pub enum QueueJob {
     },
     SyncRun {
         session: Arc<dyn RemoteSession>,
+        vault: Arc<dyn linscp_platform::ServiceSecretVault>,
         config_dir: PathBuf,
         host_key: String,
         local_root: PathBuf,
@@ -1475,6 +1476,7 @@ impl QueueManager {
             }
             QueueJob::SyncRun {
                 session,
+                vault,
                 config_dir,
                 host_key,
                 local_root,
@@ -1488,7 +1490,7 @@ impl QueueManager {
                     remote_root,
                 );
                 let state_file = SyncState::state_path(config_dir, &state_key);
-                let mut state = SyncState::load(&state_file)?;
+                let mut state = SyncState::load_with_vault(&state_file, vault.as_ref())?;
                 // A granted root plans and applies through `LocalFs`; a
                 // plain root keeps the direct path, byte for byte as before.
                 let saf_fs = if crate::is_saf_path(&local_root.to_string_lossy()) {
@@ -1520,9 +1522,9 @@ impl QueueManager {
                 )
                 .await
                 {
-                    return Err(sync_apply_failure(&err, state.save(&state_file)));
+                    return Err(sync_apply_failure(&err, state.save_with_vault(&state_file, vault.as_ref())));
                 }
-                state.save(&state_file).map_err(|error| format!("Synchronization file operations completed, but the baseline could not be saved: {error}"))?;
+                state.save_with_vault(&state_file, vault.as_ref()).map_err(|error| format!("Synchronization file operations completed, but the baseline could not be saved: {error}"))?;
                 Ok(())
             }
             QueueJob::KeepUpToDate {

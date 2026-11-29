@@ -78,6 +78,10 @@ impl Drop for Document {
     }
 }
 
+fn valid_sync_domain(domain: &str) -> bool {
+    domain.strip_prefix("sync:").is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
 impl Document {
     fn fresh() -> Self {
         let mut key = Zeroizing::new([0u8; 32]);
@@ -112,7 +116,7 @@ impl Document {
     fn validate(&self) -> Result<(), String> {
         if self.version != 1 { return Err("Unsupported credential container version".into()); }
         for (domain, encoded) in &self.protected {
-            if !matches!(domain.as_str(), "workspaces" | "ssh-host-keys" | "auto-reconnect" | "preferences" | "bookmarks" | "transfer-presets" | "monitor" | "custom-commands") { return Err("Unknown protected container domain".into()); }
+            if !matches!(domain.as_str(), "workspaces" | "ssh-host-keys" | "auto-reconnect" | "preferences" | "bookmarks" | "transfer-presets" | "monitor" | "custom-commands") && !valid_sync_domain(domain) { return Err("Unknown protected container domain".into()); }
             if encoded.len() > (MAX_PROTECTED_BYTES + 2) / 3 * 4 { return Err("Protected container data is too large".into()); }
             let value = Zeroizing::new(BASE64.decode(encoded).map_err(|_| "Invalid protected container data")?);
             if value.len() > MAX_PROTECTED_BYTES { return Err("Protected container data is too large".into()); }
@@ -523,6 +527,17 @@ impl ContainerSessionVault {
     }
 
     fn check_protected_path(&self, path: &std::path::Path, domain: &str) -> Result<(), linscp_platform::PlatformError> {
+        if valid_sync_domain(domain) {
+            let hash = domain.strip_prefix("sync:").expect("validated domain");
+            if path.file_name().and_then(|name| name.to_str()) != Some(format!("{hash}.state").as_str()) {
+                return Err(Self::error("Synchronization state name does not match its domain"));
+            }
+            let sync_dir = path.parent().ok_or_else(|| Self::error("Invalid synchronization state path"))?;
+            if sync_dir.file_name() != Some(std::ffi::OsStr::new("sync")) {
+                return Err(Self::error("Invalid synchronization state directory"));
+            }
+            return self.check_root(sync_dir.parent().ok_or_else(|| Self::error("Invalid synchronization state root"))?);
+        }
         let expected = match domain {
             "workspaces" => "workspaces.json",
             "ssh-host-keys" => "sshhostkeys",

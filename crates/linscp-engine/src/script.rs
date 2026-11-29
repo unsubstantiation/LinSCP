@@ -5071,7 +5071,7 @@ impl ScriptInterpreter {
         let state_key =
             SyncState::make_key(&hostport, &local_root.display().to_string(), &remote_root);
         let state_file = SyncState::state_path(&self.cfg.config_dir, &state_key);
-        let mut state = SyncState::load(&state_file)?;
+        let mut state = SyncState::load_with_vault(&state_file, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
 
         let plan = plan_synchronization(
             self.slots[self.active_slot].session.as_ref(),
@@ -5146,7 +5146,7 @@ impl ScriptInterpreter {
         .await?;
 
         if !opts.preview_only && opts.mode == SyncMode::Both {
-            state.save(&state_file)?;
+            state.save_with_vault(&state_file, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         }
 
         if opts.preview_only {

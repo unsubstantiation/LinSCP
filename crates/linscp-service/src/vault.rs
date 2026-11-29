@@ -120,6 +120,10 @@ impl CommanderService {
 
     pub(super) fn handle_vault_lock(&self) -> ApiReply {
         let _guard = self.session_key_lock.lock().expect("session key lock");
+        // Background synchronization must persist its baseline before the key is erased.
+        if self.secret_vault.supports_session_material_transactions() && self.queue.has_unfinished_work() {
+            return api_error(409, "Wait for queued transfers and synchronization to finish or cancel them before locking the vault.");
+        }
         // Locking explicitly disconnects every tab; do not restore them later.
         {
             let state = self.state.lock().expect("state mutex");

@@ -3325,7 +3325,7 @@ impl CommanderService {
         let planner_remote_root = if is_local_tab { "/".to_string() } else { remote_root_raw };
         let config_root = self.state.lock().expect("state mutex").config_root.clone();
         let state_file = match Self::sync_state_path(&config_root, &host_key, &legacy_host, &local_root, &planner_remote_root) { Ok(path) => path, Err(error) => return api_error(409, error) };
-        let state = match SyncState::load(&state_file) { Ok(state) => state, Err(error) => return api_error(500, error) };
+        let state = match SyncState::load_with_vault(&state_file, self.secret_vault.as_ref()) { Ok(state) => state, Err(error) => return api_error(500, error) };
         let saf_fs = if is_saf_path(&local_root.to_string_lossy()) { Some(self.local_fs.as_ref()) } else { None };
         match plan_synchronization(session.as_ref(), &local_root, &planner_remote_root, &opts, &state, saf_fs).await {
             Ok(items) => ApiReply { status: 200, payload: json!({"success": true, "plan": sync_plan_json(&items)}) },
@@ -3390,8 +3390,15 @@ impl CommanderService {
                 excluded_paths.insert(trimmed.to_string());
             }
         }
+        let _guard = self.session_key_lock.lock().expect("session key lock");
+        if self.secret_vault.supports_session_material_transactions() {
+            if let Err(error) = linscp_engine::sync_planner::SyncState::load_with_vault(&Self::sync_state_path(&config_root, &host_key, &legacy_host, &local_root, &planner_remote_root).expect("checked state path"), self.secret_vault.as_ref()) {
+                return api_error(500, error);
+            }
+        }
         let job = crate::queue::QueueJob::SyncRun {
             session,
+            vault: self.secret_vault.clone(),
             config_dir: config_root,
             host_key,
             local_root: local_root.clone(),
@@ -13538,6 +13545,36 @@ mod tests {
         assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
         assert_eq!(ops::read_custom_commands_with_vault(config.path(), service.secret_vault.as_ref()).unwrap(), commands);
         assert_eq!(monitor::load_settings_with_vault(config.path(), service.secret_vault.as_ref()).unwrap(), monitor);
+    }
+
+    #[test]
+    fn desktop_container_sync_baselines_survive_restart_and_lock() {
+        use linscp_engine::sync_planner::{SyncState, SyncStateEntry};
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let file = SyncState::state_path(config.path(), "account and paths");
+        let other = SyncState::state_path(config.path(), "second account");
+        let mut state = SyncState::default();
+        state.update("sensitive filename".into(), SyncStateEntry { local_time: 1, remote_time: 2, size: 3 });
+        state.save_with_vault(&file, service.secret_vault.as_ref()).unwrap();
+        state.save_with_vault(&other, service.secret_vault.as_ref()).unwrap();
+        assert!(!file.exists());
+        assert!(!config.path().join("sync").exists());
+        let bytes = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!bytes.windows(b"sensitive filename".len()).any(|w| w == b"sensitive filename"));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert!(SyncState::load_with_vault(&file, service.secret_vault.as_ref()).is_err());
+        assert!(state.save_with_vault(&file, service.secret_vault.as_ref()).is_err());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert_eq!(SyncState::load_with_vault(&file, service.secret_vault.as_ref()).unwrap().lookup("sensitive filename").unwrap().size, 3);
+        assert_eq!(SyncState::load_with_vault(&other, service.secret_vault.as_ref()).unwrap().lookup("sensitive filename").unwrap().remote_time, 2);
+        linscp_engine::protected_file::write(&file, &format!("sync:{}", SyncState::hash_key("account and paths")), service.secret_vault.as_ref(), b"corrupt record").unwrap();
+        assert!(SyncState::load_with_vault(&file, service.secret_vault.as_ref()).is_err());
     }
 
     #[test]
