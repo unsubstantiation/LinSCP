@@ -1,0 +1,83 @@
+# Remaining feature-development chunks
+
+Audit date: 2026-11-20. Baseline: `e3f3bc59d615e22823a0a56cb4ee67de3456520f` (PR #166). This is a prioritized, GUI-first plan, not a release certification or a commitment to add every upstream feature. It reviews the current parity ledger and focused safety documents, plus spot checks of queue cleanup, desktop installation and backup code; it is not an exhaustive source or security audit. The ledger reports 117 capabilities, 45 partial or missing; four missing items are intentionally retired external automation interfaces. A partial row can mean an evidence gap, an intentional restriction, or actual development work. LinSCP remains experimental and is not ready for production transfers.
+
+Desktop priorities reflect the requested portable executable and encrypted application-directory vault. Linux still needs WebKitGTK, Windows needs WebView2, and the application directory must be writable and trusted. Some temporary and integration state remains in the user configuration directory. Do not change directory permissions, add migration for unreleased vault files, or introduce a standalone CLI. Full backup and key/session interchange are distinct formats; OfflineOTP compatibility is not required for full backup.
+
+## Recommended sequence
+
+Each chunk is independently reviewable. Implement code where needed, add regression tests, update the relevant safety documentation and retain explicit limitations. Local mock/fixture success does not substitute for physical-device, real-server or independent security evidence. If an acceptance condition depends on unavailable hardware or an external reviewer, record it as outstanding rather than declaring it passed.
+
+### Chunk 1 — Portable desktop startup and vault lifecycle
+
+**Why:** Opening the executable is the primary desktop experience, but runtime dependencies and writable adjacent storage still constrain portability. Linux native setup, backup/restore and rekey were exercised; Windows native backup, site editing and rekey dialogs have not had equivalent end-to-end coverage. Encrypted temporary vault files can remain after a crash.
+
+**Work:** Exercise copied executables from paths distinct from working and config directories on Windows and Linux, including first setup, saved-site editing, restart, wrong/correct passwords, backup/restore and password change. Review writable/read-only directory errors, multiple instances, orphan encrypted stages and executable moves. If automatic cleanup is added, prove ownership and avoid deleting active or unknown files; otherwise report safe manual recovery. Check remaining config-root state and backup boundaries without claiming the entire app is self-contained.
+
+**Done when:** Supported OS tests verify these workflows and file/parent permissions without elevation; errors preserve data and explain recovery; docs accurately state shared runtime dependencies, trusted/writable directory, and state that does not move with the executable. Note any native UI steps that cannot be run.
+
+### Chunk 2 — Transfer failure and staging recovery
+
+**Why:** Partial transfers and cleanup failures can leave sensitive files or remote artifacts. In `crates/linscp-service/src/queue.rs`, `cleanup_staging` discards local file and directory deletion errors; `remove_path_any` also treats all metadata lookup failures as absence. Worker completion/cancellation, queued cancellation, tab closure and clear-finished all call cleanup, while failed uploads can retain staging for retry.
+
+**Work:** Trace ownership, shared drop directories, retry/clear and concurrent worker lifecycle before changing cleanup. Surface actionable cleanup failures without hiding operation results, deleting another task's data, or reporting a completed remote transfer as safely retryable. Retain legitimate failed-transfer retry staging and make clear/lock/restore interactions explicit. Extend interruption and ambiguous-publication handling where evidence shows gaps.
+
+**Done when:** Fault-injected tests cover missing versus inaccessible stages, file and parent-directory errors, cancellation, completed and failed operations, shared directories, retries and clear; UI exposes operation outcome and cleanup diagnostics. Tests preserve existing FTP/SFTP/S3 safety refusals and do not claim atomic cleanup. Document recovery and any unaddressed crash artifacts.
+
+### Chunk 3 — Conflict-safe remote editing and deletion
+
+**Why:** PR #166 uses exclusive create for new remote editor files and detects a missing original with a supplied base timestamp, but existing-file saves and confirmed Save As replacement still have a non-atomic mtime/check-then-write race. Recursive delete is nontransactional.
+
+**Work:** Design end-to-end version tracking for WebDAV/S3 editor reads and saves using strong server-enforced validators, conditional reads and conditional writes where supported; handle missing, weak, stale or changed validators without an unguarded fallback. Decide and present an explicit policy for protocols without atomic conditional overwrite, including FTP/SFTP, and for Save As replacement. Preserve encoded text and permissions where supported. Improve partial-delete results and recovery instructions as needed.
+
+**Done when:** Tests cover changes between read/stat/write, equal/coarse mtimes, deletion and recreation, unsupported or nonconforming conditions, create races, stale Save As, encodings and interrupted delete; exercise representative live fixtures as well as mocks. Document server-dependent guarantees, unsupported cases and ambiguous outcomes; do not describe checks as atomic where they are not.
+
+### Chunk 4 — Backup portability and recovery
+
+**Why:** The desktop container has atomic snapshot restore and protected-domain transactions; older legacy/Android paths use different recovery mechanisms. Existing portability documentation describes a non-durable selective merge, but that statement needs to be traced per backend rather than assumed to apply unchanged to the desktop container. Cross-OS restored-key authentication and Android interrupted recovery are not fully established.
+
+**Work:** Map full backup and selective key/session import transactions separately for desktop and Android/legacy backends; clarify conflicts, publication uncertainty and external references. Address confirmed partial-merge or recovery gaps with failure injection, without automatic migration or changing file-format compatibility requirements. Test backup portability and restored SSH authentication across supported systems.
+
+**Done when:** Per-backend tests cover wrong password, tampering, publication failure and interruption, conflicts, restart and original-data preservation; docs identify which paths are atomic and which require inspection. Real cross-platform/device results are recorded separately from fixture-only evidence.
+
+### Chunk 5 — Packaged IPC and connection security
+
+**Why:** Static IPC policy and selected rendering tests do not establish resistance to hostile content or local processes; inline scripts mean CSP is not an XSS boundary. External viewer tunnel forwards are unauthenticated loopback ports. Proxy and Windows SSPI interoperability have incomplete real-world evidence.
+
+**Work:** Threat-model packaged desktop and Android IPC, navigation and untrusted filenames/server responses; test active sessions, child processes and applicable local-process boundaries. Investigate viewer-forward exposure and proxy bypass/failure behavior; harden where a safe design is practical and explicitly document unavoidable trust assumptions. Test Windows SSPI and Kerberos edge cases where infrastructure exists; delegation remains opt-in and requires independent review.
+
+**Done when:** Reproducible packaged tests cover relevant rendering and IPC entry points, proxy failure cannot silently bypass configured policy, and identified issues have tests or explicit mitigations. Independent review and production identity-provider tests remain open until actually performed.
+
+### Chunk 6 — Android providers and sharing
+
+**Why:** The emulator exercises one external-storage DocumentsProvider, not arbitrary providers or physical devices. SAF publication is not atomic and local/drop paths can buffer whole files. Share delivery is not transactional or exactly once.
+
+**Work:** Add provider fixtures for opaque IDs, two granted trees, revocation, missing metadata, concurrent creators, large/over-cap data, interrupted operations and synchronization. Exercise incoming SEND_MULTIPLE and outgoing sharing with real resolver/receiver behavior; address measured memory and lifecycle issues. Keep explicit risk acknowledgement or refusals wherever provider guarantees are insufficient.
+
+**Done when:** Emulator/provider tests cover edit, copy/move, transfer, sync, share, restart and cancellation failure paths with documented data outcomes. Record physical-device and third-party provider results separately; do not claim atomic publication or exactly-once delivery without a provider contract that actually supplies it.
+
+### Chunk 7 — Desktop integration and interoperability
+
+**Why:** Portable launch is covered more strongly than real OS drag delivery, URI handling, Wayland interactions, installed desktop discovery and third-party server compatibility.
+
+**Work:** Test native drag/drop and URL registration/delivery with hostile input and consent; validate custom-prefix Make/CMake integration and registered CTest entries, plus interactive Wayland clipboard/scaling where practical. Run representative GUI/service workflows against real SFTP, FTPS, WebDAV and S3-compatible services, including transfer presets, ASCII conversion, proxy routing, cancellation and sync. Keep unsupported system-wide Debian installation clearly distinguished from the portable executable.
+
+**Done when:** Supported platform/desktop/server combinations and test results are listed, with failures fixed or tracked. Fixture-only and untested combinations are explicit; portable operation does not depend on registering handlers or running an installer.
+
+### Chunk 8 — Operational visibility and usability
+
+**Why:** XML logging is best-effort and may silently lose errors; encoding, localization, terminal behavior, accessibility and Windows symlink privileges have incomplete real-world evidence.
+
+**Work:** Surface log write failures without exposing secrets or claiming a transactional audit trail. Exercise editor/search encoding and binary refusal, shipped languages and accessible warnings, terminal/child-process behavior and native symlink errors. Validate XML with independent consumers if compatibility is a goal. Fix demonstrated defects and define bounded, actionable diagnostics.
+
+**Done when:** Failure and redaction tests, GUI accessibility/encoding tests and platform-specific behavior are documented and pass where runnable. Human translation review, external XML compatibility and platform limitations are accurately separated from automated checks.
+
+### Chunk 9 — Optional features and explicit scope decisions
+
+Evaluate only after the core safety chunks or on demonstrated demand: recursive SCP D/E wire compatibility, broader language/plural/RTL support, guarded upload resume, multi-user/server deployment, experimental X2Go and external RDP/VNC/SPICE integration, and Android biometric/device-specific extensions. Each requires a separate threat model and acceptance tests before implementation. Do not relax safe resume refusals or imply that GUI-only LinSCP ships the retired CLI, .NET, PowerShell or external automation interfaces.
+
+## Evidence and open constraints
+
+- [Feature triage](feature-development-triage.md) and [ledger](upstream-parity.json) give capability-level mapping; [transfer safety](transfer-safety.md), [resume safety](transfer-resume-safety.md), [editing](synchronization-editing.md), [container](application-container-primitive.md), [backup](backup-portability.md) and [IPC](authentication-ipc-security.md) give scoped details. Some older inventories and historical audit findings predate fixes; trace current code before treating them as defects.
+- Audit checks: `python3 tools/check_upstream_parity.py --list-gaps`, `python3 tools/check_shared_frontend.py`, `python3 tools/compile_translations.py --check`, and `python3 tools/check_ci_test_execution.py` passed. These are inventory/static checks, not runtime tests. Existing CI evidence is linked in the focused documents; it was not rerun for this audit.
+- No open GitHub issues or pull requests were returned at audit time. Physical devices, production servers, desktop environments and independent reviewers may require resources outside CI.

@@ -102,7 +102,34 @@ try {
     Assert-PrivateAcl $vault
     Assert-PrivateAcl $lock
     Assert-DirectoryUnchanged
-    Write-Host 'Native Windows GUI: executable-relative vault, DACLs, setup, restart and password checks passed.'
+    # A portable copy and its vault must reopen independently of the original
+    # working/configuration paths. Do not move an active lock file.
+    Stop-App
+    $originalVault = $vault
+    $originalHash = (Get-FileHash -LiteralPath $originalVault -Algorithm SHA256).Hash
+    $appDir = Join-Path $root 'moved application'
+    $configDir = Join-Path $root 'moved configuration'
+    New-Item -ItemType Directory -Force -Path $appDir, $configDir | Out-Null
+    $exe = Join-Path $appDir 'linscp-gui.exe'
+    Copy-Item -LiteralPath $Binary -Destination $exe
+    $vault = Join-Path $appDir 'linscp.dat'
+    Move-Item -LiteralPath $originalVault -Destination $vault
+    $lock = "$vault.lock"
+    $env:LINSCP_CONFIG_DIR = $configDir
+    $directoryBefore = (Get-Acl -LiteralPath $appDir).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
+    Start-App
+    $shell.SendKeys('correctVaultPass9{ENTER}')
+    Wait-Condition 'moved vault unlock' { Test-LockHeld } 120
+    if (Test-Path -LiteralPath $originalVault) { throw 'Vault remained at the original location' }
+    if ((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ne $originalHash) { throw 'Unlock changed the moved vault' }
+    Assert-PrivateAcl $vault
+    Assert-PrivateAcl $lock
+    Assert-DirectoryUnchanged
+    if (Test-Path -LiteralPath (Join-Path $configDir 'linscp.dat')) { throw 'Moved vault created in config directory' }
+    Write-Host 'Native Windows GUI: executable-relative vault, DACLs, setup, restart, password checks and portable move passed.'
+} catch {
+    Write-Host ("::error title=Windows portable vault smoke::{0}" -f ($_.ToString() -replace "`r|`n", ' '))
+    throw
 } finally {
     Stop-App
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
