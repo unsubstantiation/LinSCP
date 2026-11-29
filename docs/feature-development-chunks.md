@@ -20,6 +20,8 @@ Each chunk is independently reviewable. Implement code where needed, add regress
 
 ### Chunk 2 — Transfer failure and staging recovery
 
+**Progress:** Queue-owned drop staging cleanup errors are retained and displayed separately from transfer outcomes; cleanup and retry are serialized. Linux fault-injected cleanup and cancellation tests and the shared GUI suite passed (GitHub Actions run [46288467209](https://github.com/unsubstantiation/LinSCP/actions/runs/46288467209)). This chunk is not yet complete: pre-queue drop cleanup remains best effort, and completed/failed worker fault injection, lock/restore cleanup failure, concurrency and protocol-refusal regressions need further coverage. See [transfer safety](transfer-safety.md).
+
 **Why:** Partial transfers and cleanup failures can leave sensitive files or remote artifacts. In `crates/linscp-service/src/queue.rs`, `cleanup_staging` discards local file and directory deletion errors; `remove_path_any` also treats all metadata lookup failures as absence. Worker completion/cancellation, queued cancellation, tab closure and clear-finished all call cleanup, while failed uploads can retain staging for retry.
 
 **Work:** Trace ownership, shared drop directories, retry/clear and concurrent worker lifecycle before changing cleanup. Surface actionable cleanup failures without hiding operation results, deleting another task's data, or reporting a completed remote transfer as safely retryable. Retain legitimate failed-transfer retry staging and make clear/lock/restore interactions explicit. Extend interruption and ambiguous-publication handling where evidence shows gaps.
