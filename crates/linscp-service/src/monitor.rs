@@ -94,6 +94,25 @@ pub fn save_settings(config_root: &Path, doc: MonitorSettingsDocument) -> Result
     Ok(doc)
 }
 
+pub fn load_settings_with_vault(config_root: &Path, vault: &dyn linscp_platform::SecretVault) -> Result<MonitorSettingsDocument, String> {
+    if !vault.supports_session_material_transactions() { return Ok(load_settings(config_root)); }
+    match linscp_engine::protected_file::read(&config_root.join("monitor.json"), "monitor", vault)? {
+        None => Ok(MonitorSettingsDocument::default()),
+        Some(bytes) => {
+            let doc = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid monitor settings: {e}"))?;
+            validate_settings(doc)
+        }
+    }
+}
+
+pub fn save_settings_with_vault(config_root: &Path, vault: &dyn linscp_platform::SecretVault, doc: MonitorSettingsDocument) -> Result<MonitorSettingsDocument, String> {
+    if !vault.supports_session_material_transactions() { return save_settings(config_root, doc); }
+    let doc = validate_settings(doc)?;
+    let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&doc).map_err(|e| e.to_string())?);
+    linscp_engine::protected_file::write(&config_root.join("monitor.json"), "monitor", vault, &bytes)?;
+    Ok(doc)
+}
+
 pub fn validate_settings(mut doc: MonitorSettingsDocument) -> Result<MonitorSettingsDocument, String> {
     if doc.version != 1 { return Err("Unsupported monitor settings version.".into()); }
     let s = &doc.settings;

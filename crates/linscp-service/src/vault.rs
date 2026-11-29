@@ -4,6 +4,27 @@
 //! module until their separate extraction, so this move preserves behavior.
 use super::*;
 
+// Startup errors must never silently select the legacy backend.
+pub(super) struct UnavailableContainerVault(pub String);
+impl SecretVault for UnavailableContainerVault {
+    fn load_master_key(&self, _: &Path) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::SecretVault(self.0.clone()))
+    }
+    fn load_or_create_master_key(&self, _: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>, linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::SecretVault(self.0.clone()))
+    }
+    fn supports_legacy_full_backup(&self) -> bool { false }
+}
+impl linscp_platform::ServiceSecretVault for UnavailableContainerVault {
+    fn status(&self, _: &Path) -> Result<&'static str, linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::SecretVault(self.0.clone()))
+    }
+    fn unlock_or_setup(&self, _: &Path, _: &str, _: &dyn SecretVault) -> Result<(), linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::SecretVault(self.0.clone()))
+    }
+    fn lock(&self) -> Result<(), linscp_platform::PlatformError> { Ok(()) }
+}
+
 impl CommanderService {
     pub(super) fn handle_vault_retry_lock(&self) -> ApiReply {
         match self.retry_config_lock() {
@@ -29,6 +50,10 @@ impl CommanderService {
             Ok(pending) => pending,
             Err(error) => return api_error(503, error),
         };
+        if pending && !self.secret_vault.supports_legacy_full_backup() {
+            if let Some(Value::String(password)) = body.get_mut("password") { zeroize::Zeroize::zeroize(password); }
+            return api_error(503, "An interrupted legacy restore cannot be recovered with the application container.");
+        }
         if pending && !matches!(self.secret_vault.status(&config_root), Ok("locked" | "unlocked")) {
             if let Some(Value::String(password)) = body.get_mut("password") { zeroize::Zeroize::zeroize(password); }
             return api_error(503, "Cannot recover restore: the existing password-wrapped vault key is missing or unavailable.");
@@ -74,8 +99,16 @@ impl CommanderService {
             let _ = self.secret_vault.lock();
             return api_error(500, format!("Could not protect existing session data: {error}"));
         }
-        if self.recovery_gate.load(std::sync::atomic::Ordering::Acquire) {
-            let preferences = PreferencesStore::load(&config_root).unwrap_or_default();
+        if self.secret_vault.supports_session_material_transactions() || self.recovery_gate.load(std::sync::atomic::Ordering::Acquire) {
+            let preferences = match PreferencesStore::load_with_vault(&config_root, self.secret_vault.as_ref()) {
+                Ok(value) => value,
+                Err(error) => { let _ = self.secret_vault.lock(); return api_error(500, format!("Could not load preferences: {error}")); }
+            };
+            let log_path = match Self::resolve_xml_log_path(&config_root, &preferences) {
+                Ok(path) => path,
+                Err(error) => { let _ = self.secret_vault.lock(); return api_error(500, format!("Invalid saved preferences: {error}")); }
+            };
+            self.queue.set_xml_log_path(log_path);
             self.state.lock().expect("state mutex").preferences = preferences;
             self.recovery_gate.store(false, std::sync::atomic::Ordering::Release);
         }
@@ -87,6 +120,10 @@ impl CommanderService {
 
     pub(super) fn handle_vault_lock(&self) -> ApiReply {
         let _guard = self.session_key_lock.lock().expect("session key lock");
+        // Background synchronization must persist its baseline before the key is erased.
+        if self.secret_vault.supports_session_material_transactions() && self.queue.has_unfinished_work() {
+            return api_error(409, "Wait for queued transfers and synchronization to finish or cancel them before locking the vault.");
+        }
         // Locking explicitly disconnects every tab; do not restore them later.
         {
             let state = self.state.lock().expect("state mutex");
@@ -101,7 +138,11 @@ impl CommanderService {
         if let Err(error) = self.secret_vault.lock() {
             return api_error(500, error.to_string());
         }
+        if self.secret_vault.supports_session_material_transactions() {
+            self.queue.set_xml_log_path(None);
+        }
         let mut state = self.state.lock().expect("state mutex");
+        if self.secret_vault.supports_session_material_transactions() { state.preferences = UserPreferences::default(); }
         let tab_ids: Vec<u64> = state.tabs.keys().copied().collect();
         for tab_id in tab_ids {
             self.queue.cancel_for_tab(tab_id);
@@ -141,6 +182,17 @@ impl CommanderService {
             Ok("unlocked") => {}
             Ok(_) => return api_error(423, "Unlock the local vault before choosing an SSH key."),
             Err(error) => return api_error(500, error.to_string()),
+        }
+        match self.secret_vault.list_vault_ssh_keys(&config_root) {
+            Ok(Some(entries)) => {
+                let mut keys: Vec<Value> = entries.into_iter().map(|entry| json!({
+                    "reference": format!("{LOCAL_VAULT_KEY_PREFIX}{}", entry.id), "label": entry.label,
+                })).collect();
+                keys.sort_by(|left, right| left["label"].as_str().cmp(&right["label"].as_str()));
+                return ApiReply { status: 200, payload: json!({"success": true, "keys": keys}) };
+            }
+            Ok(None) => {},
+            Err(error) => return api_error(500, format!("Cannot list vault keys: {error}")),
         }
         let key_dir = config_root.join("keys");
         let entries = match std::fs::read_dir(&key_dir) {
@@ -197,6 +249,13 @@ impl CommanderService {
         if !users.is_empty() {
             return api_error(409, format!("Cannot delete this key: stored sessions use it: {}. Change or delete those sessions first.", users.join(", ")));
         }
+        match self.secret_vault.delete_vault_ssh_key(&config_root, id) {
+            Ok(Some(true)) => return ApiReply { status: 200, payload: json!({"success": true, "deleted": true}) },
+            Ok(Some(false)) => return api_error(404, "SSH key is no longer in the vault."),
+            Ok(None) => {},
+            Err(error) if error.to_string().contains("references a missing container") => return api_error(409, error.to_string()),
+            Err(error) => return api_error(500, format!("Could not delete encrypted SSH key: {error}")),
+        }
         let key_dir = config_root.join("keys");
         // Never traverse a symlink masquerading as the vault key directory.
         match std::fs::symlink_metadata(&key_dir) {
@@ -251,10 +310,22 @@ impl CommanderService {
         }
         let derived_public = derive_public_ssh_key_optional(private_key).unwrap_or_default();
         let plaintext = zeroize::Zeroizing::new(private_key.as_bytes().to_vec());
-        let encryption_result = self.secret_vault.seal_local_blob(&plaintext);
         if let Some(Value::String(private_key)) = body.get_mut("private_key") {
             zeroize::Zeroize::zeroize(private_key);
         }
+        let mut random = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut random);
+        let candidate = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let label = derive_vault_key_label(&name, &derived_public, &candidate);
+        match self.secret_vault.import_vault_ssh_key(&config_root, &candidate, &plaintext, &label, &derived_public) {
+            Ok(Some(result)) => return ApiReply { status: 200, payload: json!({
+                "success": true, "reference": format!("{LOCAL_VAULT_KEY_PREFIX}{}", result.id),
+                "label": result.label, "deduplicated": result.deduplicated,
+            }) },
+            Ok(None) => {},
+            Err(error) => return api_error(400, error.to_string()),
+        }
+        let encryption_result = self.secret_vault.seal_local_blob(&plaintext);
         let encrypted = match encryption_result {
             Ok(encrypted) => encrypted,
             Err(error) => return api_error(400, error.to_string()),

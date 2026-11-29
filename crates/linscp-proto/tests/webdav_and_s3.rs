@@ -615,6 +615,7 @@ struct MockS3State {
     next_ver: u64,
     next_upload: u64,
     fail_part_2_once: AtomicBool,
+    fail_abort: AtomicBool,
     part_1_uploads: AtomicUsize,
     last_create_bucket_xml: String,
     /// The headers of the last object write, so a case can prove that the
@@ -643,6 +644,7 @@ impl MockS3State {
             next_ver: 1,
             next_upload: 1,
             fail_part_2_once: AtomicBool::new(true),
+            fail_abort: AtomicBool::new(false),
             part_1_uploads: AtomicUsize::new(0),
             last_create_bucket_xml: String::new(),
             last_write_headers: BTreeMap::new(),
@@ -970,7 +972,9 @@ async fn handle_mock_s3(
                 .into_response();
         }
         if method == Method::DELETE {
-            state.lock().await.multiparts.remove(uid);
+            let mut guard = state.lock().await;
+            if guard.fail_abort.load(Ordering::SeqCst) { return StatusCode::INTERNAL_SERVER_ERROR.into_response(); }
+            guard.multiparts.remove(uid);
             return StatusCode::NO_CONTENT.into_response();
         }
     }
@@ -2025,4 +2029,103 @@ async fn s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_f
     assert_eq!(copied, payload, "the copy must be byte-exact");
 
     resumed.close().await.unwrap();
+}
+
+#[derive(Default)]
+struct S3TestRecordVault {
+    records: std::sync::Mutex<BTreeMap<String, Vec<u8>>>,
+}
+impl linscp_platform::SecretVault for S3TestRecordVault {
+    fn load_master_key(&self, _: &std::path::Path) -> Result<Option<Zeroizing<[u8; 32]>>, linscp_platform::PlatformError> { Ok(None) }
+    fn load_or_create_master_key(&self, _: &std::path::Path) -> Result<Zeroizing<[u8; 32]>, linscp_platform::PlatformError> { Ok(Zeroizing::new([0; 32])) }
+    fn supports_session_material_transactions(&self) -> bool { true }
+    fn read_protected_file(&self, _: &std::path::Path, domain: &str) -> Result<linscp_platform::ProtectedFileRead, linscp_platform::PlatformError> {
+        Ok(match self.records.lock().unwrap().get(domain) {
+            Some(v) => linscp_platform::ProtectedFileRead::Plaintext(Zeroizing::new(v.clone())),
+            None => linscp_platform::ProtectedFileRead::Missing,
+        })
+    }
+    fn write_protected_file(&self, _: &std::path::Path, domain: &str, value: &[u8]) -> Result<bool, linscp_platform::PlatformError> {
+        self.records.lock().unwrap().insert(domain.to_string(), value.to_vec()); Ok(true)
+    }
+    fn remove_protected_file(&self, _: &std::path::Path, domain: &str) -> Result<bool, linscp_platform::PlatformError> {
+        self.records.lock().unwrap().remove(domain); Ok(true)
+    }
+    fn list_protected_domains(&self, _: &std::path::Path, prefix: &str) -> Result<Option<Vec<String>>, linscp_platform::PlatformError> {
+        Ok(Some(self.records.lock().unwrap().keys().filter(|key| key.starts_with(prefix)).cloned().collect()))
+    }
+}
+
+#[tokio::test]
+async fn s3_vault_checkpoint_resumes_across_connections_without_sidecar() {
+    let pki = common::generate_test_tls_pki(2);
+    let state = Arc::new(Mutex::new(MockS3State::new()));
+    let port = spawn_https_router(Router::new().fallback(handle_mock_s3).with_state(state.clone()), &pki).await;
+    let root = tempfile::tempdir().unwrap();
+    let vault = Arc::new(S3TestRecordVault::default());
+    let connect = || S3ConnectConfig {
+        use_https: true, host: "localhost".into(), port,
+        region: Some("us-east-1".into()), access_key_id: "AKIAIOSFODNN7EXAMPLE".into(),
+        secret_access_key: Zeroizing::new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into()),
+        path_style: true, multipart_threshold: 16 * 1024, min_part_size: 8 * 1024,
+        abort_multipart_on_error: false,
+        resume_store: MultipartResumeStore::with_vault(root.path().into(), vault.clone()),
+        conditional_cleanup_dir: Some(root.path().join("s3-conditional-cleanup")),
+        conditional_cleanup_vault: Some(vault.clone()),
+        tls: TlsSettings { pinned_public_key: Some(pki.server_spki_pin.clone()), ca_cert_pem: Some(pki.ca_cert_pem.clone()), ..Default::default() },
+        ..Default::default()
+    };
+    let data = vec![42; 20 * 1024];
+    let first = S3Session::connect(connect(), None, 0).await.unwrap();
+    assert!(upload_bytes(&first, "/alpha-bucket/releases/vault.bin", &data, TransferRequest::default()).await.is_err());
+    assert_eq!(vault.records.lock().unwrap().len(), 1);
+    assert!(!root.path().join("s3_multipart_resume.json").exists());
+    drop(first);
+    let next = S3Session::connect(connect(), None, 0).await.unwrap();
+    state.lock().await.fail_abort.store(true, Ordering::SeqCst);
+    let error = upload_bytes(&next, "/alpha-bucket/releases/vault.bin", &vec![43; 21 * 1024], TransferRequest::default()).await.unwrap_err();
+    assert!(error.to_string().contains("abort was not confirmed"), "{error}");
+    assert_eq!(vault.records.lock().unwrap().len(), 1, "unconfirmed abort must retain its checkpoint");
+    state.lock().await.fail_abort.store(false, Ordering::SeqCst);
+    upload_bytes(&next, "/alpha-bucket/releases/vault.bin", &data, TransferRequest::default()).await.unwrap();
+    assert_eq!(state.lock().await.part_1_uploads.load(Ordering::SeqCst), 1);
+    assert_eq!(download_bytes(&next, "/alpha-bucket/releases/vault.bin", TransferRequest::default()).await.unwrap(), data);
+    assert!(vault.records.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn s3_vault_cleanup_skips_live_owner_and_recovers_abandoned_upload() {
+    let pki = common::generate_test_tls_pki(2);
+    let state = Arc::new(Mutex::new(MockS3State::new()));
+    let port = spawn_https_router(Router::new().fallback(handle_mock_s3).with_state(state.clone()), &pki).await;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("s3-conditional-cleanup");
+    std::fs::create_dir(&dir).unwrap();
+    let vault = Arc::new(S3TestRecordVault::default());
+    let id = "a".repeat(32);
+    let domain = format!("s3-cleanup:{id}");
+    let path = dir.join(format!("upload-{id}.lock"));
+    let owner = linscp_platform::create_private_file(&path).unwrap();
+    fs2::FileExt::lock_exclusive(&owner).unwrap();
+    let identity = format!("true\0localhost\0{port}\0us-east-1\0true\0AKIAIOSFODNN7EXAMPLE");
+    let endpoint = compute_digest_hex(DigestAlgorithm::Sha256, identity.as_bytes());
+    let record = serde_json::json!({"endpoint": endpoint, "bucket":"alpha-bucket", "key":"private-key", "upload_id":"abandoned-id"});
+    vault.records.lock().unwrap().insert(domain.clone(), serde_json::to_vec(&record).unwrap());
+    state.lock().await.multiparts.insert("abandoned-id".into(), BTreeMap::new());
+    let connect = || S3ConnectConfig {
+        use_https: true, host: "localhost".into(), port,
+        region: Some("us-east-1".into()), access_key_id: "AKIAIOSFODNN7EXAMPLE".into(),
+        secret_access_key: Zeroizing::new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into()),
+        path_style: true, conditional_cleanup_dir: Some(dir.clone()), conditional_cleanup_vault: Some(vault.clone()),
+        tls: TlsSettings { pinned_public_key: Some(pki.server_spki_pin.clone()), ca_cert_pem: Some(pki.ca_cert_pem.clone()), ..Default::default() },
+        ..Default::default()
+    };
+    S3Session::connect(connect(), None, 0).await.unwrap();
+    assert!(vault.records.lock().unwrap().contains_key(&domain));
+    assert!(state.lock().await.multiparts.contains_key("abandoned-id"));
+    drop(owner);
+    S3Session::connect(connect(), None, 0).await.unwrap();
+    assert!(!vault.records.lock().unwrap().contains_key(&domain));
+    assert!(!state.lock().await.multiparts.contains_key("abandoned-id"));
+    assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
 }

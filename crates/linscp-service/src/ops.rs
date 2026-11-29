@@ -1290,6 +1290,26 @@ pub fn write_custom_commands(config_root: &Path, commands: &[Value]) -> Result<(
         .map_err(|e| e.to_string())
 }
 
+pub fn read_custom_commands_with_vault(config_root: &Path, vault: &dyn linscp_platform::SecretVault) -> Result<Vec<Value>, String> {
+    if !vault.supports_session_material_transactions() { return Ok(read_custom_commands(config_root)); }
+    match linscp_engine::protected_file::read(&config_root.join("custom-commands.json"), "custom-commands", vault)? {
+        None => {
+            let value: Value = serde_json::from_str(DEFAULT_EXPLORER_COMMANDS_JSON).map_err(|e| e.to_string())?;
+            value.as_array().cloned().or_else(|| value.get("commands").and_then(Value::as_array).cloned()).ok_or_else(|| "Invalid built-in custom commands".into())
+        }
+        Some(bytes) => {
+            let value: Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid custom commands: {e}"))?;
+            value.as_array().cloned().or_else(|| value.get("commands").and_then(Value::as_array).cloned()).ok_or_else(|| "Invalid custom commands structure".into())
+        }
+    }
+}
+
+pub fn write_custom_commands_with_vault(config_root: &Path, vault: &dyn linscp_platform::SecretVault, commands: &[Value]) -> Result<(), String> {
+    if !vault.supports_session_material_transactions() { return write_custom_commands(config_root, commands); }
+    let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&json!({"version": 1, "commands": commands})).map_err(|e| e.to_string())?);
+    linscp_engine::protected_file::write(&config_root.join("custom-commands.json"), "custom-commands", vault, &bytes)
+}
+
 pub fn normalize_custom_command(body: &Value) -> Option<Value> {
     let src = body.get("command_obj").unwrap_or(body);
     let name = src.get("name")?.as_str()?.trim();

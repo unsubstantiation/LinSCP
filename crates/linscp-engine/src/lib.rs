@@ -3,6 +3,7 @@
 
 pub mod backup;
 pub mod config_stores;
+pub mod container_credentials;
 pub mod editor;
 pub mod filemask;
 pub mod hostkeys;
@@ -21,6 +22,8 @@ pub mod transfer;
 pub mod url_and_raw;
 pub mod xml_log;
 pub mod vault_keys;
+pub mod vault_material;
+pub mod vault_staging;
 
 use linscp_crypto::SessionMasterKey;
 use linscp_types::SessionConfig;

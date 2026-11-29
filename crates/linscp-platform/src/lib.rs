@@ -20,6 +20,8 @@ pub mod cli_args;
 pub mod url_registration;
 pub mod desktop;
 pub mod password_vault;
+pub mod container_cipher;
+pub mod container_file;
 pub mod gssapi_sys;
 pub mod gui_os;
 pub mod terminal;
@@ -270,12 +272,126 @@ pub trait LocalFs: Send + Sync {
     }
 }
 
+/// Optional storage override for the decoded session INI. `Unhandled` keeps
+/// the legacy filesystem implementation; handled backends must fail closed.
+pub enum SessionIniRead {
+    Unhandled,
+    Missing,
+    Plaintext(Zeroizing<String>),
+}
+
+/// Optional virtual storage for a domain-separated protected file.
+pub enum ProtectedFileRead {
+    Unhandled,
+    Missing,
+    Plaintext(Zeroizing<Vec<u8>>),
+}
+
+/// Material referenced by a saved session and resolved by its vault backend.
+#[derive(Clone, Copy)]
+pub enum VaultMaterialKind { SshPrivate, SshPublic, Tls }
+
+pub enum VaultMaterialRead {
+    Unhandled,
+    Missing,
+    Plaintext(Zeroizing<Vec<u8>>),
+}
+
+/// Public SSH key metadata returned by a vault backend.
+pub struct VaultSshKeyInfo {
+    pub id: String,
+    pub label: String,
+}
+
+pub struct VaultSshKeyImport {
+    pub id: String,
+    pub label: String,
+    pub deduplicated: bool,
+}
+
+/// Borrowed material staged for one atomic session-store update. Callers retain
+/// ownership of sensitive bytes and should zeroize them after use.
+pub enum VaultMaterialImport<'a> {
+    Ssh { id: &'a str, private: &'a [u8], label: &'a str, public_key: &'a str },
+    Tls { id: &'a str, data: &'a [u8] },
+    PublicKey { id: &'a str, public_key: &'a str },
+}
+
+/// Compare and replace a protected domain as part of the session transaction.
+/// `expected` is None only when the record was absent at the snapshot.
+pub struct VaultProtectedChange<'a> {
+    pub domain: &'a str,
+    pub expected: Option<&'a [u8]>,
+    pub value: &'a [u8],
+}
+
+/// Metadata for one logical category within an encrypted application container.
+pub struct ContainerCleanupEntry {
+    pub id: String,
+    pub exists: bool,
+    pub bytes: usize,
+}
+
 /// Platform-neutral `sessions.key` master-key vault. The key file itself is an
 /// owner-only private file; secrecy comes from the password wrap (`LSCPVLT1`),
 /// which is the only wrapping on every build.
 pub trait SecretVault: Send + Sync {
     fn load_master_key(&self, config_dir: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, PlatformError>;
     fn load_or_create_master_key(&self, config_dir: &Path) -> Result<Zeroizing<[u8; 32]>, PlatformError>;
+    /// Backends may store session INI in an authenticated container instead of
+    /// `sessions.ini`. A handled write must be atomic and refuse locked access.
+    fn read_session_ini(&self, _config_dir: &Path) -> Result<SessionIniRead, PlatformError> {
+        Ok(SessionIniRead::Unhandled)
+    }
+    fn write_session_ini(&self, _config_dir: &Path, _text: &str) -> Result<bool, PlatformError> {
+        Ok(false)
+    }
+    /// True only if session/material updates can be published as one transaction.
+    fn supports_session_material_transactions(&self) -> bool { false }
+    /// The old full-backup codec operates on separate files. Virtual storage
+    /// backends must opt out until a compatible backup/restore exists.
+    fn supports_legacy_full_backup(&self) -> bool { true }
+    /// Atomically publish sessions and new referenced material, or return false
+    /// without side effects when unsupported. Errors must not trigger fallback.
+    fn write_session_ini_with_materials(&self, _config_dir: &Path, _text: &str, _materials: &[VaultMaterialImport<'_>], _protected: &[VaultProtectedChange<'_>]) -> Result<bool, PlatformError> {
+        Ok(false)
+    }
+    /// A handled backend must authenticate data, preserve domain separation,
+    /// validate the requested location and fail closed when locked.
+    fn read_protected_file(&self, _path: &Path, _domain: &str) -> Result<ProtectedFileRead, PlatformError> {
+        Ok(ProtectedFileRead::Unhandled)
+    }
+    fn write_protected_file(&self, _path: &Path, _domain: &str, _value: &[u8]) -> Result<bool, PlatformError> {
+        Ok(false)
+    }
+    /// Remove a virtual protected record. A backend returning false has not
+    /// handled the request; errors must never trigger a filesystem fallback.
+    fn remove_protected_file(&self, _path: &Path, _domain: &str) -> Result<bool, PlatformError> { Ok(false) }
+    /// Enumerate a supported class of protected records, without exposing data.
+    /// None means this backend does not handle the class.
+    fn list_protected_domains(&self, _config_dir: &Path, _prefix: &str) -> Result<Option<Vec<String>>, PlatformError> { Ok(None) }
+    /// List and atomically remove supported logical cleanup categories.
+    /// None means the backend does not implement container cleanup.
+    fn container_cleanup_catalog(&self, _config_dir: &Path) -> Result<Option<Vec<ContainerCleanupEntry>>, PlatformError> { Ok(None) }
+    fn container_cleanup(&self, _config_dir: &Path, _ids: &[String]) -> Result<Option<Vec<ContainerCleanupEntry>>, PlatformError> { Ok(None) }
+    /// Export and replace a validated container snapshot in memory. Implementations
+    /// must retain device-local recovery records and publish restore atomically.
+    fn export_container_snapshot(&self, _config_dir: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, PlatformError> { Ok(None) }
+    fn restore_container_snapshot(&self, _config_dir: &Path, _snapshot: &[u8]) -> Result<bool, PlatformError> { Ok(false) }
+    /// Reject export destinations that would overwrite live container state or its lock.
+    fn validate_container_export_destination(&self, _path: &Path) -> Result<(), PlatformError> { Ok(()) }
+    /// Optional virtual key-material lookup; handled backends must not fall
+    /// back to unrelated filesystem material for missing or locked entries.
+    fn read_vault_material(&self, _config_dir: &Path, _kind: VaultMaterialKind, _id: &str) -> Result<VaultMaterialRead, PlatformError> {
+        Ok(VaultMaterialRead::Unhandled)
+    }
+    /// None means the legacy filesystem implementation must handle the call.
+    fn list_vault_ssh_keys(&self, _config_dir: &Path) -> Result<Option<Vec<VaultSshKeyInfo>>, PlatformError> { Ok(None) }
+    /// IDs of public-only keys, excluding public halves of private keys.
+    fn list_vault_public_keys(&self, _config_dir: &Path) -> Result<Option<Vec<String>>, PlatformError> { Ok(None) }
+    fn import_vault_ssh_key(&self, _config_dir: &Path, _id: &str, _private: &[u8], _label: &str, _public: &str) -> Result<Option<VaultSshKeyImport>, PlatformError> { Ok(None) }
+    /// Some(false) indicates a handled request whose key was not found.
+    fn delete_vault_ssh_key(&self, _config_dir: &Path, _id: &str) -> Result<Option<bool>, PlatformError> { Ok(None) }
     /// The local password vault protects the entire session store, not just secrets.
     fn protects_session_store(&self) -> bool { false }
     fn seal_session_store(&self, _plaintext: &[u8]) -> Result<Vec<u8>, PlatformError> {
@@ -283,6 +399,20 @@ pub trait SecretVault: Send + Sync {
     }
     fn open_session_store(&self, _encrypted: &[u8]) -> Result<Zeroizing<Vec<u8>>, PlatformError> {
         Err(PlatformError::SecretVault("Unlock the local vault to read encrypted sessions".into()))
+    }
+}
+
+/// Vault lifecycle used by the Commander service. Implementations may keep a
+/// derived key while unlocked but must never retain the supplied password.
+pub trait ServiceSecretVault: SecretVault {
+    fn status(&self, config_dir: &Path) -> Result<&'static str, PlatformError>;
+    fn unlock_or_setup(&self, config_dir: &Path, password: &str, legacy: &dyn SecretVault) -> Result<(), PlatformError>;
+    fn lock(&self) -> Result<(), PlatformError>;
+    fn seal_local_blob(&self, plaintext: &[u8]) -> Result<Vec<u8>, PlatformError> {
+        self.seal_session_store(plaintext)
+    }
+    fn open_local_blob(&self, encrypted: &[u8]) -> Result<Zeroizing<Vec<u8>>, PlatformError> {
+        self.open_session_store(encrypted)
     }
 }
 
@@ -1097,7 +1227,20 @@ impl ConfigDirectoryLock {
     /// including on normal process termination, releases the OS lock. The OS
     /// also releases it if the process is killed.
     pub fn try_acquire(config_dir: &Path) -> Result<Self, PlatformError> {
-        create_private_dir(config_dir)?;
+        Self::acquire(config_dir, false)
+    }
+
+    /// Do not alter permissions of an existing configuration directory.
+    pub fn try_acquire_preserving_directory(config_dir: &Path) -> Result<Self, PlatformError> {
+        Self::acquire(config_dir, true)
+    }
+
+    fn acquire(config_dir: &Path, preserve_directory: bool) -> Result<Self, PlatformError> {
+        if preserve_directory && config_dir.is_dir() {
+            // In particular this may be the application directory.
+        } else {
+            create_private_dir(config_dir)?;
+        }
         let path = config_dir.join(".configuration.lock");
         let file = match std::fs::symlink_metadata(&path) {
             Ok(_) => open_private_file_no_follow(&path)?,

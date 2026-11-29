@@ -43,7 +43,7 @@ use crate::transfer::{
 };
 use crate::url_and_raw::{
     DefaultOsVault, ParsedSiteSpec, apply_env_credential_fallbacks, apply_raw_settings,
-    connect_site_spec, connect_ssh_for_shell, is_desktop_scheme, is_ssh_scheme,
+    connect_site_spec_with_vault, connect_ssh_for_shell_with_vault, is_desktop_scheme, is_ssh_scheme,
     is_webdav_scheme, parse_site_url, prompt_yes_no_tty, site_spec_from_stored,
     site_spec_from_stored_for_resave, stored_site_from_spec, validate_session_settings,
 };
@@ -806,14 +806,21 @@ impl ScriptInterpreter {
                 .push(msg.to_string());
         });
 
-        let connect_res = connect_site_spec(
-            &spec,
+        // Keep the stored spec unchanged; temporary plaintext paths exist only
+        // until the connection attempt completes, including on error.
+        let mut dial_spec = spec.clone();
+        let default_vault = DefaultOsVault;
+        let vault: &dyn SecretVault = self.secret_vault.as_deref().unwrap_or(&default_vault);
+        let _temporary_keys = crate::vault_material::materialize_vault_key_paths(&mut dial_spec, &self.cfg.config_dir, vault)?;
+        let connect_res = connect_site_spec_with_vault(
+            &dial_spec,
             &self.cfg.config_dir,
             self.is_interactive_confirm(),
             self.is_interactive_auth(),
             &self.cfg.locale,
             self.cfg.log_level,
             Some(ssh_sink),
+            self.secret_vault.clone(),
         )
         .await;
 
@@ -906,14 +913,21 @@ impl ScriptInterpreter {
                 .push(msg.to_string());
         });
 
-        let connect_res = connect_site_spec(
-            &spec,
+        // Keep the stored spec unchanged; temporary plaintext paths exist only
+        // until the connection attempt completes, including on error.
+        let mut dial_spec = spec.clone();
+        let default_vault = DefaultOsVault;
+        let vault: &dyn SecretVault = self.secret_vault.as_deref().unwrap_or(&default_vault);
+        let _temporary_keys = crate::vault_material::materialize_vault_key_paths(&mut dial_spec, &self.cfg.config_dir, vault)?;
+        let connect_res = connect_site_spec_with_vault(
+            &dial_spec,
             &self.cfg.config_dir,
             self.is_interactive_confirm(),
             self.is_interactive_auth(),
             &self.cfg.locale,
             self.cfg.log_level,
             Some(ssh_sink),
+            self.secret_vault.clone(),
         )
         .await;
 
@@ -996,7 +1010,7 @@ impl ScriptInterpreter {
             if !available {
                 let pkg = linscp_proto::remote_desktop::server_package_name(kind);
                 let descr = linscp_proto::remote_desktop::server_description(kind);
-                let prefs = crate::PreferencesStore::load(&self.cfg.config_dir).unwrap_or_default();
+                let prefs = crate::PreferencesStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                 let install_script = crate::resolve_install_script(&prefs, kind.as_str())
                     .map(|(eff, _, _)| eff)
                     .unwrap_or_else(|| linscp_proto::remote_desktop::install_script_for_kind(kind));
@@ -1135,7 +1149,7 @@ impl ScriptInterpreter {
                     let pkg = linscp_proto::remote_desktop::server_package_name(kind);
                     let descr = linscp_proto::remote_desktop::server_description(kind);
                     let prefs =
-                        crate::PreferencesStore::load(&self.cfg.config_dir).unwrap_or_default();
+                        crate::PreferencesStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                     let install_script = crate::resolve_install_script(&prefs, kind.as_str())
                         .map(|(eff, _, _)| eff)
                         .unwrap_or_else(|| {
@@ -1864,7 +1878,7 @@ impl ScriptInterpreter {
                     self.presets_disabled = false;
                     self.active_preset_name = None;
                 } else {
-                    let store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+                    let store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                     let Some(found) = store.find(val) else {
                         let p = TransferPresetStore::presets_path(&self.cfg.config_dir);
                         let p_str = p.display().to_string();
@@ -2270,7 +2284,7 @@ impl ScriptInterpreter {
         if !args.is_empty() {
             return Err("Syntax: presets".to_string());
         }
-        let store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+        let store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         if store.presets().is_empty() {
             let p = TransferPresetStore::presets_path(&self.cfg.config_dir);
             let p_str = p.display().to_string();
@@ -2297,7 +2311,7 @@ impl ScriptInterpreter {
         if args.len() < 2 {
             return Err("Syntax: savepreset <name> <setting>[=<value>]...".to_string());
         }
-        let mut store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+        let mut store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         let mut preset = store.find(&args[0]).cloned().unwrap_or(TransferPreset {
             name: args[0].clone(),
             ..TransferPreset::default()
@@ -2313,7 +2327,7 @@ impl ScriptInterpreter {
             }
         }
         store.add_or_update(preset)?;
-        store.save_to_dir(&self.cfg.config_dir)?;
+        store.save_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         self.out(&format!("{}",
             self.trp("Preset '{name}' saved.", &[("name", &args[0])])));
         Ok(())
@@ -2323,7 +2337,7 @@ impl ScriptInterpreter {
         if args.len() != 1 {
             return Err("Syntax: rmspreset <name>".to_string());
         }
-        let mut store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+        let mut store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         store.remove(&args[0]).map_err(|_| {
             let p = TransferPresetStore::presets_path(&self.cfg.config_dir);
             let p_str = p.display().to_string();
@@ -2332,7 +2346,7 @@ impl ScriptInterpreter {
                 &[("name", &args[0]), ("path", &p_str)],
             )
         })?;
-        store.save_to_dir(&self.cfg.config_dir)?;
+        store.save_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         if self
             .active_preset_name
             .as_deref()
@@ -2742,7 +2756,7 @@ impl ScriptInterpreter {
 
         validate_session_settings(&spec).map_err(|e| self.wrong_args("savesession", &e))?;
         if !spec.preset_name.is_empty() {
-            let preset_store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)
+            let preset_store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))
                 .map_err(|e| self.wrong_args("savesession", &e))?;
             if preset_store.find(&spec.preset_name).is_none() {
                 let p = TransferPresetStore::presets_path(&self.cfg.config_dir);
@@ -2760,12 +2774,23 @@ impl ScriptInterpreter {
             .password
             .as_deref()
             .is_some_and(|s| !s.is_empty());
-        let site = stored_site_from_spec(name, &spec);
+        let mut site = stored_site_from_spec(name, &spec);
         let site_proto = site.protocol.as_str().to_string();
         let site_user = site.username.clone();
         let site_host = site.host.clone();
+        let mut staged_keys = Vec::new();
+        let mut staged_tls = Vec::new();
+        let transactional = vault.supports_session_material_transactions();
+        if transactional {
+            crate::vault_staging::stage_session_ssh_keys(&mut site, &mut staged_keys)?;
+            crate::vault_staging::stage_session_tls_material(&mut site, &mut staged_tls)?;
+        }
         store.upsert(site);
-        store.save_to_dir(&self.cfg.config_dir, vault)?;
+        if transactional {
+            let mut imports: Vec<_> = staged_keys.iter().map(crate::vault_staging::StagedSessionKey::as_import).collect();
+            imports.extend(staged_tls.iter().map(crate::vault_staging::StagedTlsMaterial::as_import));
+            store.save_with_materials(&self.cfg.config_dir, vault, &imports)?;
+        } else { store.save_to_dir(&self.cfg.config_dir, vault)?; }
         let sessions_path = self.cfg.config_dir.join("sessions.ini");
         let sessions_loc = format!(" in {}", sessions_path.display());
         self.emit_status(&self.trp(
@@ -4083,8 +4108,14 @@ impl ScriptInterpreter {
             .as_deref()
             .or(session_passphrase.as_deref());
 
-        let raw_key = std::fs::read_to_string(&key_path)
-            .map_err(|e| self.wrong_args("copyid", &format!("Cannot read '{key_path}': {e}")))?;
+        let mut materialized = ParsedSiteSpec::default();
+        materialized.session.keyfile = Some(key_path.clone());
+        let default_vault = DefaultOsVault;
+        let vault: &dyn SecretVault = self.secret_vault.as_deref().unwrap_or(&default_vault);
+        let _temporary_keys = crate::vault_material::materialize_vault_key_paths(&mut materialized, &self.cfg.config_dir, vault)?;
+        let key_path = materialized.session.keyfile.as_deref().ok_or("No SSH key is configured")?;
+        let raw_key = zeroize::Zeroizing::new(std::fs::read_to_string(key_path)
+            .map_err(|e| self.wrong_args("copyid", &format!("Cannot read key: {e}")))?);
         let trimmed_key = raw_key.trim_start_matches('\u{feff}').trim_start();
         let pub_line = if !trimmed_key.starts_with("-----BEGIN ")
             && !trimmed_key.starts_with("PuTTY-User-Key-File-")
@@ -4254,7 +4285,7 @@ impl ScriptInterpreter {
         };
 
         if !self.presets_disabled {
-            if let Ok(store) = TransferPresetStore::load_from_dir(&self.cfg.config_dir) {
+            if let Ok(store) = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault)) {
                 if let Some(ref explicit_name) = self.active_preset_name {
                     if let Some(p) = store.find(explicit_name) {
                         flags.apply_preset(p);
@@ -4370,7 +4401,7 @@ impl ScriptInterpreter {
                 continue;
             }
             if !self.presets_disabled && self.active_preset_name.is_none() {
-                if let Ok(store) = TransferPresetStore::load_from_dir(&self.cfg.config_dir) {
+                if let Ok(store) = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault)) {
                     if let Some(mp) = store.match_mask(&rentry.name) {
                         flags.apply_preset(mp);
                     }
@@ -4557,7 +4588,7 @@ impl ScriptInterpreter {
                 continue;
             }
             if !self.presets_disabled && self.active_preset_name.is_none() {
-                if let Ok(store) = TransferPresetStore::load_from_dir(&self.cfg.config_dir) {
+                if let Ok(store) = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault)) {
                     if let Some(mp) = store.match_mask(&lname) {
                         flags.apply_preset(mp);
                     }
@@ -4814,7 +4845,7 @@ impl ScriptInterpreter {
                 }
                 _ if low.starts_with("-preset=") => {
                     let v = &norm["-preset=".len()..];
-                    let store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+                    let store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                     let Some(p) = store.find(v) else {
                         return Err(format!("There is no transfer preset named '{v}'."));
                     };
@@ -5040,7 +5071,7 @@ impl ScriptInterpreter {
         let state_key =
             SyncState::make_key(&hostport, &local_root.display().to_string(), &remote_root);
         let state_file = SyncState::state_path(&self.cfg.config_dir, &state_key);
-        let mut state = SyncState::load(&state_file)?;
+        let mut state = SyncState::load_with_vault(&state_file, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
 
         let plan = plan_synchronization(
             self.slots[self.active_slot].session.as_ref(),
@@ -5102,7 +5133,7 @@ impl ScriptInterpreter {
             .filter(|i| i.action != SyncAction::None)
             .count();
 
-        let (applied, conflicts) = apply_sync_plan(
+        let applied_result = apply_sync_plan(
             self.slots[self.active_slot].session.as_ref(),
             &local_root,
             &remote_root,
@@ -5111,12 +5142,19 @@ impl ScriptInterpreter {
             &mut state,
             &mut self.logger,
             None,
-        )
-        .await?;
+        ).await;
 
-        if !opts.preview_only && opts.mode == SyncMode::Both {
-            state.save(&state_file)?;
-        }
+        // File operations may already have succeeded when a later operation
+        // fails. Preserve that partial baseline before reporting the failure.
+        let save_result = if !opts.preview_only && opts.mode == SyncMode::Both {
+            state.save_with_vault(&state_file, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))
+        } else { Ok(()) };
+        let (applied, conflicts) = match (applied_result, save_result) {
+            (Ok(result), Ok(())) => result,
+            (Err(error), Ok(())) => return Err(error),
+            (Ok(_), Err(error)) => return Err(format!("Synchronization file operations completed, but the baseline could not be saved: {error}")),
+            (Err(error), Err(save_error)) => return Err(format!("Synchronization failed: {error}; its partial baseline could not be saved: {save_error}")),
+        };
 
         if opts.preview_only {
             return Ok(());
@@ -5718,14 +5756,19 @@ impl ScriptInterpreter {
             spec.raw_fields.get("mosh_port").map_or("", String::as_str),
         )?;
 
-        let (conn, jump) = connect_ssh_for_shell(
-            &spec,
+        let mut dial_spec = spec.clone();
+        let default_vault = DefaultOsVault;
+        let vault: &dyn SecretVault = self.secret_vault.as_deref().unwrap_or(&default_vault);
+        let _temporary_keys = crate::vault_material::materialize_vault_key_paths(&mut dial_spec, &self.cfg.config_dir, vault)?;
+        let (conn, jump) = connect_ssh_for_shell_with_vault(
+            &dial_spec,
             &self.cfg.config_dir,
             self.is_interactive_confirm(),
             self.is_interactive_auth(),
             &self.cfg.locale,
             self.cfg.log_level,
             None,
+            self.secret_vault.clone(),
         )
         .await?;
 
@@ -5735,7 +5778,7 @@ impl ScriptInterpreter {
                 .map_err(|e| e.to_string())?;
             if !installed {
                 let prefs =
-                    crate::PreferencesStore::load(&self.cfg.config_dir).unwrap_or_default();
+                    crate::PreferencesStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                 let script = crate::resolve_install_script(&prefs, "mosh")
                     .map(|(eff, _, _)| eff)
                     .unwrap_or_else(linscp_proto::mosh::mosh_install_script);
@@ -6530,6 +6573,33 @@ fn ssh_key_identity(line: &str) -> String {
 #[cfg(test)]
 mod console_sink_tests {
     use super::*;
+
+    #[test]
+    fn container_script_savesession_imports_key_atomically() {
+        use crate::container_credentials::{ContainerSessionVault, CredentialContainer};
+        let dir = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let key = source.path().join("id_test");
+        std::fs::write(&key, b"script private key").unwrap();
+        let path = dir.path().join("vault.dat");
+        let file = CredentialContainer::acquire(&path).unwrap();
+        file.create("test password").unwrap();
+        let vault = Arc::new(ContainerSessionVault::new(dir.path(), file.unlock("test password").ok().unwrap()).unwrap());
+        let cfg = ScriptRunConfig { config_dir: dir.path().to_path_buf(), ..ScriptRunConfig::default() };
+        let logger = SessionLogger::open(None, 0, false, None, None, false, "").unwrap();
+        let mut interpreter = ScriptInterpreter::new(cfg, logger);
+        interpreter.set_secret_vault(vault.clone());
+        interpreter.cmd_savesession(&["site".into(), "sftp://alice@example.test".into(), format!("-privatekey={}", key.display())]).unwrap();
+        let store = SessionStore::load_from_dir(dir.path(), vault.as_ref()).unwrap();
+        let reference = store.find("site").unwrap().private_key.as_deref().unwrap();
+        let id = reference.strip_prefix("vaultkey://").unwrap();
+        assert_eq!(vault.read_ssh_key(id).unwrap().as_slice(), b"script private key");
+        assert!(!dir.path().join("sessions.ini").exists());
+        assert!(!dir.path().join("keys").exists());
+        let before = std::fs::read(&path).unwrap();
+        assert!(interpreter.cmd_savesession(&["bad".into(), "sftp://example.test".into(), format!("-privatekey={}", source.path().join("missing").display())]).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
 
     fn interpreter() -> ScriptInterpreter {
         let cfg = ScriptRunConfig {

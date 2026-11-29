@@ -15,6 +15,8 @@ use linscp_engine::{
     filemask::FileMask, offlineotp_vault::{self, CredentialEntry, LoginRecord, SshKeyRecord},
     parse_filezilla_xml, parse_openssh_config, PreferencesStore, SessionStore, StoredSite,
 };
+use linscp_engine::vault_material::materialize_vault_key_paths;
+use linscp_engine::vault_staging::{stage_session_ssh_keys, stage_session_tls_material, StagedSessionKey, StagedTlsMaterial};
 use linscp_engine::vault_keys::{valid_id as valid_vault_key_id, list_ids as list_vault_key_ids, read_file as read_vault_key_file};
 use linscp_platform::{
     config_dir, gui_os, write_exclusive_private_file, write_private_file_atomic, LocalFs,
@@ -188,7 +190,7 @@ pub const MAX_DROP_STAGING_DEPTH: usize = 64;
 #[derive(Clone)]
 pub struct CommanderService {
     local_fs: Arc<dyn LocalFs>,
-    secret_vault: Arc<linscp_platform::password_vault::PasswordSecretVault>,
+    secret_vault: Arc<dyn linscp_platform::ServiceSecretVault>,
     legacy_secret_vault: Arc<dyn SecretVault>,
     state: Arc<Mutex<InnerState>>,
     event_tx: Arc<Mutex<Option<tokio::sync::broadcast::Sender<Value>>>>,
@@ -196,6 +198,8 @@ pub struct CommanderService {
     // Held for the service lifetime: a second cooperating instance must not
     // read or write a directory while restore or recovery is in progress.
     config_lock: Arc<Mutex<Result<linscp_platform::ConfigDirectoryLock, String>>>,
+    preserve_config_directory: bool,
+    storage_startup_error: Option<String>,
     // Remains set through unlock, journal recovery, reload and migration; the
     // journal alone disappears before the in-memory state is ready to use.
     recovery_gate: Arc<std::sync::atomic::AtomicBool>,
@@ -243,8 +247,32 @@ impl CommanderService {
         local_fs: Arc<dyn LocalFs>,
         secret_vault: Arc<dyn SecretVault>,
     ) -> Self {
-        let config_lock = linscp_platform::ConfigDirectoryLock::try_acquire(&config_root)
-            .map_err(|error| format!("Cannot open configuration: {error}"));
+        Self::construct(config_root, local_fs, secret_vault, false)
+    }
+
+    /// Construct the native desktop service without changing directory permissions.
+    pub fn desktop_application(config_root: PathBuf, local_fs: Arc<dyn LocalFs>, application_dir: Result<PathBuf, String>) -> Self {
+        // The legacy settings and single-instance helpers harden their parent
+        // directory. Refuse the overlapping layout until those stores are moved
+        // rather than changing the application's directory permissions.
+        let overlaps = application_dir.as_ref().ok().and_then(|dir| std::fs::canonicalize(dir).ok())
+            .zip(std::fs::canonicalize(&config_root).ok()).is_some_and(|(app, config)| app == config);
+        let mut service = Self::construct(config_root, local_fs, Arc::new(NativeSecretVault::new()), true)
+            .with_application_container(application_dir);
+        if overlaps {
+            let error = "Configuration directory must not be the application directory until remaining settings are moved into the application container.".to_string();
+            service.storage_startup_error = Some(error.clone());
+            *service.config_lock.lock().expect("config lock mutex") = Err(error);
+        }
+        service
+    }
+
+    fn construct(config_root: PathBuf, local_fs: Arc<dyn LocalFs>, secret_vault: Arc<dyn SecretVault>, preserve_config_directory: bool) -> Self {
+        let config_lock = if preserve_config_directory {
+            linscp_platform::ConfigDirectoryLock::try_acquire_preserving_directory(&config_root)
+        } else {
+            linscp_platform::ConfigDirectoryLock::try_acquire(&config_root)
+        }.map_err(|error| format!("Cannot open configuration: {error}"));
         // A pending or unreadable journal means the files may be mixed. Do
         // not load preferences or modify temporary-key state before recovery.
         let recovery_needed = !matches!(linscp_engine::backup::restore_recovery_required(&config_root), Ok(false));
@@ -252,7 +280,7 @@ impl CommanderService {
         let preferences = if safe_to_read {
             let _ = linscp_platform::create_private_dir(&config_root.join("shell-manifests"));
             cleanup_stale_temporary_keys(&config_root);
-            PreferencesStore::load(&config_root).unwrap_or_default()
+            if preserve_config_directory { UserPreferences::default() } else { PreferencesStore::load(&config_root).unwrap_or_default() }
         } else {
             UserPreferences::default()
         };
@@ -293,6 +321,8 @@ impl CommanderService {
             event_tx: Arc::new(Mutex::new(None)),
             session_key_lock: Arc::new(Mutex::new(())),
             config_lock: Arc::new(Mutex::new(config_lock)),
+            preserve_config_directory,
+            storage_startup_error: None,
             recovery_gate: Arc::new(std::sync::atomic::AtomicBool::new(recovery_needed)),
             config_activity: Arc::new(tokio::sync::RwLock::new(())),
             queue,
@@ -304,6 +334,26 @@ impl CommanderService {
             drop_staging_max_bytes: MAX_DROP_STAGING_BYTES,
             drop_staging_max_depth: MAX_DROP_STAGING_DEPTH,
         }
+    }
+
+    /// Use the application container for secrets. The directory is not created
+    /// or permission-modified here; failures are surfaced rather than falling
+    /// back to the legacy vault.
+    pub fn with_application_container(mut self, application_dir: Result<PathBuf, String>) -> Self {
+        let root = self.config_root();
+        let result = application_dir.and_then(|directory| {
+            linscp_engine::container_credentials::ContainerSessionVault::new_locked(&root, &directory.join("linscp.dat"))
+        });
+        self.secret_vault = match result {
+            Ok(vault) => Arc::new(vault),
+            Err(error) => {
+                let error = format!("Cannot open application container: {error}");
+                self.storage_startup_error = Some(error.clone());
+                *self.config_lock.lock().expect("config lock mutex") = Err(error.clone());
+                Arc::new(vault::UnavailableContainerVault(error))
+            }
+        };
+        self
     }
 
     /// Configures private drop-staging bounds (file count, total bytes, and
@@ -431,13 +481,17 @@ impl CommanderService {
     /// earlier startup contention has cleared. Ordinary IPC dispatch never
     /// calls this implicitly.
     pub fn retry_config_lock(&self) -> Result<(), String> {
+        if let Some(error) = &self.storage_startup_error { return Err(error.clone()); }
         let mut guard = self.config_lock.lock().expect("config lock mutex");
         if guard.is_ok() {
             return Ok(());
         }
         let config_root = self.config_root();
-        let acquired = linscp_platform::ConfigDirectoryLock::try_acquire(&config_root)
-            .map_err(|error| format!("Cannot open configuration: {error}"))?;
+        let acquired = if self.preserve_config_directory {
+            linscp_platform::ConfigDirectoryLock::try_acquire_preserving_directory(&config_root)
+        } else {
+            linscp_platform::ConfigDirectoryLock::try_acquire(&config_root)
+        }.map_err(|error| format!("Cannot open configuration: {error}"))?;
         let recovery_needed = !matches!(
             linscp_engine::backup::restore_recovery_required(&config_root),
             Ok(false)
@@ -447,7 +501,7 @@ impl CommanderService {
         if !recovery_needed {
             let _ = linscp_platform::create_private_dir(&config_root.join("shell-manifests"));
             cleanup_stale_temporary_keys(&config_root);
-            let preferences = PreferencesStore::load(&config_root).unwrap_or_default();
+            let preferences = if self.preserve_config_directory { UserPreferences::default() } else { PreferencesStore::load(&config_root).unwrap_or_default() };
             let initial_xml = Self::resolve_xml_log_path(&config_root, &preferences)
                 .ok()
                 .flatten();
@@ -500,7 +554,7 @@ impl CommanderService {
             return false;
         }
         match req.path.split('?').next() {
-            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/retry-lock") => true,
+            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/retry-lock" | "/api/cleanup") => true,
             Some("/api/command/exec") => req
                 .body
                 .get("command")
@@ -3271,7 +3325,7 @@ impl CommanderService {
         let planner_remote_root = if is_local_tab { "/".to_string() } else { remote_root_raw };
         let config_root = self.state.lock().expect("state mutex").config_root.clone();
         let state_file = match Self::sync_state_path(&config_root, &host_key, &legacy_host, &local_root, &planner_remote_root) { Ok(path) => path, Err(error) => return api_error(409, error) };
-        let state = match SyncState::load(&state_file) { Ok(state) => state, Err(error) => return api_error(500, error) };
+        let state = match SyncState::load_with_vault(&state_file, self.secret_vault.as_ref()) { Ok(state) => state, Err(error) => return api_error(500, error) };
         let saf_fs = if is_saf_path(&local_root.to_string_lossy()) { Some(self.local_fs.as_ref()) } else { None };
         match plan_synchronization(session.as_ref(), &local_root, &planner_remote_root, &opts, &state, saf_fs).await {
             Ok(items) => ApiReply { status: 200, payload: json!({"success": true, "plan": sync_plan_json(&items)}) },
@@ -3336,8 +3390,15 @@ impl CommanderService {
                 excluded_paths.insert(trimmed.to_string());
             }
         }
+        let _guard = self.session_key_lock.lock().expect("session key lock");
+        if self.secret_vault.supports_session_material_transactions() {
+            if let Err(error) = linscp_engine::sync_planner::SyncState::load_with_vault(&Self::sync_state_path(&config_root, &host_key, &legacy_host, &local_root, &planner_remote_root).expect("checked state path"), self.secret_vault.as_ref()) {
+                return api_error(500, error);
+            }
+        }
         let job = crate::queue::QueueJob::SyncRun {
             session,
+            vault: self.secret_vault.clone(),
             config_dir: config_root,
             host_key,
             local_root: local_root.clone(),
@@ -3378,7 +3439,10 @@ impl CommanderService {
 
     fn monitor_settings_get(&self) -> ApiReply {
         let config_root = self.config_root();
-        ApiReply { status: 200, payload: json!({"success": true, "document": monitor::load_settings(&config_root)}) }
+        match monitor::load_settings_with_vault(&config_root, self.secret_vault.as_ref()) {
+            Ok(document) => ApiReply { status: 200, payload: json!({"success": true, "document": document}) },
+            Err(error) => api_error(500, error),
+        }
     }
 
     fn monitor_settings_post(&self, body: Value) -> ApiReply {
@@ -3388,7 +3452,7 @@ impl CommanderService {
             Err(error) => return api_error(400, format!("Invalid monitor settings: {error}")),
         };
         let config_root = self.config_root();
-        match monitor::save_settings(&config_root, doc) {
+        match monitor::save_settings_with_vault(&config_root, self.secret_vault.as_ref(), doc) {
             Ok(doc) => ApiReply { status: 200, payload: json!({"success": true, "document": doc}) },
             Err(error) => api_error(400, error),
         }
@@ -3411,7 +3475,7 @@ impl CommanderService {
             let Some(id) = tabs::parse_tab_id_value(Some(id)) else { return api_error(400, "Invalid monitor tab ID."); };
             if !ids.insert(id) { return api_error(400, "Duplicate monitor tab ID."); }
         }
-        let settings = monitor::load_settings(&self.config_root());
+        let settings = match monitor::load_settings_with_vault(&self.config_root(), self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
         let threshold = settings.settings.outage_threshold;
         let targets = {
             let state = self.state.lock().expect("state mutex");
@@ -3791,7 +3855,7 @@ impl CommanderService {
                     .insert(canon.to_string(), normalized);
             }
         }
-        if let Err(err) = PreferencesStore::save(&cfg, &prefs) {
+        if let Err(err) = PreferencesStore::save_with_vault(&cfg, self.secret_vault.as_ref(), &prefs) {
             return Err(ApiReply {
                 status: 500,
                 payload: json!({ "success": false, "error": err }),
@@ -4634,8 +4698,8 @@ impl CommanderService {
         if name.is_empty() {
             return api_error(400, "A command name is required.");
         }
-        let template = match ops::read_custom_commands(&config_root)
-            .into_iter()
+        let commands = match ops::read_custom_commands_with_vault(&config_root, self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
+        let template = match commands.into_iter()
             .find(|entry| entry.get("name").and_then(Value::as_str) == Some(name.as_str()))
         {
             Some(template) => template,
@@ -4932,7 +4996,7 @@ impl CommanderService {
         let preset_store = if presets_disabled {
             linscp_engine::presets::TransferPresetStore::default()
         } else {
-            match linscp_engine::presets::TransferPresetStore::load_from_dir(&self.config_root()) {
+            match linscp_engine::presets::TransferPresetStore::load_with_vault(&self.config_root(), self.secret_vault.as_ref()) {
                 Ok(store) => store,
                 Err(error) => return api_error(500, format!("Cannot load transfer presets: {error}")),
             }
@@ -5900,7 +5964,7 @@ impl CommanderService {
                 };
             }
         };
-        if let Err(e) = PreferencesStore::save(&cfg, &parsed) {
+        if let Err(e) = PreferencesStore::save_with_vault(&cfg, self.secret_vault.as_ref(), &parsed) {
             return ApiReply{ status: 500, payload: json!({"success": false, "error": e})};
         }
         self.queue.set_xml_log_path(resolved_xml);
@@ -6027,12 +6091,27 @@ impl CommanderService {
             }
         }
         let mut protected_key_files = Vec::new();
-        if let Err(error) = protect_stored_ssh_keys(&mut stored, &cfg_root, self.secret_vault.as_ref(), &mut protected_key_files) {
+        let transactional = self.secret_vault.supports_session_material_transactions();
+        let mut staged_keys = Vec::new();
+        let mut staged_tls = Vec::new();
+        let protection = if transactional {
+            stage_session_ssh_keys(&mut stored, &mut staged_keys).and_then(|_| stage_session_tls_material(&mut stored, &mut staged_tls))
+        } else {
+            protect_stored_ssh_keys(&mut stored, &cfg_root, self.secret_vault.as_ref(), &mut protected_key_files)
+        };
+        if let Err(error) = protection {
             for path in protected_key_files { let _ = std::fs::remove_file(path); }
             return api_error(400, error);
         }
         store.upsert(stored);
-        if let Err(e) = store.save_to_dir(&cfg_root, self.secret_vault.as_ref()) {
+        let saved = if transactional {
+            let mut materials: Vec<_> = staged_keys.iter().map(StagedSessionKey::as_import).collect();
+            materials.extend(staged_tls.iter().map(StagedTlsMaterial::as_import));
+            store.save_with_materials(&cfg_root, self.secret_vault.as_ref(), &materials)
+        } else {
+            store.save_to_dir(&cfg_root, self.secret_vault.as_ref())
+        };
+        if let Err(e) = saved {
             for path in protected_key_files { let _ = std::fs::remove_file(path); }
             return ApiReply{ status: 500, payload: json!({"success": false, "error": e})};
         }
@@ -6371,6 +6450,8 @@ impl CommanderService {
         let mut skipped = Vec::new();
         let mut omitted_keys = Vec::new();
         let mut created = Vec::new();
+        let mut staged_keys = Vec::new();
+        let transactional = self.secret_vault.supports_session_material_transactions();
         let result: Result<(), String> = (|| {
             for mut candidate in report.imported.into_iter().filter(|site| selection.contains(&site.name)) {
                 if !unique.insert(candidate.name.to_ascii_lowercase()) {
@@ -6406,13 +6487,19 @@ impl CommanderService {
                     site.proxy_command = pc;
                 }
                 validate_imported_site(&site)?;
-                protect_stored_ssh_keys(&mut site, &cfg, self.secret_vault.as_ref(), &mut created)?;
+                if transactional { stage_session_ssh_keys(&mut site, &mut staged_keys)?; }
+                else { protect_stored_ssh_keys(&mut site, &cfg, self.secret_vault.as_ref(), &mut created)?; }
                 if let Some(existing) = existing { store.remove(&existing); }
                 imported.push(site.name.clone());
                 store.upsert(site);
             }
             if found != selection { return Err("Some selected sessions are no longer in the import source.".to_string()); }
-            if !imported.is_empty() { store.save_to_dir(&cfg, self.secret_vault.as_ref())?; }
+            if !imported.is_empty() {
+                if transactional {
+                    let materials: Vec<_> = staged_keys.iter().map(StagedSessionKey::as_import).collect();
+                    store.save_with_materials(&cfg, self.secret_vault.as_ref(), &materials)?;
+                } else { store.save_to_dir(&cfg, self.secret_vault.as_ref())?; }
+            }
             Ok(())
         })();
         if let Err(error) = result {
@@ -6460,10 +6547,32 @@ impl CommanderService {
         Ok(value)
     }
 
+    fn read_bookmark_store(&self, path: &Path) -> Result<Value, String> {
+        if !self.secret_vault.supports_session_material_transactions() {
+            return Self::read_json_store(path, json!({"local": [], "remote": []}), "bookmarks");
+        }
+        let Some(bytes) = linscp_engine::protected_file::read(path, "bookmarks", self.secret_vault.as_ref())? else {
+            return Ok(json!({"local": [], "remote": []}));
+        };
+        let value: Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid bookmarks: {e}"))?;
+        if !value.is_object() || !["local", "remote"].iter().all(|key| value.get(*key).is_some_and(Value::is_array)) || !value.get("both").is_none_or(Value::is_array) {
+            return Err("Invalid bookmarks structure".into());
+        }
+        Ok(value)
+    }
+
+    fn write_bookmark_store(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        if self.secret_vault.supports_session_material_transactions() {
+            linscp_engine::protected_file::write(path, "bookmarks", self.secret_vault.as_ref(), bytes)
+        } else {
+            write_private_file_atomic(path, bytes).map_err(|e| e.to_string())
+        }
+    }
+
     fn handle_get_bookmarks(&self, query: &BTreeMap<String,String>) -> ApiReply {
         let cfg = self.state.lock().expect("m").config_root.clone();
         let path = cfg.join("bookmarks.json");
-        let data = match Self::read_json_store(&path, json!({"local": [], "remote": []}), "bookmarks") { Ok(data) => data, Err(e) => return api_error(500, e) };
+        let data = match self.read_bookmark_store(&path) { Ok(data) => data, Err(e) => return api_error(500, e) };
         if let Some(side) = query.get("side") {
             if !matches!(side.as_str(), "local" | "remote" | "both") {
                 return ApiReply{ status: 400, payload: json!({"success": false, "error": "side must be local, remote or both"})};
@@ -6475,11 +6584,12 @@ impl CommanderService {
         }
     }
     fn handle_save_bookmarks(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         // POST /api/bookmarks with raw bookmarks object
         let cfg = self.state.lock().expect("m").config_root.clone();
         let next = body.get("bookmarks").cloned().unwrap_or(body.clone());
         let path = cfg.join("bookmarks.json");
-        if let Err(e) = Self::read_json_store(&path, json!({"local": [], "remote": []}), "bookmarks") { return api_error(500, e); }
+        if let Err(e) = self.read_bookmark_store(&path) { return api_error(500, e); }
         if !next.is_object()
             || !["local", "remote"].iter().all(|key| next.get(*key).is_some_and(Value::is_array))
             || !next.get("both").is_none_or(Value::is_array)
@@ -6487,12 +6597,13 @@ impl CommanderService {
             return api_error(400, "Invalid bookmarks structure.");
         }
         let bytes = serde_json::to_vec_pretty(&next).unwrap_or_default();
-        if let Err(e) = write_private_file_atomic(&path, &bytes) {
+        if let Err(e) = self.write_bookmark_store(&path, &bytes) {
             return ApiReply{ status: 500, payload: json!({"success": false, "error": e.to_string()})};
         }
         ApiReply{ status: 200, payload: json!({"success": true, "file": path.to_string_lossy()})}
     }
     fn handle_bookmarks_save(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let side = body.get("side").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let old_name = body
@@ -6527,7 +6638,7 @@ impl CommanderService {
         };
         let cfg = self.state.lock().expect("m").config_root.clone();
         let file = cfg.join("bookmarks.json");
-        let mut data = match Self::read_json_store(&file, json!({"local": [], "remote": []}), "bookmarks") { Ok(data) => data, Err(e) => return api_error(500, e) };
+        let mut data = match self.read_bookmark_store(&file) { Ok(data) => data, Err(e) => return api_error(500, e) };
         if !data.is_object() { data = json!({"local": [], "remote": []}); }
         if data.get(&side).is_none() {
             if let Some(obj) = data.as_object_mut() {
@@ -6553,12 +6664,13 @@ impl CommanderService {
             }
         }
         let bytes = serde_json::to_vec_pretty(&data).unwrap_or_default();
-        if let Err(e) = write_private_file_atomic(&file, &bytes) {
+        if let Err(e) = self.write_bookmark_store(&file, &bytes) {
             return ApiReply{ status: 500, payload: json!({"success": false, "error": e.to_string()})};
         }
         ApiReply{ status: 200, payload: json!({"success": true, "bookmark": entry_json, "file": file.to_string_lossy()})}
     }
     fn handle_bookmarks_reorder(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let side = body.get("side").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !matches!(side.as_str(), "local" | "remote" | "both") {
             return ApiReply {
@@ -6587,7 +6699,7 @@ impl CommanderService {
         }
         let cfg = self.state.lock().expect("m").config_root.clone();
         let file = cfg.join("bookmarks.json");
-        let mut data = match Self::read_json_store(&file, json!({"local": [], "remote": []}), "bookmarks") {
+        let mut data = match self.read_bookmark_store(&file) {
             Ok(data) => data,
             Err(e) => return api_error(500, e),
         };
@@ -6607,7 +6719,7 @@ impl CommanderService {
         }
         let updated = arr.clone();
         let bytes = serde_json::to_vec_pretty(&data).unwrap_or_default();
-        if let Err(e) = write_private_file_atomic(&file, &bytes) {
+        if let Err(e) = self.write_bookmark_store(&file, &bytes) {
             return api_error(500, e.to_string());
         }
         ApiReply {
@@ -6617,6 +6729,7 @@ impl CommanderService {
     }
 
     fn handle_bookmarks_delete(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let side = body.get("side").and_then(|v| v.as_str()).unwrap_or("").to_string();
         if !matches!(side.as_str(), "local" | "remote" | "both") {
             return ApiReply{ status: 400, payload: json!({"success": false, "error": "side must be local, remote or both"})};
@@ -6624,12 +6737,12 @@ impl CommanderService {
         let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let cfg = self.state.lock().expect("m").config_root.clone();
         let file = cfg.join("bookmarks.json");
-        let mut data = match Self::read_json_store(&file, json!({"local": [], "remote": []}), "bookmarks") { Ok(data) => data, Err(e) => return api_error(500, e) };
+        let mut data = match self.read_bookmark_store(&file) { Ok(data) => data, Err(e) => return api_error(500, e) };
         if let Some(a) = data.get_mut(&side).and_then(|v| v.as_array_mut()) {
             a.retain(|e| e.get("name").and_then(|v| v.as_str()).unwrap_or("") != name);
         }
         let bytes = serde_json::to_vec_pretty(&data).unwrap_or_default();
-        if let Err(e) = write_private_file_atomic(&file, &bytes) { return api_error(500, e.to_string()); }
+        if let Err(e) = self.write_bookmark_store(&file, &bytes) { return api_error(500, e.to_string()); }
         ApiReply{ status: 200, payload: json!({"success": true, "file": file.to_string_lossy()})}
     }
 
@@ -7830,7 +7943,7 @@ impl CommanderService {
 
     fn handle_presets_get(&self, query: &BTreeMap<String, String>) -> ApiReply {
         let cfg = self.config_root();
-        let store = match linscp_engine::presets::TransferPresetStore::load_from_dir(&cfg) {
+        let store = match linscp_engine::presets::TransferPresetStore::load_with_vault(&cfg, self.secret_vault.as_ref()) {
             Ok(store) => store,
             Err(error) => return api_error(500, error),
         };
@@ -7865,6 +7978,7 @@ impl CommanderService {
     }
 
     fn handle_presets_save(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let name = body.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if name.is_empty() {
             return api_error(400, "A preset name is required.");
@@ -7922,14 +8036,14 @@ impl CommanderService {
             }
         }
         let cfg = self.config_root();
-        let mut store = match linscp_engine::presets::TransferPresetStore::load_from_dir(&cfg) {
+        let mut store = match linscp_engine::presets::TransferPresetStore::load_with_vault(&cfg, self.secret_vault.as_ref()) {
             Ok(store) => store,
             Err(error) => return api_error(500, error),
         };
         if let Err(error) = store.add_or_update(preset.clone()) {
             return api_error(400, error);
         }
-        if let Err(error) = store.save_to_dir(&cfg) {
+        if let Err(error) = store.save_with_vault(&cfg, self.secret_vault.as_ref()) {
             return api_error(500, error);
         }
         ApiReply {
@@ -7939,19 +8053,20 @@ impl CommanderService {
     }
 
     fn handle_presets_delete(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let name = body.get("name").and_then(Value::as_str).unwrap_or("").trim();
         if name.is_empty() {
             return api_error(400, "A preset name is required.");
         }
         let cfg = self.config_root();
-        let mut store = match linscp_engine::presets::TransferPresetStore::load_from_dir(&cfg) {
+        let mut store = match linscp_engine::presets::TransferPresetStore::load_with_vault(&cfg, self.secret_vault.as_ref()) {
             Ok(store) => store,
             Err(error) => return api_error(500, error),
         };
         if let Err(error) = store.remove(name) {
             return api_error(404, error);
         }
-        if let Err(error) = store.save_to_dir(&cfg) {
+        if let Err(error) = store.save_with_vault(&cfg, self.secret_vault.as_ref()) {
             return api_error(500, error);
         }
         ApiReply { status: 200, payload: json!({"success": true}) }
@@ -8429,40 +8544,111 @@ impl CommanderService {
         }
         ApiReply { status: 200, payload: json!({"success": true}) }
     }
+    fn cleanup_locations(&self, cfg: &Path) -> Result<Vec<Value>, String> {
+        let mut locations = ops::list_cleanup_locations(cfg);
+        if self.secret_vault.supports_session_material_transactions() {
+            let entries = self.secret_vault.container_cleanup_catalog(cfg).map_err(|e| e.to_string())?
+                .ok_or("Container cleanup is unavailable")?;
+            // Deleting the underlying encryption key is not a category of
+            // this container: it would render every remaining record unreadable.
+            locations.retain(|entry| entry["id"].as_str() != Some("passwords"));
+            for location in &mut locations {
+                if let Some(entry) = entries.iter().find(|entry| location["id"].as_str() == Some(entry.id.as_str())) {
+                    location["exists"] = json!(entry.exists);
+                    location["bytes"] = json!(entry.bytes);
+                    location["path"] = json!("Encrypted application container");
+                    let label = match entry.id.as_str() {
+                        "sessions" => "Saved site profiles (managed keys are retained)",
+                        "hostkeys" => "Cached SSH server host keys",
+                        "workspaces" => "Named Commander workspaces",
+                        "bookmarks" => "Directory bookmarks",
+                        "commands" => "Custom Explorer commands",
+                        "preferences" => "Commander preferences",
+                        "presets" => "Transfer settings presets",
+                        "sync_state" => "Two-way synchronization baselines",
+                        "monitor" => "Server monitor settings",
+                        "auto_reconnect" => "Auto-reconnect session state",
+                        _ => return Err("Unexpected container cleanup category".into()),
+                    };
+                    location["label"] = json!(label);
+                }
+            }
+        }
+        Ok(locations)
+    }
+
     fn handle_cleanup_get(&self) -> ApiReply {
-        let cfg = self.state.lock().expect("m").config_root.clone();
-        let locs = ops::list_cleanup_locations(&cfg);
-        ApiReply{ status: 200, payload: json!({"success": true, "locations": locs, "any": locs.iter().any(|v| v.get("exists").and_then(|e| e.as_bool()).unwrap_or(false))})}
+        let cfg = self.config_root();
+        match self.cleanup_locations(&cfg) {
+            Ok(locs) => ApiReply{ status: 200, payload: json!({"success": true, "locations": locs, "any": locs.iter().any(|v| v.get("exists").and_then(|e| e.as_bool()).unwrap_or(false))})},
+            Err(error) => api_error(500, error),
+        }
     }
     fn handle_cleanup_post(&self, body: Value) -> ApiReply {
         if body.get("confirm").and_then(|v| v.as_bool()) != Some(true) {
             return ApiReply{ status: 400, payload: json!({"success": false, "error": "Removing stored data has to be confirmed."})};
         }
-        let ids: Vec<String> = body.get("ids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
-        if ids.is_empty() { return ApiReply{ status: 400, payload: json!({"success": false, "error": "Select at least one item to remove."})}; }
-        if ids.iter().any(|id| id == "external_edit") {
-            let drained: Vec<ExternalEditSession> = self
-                .state
-                .lock()
-                .expect("m")
-                .external_edits
-                .drain()
-                .map(|(_, e)| e)
-                .collect();
-            for entry in drained {
-                entry.closed.store(true, std::sync::atomic::Ordering::Release);
+        let Some(raw_ids) = body.get("ids").and_then(Value::as_array) else { return api_error(400, "Select at least one item to remove."); };
+        let Some(ids) = raw_ids.iter().map(|value| value.as_str().map(str::to_string)).collect::<Option<Vec<_>>>() else { return api_error(400, "Invalid cleanup selection."); };
+        if ids.is_empty() { return api_error(400, "Select at least one item to remove."); }
+        let cfg = self.config_root();
+        if self.secret_vault.supports_session_material_transactions() {
+            let _guard = self.session_key_lock.lock().expect("session key lock");
+            let locations = match self.cleanup_locations(&cfg) { Ok(value) => value, Err(error) => return api_error(500, error) };
+            if ids.iter().any(|id| !locations.iter().any(|item| item["id"].as_str() == Some(id))) {
+                return api_error(400, "Unknown or unsupported cleanup target; no items were removed.");
             }
+            let protected = ids.iter().any(|id| is_container_cleanup_target(id));
+            if protected && ids.iter().any(|id| !is_container_cleanup_target(id)) {
+                return api_error(400, "Clean encrypted settings and temporary files in separate requests; no items were removed.");
+            }
+            if protected {
+                if let Err(error) = self.ensure_full_restore_quiescent() { return api_error(409, error); }
+                let removed = match self.secret_vault.container_cleanup(&cfg, &ids) {
+                    Ok(Some(value)) => value,
+                    Ok(None) => return api_error(500, "Container cleanup is unavailable."),
+                    Err(error) => {
+                        // Publication can have succeeded before a durability error.
+                        // Do not retain cached settings that may now be stale.
+                        let _ = self.secret_vault.lock();
+                        self.queue.set_xml_log_path(None);
+                        let mut state = self.state.lock().expect("state mutex");
+                        state.preferences = UserPreferences::default();
+                        state.auto_retry_at.clear();
+                        state.auto_suspended.clear();
+                        return api_error(500, format!("Container cleanup could not be confirmed: {error}. The vault was locked; unlock it and inspect the settings before retrying."));
+                    },
+                };
+                if ids.iter().any(|id| id == "preferences") {
+                    self.queue.set_xml_log_path(None);
+                    self.state.lock().expect("state mutex").preferences = UserPreferences::default();
+                }
+                if ids.iter().any(|id| id == "auto_reconnect") {
+                    let mut state = self.state.lock().expect("state mutex");
+                    state.auto_retry_at.clear();
+                    state.auto_suspended.clear();
+                }
+                let removed: Vec<Value> = removed.into_iter().map(|item| {
+                    let label = locations.iter().find(|entry| entry["id"].as_str() == Some(item.id.as_str())).map(|entry| entry["label"].clone()).unwrap_or(Value::Null);
+                    json!({"id": item.id, "label": label, "path": "Encrypted application container", "removed": item.exists, "error": ""})
+                }).collect();
+                let locations = match self.cleanup_locations(&cfg) { Ok(value) => value, Err(error) => return api_error(500, format!("Cleanup completed but its updated catalog could not be read: {error}")) };
+                return ApiReply { status: 200, payload: json!({"success": true, "removed": removed, "locations": locations}) };
+            }
+        }
+        if ids.iter().any(|id| id == "external_edit") {
+            let drained: Vec<ExternalEditSession> = self.state.lock().expect("m").external_edits.drain().map(|(_, e)| e).collect();
+            for entry in drained { entry.closed.store(true, std::sync::atomic::Ordering::Release); }
         }
         if ids.iter().any(|id| id == "auto_reconnect") {
             let mut g = self.state.lock().expect("m");
             g.auto_retry_at.clear();
             g.auto_suspended.clear();
         }
-        let cfg = self.state.lock().expect("m").config_root.clone();
         match ops::execute_cleanup(&cfg, &ids) {
-            Ok(removed) => {
-                let locs = ops::list_cleanup_locations(&cfg);
-                ApiReply{ status: 200, payload: json!({"success": true, "removed": removed, "locations": locs})}
+            Ok(removed) => match self.cleanup_locations(&cfg) {
+                Ok(locs) => ApiReply{ status: 200, payload: json!({"success": true, "removed": removed, "locations": locs})},
+                Err(error) => api_error(500, format!("Cleanup completed but its updated catalog could not be read: {error}")),
             },
             Err(e) => ApiReply{ status: 400, payload: json!({"success": false, "error": e})},
         }
@@ -9892,6 +10078,14 @@ impl CommanderService {
     }
     fn handle_queue_clear(&self) -> ApiReply { self.queue.clear_finished(); ApiReply{ status:200, payload: json!({"success": true})}}
     fn handle_queue_retry(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
+        if self.secret_vault.supports_session_material_transactions() {
+            match self.secret_vault.status(&self.config_root()) {
+                Ok("unlocked") => {},
+                Ok(_) => return api_error(409, "Unlock the vault before retrying queued work."),
+                Err(error) => return api_error(500, error.to_string()),
+            }
+        }
         if body.get("all").and_then(Value::as_bool).unwrap_or(false) {
             let retried = self.queue.retry_all_failed();
             return ApiReply {
@@ -9907,32 +10101,33 @@ impl CommanderService {
         if self.queue.prioritize(id, body.get("position").and_then(Value::as_str).unwrap_or("top")) { ApiReply{ status:200, payload: json!({"success": true})} } else { api_error(400, "Task cannot be prioritized") }
     }
     fn handle_custom_commands(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let cfg = self.state.lock().expect("m").config_root.clone();
         let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("list");
         match action {
             "list" => {
-                let cmds = ops::read_custom_commands(&cfg);
+                let cmds = match ops::read_custom_commands_with_vault(&cfg, self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
                 ApiReply{ status:200, payload: json!({"success": true, "commands": cmds})}
             },
             "save" => {
                 let tmpl = ops::normalize_custom_command(&body);
                 if tmpl.is_none() { return ApiReply{ status:400, payload: json!({"success": false, "error": "A name and a one-line command are required."})}; }
                 let tmpl = tmpl.unwrap();
-                let mut cmds = ops::read_custom_commands(&cfg);
+                let mut cmds = match ops::read_custom_commands_with_vault(&cfg, self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
                 cmds.retain(|c| c.get("name").and_then(|v| v.as_str()) != tmpl.get("name").and_then(|v| v.as_str()));
                 cmds.push(tmpl);
-                if let Err(e) = ops::write_custom_commands(&cfg, &cmds) {
+                if let Err(e) = ops::write_custom_commands_with_vault(&cfg, self.secret_vault.as_ref(), &cmds) {
                     return ApiReply{ status:500, payload: json!({"success": false, "error": e})};
                 }
                 ApiReply{ status:200, payload: json!({"success": true, "commands": cmds})}
             },
             "delete" => {
                 let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let mut cmds = ops::read_custom_commands(&cfg);
+                let mut cmds = match ops::read_custom_commands_with_vault(&cfg, self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
                 let before = cmds.len();
                 cmds.retain(|c| c.get("name").and_then(|v| v.as_str()) != Some(name));
                 if cmds.len()==before { return ApiReply{ status:404, payload: json!({"success": false, "error": format!("There is no command '{name}'")})}; }
-                if let Err(e) = ops::write_custom_commands(&cfg, &cmds) {
+                if let Err(e) = ops::write_custom_commands_with_vault(&cfg, self.secret_vault.as_ref(), &cmds) {
                     return ApiReply{ status:500, payload: json!({"success": false, "error": e})};
                 }
                 ApiReply{ status:200, payload: json!({"success": true, "commands": cmds})}
@@ -11193,7 +11388,7 @@ fn constant_time_bytes_eq(left: &[u8], right: &[u8]) -> bool {
 fn find_existing_vault_key_id(
     key_dir: &Path,
     plaintext_private: &[u8],
-    vault: &linscp_platform::password_vault::PasswordSecretVault,
+    vault: &dyn linscp_platform::ServiceSecretVault,
 ) -> Option<String> {
     if plaintext_private.is_empty() {
         return None;
@@ -11409,24 +11604,24 @@ fn normalize_exported_pinned_public_key(pin: &str) -> Result<String, String> {
 fn read_tls_blob_for_export(
     path_or_ref: &str,
     config_root: &Path,
-    secret_vault: &linscp_platform::password_vault::PasswordSecretVault,
+    secret_vault: &dyn linscp_platform::ServiceSecretVault,
     label: &str,
 ) -> Result<Vec<u8>, String> {
     if let Some(id) = path_or_ref.strip_prefix(LOCAL_VAULT_TLS_PREFIX) {
         if !valid_vault_key_id(id) {
             return Err(format!("Saved {label} reference is invalid."));
         }
-        let encrypted_path = config_root.join("keys").join(format!("{id}.tls.vault"));
-        let metadata = std::fs::metadata(&encrypted_path)
-            .map_err(|error| format!("Cannot read saved {label}: {error}"))?;
-        if metadata.len() > TLS_VAULT_BLOB_LIMIT + 64 {
-            return Err(format!("Saved {label} exceeds the 384 KiB interchange limit."));
-        }
-        let encrypted = std::fs::read(&encrypted_path)
-            .map_err(|error| format!("Cannot read saved {label}: {error}"))?;
-        let plain = secret_vault
-            .open_local_blob(&encrypted)
-            .map_err(|error| error.to_string())?;
+        let plain = match secret_vault.read_vault_material(config_root, linscp_platform::VaultMaterialKind::Tls, id).map_err(|e| e.to_string())? {
+            linscp_platform::VaultMaterialRead::Plaintext(value) => value,
+            linscp_platform::VaultMaterialRead::Missing => return Err(format!("Saved {label} is no longer in the vault.")),
+            linscp_platform::VaultMaterialRead::Unhandled => {
+                let encrypted_path = config_root.join("keys").join(format!("{id}.tls.vault"));
+                let metadata = std::fs::metadata(&encrypted_path).map_err(|error| format!("Cannot read saved {label}: {error}"))?;
+                if metadata.len() > TLS_VAULT_BLOB_LIMIT + 64 { return Err(format!("Saved {label} exceeds the 384 KiB interchange limit.")); }
+                let encrypted = std::fs::read(&encrypted_path).map_err(|error| format!("Cannot read saved {label}: {error}"))?;
+                secret_vault.open_local_blob(&encrypted).map_err(|error| error.to_string())?
+            }
+        };
         if plain.is_empty() || plain.len() as u64 > TLS_VAULT_BLOB_LIMIT {
             return Err(format!("Saved {label} has an invalid size."));
         }
@@ -11461,7 +11656,7 @@ fn read_tls_blob_for_export(
 fn read_ca_bundle_for_export(
     site: &StoredSite,
     config_root: &Path,
-    secret_vault: &linscp_platform::password_vault::PasswordSecretVault,
+    secret_vault: &dyn linscp_platform::ServiceSecretVault,
 ) -> Result<Option<Vec<u8>>, String> {
     let mut combined = Vec::<u8>::new();
     if let Some(ca_file) = site
@@ -11539,7 +11734,7 @@ fn read_ca_bundle_for_export(
 fn offlineotp_entries_from_sessions(
     store: &SessionStore,
     config_root: &Path,
-    secret_vault: &linscp_platform::password_vault::PasswordSecretVault,
+    secret_vault: &dyn linscp_platform::ServiceSecretVault,
     selection: Option<&std::collections::HashSet<String>>,
     include_vault_keys: bool,
 ) -> Result<Vec<CredentialEntry>, String> {
@@ -11547,7 +11742,7 @@ fn offlineotp_entries_from_sessions(
         &config_root.join("sshhostkeys"),
         secret_vault,
     )?;
-    let preset_store = linscp_engine::presets::TransferPresetStore::load_from_dir(config_root)?;
+    let preset_store = linscp_engine::presets::TransferPresetStore::load_with_vault(config_root, secret_vault)?;
 
     let mut entries = Vec::new();
     for site in store.sites() {
@@ -11789,6 +11984,28 @@ fn offlineotp_entries_from_sessions(
         }));
     }
     if include_vault_keys {
+        if let Some(keys) = secret_vault.list_vault_ssh_keys(config_root).map_err(|e| e.to_string())? {
+            let public_ids = secret_vault.list_vault_public_keys(config_root).map_err(|e| e.to_string())?
+                .ok_or("Vault does not support public-only key enumeration")?;
+            if keys.len() > 2000 || public_ids.len() > 4000 { return Err("Too many vault keys to export.".into()); }
+            for key in keys {
+                let (public_key, private_key) = read_offlineotp_keypair(&format!("{LOCAL_VAULT_KEY_PREFIX}{}", key.id), config_root, secret_vault)?;
+                if private_key.is_empty() { return Err("Saved vault SSH key is empty.".into()); }
+                if sanitize_vault_key_label(&key.label) != key.label { return Err("Vault SSH key label is invalid.".into()); }
+                entries.push(CredentialEntry::SshKey(SshKeyRecord {
+                    label: format!("{OFFLINEOTP_VAULT_KEY_PREFIX}{}:{}", key.id, key.label),
+                    public_key, private_key, host: String::new(), port: 0, username: String::new(), password: String::new(),
+                }));
+            }
+            for id in public_ids {
+                let (public_key, _) = read_offlineotp_keypair(&format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{id}"), config_root, secret_vault)?;
+                let label = derive_vault_key_label("", &public_key, &id);
+                entries.push(CredentialEntry::SshKey(SshKeyRecord {
+                    label: format!("{OFFLINEOTP_VAULT_KEY_PREFIX}{id}:{label}"),
+                    public_key, private_key: String::new(), host: String::new(), port: 0, username: String::new(), password: String::new(),
+                }));
+            }
+        } else {
         let dir = config_root.join("keys");
         let ids = list_vault_key_ids(&dir, ".key.vault", 2000)?;
         let all_public_ids = list_vault_key_ids(&dir, ".pub", 4000)?;
@@ -11820,6 +12037,7 @@ fn offlineotp_entries_from_sessions(
                 username: String::new(), password: String::new(),
             }));
         }
+        }
     }
     if entries.is_empty() {
         return Err(if selection.is_some() {
@@ -11844,41 +12062,52 @@ fn read_export_vault_key_label(dir: &Path, id: &str, public_key: &str) -> Result
     }
 }
 
+fn read_export_public_key(config_root: &Path, vault: &dyn SecretVault, id: &str, limit: u64, required: bool) -> Result<String, String> {
+    let bytes = match vault.read_vault_material(config_root, linscp_platform::VaultMaterialKind::SshPublic, id).map_err(|e| e.to_string())? {
+        linscp_platform::VaultMaterialRead::Plaintext(value) => Some(value.to_vec()),
+        linscp_platform::VaultMaterialRead::Missing => None,
+        linscp_platform::VaultMaterialRead::Unhandled => read_vault_key_file(&config_root.join("keys").join(format!("{id}.pub")), limit as usize)?,
+    };
+    match bytes {
+        Some(value) if value.len() as u64 <= limit => String::from_utf8(value).map_err(|_| "Vault SSH public key is not UTF-8 text.".into()),
+        Some(_) => Err("SSH key exceeds OfflineOTP's 32 KiB per-key limit.".into()),
+        None if required => Err("Saved SSH public key is no longer in the vault.".into()),
+        None => Ok(String::new()),
+    }
+}
+
 fn read_offlineotp_keypair(
     path: &str,
     config_root: &Path,
-    secret_vault: &linscp_platform::password_vault::PasswordSecretVault,
+    secret_vault: &dyn linscp_platform::ServiceSecretVault,
 ) -> Result<(String, String), String> {
     const LIMIT: u64 = 32 * 1024;
     if let Some(id) = path.strip_prefix(LOCAL_VAULT_KEY_PREFIX) {
         if !valid_vault_key_id(id) {
             return Err("Saved encrypted SSH key reference is invalid.".to_string());
         }
-        let encrypted_path = config_root.join("keys").join(format!("{id}.key.vault"));
-        let encrypted = read_vault_key_file(&encrypted_path, 1024 * 1024 + 64)?
-            .ok_or("Saved encrypted SSH key is no longer in the vault.")?;
-        let private = secret_vault.open_local_blob(&encrypted)
-            .map_err(|error| error.to_string())?;
+        let private = match secret_vault.read_vault_material(config_root, linscp_platform::VaultMaterialKind::SshPrivate, id).map_err(|e| e.to_string())? {
+            linscp_platform::VaultMaterialRead::Plaintext(value) => value,
+            linscp_platform::VaultMaterialRead::Missing => return Err("Saved encrypted SSH key is no longer in the vault.".into()),
+            linscp_platform::VaultMaterialRead::Unhandled => {
+                let encrypted_path = config_root.join("keys").join(format!("{id}.key.vault"));
+                let encrypted = read_vault_key_file(&encrypted_path, 1024 * 1024 + 64)?.ok_or("Saved encrypted SSH key is no longer in the vault.")?;
+                secret_vault.open_local_blob(&encrypted).map_err(|error| error.to_string())?
+            }
+        };
         if private.len() as u64 > LIMIT {
             return Err("SSH key exceeds OfflineOTP's 32 KiB per-key limit.".to_string());
         }
         let private = String::from_utf8(private.to_vec())
             .map_err(|_| "SSH private key is not UTF-8 text.".to_string())?;
-        let public_path = config_root.join("keys").join(format!("{id}.pub"));
-        let public = match read_vault_key_file(&public_path, LIMIT as usize)? {
-            Some(bytes) => String::from_utf8(bytes).map_err(|_| "Vault SSH public key is not UTF-8 text.")?,
-            None => String::new(),
-        };
+        let public = read_export_public_key(config_root, secret_vault, id, LIMIT, false)?;
         return Ok((public, private));
     }
     if let Some(id) = path.strip_prefix(LOCAL_VAULT_PUBLIC_KEY_PREFIX) {
         if !valid_vault_key_id(id) {
             return Err("Saved SSH public key reference is invalid.".to_string());
         }
-        let public_path = config_root.join("keys").join(format!("{id}.pub"));
-        let public = String::from_utf8(read_vault_key_file(&public_path, LIMIT as usize)?
-            .ok_or("Saved SSH public key is no longer in the vault.")?)
-            .map_err(|_| "Vault SSH public key is not UTF-8 text.")?;
+        let public = read_export_public_key(config_root, secret_vault, id, LIMIT, true)?;
         if public.trim().is_empty() {
             return Err("Saved SSH public key contains no key text.".to_string());
         }
@@ -12192,21 +12421,136 @@ fn plan_offlineotp_import(
     Ok(OfflineOtpImportPlan { sites, vault_keys, ignored })
 }
 
+#[derive(Default)]
+struct OfflineOtpMaterialStage {
+    existing_ssh: Vec<StagedSessionKey>,
+    existing_public: Vec<(String, String)>,
+    ssh: Vec<StagedSessionKey>,
+    public: Vec<(String, String)>,
+    tls: Vec<(String, zeroize::Zeroizing<Vec<u8>>)>,
+}
+
+fn random_vault_material_id() -> String {
+    let mut random = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut random);
+    random.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl OfflineOtpMaterialStage {
+    fn existing_public(root: &Path, vault: &dyn SecretVault, id: &str, required: bool) -> Result<String, String> {
+        match vault.read_vault_material(root, linscp_platform::VaultMaterialKind::SshPublic, id).map_err(|e| e.to_string())? {
+            linscp_platform::VaultMaterialRead::Plaintext(bytes) if bytes.len() <= 32 * 1024 => String::from_utf8(bytes.to_vec()).map_err(|_| "Existing public key is not UTF-8".into()),
+            linscp_platform::VaultMaterialRead::Missing if !required => Ok(String::new()),
+            _ => Err("Cannot read existing vault public key".into()),
+        }
+    }
+
+    fn load_existing(root: &Path, vault: &dyn SecretVault) -> Result<Self, String> {
+        let mut stage = Self::default();
+        let keys = vault.list_vault_ssh_keys(root).map_err(|e| e.to_string())?.ok_or("Transactional vault does not enumerate SSH keys")?;
+        let public_ids = vault.list_vault_public_keys(root).map_err(|e| e.to_string())?.ok_or("Transactional vault does not enumerate public keys")?;
+        if keys.len() > 2000 || public_ids.len() > 4000 { return Err("Too many existing vault keys".into()); }
+        for key in keys {
+            if !valid_vault_key_id(&key.id) { return Err("Invalid existing SSH key ID".into()); }
+            let private = match vault.read_vault_material(root, linscp_platform::VaultMaterialKind::SshPrivate, &key.id).map_err(|e| e.to_string())? {
+                linscp_platform::VaultMaterialRead::Plaintext(bytes) if !bytes.is_empty() && bytes.len() <= 1024 * 1024 => bytes,
+                _ => return Err("Cannot read existing vault SSH key".into()),
+            };
+            let public = Self::existing_public(root, vault, &key.id, false)?;
+            stage.existing_ssh.push(StagedSessionKey { id: key.id, private, label: key.label, public });
+        }
+        for id in public_ids {
+            if !valid_vault_key_id(&id) { return Err("Invalid existing public key ID".into()); }
+            let public = Self::existing_public(root, vault, &id, true)?;
+            if public.is_empty() { return Err("Existing public key is empty".into()); }
+            stage.existing_public.push((id, public));
+        }
+        Ok(stage)
+    }
+
+    fn stage_key(&mut self, key: &SshKeyRecord, strict_label: bool) -> Result<(Option<String>, Option<String>), String> {
+        if key.private_key.len() > 32 * 1024 || key.public_key.len() > 32 * 1024 {
+            return Err("Imported SSH key exceeds the 32 KiB per-key limit.".into());
+        }
+        let public = if key.public_key.is_empty() { derive_public_ssh_key_optional(&key.private_key).unwrap_or_default() } else { key.public_key.clone() };
+        if key.private_key.is_empty() {
+            if public.is_empty() { return Err("Imported SSH key is empty.".into()); }
+            if let Some((id, _)) = self.existing_public.iter().chain(&self.public).find(|(_, value)| *value == public) {
+                return Ok((None, Some(format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{id}"))));
+            }
+            if let Some(existing) = self.existing_ssh.iter().chain(&self.ssh).find(|record| record.public == public) {
+                return Ok((None, Some(format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{}", existing.id))));
+            }
+            let id = random_vault_material_id();
+            self.public.push((id.clone(), public));
+            return Ok((None, Some(format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{id}"))));
+        }
+        if let Some(existing) = self.existing_ssh.iter().chain(&self.ssh).find(|record| constant_time_bytes_eq(&record.private, key.private_key.as_bytes())) {
+            if strict_label && existing.label != sanitize_vault_key_label(&key.label) {
+                return Err(format!("Cannot restore vault key '{}' because the same private key already has different metadata.", key.label));
+            }
+            if !public.is_empty() && existing.public != public {
+                return Err("Imported records contain conflicting public keys for the same private key.".into());
+            }
+            return Ok((Some(format!("{LOCAL_VAULT_KEY_PREFIX}{}", existing.id)), (!existing.public.is_empty()).then(|| format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{}", existing.id))));
+        }
+        let id = random_vault_material_id();
+        let label = derive_vault_key_label(&key.label, &public, &id);
+        let public_ref = (!public.is_empty()).then(|| format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{id}"));
+        self.ssh.push(StagedSessionKey { id: id.clone(), private: zeroize::Zeroizing::new(key.private_key.as_bytes().to_vec()), label, public });
+        Ok((Some(format!("{LOCAL_VAULT_KEY_PREFIX}{id}")), public_ref))
+    }
+
+    fn stage_tls(&mut self, encoded: &str, label: &str) -> Result<String, String> {
+        let bytes = zeroize::Zeroizing::new(decode_imported_tls_b64(encoded, label)?);
+        if let Some((id, _)) = self.tls.iter().find(|(_, existing)| constant_time_bytes_eq(existing, &bytes)) {
+            return Ok(format!("{LOCAL_VAULT_TLS_PREFIX}{id}"));
+        }
+        let id = random_vault_material_id();
+        self.tls.push((id.clone(), bytes));
+        Ok(format!("{LOCAL_VAULT_TLS_PREFIX}{id}"))
+    }
+
+    fn imports(&self) -> Vec<linscp_platform::VaultMaterialImport<'_>> {
+        let mut imports: Vec<_> = self.ssh.iter().map(StagedSessionKey::as_import).collect();
+        imports.extend(self.public.iter().map(|(id, public_key)| linscp_platform::VaultMaterialImport::PublicKey { id, public_key }));
+        imports.extend(self.tls.iter().map(|(id, data)| linscp_platform::VaultMaterialImport::Tls { id, data }));
+        imports
+    }
+}
+
+fn container_protected_snapshot(root: &Path, vault: &dyn SecretVault, domain: &str, name: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+    match vault.read_protected_file(&root.join(name), domain).map_err(|e| e.to_string())? {
+        linscp_platform::ProtectedFileRead::Plaintext(bytes) => Ok(Some(bytes)),
+        linscp_platform::ProtectedFileRead::Missing => Ok(None),
+        linscp_platform::ProtectedFileRead::Unhandled => Err("Transactional vault does not handle protected records".into()),
+    }
+}
+
 fn import_offlineotp_entries(
     config_root: &Path,
     mut store: SessionStore,
     imported: offlineotp_vault::ImportedCredentialVault,
-    secret_vault: &linscp_platform::password_vault::PasswordSecretVault,
+    secret_vault: &dyn linscp_platform::ServiceSecretVault,
     selection: Option<&std::collections::HashSet<String>>,
     replace_same_names: bool,
 ) -> Result<(usize, usize, usize), String> {
+    let transactional = secret_vault.supports_session_material_transactions();
+    let mut materials = OfflineOtpMaterialStage::default();
     let mut created_files = Vec::<PathBuf>::new();
     let mut sessions_published = false;
     let result = (|| {
         let OfflineOtpImportPlan { sites, vault_keys, ignored } = plan_offlineotp_import(imported, selection)?;
+        if transactional && (!vault_keys.is_empty() || sites.iter().any(|site| site.ssh_key.is_some() || site.tunnel_key.is_some())) {
+            materials = OfflineOtpMaterialStage::load_existing(config_root, secret_vault)?;
+        }
         // Stage standalone keys first, so referenced keys deduplicate against
         // the restored user label rather than inventing a session-derived one.
         for key in &vault_keys {
+            if transactional {
+                materials.stage_key(key, true)?;
+                continue;
+            }
             let dir = config_root.join("keys");
             if key.private_key.is_empty() {
                 let found = match std::fs::read_dir(&dir) {
@@ -12240,12 +12584,15 @@ fn import_offlineotp_entries(
             }
             stage_offlineotp_key(config_root, key, secret_vault, &mut created_files)?;
         }
+        let hostkeys_snapshot = if transactional { container_protected_snapshot(config_root, secret_vault, "ssh-host-keys", "sshhostkeys")? } else { None };
         let mut hostkey_cache = linscp_engine::hostkeys::HostKeyCache::load_protected(
             &config_root.join("sshhostkeys"),
             secret_vault,
         )?;
         let mut hostkeys_changed = false;
-        let mut preset_store = linscp_engine::presets::TransferPresetStore::load_from_dir(config_root)?;
+        let mut hostkeys_examined = false;
+        let preset_snapshot = if transactional { container_protected_snapshot(config_root, secret_vault, "transfer-presets", "transfer-presets.ini")? } else { None };
+        let mut preset_store = linscp_engine::presets::TransferPresetStore::load_with_vault(config_root, secret_vault)?;
         let mut presets_changed = false;
         let mut replaced_existing_names = Vec::<String>::new();
         let mut skipped = 0usize;
@@ -12262,31 +12609,32 @@ fn import_offlineotp_entries(
             // Serialized paths are local to the exporting computer and are never trusted on import.
             clear_imported_key_paths(&mut candidate.site);
             if let Some(key) = candidate.ssh_key.as_ref() {
-                let (private_path, public_path) = stage_offlineotp_key(config_root, key, secret_vault, &mut created_files)?;
+                let (private_path, public_path) = if transactional { materials.stage_key(key, false)? } else { stage_offlineotp_key(config_root, key, secret_vault, &mut created_files)? };
                 candidate.site.private_key = private_path;
                 if let Some(public) = public_path {
                     candidate.site.extra_fields.insert("linscp_public_key_file".into(), public);
                 }
             }
             if let Some(key) = candidate.tunnel_key.as_ref() {
-                let (private_path, public_path) = stage_offlineotp_key(config_root, key, secret_vault, &mut created_files)?;
+                let (private_path, public_path) = if transactional { materials.stage_key(key, false)? } else { stage_offlineotp_key(config_root, key, secret_vault, &mut created_files)? };
                 candidate.site.tunnel.keyfile = private_path;
                 if let Some(public) = public_path {
                     candidate.site.extra_fields.insert("linscp_tunnel_public_key_file".into(), public);
                 }
             }
             if let Some(encoded) = candidate.ca_cert_b64.as_deref() {
-                let tls_ref = stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "CA certificate")?;
+                let tls_ref = if transactional { materials.stage_tls(encoded, "CA certificate")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "CA certificate")? };
                 candidate.site.extra_fields.insert("ca_certificate_file".into(), tls_ref);
             }
             if let Some(encoded) = candidate.tls_cert_b64.as_deref() {
-                let tls_ref = stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "TLS client certificate")?;
+                let tls_ref = if transactional { materials.stage_tls(encoded, "TLS client certificate")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "TLS client certificate")? };
                 candidate.site.extra_fields.insert("tls_certificate_file".into(), tls_ref);
             }
             if let Some(encoded) = candidate.tls_key_b64.as_deref() {
-                let tls_ref = stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "TLS client private key")?;
+                let tls_ref = if transactional { materials.stage_tls(encoded, "TLS client private key")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "TLS client private key")? };
                 candidate.site.extra_fields.insert("tls_certificate_key_file".into(), tls_ref);
             }
+            if !candidate.cached_hostkeys.is_empty() { hostkeys_examined = true; }
             for hk in &candidate.cached_hostkeys {
                 let Some((hk_host, hk_port_str)) = hk.host_port.rsplit_once('@') else { continue; };
                 let Ok(hk_port) = hk_port_str.parse::<u16>() else { continue; };
@@ -12322,22 +12670,50 @@ fn import_offlineotp_entries(
             staged_site_names.push(candidate.site.name);
         }
         if staged_site_names.is_empty() {
+            if transactional && !materials.imports().is_empty() {
+                store.save_with_materials(config_root, secret_vault, &materials.imports())
+                    .map_err(|error| format!("Cannot save imported SSH keys: {error}"))?;
+            }
             return Ok((0, skipped, ignored));
+        }
+        let preset_value = zeroize::Zeroizing::new(preset_store.serialize_ini());
+        let hostkeys_value = zeroize::Zeroizing::new(hostkey_cache.serialize());
+        let mut reconnect_snapshot = None;
+        let mut reconnect_value = None;
+        if transactional && !replaced_existing_names.is_empty() {
+            reconnect_snapshot = container_protected_snapshot(config_root, secret_vault, "auto-reconnect", "auto-reconnect.json")?;
+            let mut intentions = auto_reconnect::load(config_root, secret_vault)?;
+            for name in &replaced_existing_names { intentions.remove(name); }
+            reconnect_value = Some(zeroize::Zeroizing::new(serde_json::to_vec(&intentions).map_err(|e| e.to_string())?));
         }
         // An atomic write can report an error after publishing (for example,
         // if its durability barrier fails). Do not delete keys at that point.
         sessions_published = true;
-        store.save_to_dir(config_root, secret_vault)
-            .map_err(|error| format!("Cannot save imported sessions: {error}"))?;
-        if hostkeys_changed {
+        if transactional {
+            let imports = materials.imports();
+            let mut protected = Vec::new();
+            if presets_changed {
+                protected.push(linscp_platform::VaultProtectedChange { domain: "transfer-presets", expected: preset_snapshot.as_ref().map(|v| v.as_slice()), value: preset_value.as_bytes() });
+            }
+            if hostkeys_examined {
+                protected.push(linscp_platform::VaultProtectedChange { domain: "ssh-host-keys", expected: hostkeys_snapshot.as_ref().map(|v| v.as_slice()), value: hostkeys_value.as_bytes() });
+            }
+            if let Some(value) = reconnect_value.as_ref() {
+                protected.push(linscp_platform::VaultProtectedChange { domain: "auto-reconnect", expected: reconnect_snapshot.as_ref().map(|v| v.as_slice()), value });
+            }
+            store.save_with_materials_and_protected(config_root, secret_vault, &imports, &protected)
+        } else {
+            store.save_to_dir(config_root, secret_vault)
+        }.map_err(|error| format!("Cannot save imported sessions: {error}"))?;
+        if hostkeys_changed && !transactional {
             hostkey_cache.save_protected(&config_root.join("sshhostkeys"), secret_vault)
                 .map_err(|error| format!("Cannot save imported SSH host keys: {error}"))?;
         }
-        if presets_changed {
+        if presets_changed && !transactional {
             preset_store.save_to_dir(config_root)
                 .map_err(|error| format!("Cannot save imported transfer presets: {error}"))?;
         }
-        if !replaced_existing_names.is_empty() {
+        if !transactional && !replaced_existing_names.is_empty() {
             if let Ok(mut intentions) = auto_reconnect::load(config_root, secret_vault) {
                 let before = intentions.len();
                 for replaced in &replaced_existing_names {
@@ -12486,10 +12862,11 @@ fn cleanup_stale_temporary_keys(config_root: &Path) {
     }
 }
 
+
 fn protect_stored_ssh_keys(
     site: &mut StoredSite,
     config_root: &Path,
-    vault: &linscp_platform::password_vault::PasswordSecretVault,
+    vault: &dyn linscp_platform::ServiceSecretVault,
     created: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
     site.extra_fields.retain(|key, _| {
@@ -12519,7 +12896,7 @@ fn protect_stored_ssh_keys(
 fn protect_one_ssh_key(
     path: &str,
     config_root: &Path,
-    vault: &linscp_platform::password_vault::PasswordSecretVault,
+    vault: &dyn linscp_platform::ServiceSecretVault,
     created: &mut Vec<PathBuf>,
 ) -> Result<String, String> {
     if let Some(id) = path.strip_prefix(LOCAL_VAULT_KEY_PREFIX) {
@@ -12632,7 +13009,7 @@ fn protect_one_ssh_key(
 fn find_existing_vault_tls_id(
     key_dir: &Path,
     plaintext: &[u8],
-    vault: &linscp_platform::password_vault::PasswordSecretVault,
+    vault: &dyn linscp_platform::ServiceSecretVault,
 ) -> Option<String> {
     let entries = std::fs::read_dir(key_dir).ok()?;
     for entry in entries.flatten() {
@@ -12658,7 +13035,7 @@ fn find_existing_vault_tls_id(
 fn stage_offlineotp_tls_blob(
     config_root: &Path,
     encoded: &str,
-    vault: &linscp_platform::password_vault::PasswordSecretVault,
+    vault: &dyn linscp_platform::ServiceSecretVault,
     created: &mut Vec<PathBuf>,
     label: &str,
 ) -> Result<String, String> {
@@ -12689,141 +13066,11 @@ fn stage_offlineotp_tls_blob(
     Err(format!("Cannot allocate a unique encrypted {label} file."))
 }
 
-struct TemporaryVaultKeys(Vec<PathBuf>);
-
-impl Drop for TemporaryVaultKeys {
-    fn drop(&mut self) {
-        for path in &self.0 { let _ = std::fs::remove_file(path); }
-    }
-}
-
-fn materialize_vault_key_paths(
-    spec: &mut linscp_engine::url_and_raw::ParsedSiteSpec,
-    config_root: &Path,
-    vault: &linscp_platform::password_vault::PasswordSecretVault,
-) -> Result<TemporaryVaultKeys, String> {
-    let mut temporary = TemporaryVaultKeys(Vec::new());
-    materialize_one_vault_key(&mut spec.session.keyfile, config_root, vault, &mut temporary.0)?;
-    if let Some(tunnel) = spec.session.tunnel.as_mut() {
-        materialize_one_vault_key(&mut tunnel.keyfile, config_root, vault, &mut temporary.0)?;
-    }
-    for field in ["ca_certificate_file", "tls_certificate_file", "certificate", "tls_certificate_key_file"] {
-        materialize_one_vault_tls_blob(field, &mut spec.raw_fields, config_root, vault, &mut temporary.0)?;
-    }
-    Ok(temporary)
-}
-
-fn materialize_one_vault_tls_blob(
-    field: &str,
-    raw_fields: &mut BTreeMap<String, String>,
-    config_root: &Path,
-    vault: &linscp_platform::password_vault::PasswordSecretVault,
-    created: &mut Vec<PathBuf>,
-) -> Result<(), String> {
-    let Some(reference) = raw_fields.get(field).cloned() else { return Ok(()); };
-    let Some(id) = reference.strip_prefix(LOCAL_VAULT_TLS_PREFIX) else { return Ok(()); };
-    if !valid_vault_key_id(id) {
-        return Err(format!("Saved vault TLS reference in '{field}' is invalid."));
-    }
-    let encrypted_path = config_root.join("keys").join(format!("{id}.tls.vault"));
-    let metadata = std::fs::metadata(&encrypted_path)
-        .map_err(|error| format!("Cannot read saved TLS material: {error}"))?;
-    if metadata.len() > TLS_VAULT_BLOB_LIMIT + 64 {
-        return Err("Encrypted TLS material file is unexpectedly large.".to_string());
-    }
-    let encrypted = std::fs::read(&encrypted_path)
-        .map_err(|error| format!("Cannot read saved TLS material: {error}"))?;
-    let plaintext = vault.open_local_blob(&encrypted).map_err(|error| error.to_string())?;
-    let temp_dir = config_root.join("tmp").join("unlocked-keys").join(std::process::id().to_string());
-    linscp_platform::create_private_dir(&temp_dir).map_err(|error| error.to_string())?;
-    for _ in 0..8 {
-        let mut random = [0u8; 8];
-        rand::thread_rng().fill_bytes(&mut random);
-        let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let path = temp_dir.join(format!("{id}-{suffix}.pem"));
-        match write_exclusive_private_file(&path, &plaintext) {
-            Ok(()) => {
-                created.push(path.clone());
-                raw_fields.insert(field.to_string(), path.to_string_lossy().into_owned());
-                return Ok(());
-            }
-            Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue,
-            Err(error) => {
-                let _ = std::fs::remove_file(&path);
-                return Err(error.to_string());
-            }
-        }
-    }
-    Err("Cannot materialize temporary TLS certificate file.".to_string())
-}
-
-fn materialize_one_vault_key(
-    keyfile: &mut Option<String>,
-    config_root: &Path,
-    vault: &linscp_platform::password_vault::PasswordSecretVault,
-    created: &mut Vec<PathBuf>,
-) -> Result<(), String> {
-    let Some(reference) = keyfile.as_deref() else { return Ok(()); };
-    let Some(id) = reference.strip_prefix(LOCAL_VAULT_KEY_PREFIX) else { return Ok(()); };
-    if !valid_vault_key_id(id) {
-        return Err("Saved encrypted SSH key reference is invalid.".to_string());
-    }
-    let encrypted_path = config_root.join("keys").join(format!("{id}.key.vault"));
-    let metadata = std::fs::metadata(&encrypted_path)
-        .map_err(|error| format!("Cannot read encrypted SSH key: {error}"))?;
-    if metadata.len() > 1024 * 1024 {
-        return Err("Encrypted SSH key file is unexpectedly large.".to_string());
-    }
-    let encrypted = std::fs::read(&encrypted_path)
-        .map_err(|error| format!("Cannot read encrypted SSH key: {error}"))?;
-    let plaintext = vault.open_local_blob(&encrypted).map_err(|error| error.to_string())?;
-    let temp_dir = config_root.join("tmp").join("unlocked-keys").join(std::process::id().to_string());
-    linscp_platform::create_private_dir(&temp_dir).map_err(|error| error.to_string())?;
-    for _ in 0..8 {
-        let mut random = [0u8; 8];
-        rand::thread_rng().fill_bytes(&mut random);
-        let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let path = temp_dir.join(format!("{id}-{suffix}.key"));
-        match write_exclusive_private_file(&path, &plaintext) {
-            Ok(()) => created.push(path.clone()),
-            Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue,
-            Err(error) => {
-                let _ = std::fs::remove_file(&path);
-                return Err(error.to_string());
-            }
-        }
-        let source_public = config_root.join("keys").join(format!("{id}.pub"));
-        let public = match read_bounded_key_optional(&source_public, 32 * 1024) {
-            Ok(public) => public,
-            Err(error) => return Err(error),
-        };
-        if !public.is_empty() {
-            let public_path = PathBuf::from(format!("{}.pub", path.display()));
-            match write_exclusive_private_file(&public_path, public.as_bytes()) {
-                Ok(()) => created.push(public_path),
-                Err(linscp_platform::PlatformError::AlreadyExists(_)) => {
-                    let _ = std::fs::remove_file(&path);
-                    created.retain(|created_path| created_path != &path);
-                    continue;
-                }
-                Err(error) => {
-                    let _ = std::fs::remove_file(&public_path);
-                    let _ = std::fs::remove_file(&path);
-                    created.retain(|created_path| created_path != &path);
-                    return Err(error.to_string());
-                }
-            }
-        }
-        *keyfile = Some(path.to_string_lossy().into_owned());
-        return Ok(());
-    }
-    Err("Cannot create a temporary SSH key file.".to_string())
-}
 
 fn stage_offlineotp_key(
     config_root: &Path,
     key: &SshKeyRecord,
-    secret_vault: &linscp_platform::password_vault::PasswordSecretVault,
+    secret_vault: &dyn linscp_platform::ServiceSecretVault,
     created: &mut Vec<PathBuf>,
 ) -> Result<(Option<String>, Option<String>), String> {
     let dir = config_root.join("keys");
@@ -13127,6 +13374,10 @@ fn checksum_algorithm(raw: &str) -> Option<String> {
 /// The plan as the page draws it: one item per path with the action, the
 /// relative path and the reason, plus the counts the summary line shows. The
 /// action names match the page's own (`delete-local`, not `deletelocal`).
+fn is_container_cleanup_target(id: &str) -> bool {
+    matches!(id, "sessions" | "passwords" | "hostkeys" | "workspaces" | "bookmarks" | "commands" | "preferences" | "presets" | "sync_state" | "monitor" | "auto_reconnect")
+}
+
 fn sync_plan_json(items: &[linscp_engine::sync_planner::SyncItem]) -> Value {
     use linscp_engine::sync_planner::SyncAction;
     let mut counts: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
@@ -13303,6 +13554,683 @@ mod tests {
     use super::*;
     use linscp_platform::PlatformError;
     use linscp_types::{FileEntry, LocalRootEntry, ProtocolScheme};
+
+    #[test]
+    fn desktop_container_preferences_are_locked_and_survive_restart() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let mut prefs = UserPreferences::default();
+        prefs.custom_install_scripts.insert("mosh".into(), "echo unique-secret-settings".into());
+        let saved = service.dispatch(request("POST", "/api/preferences", json!({"preferences":prefs})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let bytes = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!bytes.windows(b"unique-secret-settings".len()).any(|w| w == b"unique-secret-settings"));
+        assert!(!config.path().join("preferences.json").exists());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
+        let failed = service.dispatch(request("POST", "/api/preferences", json!({"preferences":prefs})));
+        assert_ne!(failed.status, 200);
+        assert_eq!(std::fs::read(app.path().join("linscp.dat")).unwrap(), bytes);
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert_eq!(service.state.lock().unwrap().preferences.custom_install_scripts.get("mosh").unwrap(), "echo unique-secret-settings");
+    }
+
+    #[test]
+    fn desktop_container_bookmarks_are_encrypted_and_locked() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let saved = service.dispatch(request("POST", "/api/bookmarks/save", json!({"side":"local", "name":"sensitive bookmark", "path":"/some/private/path"})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let bytes = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!bytes.windows(b"sensitive bookmark".len()).any(|w| w == b"sensitive bookmark"));
+        assert!(!config.path().join("bookmarks.json").exists());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_ne!(service.dispatch(request("GET", "/api/bookmarks", json!({}))).status, 200);
+        assert_ne!(service.dispatch(request("POST", "/api/bookmarks/save", json!({"side":"local", "name":"other", "path":"/tmp"}))).status, 200);
+        assert_eq!(std::fs::read(app.path().join("linscp.dat")).unwrap(), bytes);
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let bookmarks = service.dispatch(request("GET", "/api/bookmarks", json!({})));
+        assert_eq!(bookmarks.status, 200, "{}", bookmarks.payload);
+        assert_eq!(bookmarks.payload["bookmarks"]["local"][0]["name"], "sensitive bookmark");
+    }
+
+    #[test]
+    fn desktop_container_monitor_and_commands_are_encrypted_and_locked() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let commands = vec![json!({"name":"secret-command", "command":"echo secret-command"})];
+        ops::write_custom_commands_with_vault(config.path(), service.secret_vault.as_ref(), &commands).unwrap();
+        let monitor = linscp_types::MonitorSettingsDocument::default();
+        monitor::save_settings_with_vault(config.path(), service.secret_vault.as_ref(), monitor.clone()).unwrap();
+        assert!(!config.path().join("custom-commands.json").exists());
+        assert!(!config.path().join("monitor.json").exists());
+        let bytes = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!bytes.windows(b"secret-command".len()).any(|w| w == b"secret-command"));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert!(ops::read_custom_commands_with_vault(config.path(), service.secret_vault.as_ref()).is_err());
+        assert!(monitor::load_settings_with_vault(config.path(), service.secret_vault.as_ref()).is_err());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert_eq!(ops::read_custom_commands_with_vault(config.path(), service.secret_vault.as_ref()).unwrap(), commands);
+        assert_eq!(monitor::load_settings_with_vault(config.path(), service.secret_vault.as_ref()).unwrap(), monitor);
+    }
+
+    #[test]
+    fn desktop_container_sync_baselines_survive_restart_and_lock() {
+        use linscp_engine::sync_planner::{SyncState, SyncStateEntry};
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let file = SyncState::state_path(config.path(), "account and paths");
+        let other = SyncState::state_path(config.path(), "second account");
+        let mut state = SyncState::default();
+        state.update("sensitive filename".into(), SyncStateEntry { local_time: 1, remote_time: 2, size: 3 });
+        state.save_with_vault(&file, service.secret_vault.as_ref()).unwrap();
+        state.save_with_vault(&other, service.secret_vault.as_ref()).unwrap();
+        assert!(!file.exists());
+        assert!(!config.path().join("sync").exists());
+        let bytes = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!bytes.windows(b"sensitive filename".len()).any(|w| w == b"sensitive filename"));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert!(SyncState::load_with_vault(&file, service.secret_vault.as_ref()).is_err());
+        assert!(state.save_with_vault(&file, service.secret_vault.as_ref()).is_err());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert_eq!(SyncState::load_with_vault(&file, service.secret_vault.as_ref()).unwrap().lookup("sensitive filename").unwrap().size, 3);
+        assert_eq!(SyncState::load_with_vault(&other, service.secret_vault.as_ref()).unwrap().lookup("sensitive filename").unwrap().remote_time, 2);
+        linscp_engine::protected_file::write(&file, &format!("sync:{}", SyncState::hash_key("account and paths")), service.secret_vault.as_ref(), b"corrupt record").unwrap();
+        assert!(SyncState::load_with_vault(&file, service.secret_vault.as_ref()).is_err());
+    }
+
+    #[tokio::test]
+    async fn desktop_container_sync_queue_saves_baseline_and_blocks_lock() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let remote = tempfile::tempdir().unwrap();
+        std::fs::write(local.path().join("private-name.txt"), b"payload").unwrap();
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        let req = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let opened = service.create_local_tab(local.path().to_string_lossy().into_owned(), remote.path().to_string_lossy().into_owned());
+        let id = opened.payload["tab"]["id"].as_u64().unwrap();
+        service.queue.pause();
+        let body = json!({"tab": id, "local_dir": local.path(), "remote_dir": remote.path(), "mode": "both"});
+        let run = service.dispatch_async(req("/api/sync/run", body.clone())).await;
+        assert_eq!(run.status, 200, "{}", run.payload);
+        assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 409);
+        assert_eq!(service.dispatch(req("/api/cleanup", json!({"confirm":true, "ids":["sync_state"]}))).status, 409);
+        service.queue.resume();
+        wait_for_task(&service, "Completed").await;
+        assert_eq!(std::fs::read(remote.path().join("private-name.txt")).unwrap(), b"payload");
+        assert!(!config.path().join("sync").exists());
+        let preview = service.dispatch_async(req("/api/sync/preview", body)).await;
+        assert_eq!(preview.status, 200, "{}", preview.payload);
+        let cleaned = service.dispatch(req("/api/cleanup", json!({"confirm":true, "ids":["sync_state"]})));
+        assert_eq!(cleaned.status, 200, "{}", cleaned.payload);
+    }
+
+    #[test]
+    fn desktop_container_s3_checkpoint_virtual_record_is_private() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let req = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let hash = "a".repeat(64);
+        let path = config.path().join(format!("s3-resume-{hash}.record"));
+        let domain = format!("s3-resume:{hash}");
+        assert!(service.secret_vault.write_protected_file(&path, &domain, b"private upload id").unwrap());
+        assert!(!path.exists());
+        let encrypted = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!encrypted.windows(b"private upload id".len()).any(|v| v == b"private upload id"));
+        assert!(service.secret_vault.read_protected_file(&config.path().join("wrong.record"), &domain).is_err());
+        assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 200);
+        assert!(service.secret_vault.remove_protected_file(&path, &domain).is_err());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        match service.secret_vault.read_protected_file(&path, &domain).unwrap() {
+            linscp_platform::ProtectedFileRead::Plaintext(bytes) => assert_eq!(&*bytes, b"private upload id"),
+            _ => panic!("missing checkpoint"),
+        }
+        assert!(service.secret_vault.remove_protected_file(&path, &domain).unwrap());
+        assert!(matches!(service.secret_vault.read_protected_file(&path, &domain).unwrap(), linscp_platform::ProtectedFileRead::Missing));
+    }
+
+    #[test]
+    fn desktop_container_s3_cleanup_record_is_listed_and_private() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let req = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let id = "b".repeat(32);
+        let path = config.path().join("s3-conditional-cleanup").join(format!("upload-{id}.lock"));
+        let domain = format!("s3-cleanup:{id}");
+        assert!(service.secret_vault.write_protected_file(&path, &domain, b"private cleanup id").unwrap());
+        assert_eq!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").unwrap().unwrap(), vec![domain.clone()]);
+        assert!(!path.exists());
+        let encrypted = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!encrypted.windows(b"private cleanup id".len()).any(|v| v == b"private cleanup id"));
+        assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 200);
+        assert!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").is_err());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert_eq!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").unwrap().unwrap(), vec![domain.clone()]);
+        assert!(service.secret_vault.remove_protected_file(&path, &domain).unwrap());
+        assert!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").unwrap().unwrap().is_empty());
+    }
+
+    #[test]
+    fn desktop_container_cleanup_is_atomic_and_survives_restart() {
+        use linscp_engine::sync_planner::{SyncState, SyncStateEntry};
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let req = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let saved = service.dispatch(req("POST", "/api/sessions/save", json!({"name":"site", "session":{"protocol":"sftp", "host":"example.test", "password":"secret"}})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let key = service.dispatch(req("POST", "/api/vault/keys/import", json!({"name":"fixture", "private_key":"private fixture"})));
+        assert_eq!(key.status, 200, "{}", key.payload);
+        let reference = key.payload["reference"].as_str().unwrap().to_owned();
+        let mut prefs = UserPreferences::default();
+        prefs.custom_install_scripts.insert("mosh".into(), "echo cleanup fixture".into());
+        assert_eq!(service.dispatch(req("POST", "/api/preferences", json!({"preferences":prefs}))).status, 200);
+        assert_eq!(service.dispatch(req("POST", "/api/bookmarks/save", json!({"side":"local", "name":"keep", "path":"/some/path"}))).status, 200);
+        let path = SyncState::state_path(config.path(), "cleanup fixture");
+        let mut baseline = SyncState::default();
+        baseline.update("file".into(), SyncStateEntry { local_time: 1, remote_time: 2, size: 3 });
+        baseline.save_with_vault(&path, service.secret_vault.as_ref()).unwrap();
+        let catalog = service.dispatch(req("GET", "/api/cleanup", json!({})));
+        assert_eq!(catalog.status, 200, "{}", catalog.payload);
+        let entries = catalog.payload["locations"].as_array().unwrap();
+        assert!(!entries.iter().any(|item| item["id"] == "passwords"));
+        for id in ["sessions", "preferences", "bookmarks", "sync_state"] {
+            assert_eq!(entries.iter().find(|item| item["id"] == id).unwrap()["exists"], true);
+        }
+        let before = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        let invalid = service.dispatch(req("POST", "/api/cleanup", json!({"confirm":true, "ids":["sessions", "not-real"]})));
+        assert_ne!(invalid.status, 200);
+        let mixed = service.dispatch(req("POST", "/api/cleanup", json!({"confirm":true, "ids":["sessions", "shell"]})));
+        assert_ne!(mixed.status, 200);
+        assert_eq!(std::fs::read(app.path().join("linscp.dat")).unwrap(), before);
+        let cleaned = service.dispatch(req("POST", "/api/cleanup", json!({"confirm":true, "ids":["sessions", "preferences", "sync_state"]})));
+        assert_eq!(cleaned.status, 200, "{}", cleaned.payload);
+        assert!(cleaned.payload["removed"].as_array().unwrap().iter().all(|item| item["removed"] == true));
+        assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
+        assert!(SyncState::load_with_vault(&path, service.secret_vault.as_ref()).unwrap().lookup("file").is_none());
+        assert!(SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap().sites().is_empty());
+        assert!(matches!(service.secret_vault.read_vault_material(config.path(), linscp_platform::VaultMaterialKind::SshPrivate, reference.strip_prefix("vaultkey://").unwrap()).unwrap(), linscp_platform::VaultMaterialRead::Plaintext(_)));
+        assert_eq!(service.dispatch(req("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_ne!(service.dispatch(req("GET", "/api/cleanup", json!({}))).status, 200);
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert!(SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap().sites().is_empty());
+        assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
+        let bookmarks = service.dispatch(req("GET", "/api/bookmarks", json!({})));
+        assert_eq!(bookmarks.payload["bookmarks"]["local"][0]["name"], "keep");
+        assert!(SyncState::load_with_vault(&path, service.secret_vault.as_ref()).unwrap().lookup("file").is_none());
+    }
+
+    #[test]
+    fn desktop_container_full_backup_restores_settings_and_preserves_device_recovery() {
+        use linscp_engine::sync_planner::{SyncState, SyncStateEntry};
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let source = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(source.dispatch(request("POST", "/api/vault/unlock", json!({"password":"source vault password"}))).status, 200);
+        let key = source.dispatch(request("POST", "/api/vault/keys/import", json!({"name":"test key", "private_key":"private fixture"})));
+        let reference = key.payload["reference"].as_str().unwrap().to_owned();
+        assert_eq!(source.dispatch(request("POST", "/api/sessions/save", json!({"name":"saved site", "session":{"protocol":"sftp", "host":"example.test", "password":"hidden session password", "keyfile":reference}}))).status, 200);
+        assert_eq!(source.dispatch(request("POST", "/api/bookmarks/save", json!({"side":"local", "name":"important bookmark", "path":"/private"}))).status, 200);
+        let mut prefs = UserPreferences::default();
+        prefs.custom_install_scripts.insert("mosh".into(), "echo backup settings".into());
+        assert_eq!(source.dispatch(request("POST", "/api/preferences", json!({"preferences":prefs}))).status, 200);
+        assert_eq!(source.dispatch(request("POST", "/api/presets/save", json!({"name":"backup preset", "mask":"*.txt"}))).status, 200);
+        source.write_workspace_store(&config.path().join("workspaces.json"), &json!({"workspaces":{"saved workspace":{"tabs":[],"active":0}}})).unwrap();
+        let commands = vec![json!({"name":"saved command", "command":"echo saved"})];
+        ops::write_custom_commands_with_vault(config.path(), source.secret_vault.as_ref(), &commands).unwrap();
+        monitor::save_settings_with_vault(config.path(), source.secret_vault.as_ref(), linscp_types::MonitorSettingsDocument::default()).unwrap();
+        let source_sync = SyncState::state_path(config.path(), "source baseline");
+        let mut baseline = SyncState::default();
+        baseline.update("fixture".into(), SyncStateEntry { local_time: 1, remote_time: 2, size: 3 });
+        baseline.save_with_vault(&source_sync, source.secret_vault.as_ref()).unwrap();
+        let source_cleanup_domain = format!("s3-cleanup:{}", "b".repeat(32));
+        let source_cleanup_path = config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "b".repeat(32)));
+        source.secret_vault.write_protected_file(&source_cleanup_path, &source_cleanup_domain, b"source device record").unwrap();
+        let exported = source.dispatch(request("POST", "/api/backup/export", json!({"password":"independent backup password"})));
+        assert_eq!(exported.status, 200, "{}", exported.payload);
+        let backup = exported.payload["data_base64"].as_str().unwrap();
+        let encrypted = BASE64_STD.decode(backup).unwrap();
+        assert!(!encrypted.windows(b"hidden session password".len()).any(|w| w == b"hidden session password"));
+        assert!(linscp_engine::backup::is_container_backup(&encrypted));
+        let target_app = tempfile::tempdir().unwrap();
+        let target_config = tempfile::tempdir().unwrap();
+        let target = CommanderService::desktop_application(target_config.path().into(), Arc::new(NativeLocalFs::new()), Ok(target_app.path().into()));
+        assert_eq!(target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"target vault password"}))).status, 200);
+        assert_eq!(target.dispatch(request("POST", "/api/sessions/save", json!({"name":"old", "session":{"protocol":"sftp", "host":"old.test"}}))).status, 200);
+        let target_sync = SyncState::state_path(target_config.path(), "target baseline");
+        baseline.save_with_vault(&target_sync, target.secret_vault.as_ref()).unwrap();
+        let target_cleanup_domain = format!("s3-cleanup:{}", "c".repeat(32));
+        let target_cleanup_path = target_config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "c".repeat(32)));
+        target.secret_vault.write_protected_file(&target_cleanup_path, &target_cleanup_domain, b"target device record").unwrap();
+        let before = std::fs::read(target_app.path().join("linscp.dat")).unwrap();
+        assert!(linscp_engine::backup::export_backup_to_file(target_config.path(), &target_app.path().join("linscp.dat"), target.secret_vault.as_ref(), "independent backup password").is_err());
+        assert!(linscp_engine::backup::export_backup_to_file(target_config.path(), &target_app.path().join("linscp.dat.lock"), target.secret_vault.as_ref(), "independent backup password").is_err());
+        assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
+        let import = |password: &str, data: &str, confirm: bool| request("POST", "/api/backup/import", json!({"password":password,"data_base64":data,"confirm_replace":confirm}));
+        assert_ne!(target.dispatch(import("wrong backup password", backup, true)).status, 200);
+        assert_ne!(target.dispatch(import("independent backup password", backup, false)).status, 200);
+        let mut tampered = encrypted.clone(); let last = tampered.len() - 1; tampered[last] ^= 1;
+        assert_ne!(target.dispatch(import("independent backup password", &BASE64_STD.encode(tampered), true)).status, 200);
+        let snapshot = linscp_engine::backup::open_container_backup(&encrypted, "independent backup password").unwrap();
+        let mut forged: Value = serde_json::from_slice(&snapshot).unwrap();
+        let mut invalid_monitor = serde_json::to_value(linscp_types::MonitorSettingsDocument::default()).unwrap();
+        invalid_monitor["settings"]["outage_threshold"] = json!(0);
+        forged["protected"]["monitor"] = json!(BASE64_STD.encode(serde_json::to_vec(&invalid_monitor).unwrap()));
+        let forged_bytes = linscp_engine::backup::seal_container_backup(&serde_json::to_vec(&forged).unwrap(), "independent backup password").unwrap();
+        assert_ne!(target.dispatch(import("independent backup password", &BASE64_STD.encode(forged_bytes), true)).status, 200);
+        assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
+        target.queue.pause();
+        let job = target.queue.enqueue(None, "local", "fixture".into(), "source".into(), "target".into(), 0, false,
+            queue::QueueJob::LocalCopyOrMove { source: "source".into(), target: "target".into(), move_item: false, policy: queue::ConflictPolicy::Ask, flags: linscp_engine::transfer::TransferFlags::default() });
+        assert_eq!(target.dispatch(import("independent backup password", backup, true)).status, 409);
+        assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
+        assert!(target.queue.cancel(job));
+        let restored = target.dispatch(import("independent backup password", backup, true));
+        assert_eq!(restored.status, 200, "{}", restored.payload);
+        let sessions = SessionStore::load_from_dir(target_config.path(), target.secret_vault.as_ref()).unwrap();
+        assert_eq!(sessions.find("saved site").unwrap().password.as_deref(), Some("hidden session password"));
+        assert!(sessions.find("old").is_none());
+        assert!(matches!(target.secret_vault.read_vault_material(target_config.path(), linscp_platform::VaultMaterialKind::SshPrivate, reference.strip_prefix("vaultkey://").unwrap()).unwrap(), linscp_platform::VaultMaterialRead::Plaintext(_)));
+        assert_eq!(target.state.lock().unwrap().preferences.custom_install_scripts.get("mosh").unwrap(), "echo backup settings");
+        assert_eq!(target.dispatch(request("GET", "/api/bookmarks", json!({}))).payload["bookmarks"]["local"][0]["name"], "important bookmark");
+        assert!(linscp_engine::presets::TransferPresetStore::load_with_vault(target_config.path(), target.secret_vault.as_ref()).unwrap().find("backup preset").is_some());
+        assert!(target.read_workspace_store(&target_config.path().join("workspaces.json")).unwrap()["workspaces"].get("saved workspace").is_some());
+        assert_eq!(ops::read_custom_commands_with_vault(target_config.path(), target.secret_vault.as_ref()).unwrap(), commands);
+        assert_eq!(monitor::load_settings_with_vault(target_config.path(), target.secret_vault.as_ref()).unwrap(), linscp_types::MonitorSettingsDocument::default());
+        assert!(SyncState::load_with_vault(&target_sync, target.secret_vault.as_ref()).unwrap().lookup("fixture").is_none());
+        assert!(matches!(target.secret_vault.read_protected_file(&target_cleanup_path, &target_cleanup_domain).unwrap(), linscp_platform::ProtectedFileRead::Plaintext(_)));
+        let foreign = target_config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "b".repeat(32)));
+        assert!(matches!(target.secret_vault.read_protected_file(&foreign, &source_cleanup_domain).unwrap(), linscp_platform::ProtectedFileRead::Missing));
+        assert_eq!(target.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_eq!(target.dispatch(import("independent backup password", backup, true)).status, 423);
+        drop(target);
+        let target = CommanderService::desktop_application(target_config.path().into(), Arc::new(NativeLocalFs::new()), Ok(target_app.path().into()));
+        assert_ne!(target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"source vault password"}))).status, 200);
+        assert_eq!(target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"target vault password"}))).status, 200);
+        assert!(SessionStore::load_from_dir(target_config.path(), target.secret_vault.as_ref()).unwrap().find("saved site").is_some());
+    }
+
+    #[test]
+    fn desktop_application_selects_container_and_fails_closed() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        assert_eq!(service.dispatch(request("GET", "/api/vault/status", json!({}))).payload["vault"], "setup_required");
+        assert!(!app.path().join("linscp.dat").exists());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"test password"}))).status, 200);
+        assert!(app.path().join("linscp.dat").is_file());
+        assert!(!config.path().join("sessions.key").exists());
+        drop(service);
+        let bad_config = tempfile::tempdir().unwrap();
+        let failed = CommanderService::desktop_application(bad_config.path().into(), Arc::new(NativeLocalFs::new()), Err("no executable directory".into()));
+        assert_ne!(failed.dispatch(request("POST", "/api/vault/unlock", json!({"password":"test password"}))).status, 200);
+        assert!(!bad_config.path().join("sessions.key").exists());
+        let overlap = CommanderService::desktop_application(app.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert!(!overlap.has_config_lock());
+        assert!(overlap.retry_config_lock().is_err());
+    }
+
+    #[test]
+    fn container_service_dispatch_lifecycle_and_key_session_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let path = app.path().join("linscp.dat");
+        let service = CommanderService::desktop_application(dir.path().to_path_buf(), Arc::new(NativeLocalFs::new()), Ok(app.path().to_path_buf()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        assert_eq!(service.dispatch(request("GET", "/api/vault/status", json!({}))).payload["vault"], "setup_required");
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
+        let key = service.dispatch(request("POST", "/api/vault/keys/import", json!({"name":"fixture", "private_key":"private fixture"})));
+        assert_eq!(key.status, 200, "{}", key.payload);
+        let reference = key.payload["reference"].as_str().unwrap().to_string();
+        let saved = service.dispatch(request("POST", "/api/sessions/save", json!({"name":"site", "session":{
+            "protocol":"sftp", "host":"example.test", "username":"alice", "password":"hidden password", "keyfile":reference
+        }})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let blocked = service.dispatch(request("POST", "/api/vault/keys/delete", json!({"reference":reference,"confirm":true})));
+        assert_eq!(blocked.status, 409, "{}", blocked.payload);
+        let full_backup = service.dispatch(request("POST", "/api/backup/export", json!({"password":"long backup password"})));
+        assert_eq!(full_backup.status, 200, "{}", full_backup.payload);
+        let exported = service.dispatch(request("POST", "/api/vault/export", json!({"password":"backup password"})));
+        assert_eq!(exported.status, 200, "{}", exported.payload);
+        assert!(!BASE64_STD.decode(exported.payload["data_base64"].as_str().unwrap()).unwrap().windows(b"private fixture".len()).any(|b| b == b"private fixture"));
+        let before = std::fs::read(&path).unwrap();
+        {
+            let guard = service.config_lock.lock().unwrap();
+            let lock = guard.as_ref().unwrap();
+            let restore = linscp_engine::backup::import_backup_transactional(dir.path(), &linscp_engine::backup::BackupBundle::default(), service.secret_vault.as_ref(), lock);
+            assert!(restore.unwrap_err().contains("not supported"));
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        assert!(!before.windows(b"hidden password".len()).any(|b| b == b"hidden password"));
+        assert!(!dir.path().join("sessions.key").exists());
+        assert!(!dir.path().join("sessions.ini").exists());
+        assert!(!dir.path().join("keys").exists());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_eq!(service.dispatch(request("GET", "/api/vault/status", json!({}))).payload["vault"], "locked");
+        assert_ne!(service.dispatch(request("GET", "/api/sessions", json!({}))).status, 200);
+        assert_ne!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"wrong password"}))).status, 200);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
+        let list = service.dispatch(request("GET", "/api/sessions", json!({})));
+        assert_eq!(list.status, 200, "{}", list.payload);
+        assert_eq!(list.payload["sessions"][0]["private_key"], reference);
+        let store = SessionStore::load_from_dir(dir.path(), service.secret_vault.as_ref()).unwrap();
+        assert_eq!(store.find("site").unwrap().password.as_deref(), Some("hidden password"));
+    }
+
+    #[tokio::test]
+    async fn desktop_container_console_session_survives_restart_and_rejects_tampering() {
+        let config = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let key = source.path().join("client.key");
+        std::fs::write(&key, b"private fixture from console").unwrap();
+        let container = app.path().join("linscp.dat");
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
+        let command = format!("savesession console sftp://alice:console-secret@example.test -privatekey=\"{}\"", key.display());
+        let saved = service.dispatch_async(request("POST", "/api/command/exec", json!({"command":command}))).await;
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        assert_eq!(saved.payload["success"], true, "{}", saved.payload);
+        let store = SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap();
+        let site = store.find("console").unwrap();
+        let reference = site.private_key.as_ref().unwrap();
+        assert!(reference.starts_with("vaultkey://"));
+        assert_eq!(site.password.as_deref(), Some("console-secret"));
+        let original = std::fs::read(&container).unwrap();
+        assert!(!original.windows(b"console-secret".len()).any(|w| w == b"console-secret"));
+        assert!(!original.windows(b"private fixture from console".len()).any(|w| w == b"private fixture from console"));
+        assert!(!config.path().join("sessions.ini").exists());
+        assert!(!config.path().join("sessions.key").exists());
+        assert!(!config.path().join("keys").exists());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("GET", "/api/vault/status", json!({}))).payload["vault"], "locked");
+        assert_ne!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"wrong password"}))).status, 200);
+        assert_eq!(std::fs::read(&container).unwrap(), original);
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
+        let store = SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap();
+        assert_eq!(store.find("console").unwrap().password.as_deref(), Some("console-secret"));
+        drop(service);
+        let mut corrupted = original.clone();
+        let last = corrupted.len() - 1;
+        corrupted[last] ^= 1;
+        std::fs::write(&container, &corrupted).unwrap();
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_ne!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
+        assert_eq!(std::fs::read(&container).unwrap(), corrupted);
+    }
+
+    #[test]
+    fn desktop_container_key_session_interchange_roundtrip() {
+        let app1 = tempfile::tempdir().unwrap();
+        let cfg1 = tempfile::tempdir().unwrap();
+        let app2 = tempfile::tempdir().unwrap();
+        let cfg2 = tempfile::tempdir().unwrap();
+        let source = CommanderService::desktop_application(cfg1.path().into(), Arc::new(NativeLocalFs::new()), Ok(app1.path().into()));
+        let target = CommanderService::desktop_application(cfg2.path().into(), Arc::new(NativeLocalFs::new()), Ok(app2.path().into()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        for svc in [&source, &target] {
+            let r = svc.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"})));
+            assert_eq!(r.status, 200, "{}", r.payload);
+        }
+        let key = source.dispatch(request("POST", "/api/vault/keys/import", json!({"name":"portable key", "private_key":"private ssh material"})));
+        assert_eq!(key.status, 200, "{}", key.payload);
+        let preset = source.dispatch(request("POST", "/api/presets/save", json!({"name":"portable preset", "mask":"*.txt"})));
+        assert_eq!(preset.status, 200, "{}", preset.payload);
+        assert!(!cfg1.path().join("transfer-presets.ini").exists());
+        let saved = source.dispatch(request("POST", "/api/sessions/save", json!({"name":"portable", "session":{
+            "protocol":"sftp", "host":"example.test", "username":"alice", "password":"session secret", "keyfile":key.payload["reference"], "preset":"portable preset"
+        }})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let export = source.dispatch(request("POST", "/api/vault/export", json!({"password":"interchange password", "include_vault_keys":true})));
+        assert_eq!(export.status, 200, "{}", export.payload);
+        let data = export.payload["data_base64"].as_str().unwrap();
+        let target_path = app2.path().join("linscp.dat");
+        let before = std::fs::read(&target_path).unwrap();
+        let bad = target.dispatch(request("POST", "/api/vault/import", json!({"password":"wrong password", "data_base64":data})));
+        assert_ne!(bad.status, 200);
+        assert_eq!(std::fs::read(&target_path).unwrap(), before);
+        let imported = target.dispatch(request("POST", "/api/vault/import", json!({"password":"interchange password", "data_base64":data})));
+        assert_eq!(imported.status, 200, "{}", imported.payload);
+        let store = SessionStore::load_from_dir(cfg2.path(), target.secret_vault.as_ref()).unwrap();
+        let site = store.find("portable").unwrap();
+        assert_eq!(site.password.as_deref(), Some("session secret"));
+        assert_eq!(site.preset, "portable preset");
+        let presets = linscp_engine::presets::TransferPresetStore::load_with_vault(cfg2.path(), target.secret_vault.as_ref()).unwrap();
+        assert_eq!(presets.find("portable preset").unwrap().mask, "*.txt");
+        assert!(!cfg2.path().join("transfer-presets.ini").exists());
+        let id = site.private_key.as_deref().unwrap().strip_prefix("vaultkey://").unwrap();
+        match target.secret_vault.read_vault_material(cfg2.path(), linscp_platform::VaultMaterialKind::SshPrivate, id).unwrap() {
+            linscp_platform::VaultMaterialRead::Plaintext(bytes) => assert_eq!(bytes.as_slice(), b"private ssh material"),
+            _ => panic!("Imported SSH key is missing"),
+        }
+        assert!(!cfg2.path().join("sessions.ini").exists());
+        assert!(!cfg2.path().join("keys").exists());
+    }
+
+    #[test]
+    fn container_offlineotp_import_is_atomic_for_sessions_and_materials() {
+        use linscp_engine::container_credentials::{ContainerSessionVault, CredentialContainer, NewSshKey, NewTlsMaterial};
+        let source_dir = tempfile::tempdir().unwrap();
+        let source_file = CredentialContainer::acquire(&source_dir.path().join("vault.dat")).unwrap();
+        source_file.create("test password").unwrap();
+        let source = ContainerSessionVault::new(source_dir.path(), source_file.unlock("test password").ok().unwrap()).unwrap();
+        let key_id = "11111111111111111111111111111111";
+        let tls_id = "22222222222222222222222222222222";
+        let mut site = StoredSite::new("site", ProtocolScheme::Sftp, "example.test");
+        site.private_key = Some(format!("vaultkey://{key_id}"));
+        site.extra_fields.insert("tls_certificate_key_file".into(), format!("vaulttls://{tls_id}"));
+        let mut sessions = SessionStore::new();
+        sessions.upsert(site);
+        source.save_sessions_with_materials(&sessions,
+            &[NewSshKey { id: key_id, private: b"private material", label: "key", public_key: "ssh-ed25519 public" }],
+            &[NewTlsMaterial { id: tls_id, data: b"tls private" }], &[]).unwrap();
+        let entries = offlineotp_entries_from_sessions(&sessions, source_dir.path(), &source, None, true).unwrap();
+        let target_dir = tempfile::tempdir().unwrap();
+        let target_path = target_dir.path().join("vault.dat");
+        let target_file = CredentialContainer::acquire(&target_path).unwrap();
+        target_file.create("test password").unwrap();
+        let target = ContainerSessionVault::new(target_dir.path(), target_file.unlock("test password").ok().unwrap()).unwrap();
+        let mut bad = entries.clone();
+        for entry in &mut bad {
+            if let CredentialEntry::Login(login) = entry { login.metadata.insert(OFFLINEOTP_TLS_KEY_B64.into(), "invalid base64".into()); }
+        }
+        let before = std::fs::read(&target_path).unwrap();
+        assert!(import_offlineotp_entries(target_dir.path(), SessionStore::new(), offlineotp_vault::ImportedCredentialVault { entries: bad, ignored_entries: 0 }, &target, None, false).is_err());
+        assert_eq!(std::fs::read(&target_path).unwrap(), before);
+        let mut unsupported = entries.clone();
+        let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
+        hostkeys.upsert("example.test", 22, "ssh-ed25519", "SHA256:AbCdEf123").unwrap();
+        for entry in &mut unsupported {
+            if let CredentialEntry::Login(login) = entry { login.metadata.insert(OFFLINEOTP_CACHED_HOSTKEYS_B64.into(), BASE64_STD.encode(hostkeys.serialize())); }
+        }
+        let result = import_offlineotp_entries(target_dir.path(), SessionStore::new(), offlineotp_vault::ImportedCredentialVault { entries: unsupported, ignored_entries: 0 }, &target, None, false).unwrap();
+        assert_eq!(result.0, 1);
+        let imported_hostkeys = linscp_engine::hostkeys::HostKeyCache::load_protected(&target_dir.path().join("sshhostkeys"), &target).unwrap();
+        assert_eq!(imported_hostkeys.lookup("example.test", 22, "ssh-ed25519"), Some("SHA256:AbCdEf123"));
+        assert!(!target_dir.path().join("sshhostkeys").exists());
+        let loaded = SessionStore::load_from_dir(target_dir.path(), &target).unwrap();
+        let saved = loaded.find("site").unwrap();
+        let reference = saved.private_key.as_deref().unwrap();
+        assert_eq!(read_offlineotp_keypair(reference, target_dir.path(), &target).unwrap().1, "private material");
+        let tls_ref = saved.extra_fields.get("tls_certificate_key_file").unwrap();
+        assert_eq!(read_tls_blob_for_export(tls_ref, target_dir.path(), &target, "TLS key").unwrap(), b"tls private");
+        assert!(!target_dir.path().join("keys").exists());
+        assert!(!target_dir.path().join("sessions.ini").exists());
+        let mut intentions = auto_reconnect::Intentions::new();
+        intentions.insert("site".into(), auto_reconnect::Identity::of(saved));
+        auto_reconnect::save(target_dir.path(), &target, &intentions).unwrap();
+        import_offlineotp_entries(target_dir.path(), loaded, offlineotp_vault::ImportedCredentialVault { entries, ignored_entries: 0 }, &target, None, true).unwrap();
+        assert!(auto_reconnect::load(target_dir.path(), &target).unwrap().is_empty());
+        assert!(!target_dir.path().join("auto-reconnect.json").exists());
+    }
+
+    #[test]
+    fn container_offlineotp_import_preserves_standalone_keys_without_sessions() {
+        use linscp_engine::container_credentials::{ContainerSessionVault, CredentialContainer};
+        let dir = tempfile::tempdir().unwrap();
+        let file = CredentialContainer::acquire(&dir.path().join("vault.dat")).unwrap();
+        file.create("test password").unwrap();
+        let vault = ContainerSessionVault::new(dir.path(), file.unlock("test password").ok().unwrap()).unwrap();
+        let key = SshKeyRecord { label: format!("{OFFLINEOTP_VAULT_KEY_PREFIX}11111111111111111111111111111111:My key"), public_key: "ssh-ed25519 public".into(), private_key: "private key".into(), host: String::new(), port: 0, username: String::new(), password: String::new() };
+        let imported = offlineotp_vault::ImportedCredentialVault { entries: vec![CredentialEntry::SshKey(key)], ignored_entries: 0 };
+        assert_eq!(import_offlineotp_entries(dir.path(), SessionStore::new(), imported.clone(), &vault, None, false).unwrap().0, 0);
+        let path = dir.path().join("vault.dat");
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(import_offlineotp_entries(dir.path(), SessionStore::new(), imported.clone(), &vault, None, false).unwrap().0, 0);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let mut conflicting = imported;
+        if let CredentialEntry::SshKey(key) = &mut conflicting.entries[0] { key.label = format!("{OFFLINEOTP_VAULT_KEY_PREFIX}11111111111111111111111111111111:Different label"); }
+        assert!(import_offlineotp_entries(dir.path(), SessionStore::new(), conflicting, &vault, None, false).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let exported = offlineotp_entries_from_sessions(&SessionStore::new(), dir.path(), &vault, None, true).unwrap();
+        assert_eq!(exported.len(), 1);
+        match &exported[0] {
+            CredentialEntry::SshKey(key) => { assert_eq!(key.private_key, "private key"); assert!(key.label.ends_with(":My key")); },
+            _ => panic!("Expected a standalone key"),
+        }
+        assert!(!dir.path().join("keys").exists());
+    }
+
+    #[test]
+    fn container_offlineotp_export_reads_material_without_legacy_fallback() {
+        use linscp_engine::container_credentials::{ContainerSessionVault, CredentialContainer, NewSshKey, NewPublicKey, NewTlsMaterial};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.dat");
+        let file = CredentialContainer::acquire(&path).unwrap();
+        file.create("test password").unwrap();
+        let bridge = ContainerSessionVault::new(dir.path(), file.unlock("test password").ok().unwrap()).unwrap();
+        let key_id = "11111111111111111111111111111111";
+        let pub_id = "22222222222222222222222222222222";
+        let tls_id = "33333333333333333333333333333333";
+        bridge.save_sessions_with_materials(&SessionStore::new(),
+            &[NewSshKey { id: key_id, private: b"private text", label: "my key", public_key: "ssh-ed25519 public" }],
+            &[NewTlsMaterial { id: tls_id, data: b"private tls" }],
+            &[NewPublicKey { id: pub_id, public_key: "ssh-ed25519 publiconly" }]).unwrap();
+        let (public, private) = read_offlineotp_keypair(&format!("vaultkey://{key_id}"), dir.path(), &bridge).unwrap();
+        assert_eq!(public, "ssh-ed25519 public");
+        assert_eq!(private, "private text");
+        assert_eq!(read_offlineotp_keypair(&format!("vaultpub://{pub_id}"), dir.path(), &bridge).unwrap().0, "ssh-ed25519 publiconly");
+        assert_eq!(read_tls_blob_for_export(&format!("vaulttls://{tls_id}"), dir.path(), &bridge, "TLS key").unwrap(), b"private tls");
+        let entries = offlineotp_entries_from_sessions(&SessionStore::new(), dir.path(), &bridge, None, true).unwrap();
+        assert_eq!(entries.len(), 2);
+        let keydir = dir.path().join("keys");
+        std::fs::create_dir(&keydir).unwrap();
+        let missing = "44444444444444444444444444444444";
+        std::fs::write(keydir.join(format!("{missing}.pub")), b"legacy material").unwrap();
+        assert!(read_offlineotp_keypair(&format!("vaultpub://{missing}"), dir.path(), &bridge).is_err());
+        bridge.lock().unwrap();
+        assert!(read_offlineotp_keypair(&format!("vaultkey://{key_id}"), dir.path(), &bridge).is_err());
+        assert!(offlineotp_entries_from_sessions(&SessionStore::new(), dir.path(), &bridge, None, true).is_err());
+    }
+
+    #[test]
+    fn container_session_staging_commits_atomically() {
+        use linscp_engine::container_credentials::{ContainerSessionVault, CredentialContainer};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.dat");
+        let key_path = dir.path().join("id_key");
+        std::fs::write(&key_path, b"private ssh material").unwrap();
+        let file = CredentialContainer::acquire(&path).unwrap();
+        file.create("test password").unwrap();
+        let bridge = ContainerSessionVault::new(dir.path(), file.unlock("test password").ok().unwrap()).unwrap();
+        let mut site = StoredSite::new("site", ProtocolScheme::Sftp, "example.test");
+        site.private_key = Some(key_path.to_string_lossy().into_owned());
+        site.tunnel.keyfile = site.private_key.clone();
+        let mut staged = Vec::new();
+        stage_session_ssh_keys(&mut site, &mut staged).unwrap();
+        assert_eq!(staged.len(), 1);
+        assert_eq!(site.private_key, site.tunnel.keyfile);
+        let id = staged[0].id.clone();
+        let mut store = SessionStore::new();
+        site.extra_fields.insert("tls_certificate_key_file".into(), "vaulttls://22222222222222222222222222222222".into());
+        store.upsert(site.clone());
+        let materials: Vec<_> = staged.iter().map(StagedSessionKey::as_import).collect();
+        let before = std::fs::read(&path).unwrap();
+        assert!(store.save_with_materials(dir.path(), &bridge, &materials).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        site.extra_fields.clear();
+        store.upsert(site);
+        store.save_with_materials(dir.path(), &bridge, &materials).unwrap();
+        assert_eq!(bridge.read_ssh_key(&id).unwrap().as_slice(), b"private ssh material");
+        assert!(SessionStore::load_from_dir(dir.path(), &bridge).unwrap().find("site").is_some());
+        assert!(!dir.path().join("keys").exists());
+        assert!(!dir.path().join("sessions.ini").exists());
+    }
+
+    #[test]
+    fn container_key_materialization_uses_container_and_cleans_stages() {
+        use linscp_engine::container_credentials::{ContainerSessionVault, CredentialContainer, NewSshKey, NewTlsMaterial};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.dat");
+        let vault = CredentialContainer::acquire(&path).unwrap();
+        vault.create("test password").unwrap();
+        let unlocked = vault.unlock("test password").ok().unwrap();
+        let bridge = ContainerSessionVault::new(dir.path(), unlocked).unwrap();
+        let ssh_id = "11111111111111111111111111111111";
+        let tls_id = "22222222222222222222222222222222";
+        let key = NewSshKey { id: ssh_id, private: b"private SSH material", label: "key", public_key: "ssh-ed25519 public" };
+        let tls = NewTlsMaterial { id: tls_id, data: b"private TLS material" };
+        bridge.save_sessions_with_materials(&SessionStore::new(), &[key], &[tls], &[]).unwrap();
+        let mut spec = linscp_engine::url_and_raw::ParsedSiteSpec::default();
+        spec.session.keyfile = Some(format!("vaultkey://{ssh_id}"));
+        spec.raw_fields.insert("tls_certificate_key_file".into(), format!("vaulttls://{tls_id}"));
+        let staged = materialize_vault_key_paths(&mut spec, dir.path(), &bridge).unwrap();
+        let ssh_path = PathBuf::from(spec.session.keyfile.as_ref().unwrap());
+        let pub_path = PathBuf::from(format!("{}.pub", ssh_path.display()));
+        let tls_path = PathBuf::from(spec.raw_fields.get("tls_certificate_key_file").unwrap());
+        assert_eq!(std::fs::read(&ssh_path).unwrap(), b"private SSH material");
+        assert_eq!(std::fs::read(&pub_path).unwrap(), b"ssh-ed25519 public");
+        assert_eq!(std::fs::read(&tls_path).unwrap(), b"private TLS material");
+        assert!(!dir.path().join("keys").exists());
+        drop(staged);
+        assert!(!ssh_path.exists() && !pub_path.exists() && !tls_path.exists());
+        let mut missing = linscp_engine::url_and_raw::ParsedSiteSpec::default();
+        missing.session.keyfile = Some("vaultkey://ffffffffffffffffffffffffffffffff".into());
+        assert!(materialize_vault_key_paths(&mut missing, dir.path(), &bridge).is_err());
+        bridge.lock().unwrap();
+        let mut locked = linscp_engine::url_and_raw::ParsedSiteSpec::default();
+        locked.session.keyfile = Some(format!("vaultkey://{ssh_id}"));
+        assert!(materialize_vault_key_paths(&mut locked, dir.path(), &bridge).is_err());
+    }
 
     /// The native dispatcher is single-user, even if a legacy accounts file
     /// exists. These compatibility endpoints must not imply authentication

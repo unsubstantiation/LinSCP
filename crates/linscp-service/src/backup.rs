@@ -96,6 +96,47 @@ impl CommanderService {
         }
     }
 
+    /// Caller holds the exclusive configuration activity permit.
+    fn execute_container_backup_restore(&self, snapshot: &[u8]) -> Result<(), ApiReply> {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
+        let cfg = self.config_root();
+        if !self.secret_vault.supports_session_material_transactions() { return Err(api_error(400, "This desktop container backup cannot be restored by the legacy vault.")); }
+        match self.secret_vault.status(&cfg) {
+            Ok("unlocked") => {},
+            Ok(_) => return Err(api_error(423, "Unlock the local vault before restoring a full backup.")),
+            Err(error) => return Err(api_error(500, error.to_string())),
+        }
+        if let Err(error) = self.ensure_full_restore_quiescent() { return Err(api_error(409, error)); }
+        let preview = linscp_engine::container_credentials::validate_container_snapshot(snapshot).map_err(|e| api_error(400, e))?;
+        if let Some(monitor) = preview.monitor { monitor::validate_settings(monitor).map_err(|e| api_error(400, e))?; }
+        let log_path = Self::resolve_xml_log_path(&cfg, &preview.preferences).map_err(|e| api_error(400, format!("Invalid backup preferences: {e}")))?;
+        match self.secret_vault.restore_container_snapshot(&cfg, snapshot) {
+            Ok(true) => {},
+            Ok(false) => return Err(api_error(500, "Container restore is unavailable.")),
+            Err(error) => {
+                // A failure after atomic publication can leave either version on disk.
+                // Force a reload instead of continuing with stale in-memory state.
+                let _ = self.secret_vault.lock();
+                self.queue.set_xml_log_path(None);
+                let mut state = self.state.lock().expect("state mutex");
+                state.preferences = UserPreferences::default();
+                state.auto_retry_at.clear();
+                state.auto_suspended.clear();
+                return Err(api_error(500, format!("Restore could not be confirmed: {error}. The vault was locked; unlock and inspect it before retrying.")));
+            }
+        }
+        self.queue.set_xml_log_path(log_path);
+        self.queue.clear_finished();
+        let mut state = self.state.lock().expect("state mutex");
+        state.preferences = preview.preferences;
+        state.auto_retry_at.clear();
+        state.auto_suspended.clear();
+        state.auto_pending.clear();
+        state.pending_sites.clear();
+        state.challenges.clear();
+        Ok(())
+    }
+
     pub(super) fn handle_full_backup_import(&self, mut body: Value) -> ApiReply {
         const MAX_BACKUP: usize = 16 * 1024 * 1024;
         const MAX_ENCRYPTED: usize = MAX_BACKUP + 64;
@@ -119,9 +160,14 @@ impl CommanderService {
             if decoded.len() > MAX_ENCRYPTED {
                 return Err(api_error(400, "Full backups are limited to 16 MiB in the GUI."));
             }
-            let bundle = linscp_engine::backup::open_encrypted_backup(&decoded, password)
-                .map_err(|error| api_error(400, error))?;
-            self.execute_full_backup_restore(&bundle)
+            if linscp_engine::backup::is_container_backup(&decoded) {
+                let snapshot = linscp_engine::backup::open_container_backup(&decoded, password).map_err(|error| api_error(400, error))?;
+                self.execute_container_backup_restore(&snapshot)
+            } else {
+                if self.secret_vault.supports_session_material_transactions() { return Err(api_error(400, "Legacy full backups cannot be restored to the desktop container; use key/session import instead.")); }
+                let bundle = linscp_engine::backup::open_encrypted_backup(&decoded, password).map_err(|error| api_error(400, error))?;
+                self.execute_full_backup_restore(&bundle)
+            }
         })();
         if let Some(Value::String(password)) = body.get_mut("password") {
             zeroize::Zeroize::zeroize(password);
@@ -165,11 +211,20 @@ impl CommanderService {
         if bytes.len() > MAX_CLI_BACKUP {
             return reply_err(format!("Cannot restore backup from '{}': Backup exceeds size limit", tokens[2]));
         }
-        let bundle = match linscp_engine::backup::open_encrypted_backup(&bytes, &password) {
-            Ok(bundle) => bundle,
-            Err(error) => return reply_err(format!("Cannot restore backup from '{}': {error}", tokens[2])),
+        let restore = if linscp_engine::backup::is_container_backup(&bytes) {
+            match linscp_engine::backup::open_container_backup(&bytes, &password) {
+                Ok(snapshot) => self.execute_container_backup_restore(&snapshot),
+                Err(error) => return reply_err(format!("Cannot restore backup from '{}': {error}", tokens[2])),
+            }
+        } else {
+            if self.secret_vault.supports_session_material_transactions() { return reply_err("Legacy full backups cannot be restored to the desktop container; use key/session import instead.".into()); }
+            let bundle = match linscp_engine::backup::open_encrypted_backup(&bytes, &password) {
+                Ok(bundle) => bundle,
+                Err(error) => return reply_err(format!("Cannot restore backup from '{}': {error}", tokens[2])),
+            };
+            self.execute_full_backup_restore(&bundle)
         };
-        match self.execute_full_backup_restore(&bundle) {
+        match restore {
             Ok(()) => ApiReply {
                 status: 200,
                 payload: json!({
@@ -198,6 +253,7 @@ impl CommanderService {
                 .write_bytes_atomic(&dest, bytes)
                 .map_err(|e| e.to_string())?;
         } else {
+            self.secret_vault.validate_container_export_destination(Path::new(&dest)).map_err(|e| e.to_string())?;
             linscp_platform::write_owner_only_file_atomic(Path::new(&dest), bytes)
                 .map_err(|e| e.to_string())?;
         }
@@ -213,9 +269,17 @@ impl CommanderService {
             if self.secret_vault.load_master_key(&cfg).map_err(|e| e.to_string())?.is_none() {
                 return Err("Unlock the local vault before using a full backup.".into());
             }
-            let bundle = linscp_engine::backup::export_backup(&cfg, self.secret_vault.as_ref())?;
-            let bytes = linscp_engine::backup::seal_backup(&bundle, password)?;
-            if bytes.len() > MAX_BACKUP { return Err("Full backups are limited to 16 MiB in the GUI.".into()); }
+            let bytes = if self.secret_vault.supports_session_material_transactions() {
+                let snapshot = self.secret_vault.export_container_snapshot(&cfg).map_err(|e| e.to_string())?.ok_or("Container backup is unavailable")?;
+                let preview = linscp_engine::container_credentials::validate_container_snapshot(&snapshot)?;
+                if let Some(monitor) = preview.monitor { monitor::validate_settings(monitor)?; }
+                Self::resolve_xml_log_path(&cfg, &preview.preferences)?;
+                linscp_engine::backup::seal_container_backup(&snapshot, password)?
+            } else {
+                let bundle = linscp_engine::backup::export_backup(&cfg, self.secret_vault.as_ref())?;
+                linscp_engine::backup::seal_backup(&bundle, password)?
+            };
+            if bytes.len() > MAX_BACKUP + 64 { return Err("Full backups are limited to 16 MiB in the GUI.".into()); }
             let filename = format!("linscp-full-backup-{}.lscpbak", unix_now_seconds());
             let saved_path = match body.get("save_dir").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
                 Some(dir) => Some(self.write_backup_export_to_dir(dir, &filename, &bytes)?),

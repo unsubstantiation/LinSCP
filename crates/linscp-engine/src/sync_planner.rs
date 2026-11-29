@@ -316,6 +316,10 @@ impl SyncState {
                 ));
             }
         };
+        Self::parse(&text, path)
+    }
+
+    fn parse(text: &str, path: &Path) -> Result<Self, String> {
         let mut state = Self::default();
         for raw in text.lines() {
             let line = raw.trim_end_matches('\r');
@@ -343,7 +347,30 @@ impl SyncState {
         Ok(state)
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), String> {
+    pub fn load_with_vault(path: &Path, vault: &dyn linscp_platform::SecretVault) -> Result<Self, String> {
+        if !vault.supports_session_material_transactions() { return Self::load(path); }
+        let domain = Self::protected_domain(path)?;
+        match crate::protected_file::read(path, &domain, vault)? {
+            None => Ok(Self::default()),
+            Some(bytes) => Self::parse(std::str::from_utf8(&bytes).map_err(|e| format!("Invalid synchronization state '{}': {e}", path.display()))?, path),
+        }
+    }
+
+    fn protected_domain(path: &Path) -> Result<String, String> {
+        let hash = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".state"))
+            .filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            .ok_or("Invalid synchronization state filename")?;
+        Ok(format!("sync:{hash}"))
+    }
+
+    pub fn save_with_vault(&self, path: &Path, vault: &dyn linscp_platform::SecretVault) -> Result<(), String> {
+        if !vault.supports_session_material_transactions() { return self.save(path); }
+        let domain = Self::protected_domain(path)?;
+        let out = zeroize::Zeroizing::new(self.render());
+        crate::protected_file::write(path, &domain, vault, out.as_bytes())
+    }
+
+    fn render(&self) -> String {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -358,6 +385,11 @@ impl SyncState {
                 e.size
             ));
         }
+        out
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let out = zeroize::Zeroizing::new(self.render());
         write_private_file_atomic(path, out.as_bytes())
             .map_err(|e| format!("Cannot write the synchronization state '{}': {e}", path.display()))
     }

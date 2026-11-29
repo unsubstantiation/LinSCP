@@ -412,6 +412,9 @@ pub fn export_backup(
     config_dir: &Path,
     vault: &dyn SecretVault,
 ) -> Result<BackupBundle, String> {
+    if !vault.supports_legacy_full_backup() {
+        return Err("Full backup is not yet supported by this vault; use key/session export instead.".into());
+    }
     if restore_recovery_required(config_dir)? {
         return Err("Unlock the local vault and recover the interrupted restore before exporting a backup.".into());
     }
@@ -691,6 +694,7 @@ pub fn recover_interrupted_restore(
     vault: &dyn SecretVault,
     lock: &linscp_platform::ConfigDirectoryLock,
 ) -> Result<bool, String> {
+    if !vault.supports_legacy_full_backup() { return Err("Legacy full-backup recovery is not supported by this vault.".into()); }
     if !lock.covers_directory(config_dir) { return Err("Configuration lock does not match the restore directory.".into()); }
     crate::restore_journal::recover(config_dir, vault)
 }
@@ -894,6 +898,7 @@ pub fn import_backup_transactional(
     vault: &dyn SecretVault,
     lock: &linscp_platform::ConfigDirectoryLock,
 ) -> Result<(), String> {
+    if !vault.supports_legacy_full_backup() { return Err("Legacy full-backup restore is not supported by this vault.".into()); }
     if !lock.covers_directory(config_dir) {
         return Err("Configuration lock does not match the restore directory.".into());
     }
@@ -966,9 +971,53 @@ pub fn open_encrypted_backup(bytes: &[u8], password: &str) -> Result<BackupBundl
     deserialize_backup(&plaintext)
 }
 
+/// Portable desktop container backup. Its separate authenticated magic keeps it
+/// distinct from both the live vault and the legacy multi-file backup format.
+const CONTAINER_BACKUP_MAGIC: &[u8; 8] = b"LSCPBKC1";
+const CONTAINER_BACKUP_LIMIT: usize = 16 * 1024 * 1024;
+pub fn is_container_backup(bytes: &[u8]) -> bool { bytes.starts_with(CONTAINER_BACKUP_MAGIC) }
+
+pub fn seal_container_backup(snapshot: &[u8], password: &str) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    use rand::RngCore;
+    if snapshot.len() > CONTAINER_BACKUP_LIMIT { return Err("Backup exceeds size limit".into()); }
+    crate::container_credentials::validate_container_snapshot(snapshot)?;
+    let mut salt = [0u8; 16];
+    let mut nonce = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut salt);
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let key = backup_key(password, &salt)?;
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(&*key).map_err(|_| "Invalid backup key")?;
+    let mut header = CONTAINER_BACKUP_MAGIC.to_vec();
+    header.extend_from_slice(&salt);
+    header.extend_from_slice(&nonce);
+    let ciphertext = cipher.encrypt(aes_gcm::Nonce::from_slice(&nonce), Payload { msg: snapshot, aad: &header }).map_err(|_| "Could not encrypt backup")?;
+    header.extend_from_slice(&ciphertext);
+    Ok(header)
+}
+
+pub fn open_container_backup(bytes: &[u8], password: &str) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    const HEADER: usize = 36;
+    if bytes.len() < HEADER + 16 || bytes.len() > CONTAINER_BACKUP_LIMIT + HEADER + 16 || !is_container_backup(bytes) {
+        return Err("Not a valid encrypted desktop container backup.".into());
+    }
+    let key = backup_key(password, &bytes[8..24])?;
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(&*key).map_err(|_| "Invalid backup key")?;
+    let plaintext = zeroize::Zeroizing::new(cipher.decrypt(aes_gcm::Nonce::from_slice(&bytes[24..36]), Payload { msg: &bytes[HEADER..], aad: &bytes[..HEADER] }).map_err(|_| "Wrong backup password or corrupted backup")?);
+    crate::container_credentials::validate_container_snapshot(&plaintext)?;
+    Ok(plaintext)
+}
+
 pub fn export_backup_to_file(config_dir: &Path, dest_path: &Path, vault: &dyn SecretVault, password: &str) -> Result<(), String> {
-    let bundle = export_backup(config_dir, vault)?;
-    let bytes = seal_backup(&bundle, password)?;
+    vault.validate_container_export_destination(dest_path).map_err(|e| e.to_string())?;
+    let bytes = if vault.supports_session_material_transactions() {
+        let snapshot = vault.export_container_snapshot(config_dir).map_err(|e| e.to_string())?.ok_or("Container backup is unavailable")?;
+        seal_container_backup(&snapshot, password)?
+    } else {
+        let bundle = export_backup(config_dir, vault)?;
+        seal_backup(&bundle, password)?
+    };
     linscp_platform::write_owner_only_file_atomic(dest_path, &bytes).map_err(|e| e.to_string())
 }
 

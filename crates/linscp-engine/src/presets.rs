@@ -249,6 +249,24 @@ impl TransferPresetStore {
         Self::parse_ini(&text, &path.display().to_string())
     }
 
+    pub fn load_with_vault(config_dir: &Path, vault: &dyn linscp_platform::SecretVault) -> Result<Self, String> {
+        if !vault.supports_session_material_transactions() { return Self::load_from_dir(config_dir); }
+        let path = Self::default_path(config_dir);
+        match crate::protected_file::read(&path, "transfer-presets", vault)? {
+            Some(bytes) => {
+                let text = std::str::from_utf8(&bytes).map_err(|e| format!("Invalid transfer presets: {e}"))?;
+                Self::parse_ini(text, "application container")
+            }
+            None => Ok(Self::default()),
+        }
+    }
+
+    pub fn save_with_vault(&self, config_dir: &Path, vault: &dyn linscp_platform::SecretVault) -> Result<(), String> {
+        if !vault.supports_session_material_transactions() { return self.save_to_dir(config_dir); }
+        let text = zeroize::Zeroizing::new(self.serialize_ini());
+        crate::protected_file::write(&Self::default_path(config_dir), "transfer-presets", vault, text.as_bytes())
+    }
+
     pub fn parse_ini(text: &str, path_label: &str) -> Result<Self, String> {
         let mut store = Self::default();
         let mut current: Option<TransferPreset> = None;

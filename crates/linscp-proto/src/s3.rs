@@ -71,6 +71,7 @@ pub struct MultipartCheckpoint {
 pub struct MultipartResumeStore {
     entries: Mutex<HashMap<String, MultipartCheckpoint>>,
     sidecar_path: Option<PathBuf>,
+    vault: Option<(PathBuf, Arc<dyn linscp_platform::SecretVault>)>,
     // Serialize attempts sharing this store. This is process-local only;
     // separately constructed stores and other processes are not coordinated.
     upload_lock: Mutex<()>,
@@ -89,15 +90,43 @@ impl MultipartResumeStore {
         Arc::new(Self {
             entries: Mutex::new(initial),
             sidecar_path: Some(path),
+            vault: None,
             upload_lock: Mutex::new(()),
         })
     }
 
-    async fn get(&self, target_id: &str) -> Option<MultipartCheckpoint> {
-        self.entries.lock().await.get(target_id).cloned()
+    /// The vault backend stores each target independently; it never writes a
+    /// JSON sidecar and all reads/writes fail closed while locked.
+    pub fn with_vault(root: PathBuf, vault: Arc<dyn linscp_platform::SecretVault>) -> Arc<Self> {
+        Arc::new(Self { entries: Mutex::new(HashMap::new()), sidecar_path: None, vault: Some((root, vault)), upload_lock: Mutex::new(()) })
     }
 
-    async fn upsert(&self, target_id: String, cp: MultipartCheckpoint) {
+    fn vault_path(root: &Path, target_id: &str) -> (PathBuf, String) {
+        let hash = compute_digest_hex(DigestAlgorithm::Sha256, target_id.as_bytes());
+        (root.join(format!("s3-resume-{hash}.record")), format!("s3-resume:{hash}"))
+    }
+
+    async fn get(&self, target_id: &str) -> Result<Option<MultipartCheckpoint>, ProtoError> {
+        if let Some((root, vault)) = &self.vault {
+            let (path, domain) = Self::vault_path(root, target_id);
+            return match vault.read_protected_file(&path, &domain).map_err(|e| ProtoError::Transport(format!("Cannot read S3 checkpoint: {e}")))? {
+                linscp_platform::ProtectedFileRead::Missing => Ok(None),
+                linscp_platform::ProtectedFileRead::Plaintext(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| ProtoError::Transport(format!("Invalid S3 checkpoint: {e}"))),
+                linscp_platform::ProtectedFileRead::Unhandled => Err(ProtoError::Transport("S3 checkpoint vault is unavailable".into())),
+            };
+        }
+        Ok(self.entries.lock().await.get(target_id).cloned())
+    }
+
+    async fn upsert(&self, target_id: String, cp: MultipartCheckpoint) -> Result<(), ProtoError> {
+        if let Some((root, vault)) = &self.vault {
+            let (path, domain) = Self::vault_path(root, &target_id);
+            let bytes = Zeroizing::new(serde_json::to_vec(&cp).map_err(|e| ProtoError::Transport(format!("Cannot encode S3 checkpoint: {e}")))?);
+            if !vault.write_protected_file(&path, &domain, &bytes).map_err(|e| ProtoError::Transport(format!("Cannot persist S3 checkpoint: {e}")))? {
+                return Err(ProtoError::Transport("S3 checkpoint vault is unavailable".into()));
+            }
+            return Ok(());
+        }
         let mut guard = self.entries.lock().await;
         guard.insert(target_id, cp);
         if let Some(path) = &self.sidecar_path {
@@ -105,9 +134,17 @@ impl MultipartResumeStore {
                 let _ = linscp_platform::write_private_file_atomic(path, &json);
             }
         }
+        Ok(())
     }
 
-    async fn remove(&self, target_id: &str) {
+    async fn remove(&self, target_id: &str) -> Result<(), ProtoError> {
+        if let Some((root, vault)) = &self.vault {
+            let (path, domain) = Self::vault_path(root, target_id);
+            if !vault.remove_protected_file(&path, &domain).map_err(|e| ProtoError::Transport(format!("Cannot remove S3 checkpoint: {e}")))? {
+                return Err(ProtoError::Transport("S3 checkpoint vault is unavailable".into()));
+            }
+            return Ok(());
+        }
         let mut guard = self.entries.lock().await;
         guard.remove(target_id);
         if let Some(path) = &self.sidecar_path {
@@ -115,6 +152,7 @@ impl MultipartResumeStore {
                 let _ = linscp_platform::write_private_file_atomic(path, &json);
             }
         }
+        Ok(())
     }
 }
 
@@ -130,6 +168,7 @@ struct ConditionalUploadRecord {
 
 struct ConditionalUploadJournal {
     file: std::fs::File,
+    vault_record: Option<(Arc<dyn linscp_platform::SecretVault>, PathBuf, String)>,
 }
 
 // Open only ordinary, singly-linked journal files, never symlinks or other
@@ -154,8 +193,45 @@ fn sample_cleanup_record<T>(sample: &mut Vec<T>, item: T, seen: usize, rng: &mut
 }
 
 impl ConditionalUploadJournal {
-    fn create(directory: &Path, record: &ConditionalUploadRecord) -> Result<Self, ProtoError> {
+    fn create(directory: &Path, record: &ConditionalUploadRecord, vault: Option<&Arc<dyn linscp_platform::SecretVault>>) -> Result<Self, ProtoError> {
         linscp_platform::create_private_dir(directory).map_err(|e| ProtoError::Transport(format!("Cannot create S3 cleanup journal: {e}")))?;
+        if let Some(vault) = vault {
+            // Reuse an empty ownership lock only after acquiring it and
+            // confirming that no encrypted record still refers to it.
+            if let Ok(entries) = std::fs::read_dir(directory) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let Some(id) = name.strip_prefix("upload-").and_then(|s| s.strip_suffix(".lock")) else { continue; };
+                    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { continue; }
+                    let path = entry.path();
+                    let Some(file) = try_open_journal(&path) else { continue; };
+                    let domain = format!("s3-cleanup:{id}");
+                    match vault.read_protected_file(&path, &domain).map_err(|e| ProtoError::Transport(format!("Cannot inspect S3 cleanup record: {e}")))? {
+                        linscp_platform::ProtectedFileRead::Missing => {
+                            let bytes = Zeroizing::new(serde_json::to_vec(record).map_err(|e| ProtoError::Transport(format!("Cannot encode S3 cleanup record: {e}")))?);
+                            if !vault.write_protected_file(&path, &domain, &bytes).map_err(|e| ProtoError::Transport(format!("Cannot persist S3 cleanup record: {e}")))? {
+                                return Err(ProtoError::Transport("S3 cleanup vault is unavailable".into()));
+                            }
+                            return Ok(Self { file, vault_record: Some((vault.clone(), path, domain)) });
+                        }
+                        linscp_platform::ProtectedFileRead::Plaintext(_) => continue,
+                        linscp_platform::ProtectedFileRead::Unhandled => return Err(ProtoError::Transport("S3 cleanup vault is unavailable".into())),
+                    }
+                }
+            }
+            let mut random = [0u8; 16];
+            rand::thread_rng().fill_bytes(&mut random);
+            let id = random.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            let path = directory.join(format!("upload-{id}.lock"));
+            let file = linscp_platform::create_private_file(&path).map_err(|e| ProtoError::Transport(format!("Cannot create S3 cleanup lock: {e}")))?;
+            file.lock_exclusive().map_err(|e| ProtoError::Transport(format!("Cannot lock S3 cleanup record: {e}")))?;
+            let domain = format!("s3-cleanup:{id}");
+            let bytes = Zeroizing::new(serde_json::to_vec(record).map_err(|e| ProtoError::Transport(format!("Cannot encode S3 cleanup record: {e}")))?);
+            if !vault.write_protected_file(&path, &domain, &bytes).map_err(|e| ProtoError::Transport(format!("Cannot persist S3 cleanup record: {e}")))? {
+                return Err(ProtoError::Transport("S3 cleanup vault is unavailable".into()));
+            }
+            return Ok(Self { file, vault_record: Some((vault.clone(), path, domain)) });
+        }
         // Reuse a resolved tombstone if available; never unlink an arbitrary
         // pathname, and keep the lock while writing the next upload record.
         let reusable = std::fs::read_dir(directory).ok().and_then(|entries| entries.flatten().find_map(|entry| {
@@ -178,13 +254,19 @@ impl ConditionalUploadJournal {
         };
         let json = serde_json::to_vec(record).map_err(|e| ProtoError::Transport(format!("Cannot encode S3 cleanup journal: {e}")))?;
         file.write_all(&json).and_then(|_| file.sync_all()).map_err(|e| ProtoError::Transport(format!("Cannot persist S3 cleanup journal: {e}")))?;
-        Ok(Self { file })
+        Ok(Self { file, vault_record: None })
     }
 
-    fn mark_resolved(&mut self) {
-        // Keep a zero-length tombstone instead of unlinking a pathname another
-        // local process might have replaced. It carries no upload information.
-        let _ = self.file.set_len(0).and_then(|_| self.file.sync_all());
+    fn mark_resolved(&mut self) -> Result<(), ProtoError> {
+        if let Some((vault, path, domain)) = &self.vault_record {
+            if !vault.remove_protected_file(path, domain).map_err(|e| ProtoError::Transport(format!("Cannot remove S3 cleanup record: {e}")))? {
+                return Err(ProtoError::Transport("S3 cleanup vault is unavailable".into()));
+            }
+        } else {
+            // Never unlink a lock pathname another process might have opened.
+            self.file.set_len(0).and_then(|_| self.file.sync_all()).map_err(|e| ProtoError::Transport(format!("Cannot clear S3 cleanup journal: {e}")))?;
+        }
+        Ok(())
     }
 }
 
@@ -215,6 +297,8 @@ pub struct S3ConnectConfig {
     pub resume_store: Arc<MultipartResumeStore>,
     /// Private directory for conditional upload IDs that need crash recovery.
     pub conditional_cleanup_dir: Option<PathBuf>,
+    /// When set, upload records are in the vault; the directory contains only empty ownership locks.
+    pub conditional_cleanup_vault: Option<Arc<dyn linscp_platform::SecretVault>>,
     pub extra_signed_headers: BTreeMap<String, String>,
     /// Headers signed and sent exclusively on object write operations (`PUT`, `CreateMultipartUpload`, `CopyObject`).
     pub object_write_headers: BTreeMap<String, String>,
@@ -240,6 +324,7 @@ impl Default for S3ConnectConfig {
             abort_multipart_on_error: true,
             resume_store: MultipartResumeStore::new_in_memory(),
             conditional_cleanup_dir: None,
+            conditional_cleanup_vault: None,
             extra_signed_headers: BTreeMap::new(),
             object_write_headers: BTreeMap::new(),
             tls: TlsSettings::default(),
@@ -387,7 +472,7 @@ impl S3Session {
             jump_tunnel,
             socks_relay: Mutex::new(socks_relay),
         };
-        session.retry_abandoned_conditional_uploads().await;
+        session.retry_abandoned_conditional_uploads().await?;
         Ok(session)
     }
 
@@ -398,14 +483,38 @@ impl S3Session {
         compute_digest_hex(DigestAlgorithm::Sha256, identity.as_bytes())
     }
 
-    async fn retry_abandoned_conditional_uploads(&self) {
-        let Some(directory) = self.cfg.conditional_cleanup_dir.as_ref() else { return; };
-        let Ok(entries) = std::fs::read_dir(directory) else { return; };
+    async fn retry_abandoned_conditional_uploads(&self) -> Result<(), ProtoError> {
+        let Some(directory) = self.cfg.conditional_cleanup_dir.as_ref() else { return Ok(()); };
         let endpoint = self.cleanup_endpoint_id();
         let candidates = {
             let mut selected = Vec::new();
             let mut seen = 0usize;
             let mut rng = rand::thread_rng();
+            if let Some(vault) = self.cfg.conditional_cleanup_vault.as_ref() {
+                let root = directory.parent().ok_or_else(|| ProtoError::Transport("Invalid S3 cleanup root".into()))?;
+                let domains = vault.list_protected_domains(root, "s3-cleanup:").map_err(|e| ProtoError::Transport(format!("Cannot list S3 cleanup records: {e}")))?
+                    .ok_or_else(|| ProtoError::Transport("S3 cleanup vault is unavailable".into()))?;
+                for domain in domains {
+                    let id = domain.strip_prefix("s3-cleanup:").filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                        .ok_or_else(|| ProtoError::Transport("Invalid S3 cleanup record ID".into()))?;
+                    let path = directory.join(format!("upload-{id}.lock"));
+                    // A missing lock cannot safely be interpreted as abandonment.
+                    if !path.try_exists().map_err(|e| ProtoError::Transport(format!("Cannot inspect S3 cleanup lock: {e}")))? {
+                        return Err(ProtoError::Transport("S3 cleanup ownership lock is missing; recovery requires review".into()));
+                    }
+                    let Some(file) = try_open_journal(&path) else { continue; };
+                    let bytes = match vault.read_protected_file(&path, &domain).map_err(|e| ProtoError::Transport(format!("Cannot read S3 cleanup record: {e}")))? {
+                        linscp_platform::ProtectedFileRead::Missing => continue,
+                        linscp_platform::ProtectedFileRead::Plaintext(bytes) => bytes,
+                        linscp_platform::ProtectedFileRead::Unhandled => return Err(ProtoError::Transport("S3 cleanup vault is unavailable".into())),
+                    };
+                    let record: ConditionalUploadRecord = serde_json::from_slice(&bytes).map_err(|e| ProtoError::Transport(format!("Invalid S3 cleanup record: {e}")))?;
+                    if record.bucket.is_empty() || record.key.is_empty() || record.upload_id.is_empty() { return Err(ProtoError::Transport("Invalid S3 cleanup record fields".into())); }
+                    if record.endpoint != endpoint { continue; }
+                    seen += 1;
+                    sample_cleanup_record(&mut selected, (ConditionalUploadJournal { file, vault_record: Some((vault.clone(), path, domain)) }, record), seen, &mut rng);
+                }
+            } else if let Ok(entries) = std::fs::read_dir(directory) {
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
@@ -418,11 +527,12 @@ impl S3Session {
                 let Ok(record) = serde_json::from_slice::<ConditionalUploadRecord>(&bytes) else { continue; };
                 if record.endpoint != endpoint || record.bucket.is_empty() || record.key.is_empty() || record.upload_id.is_empty() { continue; }
                 seen += 1;
-                sample_cleanup_record(&mut selected, (file, record), seen, &mut rng);
+                sample_cleanup_record(&mut selected, (ConditionalUploadJournal { file, vault_record: None }, record), seen, &mut rng);
+            }
             }
             selected
         };
-        for (file, record) in candidates {
+        for (mut journal, record) in candidates {
             let query = vec![("uploadId".to_string(), record.upload_id)];
             // Bound both request and body consumption; a stalled or oversized
             // error response must not hang reconnect or exhaust memory.
@@ -443,10 +553,11 @@ impl S3Session {
                     doc.root_element().tag_name().name() == "Error" && doc.root_element().children().any(|node| node.is_element() && node.tag_name().name() == "Code" && node.text() == Some("NoSuchUpload"))
                 })
             }).await.unwrap_or(false);
-            if resolved { let _ = file.set_len(0).and_then(|_| file.sync_all()); }
+            if resolved { journal.mark_resolved()?; }
             // Ambiguous errors leave the record for later inspection rather
             // than claiming cleanup succeeded.
         }
+        Ok(())
     }
 
     pub fn region(&self) -> &str {
@@ -826,7 +937,7 @@ impl S3Session {
         let upload_id = checkpoint.upload_id;
         let mut journal = if let Some(directory) = self.cfg.conditional_cleanup_dir.as_ref() {
             let record = ConditionalUploadRecord { endpoint: self.cleanup_endpoint_id(), bucket: bucket.clone(), key: key.clone(), upload_id: upload_id.clone() };
-            match ConditionalUploadJournal::create(directory, &record) {
+            match ConditionalUploadJournal::create(directory, &record, self.cfg.conditional_cleanup_vault.as_ref()) {
                 Ok(journal) => Some(journal),
                 Err(error) => {
                     let query = vec![("uploadId".to_string(), upload_id.clone())];
@@ -886,7 +997,7 @@ impl S3Session {
         }.await;
         match result {
             Ok(bytes) => {
-                if let Some(journal) = journal.as_mut() { journal.mark_resolved(); }
+                if let Some(journal) = journal.as_mut() { journal.mark_resolved().map_err(|e| ProtoError::Transport(format!("S3 object was uploaded, but its cleanup record could not be removed: {e}")))?; }
                 Ok(bytes)
             }
             Err(error) => {
@@ -896,8 +1007,8 @@ impl S3Session {
                 let aborted = tokio::time::timeout(Duration::from_secs(3), self.send_signed(Method::DELETE, Some(&bucket), &key, &query, &[], Vec::new())).await;
                 let cleanup = match aborted {
                     Ok(Ok(response)) if response.status().as_u16() == 204 => {
-                        if let Some(journal) = journal.as_mut() { journal.mark_resolved(); }
-                        "Multipart upload was aborted; in-flight parts may still require lifecycle cleanup.".to_string()
+                        let cleanup_result = journal.as_mut().map(|journal| journal.mark_resolved()).transpose();
+                        match cleanup_result { Ok(_) => "Multipart upload was aborted; in-flight parts may still require lifecycle cleanup.".to_string(), Err(e) => format!("Multipart upload was aborted, but its cleanup record could not be removed: {e}") }
                     },
                     Ok(Ok(response)) => format!("Multipart abort was not confirmed (HTTP {}); upload ID '{}' may remain.", response.status(), upload_id),
                     Ok(Err(e)) => format!("Multipart abort was not confirmed; upload ID '{}' may remain: {e}", upload_id),
@@ -1161,6 +1272,16 @@ impl S3Session {
             .await;
     }
 
+    async fn abort_multipart_confirmed(&self, bucket: &str, key: &str, upload_id: &str) -> Result<(), ProtoError> {
+        let qp = vec![("uploadId".to_string(), upload_id.to_string())];
+        let response = tokio::time::timeout(Duration::from_secs(3), self.send_signed(Method::DELETE, Some(bucket), key, &qp, &[], Vec::new())).await
+            .map_err(|_| ProtoError::Transport(format!("S3 multipart abort timed out; upload ID '{upload_id}' remains recorded")))??;
+        if response.status().as_u16() != 204 {
+            return Err(ProtoError::Transport(format!("S3 multipart abort was not confirmed (HTTP {}); upload ID '{upload_id}' remains recorded", response.status())));
+        }
+        Ok(())
+    }
+
     async fn upload_multipart(
         &self,
         bucket: &str,
@@ -1178,9 +1299,14 @@ impl S3Session {
 
         // The old bucket/key-only namespace could mix checkpoints from
         // different endpoints or accounts. Never adopt those legacy records.
+        // All container-backed stores in this process serialize attempts, not
+        // just attempts from one connection. The container file lock excludes
+        // another application process from opening the same vault.
+        static VAULT_UPLOAD_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+        let _vault_attempt = if self.cfg.resume_store.vault.is_some() { Some(VAULT_UPLOAD_LOCK.get_or_init(|| Mutex::new(())).lock().await) } else { None };
         let _attempt = self.cfg.resume_store.upload_lock.lock().await;
         let store_id = format!("{}:{bucket}/{key}", self.cleanup_endpoint_id());
-        let mut checkpoint = match self.cfg.resume_store.get(&store_id).await {
+        let mut checkpoint = match self.cfg.resume_store.get(&store_id).await? {
             Some(existing)
                 if existing.bucket == bucket && existing.key == key
                     && total_size.is_some_and(|sz| existing.total_size == sz)
@@ -1189,8 +1315,12 @@ impl S3Session {
                 existing
             }
             Some(stale) => {
-                self.abort_multipart(bucket, key, &stale.upload_id).await;
-                self.cfg.resume_store.remove(&store_id).await;
+                if self.cfg.resume_store.vault.is_some() {
+                    self.abort_multipart_confirmed(bucket, key, &stale.upload_id).await?;
+                } else {
+                    self.abort_multipart(bucket, key, &stale.upload_id).await;
+                }
+                self.cfg.resume_store.remove(&store_id).await?;
                 self.initiate_multipart(bucket, key, total_size.unwrap_or(0), part_size)
                     .await?
             }
@@ -1199,10 +1329,10 @@ impl S3Session {
                     .await?
             }
         };
-        self.cfg
-            .resume_store
-            .upsert(store_id.clone(), checkpoint.clone())
-            .await;
+        if let Err(error) = self.cfg.resume_store.upsert(store_id.clone(), checkpoint.clone()).await {
+            self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
+            return Err(ProtoError::Transport(format!("{error}; multipart abort was requested for upload ID '{}' but may not have been confirmed.", checkpoint.upload_id)));
+        }
 
         let mut part_number = 1u32;
         let mut transferred = 0u64;
@@ -1268,7 +1398,7 @@ impl S3Session {
                     self.cfg
                         .resume_store
                         .upsert(store_id.clone(), checkpoint.clone())
-                        .await;
+                        .await?;
 
                     transferred += chunk_len as u64;
                     if let Some(cb) = progress {
@@ -1299,8 +1429,14 @@ impl S3Session {
 
         if let Err(err) = upload_res {
             if self.cfg.abort_multipart_on_error {
-                self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
-                self.cfg.resume_store.remove(&store_id).await;
+                if self.cfg.resume_store.vault.is_some() {
+                    if let Err(abort_error) = self.abort_multipart_confirmed(bucket, key, &checkpoint.upload_id).await {
+                        return Err(ProtoError::Transport(format!("{err}; {abort_error}")));
+                    }
+                } else {
+                    self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
+                }
+                self.cfg.resume_store.remove(&store_id).await?;
             }
             return Err(err);
         }
@@ -1329,11 +1465,18 @@ impl S3Session {
         let status = resp.status();
         let xml = resp.text().await.unwrap_or_default();
         if !status.is_success() || xml.contains("<Error>") {
-            self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
-            self.cfg.resume_store.remove(&store_id).await;
-            return Err(parse_s3_error_xml(status, &xml));
+            let completion_error = parse_s3_error_xml(status, &xml);
+            if self.cfg.resume_store.vault.is_some() {
+                if let Err(abort_error) = self.abort_multipart_confirmed(bucket, key, &checkpoint.upload_id).await {
+                    return Err(ProtoError::Transport(format!("{completion_error}; {abort_error}")));
+                }
+            } else {
+                self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
+            }
+            self.cfg.resume_store.remove(&store_id).await?;
+            return Err(completion_error);
         }
-        self.cfg.resume_store.remove(&store_id).await;
+        self.cfg.resume_store.remove(&store_id).await.map_err(|e| ProtoError::Transport(format!("S3 object was uploaded, but its checkpoint could not be removed: {e}")))?;
         Ok(transferred)
     }
 
@@ -2403,6 +2546,74 @@ impl RemoteSession for S3Session {
 
 #[cfg(test)]
 mod cleanup_sampling_tests {
+    #[derive(Default)]
+    struct TestVault {
+        records: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+        locked: std::sync::atomic::AtomicBool,
+    }
+    impl linscp_platform::SecretVault for TestVault {
+        fn load_master_key(&self, _: &std::path::Path) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, linscp_platform::PlatformError> { Ok(None) }
+        fn load_or_create_master_key(&self, _: &std::path::Path) -> Result<zeroize::Zeroizing<[u8; 32]>, linscp_platform::PlatformError> { Ok(zeroize::Zeroizing::new([0; 32])) }
+        fn supports_session_material_transactions(&self) -> bool { true }
+        fn read_protected_file(&self, _: &std::path::Path, domain: &str) -> Result<linscp_platform::ProtectedFileRead, linscp_platform::PlatformError> {
+            if self.locked.load(std::sync::atomic::Ordering::SeqCst) { return Err(linscp_platform::PlatformError::SecretVault("locked".into())); }
+            Ok(match self.records.lock().unwrap().get(domain) { Some(v) => linscp_platform::ProtectedFileRead::Plaintext(zeroize::Zeroizing::new(v.clone())), None => linscp_platform::ProtectedFileRead::Missing })
+        }
+        fn write_protected_file(&self, _: &std::path::Path, domain: &str, bytes: &[u8]) -> Result<bool, linscp_platform::PlatformError> {
+            if self.locked.load(std::sync::atomic::Ordering::SeqCst) { return Err(linscp_platform::PlatformError::SecretVault("locked".into())); }
+            self.records.lock().unwrap().insert(domain.to_string(), bytes.to_vec()); Ok(true)
+        }
+        fn remove_protected_file(&self, _: &std::path::Path, domain: &str) -> Result<bool, linscp_platform::PlatformError> {
+            if self.locked.load(std::sync::atomic::Ordering::SeqCst) { return Err(linscp_platform::PlatformError::SecretVault("locked".into())); }
+            self.records.lock().unwrap().remove(domain); Ok(true)
+        }
+        fn list_protected_domains(&self, _: &std::path::Path, prefix: &str) -> Result<Option<Vec<String>>, linscp_platform::PlatformError> {
+            if self.locked.load(std::sync::atomic::Ordering::SeqCst) { return Err(linscp_platform::PlatformError::SecretVault("locked".into())); }
+            Ok(Some(self.records.lock().unwrap().keys().filter(|key| key.starts_with(prefix)).cloned().collect()))
+        }
+    }
+
+    #[tokio::test]
+    async fn vault_checkpoint_roundtrip_and_lock_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = std::sync::Arc::new(TestVault::default());
+        let first = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
+        let checkpoint = super::MultipartCheckpoint { bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "upload-secret".into(), total_size: 42, part_size: 8, completed_parts: Default::default(), completed_part_sha256: Default::default() };
+        first.upsert("target".into(), checkpoint.clone()).await.unwrap();
+        let second = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
+        assert_eq!(second.get("target").await.unwrap(), Some(checkpoint.clone()));
+        assert!(!root.path().join("s3_multipart_resume.json").exists());
+        vault.locked.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(second.get("target").await.is_err());
+        assert!(second.remove("target").await.is_err());
+        vault.locked.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(second.get("target").await.unwrap(), Some(checkpoint));
+        second.remove("target").await.unwrap();
+        assert_eq!(first.get("target").await.unwrap(), None);
+    }
+
+    #[test]
+    fn vault_cleanup_record_keeps_ownership_lock_and_reuses_tombstone() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("s3-conditional-cleanup");
+        let vault = std::sync::Arc::new(TestVault::default());
+        let object: std::sync::Arc<dyn linscp_platform::SecretVault> = vault.clone();
+        let record = super::ConditionalUploadRecord { endpoint: "endpoint".into(), bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "private-id".into() };
+        let mut journal = super::ConditionalUploadJournal::create(&dir, &record, Some(&object)).unwrap();
+        let path = journal.vault_record.as_ref().unwrap().1.clone();
+        assert_eq!(journal.file.metadata().unwrap().len(), 0);
+        assert!(super::try_open_journal(&path).is_none());
+        assert_eq!(vault.records.lock().unwrap().len(), 1);
+        journal.mark_resolved().unwrap();
+        drop(journal);
+        assert!(vault.records.lock().unwrap().is_empty());
+        let other = super::ConditionalUploadJournal::create(&dir, &record, Some(&object)).unwrap();
+        assert_eq!(other.vault_record.as_ref().unwrap().1, path);
+        drop(other);
+        assert!(super::try_open_journal(&path).is_some());
+        assert_eq!(vault.records.lock().unwrap().len(), 1);
+    }
+
     use super::sample_cleanup_record;
     use rand::{rngs::StdRng, SeedableRng};
 
