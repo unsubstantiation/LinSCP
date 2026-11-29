@@ -50,22 +50,9 @@ jobs:
         shell: bash
         run: python tools/run_cargo_ci.py cargo build --release -p linscp-tauri --features native-shell
 
-      - name: Smoke test the native window
+      - name: Smoke test native vault placement, permissions and unlock
         shell: pwsh
-        run: |
-          $app = Start-Process -FilePath "$PWD/target/release/linscp-gui.exe" -PassThru
-          try {
-            $ready = $false
-            for ($i = 0; $i -lt 30; $i++) {
-              Start-Sleep -Seconds 1
-              $app.Refresh()
-              if ($app.HasExited) { throw "Application exited before opening a window: $($app.ExitCode)" }
-              if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -like 'LinSCP*') { $ready = $true; break }
-            }
-            if (-not $ready) { throw 'The LinSCP window did not open within 30 seconds' }
-          } finally {
-            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
-          }
+        run: ./tools/windows_container_gui_smoke.ps1 -Binary "$PWD/target/release/linscp-gui.exe"
 
       - name: Smoke test the Explorer action
         shell: pwsh
