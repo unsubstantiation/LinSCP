@@ -5133,7 +5133,7 @@ impl ScriptInterpreter {
             .filter(|i| i.action != SyncAction::None)
             .count();
 
-        let (applied, conflicts) = apply_sync_plan(
+        let applied_result = apply_sync_plan(
             self.slots[self.active_slot].session.as_ref(),
             &local_root,
             &remote_root,
@@ -5142,12 +5142,19 @@ impl ScriptInterpreter {
             &mut state,
             &mut self.logger,
             None,
-        )
-        .await?;
+        ).await;
 
-        if !opts.preview_only && opts.mode == SyncMode::Both {
-            state.save_with_vault(&state_file, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
-        }
+        // File operations may already have succeeded when a later operation
+        // fails. Preserve that partial baseline before reporting the failure.
+        let save_result = if !opts.preview_only && opts.mode == SyncMode::Both {
+            state.save_with_vault(&state_file, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))
+        } else { Ok(()) };
+        let (applied, conflicts) = match (applied_result, save_result) {
+            (Ok(result), Ok(())) => result,
+            (Err(error), Ok(())) => return Err(error),
+            (Ok(_), Err(error)) => return Err(format!("Synchronization file operations completed, but the baseline could not be saved: {error}")),
+            (Err(error), Err(save_error)) => return Err(format!("Synchronization failed: {error}; its partial baseline could not be saved: {save_error}")),
+        };
 
         if opts.preview_only {
             return Ok(());
