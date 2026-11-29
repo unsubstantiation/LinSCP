@@ -408,6 +408,11 @@ pub trait ServiceSecretVault: SecretVault {
     fn status(&self, config_dir: &Path) -> Result<&'static str, PlatformError>;
     fn unlock_or_setup(&self, config_dir: &Path, password: &str, legacy: &dyn SecretVault) -> Result<(), PlatformError>;
     fn lock(&self) -> Result<(), PlatformError>;
+    /// Atomically re-encrypt a supported unlocked vault. Unsupported backends
+    /// must not fall back to another storage format.
+    fn change_password(&self, _config_dir: &Path, _current: &str, _new: &str) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported("Changing this vault password is not supported".into()))
+    }
     fn seal_local_blob(&self, plaintext: &[u8]) -> Result<Vec<u8>, PlatformError> {
         self.seal_session_store(plaintext)
     }

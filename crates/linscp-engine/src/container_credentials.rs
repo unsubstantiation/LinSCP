@@ -966,6 +966,23 @@ impl linscp_platform::ServiceSecretVault for ContainerSessionVault {
         Ok(())
     }
 
+    fn change_password(&self, config_dir: &std::path::Path, current: &str, new: &str) -> Result<(), linscp_platform::PlatformError> {
+        self.check_root(config_dir)?;
+        let mut guard = self.unlocked.lock().map_err(|_| Self::error("Container session is unavailable"))?;
+        let session = guard.as_mut().ok_or_else(|| Self::error("Vault is locked"))?;
+        // Validate the authenticated document before publishing it unchanged.
+        session.read().map_err(Self::error)?;
+        match session.file.change_password(current, new) {
+            Ok(()) => Ok(()),
+            Err((error, uncertain)) => {
+                if uncertain {
+                    *guard = None;
+                    Err(Self::error(format!("Password change could not be confirmed: {error}. The vault is locked; unlock and inspect it using the new or previous password.")))
+                } else { Err(error) }
+            }
+        }
+    }
+
     fn lock(&self) -> Result<(), linscp_platform::PlatformError> {
         ContainerSessionVault::lock(self).map_err(Self::error)
     }

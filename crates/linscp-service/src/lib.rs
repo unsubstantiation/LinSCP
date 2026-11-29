@@ -554,7 +554,7 @@ impl CommanderService {
             return false;
         }
         match req.path.split('?').next() {
-            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/retry-lock" | "/api/cleanup") => true,
+            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/change-password" | "/api/vault/retry-lock" | "/api/cleanup") => true,
             Some("/api/command/exec") => req
                 .body
                 .get("command")
@@ -638,6 +638,7 @@ impl CommanderService {
             ("POST", "/api/vault/retry-lock") => self.handle_vault_retry_lock(),
             ("POST", "/api/vault/unlock") => self.handle_vault_unlock(req.body),
             ("POST", "/api/vault/lock") => self.handle_vault_lock(),
+            ("POST", "/api/vault/change-password") => self.handle_vault_change_password(req.body),
             ("GET", "/api/vault/keys") => self.handle_vault_ssh_keys(),
             ("POST", "/api/vault/keys/import") => self.handle_vault_ssh_key_import(req.body),
             ("POST", "/api/vault/keys/delete") => self.handle_vault_ssh_key_delete(req.body),
@@ -13792,6 +13793,30 @@ mod tests {
         let bookmarks = service.dispatch(req("GET", "/api/bookmarks", json!({})));
         assert_eq!(bookmarks.payload["bookmarks"]["local"][0]["name"], "keep");
         assert!(SyncState::load_with_vault(&path, service.secret_vault.as_ref()).unwrap().lookup("file").is_none());
+    }
+
+    #[test]
+    fn desktop_container_password_change_survives_restart() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let req = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"old vault password"}))).status, 200);
+        assert_eq!(service.dispatch(req("/api/sessions/save", json!({"name":"saved", "session":{"protocol":"sftp", "host":"example.test", "password":"secret"}}))).status, 200);
+        let path = app.path().join("linscp.dat");
+        let before = std::fs::read(&path).unwrap();
+        assert_ne!(service.dispatch(req("/api/vault/change-password", json!({"current_password":"incorrect", "new_password":"new vault password"}))).status, 200);
+        assert_ne!(service.dispatch(req("/api/vault/change-password", json!({"current_password":"old vault password", "new_password":"short"}))).status, 200);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let result = service.dispatch(req("/api/vault/change-password", json!({"current_password":"old vault password", "new_password":"new vault password"})));
+        assert_eq!(result.status, 200, "{}", result.payload);
+        assert_ne!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 200);
+        assert_ne!(service.dispatch(req("/api/vault/unlock", json!({"password":"old vault password"}))).status, 200);
+        drop(service);
+        let reopened = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(reopened.dispatch(req("/api/vault/unlock", json!({"password":"new vault password"}))).status, 200);
+        assert_eq!(SessionStore::load_from_dir(config.path(), reopened.secret_vault.as_ref()).unwrap().sites().len(), 1);
     }
 
     #[test]

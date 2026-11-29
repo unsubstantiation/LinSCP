@@ -118,6 +118,23 @@ impl CommanderService {
         ApiReply { status: 200, payload: json!({"success": true, "vault": "unlocked"}) }
     }
 
+    pub(super) fn handle_vault_change_password(&self, mut body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
+        let quiescent = self.ensure_full_restore_quiescent();
+        let result = if quiescent.is_ok() {
+            let current = body.get("current_password").and_then(Value::as_str).unwrap_or("");
+            let new = body.get("new_password").and_then(Value::as_str).unwrap_or("");
+            self.secret_vault.change_password(&self.config_root(), current, new)
+        } else { Err(linscp_platform::PlatformError::SecretVault(quiescent.err().unwrap())) };
+        for field in ["current_password", "new_password"] {
+            if let Some(Value::String(password)) = body.get_mut(field) { zeroize::Zeroize::zeroize(password); }
+        }
+        match result {
+            Ok(()) => ApiReply { status: 200, payload: json!({"success": true}) },
+            Err(error) => api_error(400, error.to_string()),
+        }
+    }
+
     pub(super) fn handle_vault_lock(&self) -> ApiReply {
         let _guard = self.session_key_lock.lock().expect("session key lock");
         // Background synchronization must persist its baseline before the key is erased.

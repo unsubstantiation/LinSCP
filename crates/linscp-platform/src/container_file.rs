@@ -159,6 +159,20 @@ impl UnlockedContainer {
         self.file.publish(&encrypted, true)
     }
 
+    /// Verify the current password, then publish a fresh salt/key atomically.
+    /// The boolean marks a publication error: replacement might have happened,
+    /// so callers MUST drop this session and force an unlock before reuse.
+    pub fn change_password(&mut self, current: &str, new: &str) -> Result<(), (PlatformError, bool)> {
+        let existing = self.file.read_envelope().map_err(|e| (e, false))?;
+        let plaintext = self.key.open(&existing).map_err(|e| (e, false))?;
+        container_cipher::open(&existing, current).map_err(|e| (e, false))?;
+        let encrypted = container_cipher::seal(&plaintext, new).map_err(|e| (e, false))?;
+        let (key, _) = container_cipher::unlock(&encrypted, new).map_err(|e| (e, false))?;
+        self.file.publish(&encrypted, true).map_err(|e| (e, true))?;
+        self.key = key;
+        Ok(())
+    }
+
     /// Erase the key but retain the stable file lock for a later unlock.
     pub fn lock(self) -> ContainerFile {
         self.file
@@ -168,6 +182,30 @@ impl UnlockedContainer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_change_authenticates_and_preserves_data() {
+        let dir = std::env::temp_dir().join(format!("linscp-rekey-{}-{}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("linscp.dat");
+        let file = ContainerFile::try_acquire(&path).unwrap();
+        file.create("old password", b"secret").unwrap();
+        let (mut session, _) = file.unlock("old password").ok().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(session.change_password("wrong password", "new password").is_err());
+        assert!(session.change_password("old password", "short").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        session.change_password("old password", "new password").unwrap();
+        assert_ne!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(session.open().unwrap().as_slice(), b"secret");
+        session.save(b"updated").unwrap();
+        drop(session);
+        let file = ContainerFile::try_acquire(&path).unwrap();
+        assert!(file.open("old password").is_err());
+        assert_eq!(file.open("new password").unwrap().as_slice(), b"updated");
+        drop(file);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn unlocked_session_saves_without_retaining_password_and_rejects_swapped_file() {
