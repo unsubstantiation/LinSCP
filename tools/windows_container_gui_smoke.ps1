@@ -24,6 +24,8 @@ using System.Runtime.InteropServices;
 public static class LinScpSmokeWin32 {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 }
 '@
 $app = $null
@@ -81,11 +83,17 @@ function Click-Control([string]$name, [string]$kind = '') {
     $pattern = $null
     if ($item.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); return }
     if ($item.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle(); return }
-    $item.SetFocus(); $shell.SendKeys(' ')
+    try { $item.SetFocus(); $shell.SendKeys(' ') } catch { throw "Cannot activate $name : $_" }
 }
 function Set-ControlText([string]$name, [string]$value) {
     $item = Wait-Control $name 'Edit'
-    $item.SetFocus(); $shell.SendKeys('^a'); $shell.SendKeys($value)
+    $rect = $item.Current.BoundingRectangle
+    if ($rect.IsEmpty -or $rect.Width -lt 1 -or $rect.Height -lt 1) { throw "Input $name has no clickable bounds" }
+    [void][LinScpSmokeWin32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+    [LinScpSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [LinScpSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 250
+    $shell.SendKeys('^a'); $shell.SendKeys($value)
 }
 function Vault-Hash { (Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash }
 function Assert-PrivateAcl([string]$path) {
