@@ -4986,7 +4986,7 @@ impl CommanderService {
         let preset_store = if presets_disabled {
             linscp_engine::presets::TransferPresetStore::default()
         } else {
-            match linscp_engine::presets::TransferPresetStore::load_from_dir(&self.config_root()) {
+            match linscp_engine::presets::TransferPresetStore::load_with_vault(&self.config_root(), self.secret_vault.as_ref()) {
                 Ok(store) => store,
                 Err(error) => return api_error(500, format!("Cannot load transfer presets: {error}")),
             }
@@ -7933,7 +7933,7 @@ impl CommanderService {
 
     fn handle_presets_get(&self, query: &BTreeMap<String, String>) -> ApiReply {
         let cfg = self.config_root();
-        let store = match linscp_engine::presets::TransferPresetStore::load_from_dir(&cfg) {
+        let store = match linscp_engine::presets::TransferPresetStore::load_with_vault(&cfg, self.secret_vault.as_ref()) {
             Ok(store) => store,
             Err(error) => return api_error(500, error),
         };
@@ -7968,6 +7968,7 @@ impl CommanderService {
     }
 
     fn handle_presets_save(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let name = body.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if name.is_empty() {
             return api_error(400, "A preset name is required.");
@@ -8025,14 +8026,14 @@ impl CommanderService {
             }
         }
         let cfg = self.config_root();
-        let mut store = match linscp_engine::presets::TransferPresetStore::load_from_dir(&cfg) {
+        let mut store = match linscp_engine::presets::TransferPresetStore::load_with_vault(&cfg, self.secret_vault.as_ref()) {
             Ok(store) => store,
             Err(error) => return api_error(500, error),
         };
         if let Err(error) = store.add_or_update(preset.clone()) {
             return api_error(400, error);
         }
-        if let Err(error) = store.save_to_dir(&cfg) {
+        if let Err(error) = store.save_with_vault(&cfg, self.secret_vault.as_ref()) {
             return api_error(500, error);
         }
         ApiReply {
@@ -8042,19 +8043,20 @@ impl CommanderService {
     }
 
     fn handle_presets_delete(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let name = body.get("name").and_then(Value::as_str).unwrap_or("").trim();
         if name.is_empty() {
             return api_error(400, "A preset name is required.");
         }
         let cfg = self.config_root();
-        let mut store = match linscp_engine::presets::TransferPresetStore::load_from_dir(&cfg) {
+        let mut store = match linscp_engine::presets::TransferPresetStore::load_with_vault(&cfg, self.secret_vault.as_ref()) {
             Ok(store) => store,
             Err(error) => return api_error(500, error),
         };
         if let Err(error) = store.remove(name) {
             return api_error(404, error);
         }
-        if let Err(error) = store.save_to_dir(&cfg) {
+        if let Err(error) = store.save_with_vault(&cfg, self.secret_vault.as_ref()) {
             return api_error(500, error);
         }
         ApiReply { status: 200, payload: json!({"success": true}) }
@@ -11650,7 +11652,7 @@ fn offlineotp_entries_from_sessions(
         &config_root.join("sshhostkeys"),
         secret_vault,
     )?;
-    let preset_store = linscp_engine::presets::TransferPresetStore::load_from_dir(config_root)?;
+    let preset_store = linscp_engine::presets::TransferPresetStore::load_with_vault(config_root, secret_vault)?;
 
     let mut entries = Vec::new();
     for site in store.sites() {
@@ -12499,7 +12501,8 @@ fn import_offlineotp_entries(
         )?;
         let mut hostkeys_changed = false;
         let mut hostkeys_examined = false;
-        let mut preset_store = linscp_engine::presets::TransferPresetStore::load_from_dir(config_root)?;
+        let preset_snapshot = if transactional { container_protected_snapshot(config_root, secret_vault, "transfer-presets", "transfer-presets.ini")? } else { None };
+        let mut preset_store = linscp_engine::presets::TransferPresetStore::load_with_vault(config_root, secret_vault)?;
         let mut presets_changed = false;
         let mut replaced_existing_names = Vec::<String>::new();
         let mut skipped = 0usize;
@@ -12583,9 +12586,7 @@ fn import_offlineotp_entries(
             }
             return Ok((0, skipped, ignored));
         }
-        if transactional && presets_changed {
-            return Err("Container import cannot yet atomically update transfer presets.".into());
-        }
+        let preset_value = zeroize::Zeroizing::new(preset_store.serialize_ini());
         let hostkeys_value = zeroize::Zeroizing::new(hostkey_cache.serialize());
         let mut reconnect_snapshot = None;
         let mut reconnect_value = None;
@@ -12601,6 +12602,9 @@ fn import_offlineotp_entries(
         if transactional {
             let imports = materials.imports();
             let mut protected = Vec::new();
+            if presets_changed {
+                protected.push(linscp_platform::VaultProtectedChange { domain: "transfer-presets", expected: preset_snapshot.as_ref().map(|v| v.as_slice()), value: preset_value.as_bytes() });
+            }
             if hostkeys_examined {
                 protected.push(linscp_platform::VaultProtectedChange { domain: "ssh-host-keys", expected: hostkeys_snapshot.as_ref().map(|v| v.as_slice()), value: hostkeys_value.as_bytes() });
             }
@@ -12615,7 +12619,7 @@ fn import_offlineotp_entries(
             hostkey_cache.save_protected(&config_root.join("sshhostkeys"), secret_vault)
                 .map_err(|error| format!("Cannot save imported SSH host keys: {error}"))?;
         }
-        if presets_changed {
+        if presets_changed && !transactional {
             preset_store.save_to_dir(config_root)
                 .map_err(|error| format!("Cannot save imported transfer presets: {error}"))?;
         }
@@ -13636,8 +13640,11 @@ mod tests {
         }
         let key = source.dispatch(request("POST", "/api/vault/keys/import", json!({"name":"portable key", "private_key":"private ssh material"})));
         assert_eq!(key.status, 200, "{}", key.payload);
+        let preset = source.dispatch(request("POST", "/api/presets/save", json!({"name":"portable preset", "mask":"*.txt"})));
+        assert_eq!(preset.status, 200, "{}", preset.payload);
+        assert!(!cfg1.path().join("transfer-presets.ini").exists());
         let saved = source.dispatch(request("POST", "/api/sessions/save", json!({"name":"portable", "session":{
-            "protocol":"sftp", "host":"example.test", "username":"alice", "password":"session secret", "keyfile":key.payload["reference"]
+            "protocol":"sftp", "host":"example.test", "username":"alice", "password":"session secret", "keyfile":key.payload["reference"], "preset":"portable preset"
         }})));
         assert_eq!(saved.status, 200, "{}", saved.payload);
         let export = source.dispatch(request("POST", "/api/vault/export", json!({"password":"interchange password", "include_vault_keys":true})));
@@ -13653,6 +13660,10 @@ mod tests {
         let store = SessionStore::load_from_dir(cfg2.path(), target.secret_vault.as_ref()).unwrap();
         let site = store.find("portable").unwrap();
         assert_eq!(site.password.as_deref(), Some("session secret"));
+        assert_eq!(site.preset, "portable preset");
+        let presets = linscp_engine::presets::TransferPresetStore::load_with_vault(cfg2.path(), target.secret_vault.as_ref()).unwrap();
+        assert_eq!(presets.find("portable preset").unwrap().mask, "*.txt");
+        assert!(!cfg2.path().join("transfer-presets.ini").exists());
         let id = site.private_key.as_deref().unwrap().strip_prefix("vaultkey://").unwrap();
         match target.secret_vault.read_vault_material(cfg2.path(), linscp_platform::VaultMaterialKind::SshPrivate, id).unwrap() {
             linscp_platform::VaultMaterialRead::Plaintext(bytes) => assert_eq!(bytes.as_slice(), b"private ssh material"),

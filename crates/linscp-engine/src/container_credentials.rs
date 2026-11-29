@@ -112,7 +112,7 @@ impl Document {
     fn validate(&self) -> Result<(), String> {
         if self.version != 1 { return Err("Unsupported credential container version".into()); }
         for (domain, encoded) in &self.protected {
-            if !matches!(domain.as_str(), "workspaces" | "ssh-host-keys" | "auto-reconnect" | "preferences" | "bookmarks") { return Err("Unknown protected container domain".into()); }
+            if !matches!(domain.as_str(), "workspaces" | "ssh-host-keys" | "auto-reconnect" | "preferences" | "bookmarks" | "transfer-presets") { return Err("Unknown protected container domain".into()); }
             if encoded.len() > (MAX_PROTECTED_BYTES + 2) / 3 * 4 { return Err("Protected container data is too large".into()); }
             let value = Zeroizing::new(BASE64.decode(encoded).map_err(|_| "Invalid protected container data")?);
             if value.len() > MAX_PROTECTED_BYTES { return Err("Protected container data is too large".into()); }
@@ -349,7 +349,7 @@ impl UnlockedCredentialContainer {
         let mut document = self.read()?;
         let mut seen = BTreeSet::new();
         for change in protected {
-            if !matches!(change.domain, "ssh-host-keys" | "auto-reconnect") || !seen.insert(change.domain) || change.value.len() > MAX_PROTECTED_BYTES {
+            if !matches!(change.domain, "ssh-host-keys" | "auto-reconnect" | "transfer-presets") || !seen.insert(change.domain) || change.value.len() > MAX_PROTECTED_BYTES {
                 return Err("Invalid protected transaction update".into());
             }
             let current = document.protected.get(change.domain).map(|value| BASE64.decode(value).map(Zeroizing::new)).transpose().map_err(|_| "Invalid protected container data")?;
@@ -359,6 +359,9 @@ impl UnlockedCredentialContainer {
             if change.domain == "ssh-host-keys" {
                 let text = std::str::from_utf8(change.value).map_err(|_| "Invalid SSH host-key data")?;
                 crate::hostkeys::HostKeyCache::validate(text)?;
+            } else if change.domain == "transfer-presets" {
+                let text = std::str::from_utf8(change.value).map_err(|_| "Invalid transfer preset data")?;
+                crate::presets::TransferPresetStore::parse_ini(text, "application container")?;
             } else {
                 let value: serde_json::Value = serde_json::from_slice(change.value).map_err(|_| "Invalid reconnect data")?;
                 if !value.is_object() { return Err("Invalid reconnect data".into()); }
@@ -526,6 +529,7 @@ impl ContainerSessionVault {
             "auto-reconnect" => "auto-reconnect.json",
             "preferences" => "preferences.json",
             "bookmarks" => "bookmarks.json",
+            "transfer-presets" => "transfer-presets.ini",
             _ => return Err(Self::error("Unsupported container protected-file domain")),
         };
         if path.file_name() != Some(std::ffi::OsStr::new(expected)) {

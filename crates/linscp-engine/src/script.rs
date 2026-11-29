@@ -1878,7 +1878,7 @@ impl ScriptInterpreter {
                     self.presets_disabled = false;
                     self.active_preset_name = None;
                 } else {
-                    let store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+                    let store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                     let Some(found) = store.find(val) else {
                         let p = TransferPresetStore::presets_path(&self.cfg.config_dir);
                         let p_str = p.display().to_string();
@@ -2284,7 +2284,7 @@ impl ScriptInterpreter {
         if !args.is_empty() {
             return Err("Syntax: presets".to_string());
         }
-        let store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+        let store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         if store.presets().is_empty() {
             let p = TransferPresetStore::presets_path(&self.cfg.config_dir);
             let p_str = p.display().to_string();
@@ -2311,7 +2311,7 @@ impl ScriptInterpreter {
         if args.len() < 2 {
             return Err("Syntax: savepreset <name> <setting>[=<value>]...".to_string());
         }
-        let mut store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+        let mut store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         let mut preset = store.find(&args[0]).cloned().unwrap_or(TransferPreset {
             name: args[0].clone(),
             ..TransferPreset::default()
@@ -2327,7 +2327,7 @@ impl ScriptInterpreter {
             }
         }
         store.add_or_update(preset)?;
-        store.save_to_dir(&self.cfg.config_dir)?;
+        store.save_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         self.out(&format!("{}",
             self.trp("Preset '{name}' saved.", &[("name", &args[0])])));
         Ok(())
@@ -2337,7 +2337,7 @@ impl ScriptInterpreter {
         if args.len() != 1 {
             return Err("Syntax: rmspreset <name>".to_string());
         }
-        let mut store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+        let mut store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         store.remove(&args[0]).map_err(|_| {
             let p = TransferPresetStore::presets_path(&self.cfg.config_dir);
             let p_str = p.display().to_string();
@@ -2346,7 +2346,7 @@ impl ScriptInterpreter {
                 &[("name", &args[0]), ("path", &p_str)],
             )
         })?;
-        store.save_to_dir(&self.cfg.config_dir)?;
+        store.save_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
         if self
             .active_preset_name
             .as_deref()
@@ -2756,7 +2756,7 @@ impl ScriptInterpreter {
 
         validate_session_settings(&spec).map_err(|e| self.wrong_args("savesession", &e))?;
         if !spec.preset_name.is_empty() {
-            let preset_store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)
+            let preset_store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))
                 .map_err(|e| self.wrong_args("savesession", &e))?;
             if preset_store.find(&spec.preset_name).is_none() {
                 let p = TransferPresetStore::presets_path(&self.cfg.config_dir);
@@ -4285,7 +4285,7 @@ impl ScriptInterpreter {
         };
 
         if !self.presets_disabled {
-            if let Ok(store) = TransferPresetStore::load_from_dir(&self.cfg.config_dir) {
+            if let Ok(store) = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault)) {
                 if let Some(ref explicit_name) = self.active_preset_name {
                     if let Some(p) = store.find(explicit_name) {
                         flags.apply_preset(p);
@@ -4401,7 +4401,7 @@ impl ScriptInterpreter {
                 continue;
             }
             if !self.presets_disabled && self.active_preset_name.is_none() {
-                if let Ok(store) = TransferPresetStore::load_from_dir(&self.cfg.config_dir) {
+                if let Ok(store) = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault)) {
                     if let Some(mp) = store.match_mask(&rentry.name) {
                         flags.apply_preset(mp);
                     }
@@ -4588,7 +4588,7 @@ impl ScriptInterpreter {
                 continue;
             }
             if !self.presets_disabled && self.active_preset_name.is_none() {
-                if let Ok(store) = TransferPresetStore::load_from_dir(&self.cfg.config_dir) {
+                if let Ok(store) = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault)) {
                     if let Some(mp) = store.match_mask(&lname) {
                         flags.apply_preset(mp);
                     }
@@ -4845,7 +4845,7 @@ impl ScriptInterpreter {
                 }
                 _ if low.starts_with("-preset=") => {
                     let v = &norm["-preset=".len()..];
-                    let store = TransferPresetStore::load_from_dir(&self.cfg.config_dir)?;
+                    let store = TransferPresetStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                     let Some(p) = store.find(v) else {
                         return Err(format!("There is no transfer preset named '{v}'."));
                     };
