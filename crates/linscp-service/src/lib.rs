@@ -13921,8 +13921,25 @@ mod tests {
         assert_eq!(target.dispatch(import("independent backup password", backup, true)).status, 409);
         assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
         assert!(target.queue.cancel(job));
+        // A cleanup failure survives a successful restore as a cleanup-only
+        // diagnostic, without retaining the remote session across restore/lock.
+        let blocker = target_config.path().join("cleanup-blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let staged = blocker.join("stage");
+        let remote = Arc::new(MockSession::new());
+        let weak = Arc::downgrade(&remote);
+        let staged_id = target.queue.enqueue(None, "upload", "staged".into(), staged.to_string_lossy().into_owned(), "/item".into(), 0, false,
+            queue::QueueJob::RemoteUpload { session: remote.clone(), local_src: staged.clone(), remote_dest: "/item".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(staged), flags: Default::default() });
+        drop(remote);
+        assert!(target.queue.cancel(staged_id));
+        assert!(weak.upgrade().is_none(), "cleanup-only entries must release their remote session");
         let restored = target.dispatch(import("independent backup password", backup, true));
         assert_eq!(restored.status, 200, "{}", restored.payload);
+        let diagnostic = target.queue.snapshot().0;
+        assert_eq!(diagnostic.len(), 1);
+        assert_eq!(diagnostic[0]["status"], "Cancelled");
+        assert!(diagnostic[0]["cleanup_error"].as_str().unwrap().contains("cleanup-blocker"));
+        assert!(!target.queue.retry(staged_id));
         let sessions = SessionStore::load_from_dir(target_config.path(), target.secret_vault.as_ref()).unwrap();
         assert_eq!(sessions.find("saved site").unwrap().password.as_deref(), Some("hidden session password"));
         assert!(sessions.find("old").is_none());
@@ -13938,6 +13955,10 @@ mod tests {
         let foreign = target_config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "b".repeat(32)));
         assert!(matches!(target.secret_vault.read_protected_file(&foreign, &source_cleanup_domain).unwrap(), linscp_platform::ProtectedFileRead::Missing));
         assert_eq!(target.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_eq!(target.queue.snapshot().0.len(), 1, "lock keeps the cleanup diagnostic");
+        assert!(weak.upgrade().is_none());
+        std::fs::remove_file(&blocker).unwrap();
+        assert!(target.queue.clear_finished().is_empty());
         assert_eq!(target.dispatch(import("independent backup password", backup, true)).status, 423);
         drop(target);
         let target = CommanderService::desktop_application(target_config.path().into(), Arc::new(NativeLocalFs::new()), Ok(target_app.path().into()));
@@ -21400,6 +21421,34 @@ mod tests {
         assert_eq!(missing.status, 409);
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_queue_cancel_retry_and_clear_do_not_requeue_cleaned_staging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        svc.queue.pause();
+        for n in 0..40 {
+            let batch = tmp.path().join(format!("drop-race-{n}"));
+            std::fs::create_dir(&batch).unwrap();
+            let stage = batch.join("file");
+            std::fs::write(&stage, b"private").unwrap();
+            let id = svc.queue.enqueue(None, "upload", "file".into(), stage.to_string_lossy().into_owned(), "/file".into(), 7, false,
+                queue::QueueJob::RemoteUpload { session: Arc::new(MockSession::new()), local_src: stage.clone(), remote_dest: "/file".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage.clone()), flags: Default::default() });
+            let gate = Arc::new(std::sync::Barrier::new(3));
+            std::thread::scope(|scope| {
+                let queue = svc.queue.clone(); let gate = gate.clone();
+                scope.spawn(move || { gate.wait(); assert!(queue.cancel(id)); });
+                let queue = svc.queue.clone(); let gate = gate.clone();
+                scope.spawn(move || { gate.wait(); assert!(!queue.retry(id)); });
+                let queue = svc.queue.clone(); let gate = gate.clone();
+                scope.spawn(move || { gate.wait(); let _ = queue.clear_finished(); });
+            });
+            assert!(!stage.exists());
+            assert!(!svc.queue.retry(id));
+            assert!(!svc.queue.has_unfinished_work());
+            assert!(svc.queue.clear_finished().is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn queue_completed_upload_cleanup_failure_is_not_transfer_failure_or_retryable() {
         let tmp = tempfile::tempdir().unwrap();
@@ -23892,6 +23941,18 @@ mod tests {
             .map(|rd| rd.filter_map(Result::ok).collect())
             .unwrap_or_default();
         assert!(remaining_batches.is_empty(), "completed drop uploads must clean up batch staging dirs: {remaining_batches:?}");
+
+        // A partially matched batch must never transfer ownership of only some
+        // staged files to the queue: the excluded copies would be orphaned.
+        let source_one = local_dir.join("keep.txt");
+        let source_two = local_dir.join("skip.bin");
+        std::fs::write(&source_one, b"one").unwrap();
+        std::fs::write(&source_two, b"two").unwrap();
+        let filtered = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/drop".into(),
+            body: json!({"tab":tab_id, "remote_dir":"/app1", "source_paths":[source_one, source_two], "filemask":"*.txt"}) }).await;
+        assert_ne!(filtered.status, 200, "{}", filtered.payload);
+        assert!(std::fs::read_dir(&staging_root).unwrap().next().is_none());
+        assert!(session.bytes_of("/app1/keep.txt").is_none());
 
         // 3. SAF `content://` `source_path` drops decode SAF leaf names and read via `SafBridge`.
         let saf_leaf = "invoice #42.pdf";
