@@ -2322,6 +2322,7 @@ async fn connect_site_spec_inner(
                 abort_multipart_on_error: false,
                 resume_store,
                 conditional_cleanup_dir: Some(config_dir.join("s3-conditional-cleanup")),
+                conditional_cleanup_vault: vault.as_ref().filter(|v| v.supports_session_material_transactions()).cloned(),
                 extra_signed_headers,
                 object_write_headers,
                 tls,

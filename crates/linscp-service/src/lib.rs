@@ -13654,6 +13654,31 @@ mod tests {
     }
 
     #[test]
+    fn desktop_container_s3_cleanup_record_is_listed_and_private() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let req = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let id = "b".repeat(32);
+        let path = config.path().join("s3-conditional-cleanup").join(format!("upload-{id}.lock"));
+        let domain = format!("s3-cleanup:{id}");
+        assert!(service.secret_vault.write_protected_file(&path, &domain, b"private cleanup id").unwrap());
+        assert_eq!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").unwrap().unwrap(), vec![domain.clone()]);
+        assert!(!path.exists());
+        let encrypted = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!encrypted.windows(b"private cleanup id".len()).any(|v| v == b"private cleanup id"));
+        assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 200);
+        assert!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").is_err());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert_eq!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").unwrap().unwrap(), vec![domain.clone()]);
+        assert!(service.secret_vault.remove_protected_file(&path, &domain).unwrap());
+        assert!(service.secret_vault.list_protected_domains(config.path(), "s3-cleanup:").unwrap().unwrap().is_empty());
+    }
+
+    #[test]
     fn desktop_application_selects_container_and_fails_closed() {
         let app = tempfile::tempdir().unwrap();
         let config = tempfile::tempdir().unwrap();

@@ -360,6 +360,9 @@ pub trait SecretVault: Send + Sync {
     /// Remove a virtual protected record. A backend returning false has not
     /// handled the request; errors must never trigger a filesystem fallback.
     fn remove_protected_file(&self, _path: &Path, _domain: &str) -> Result<bool, PlatformError> { Ok(false) }
+    /// Enumerate a supported class of protected records, without exposing data.
+    /// None means this backend does not handle the class.
+    fn list_protected_domains(&self, _config_dir: &Path, _prefix: &str) -> Result<Option<Vec<String>>, PlatformError> { Ok(None) }
     /// Optional virtual key-material lookup; handled backends must not fall
     /// back to unrelated filesystem material for missing or locked entries.
     fn read_vault_material(&self, _config_dir: &Path, _kind: VaultMaterialKind, _id: &str) -> Result<VaultMaterialRead, PlatformError> {

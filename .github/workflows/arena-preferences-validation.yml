@@ -14,3 +14,4 @@ jobs:
       - run: cargo test -p linscp-service desktop_container_preferences -- --nocapture
       - run: cargo test -p linscp-service desktop_container_ -- --nocapture
       - run: cargo test -p linscp-engine container_ -- --nocapture
+      - run: cargo test -p linscp-proto s3::cleanup_sampling_tests -- --nocapture
