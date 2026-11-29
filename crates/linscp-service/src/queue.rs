@@ -63,6 +63,8 @@ pub struct LocalConflictError {
 
 #[derive(Clone)]
 pub enum QueueJob {
+    // Only a cleanup diagnostic remains; no remote session or credentials.
+    CleanupOnly { path: PathBuf },
     RemoteDownload {
         session: Arc<dyn RemoteSession>,
         remote_path: String,
@@ -581,12 +583,17 @@ impl QueuedTransferTask {
     }
 
     fn cleanup_staging(&mut self) {
-        if let QueueJob::RemoteUpload { cleanup_path: Some(ref path), .. } = self.job {
-            if self.cleanup_done { return; }
-            self.cleanup_started = true;
-            self.cleanup_error = cleanup_staging_path(path, &mut self.cleanup_stage_removed).err();
-            self.cleanup_done = self.cleanup_error.is_none();
-        }
+        let path = match &self.job {
+            QueueJob::RemoteUpload { cleanup_path: Some(path), .. } | QueueJob::CleanupOnly { path } => path.clone(),
+            _ => return,
+        };
+        if self.cleanup_done { return; }
+        self.cleanup_started = true;
+        // Release the remote session when a failed/completed operation becomes
+        // cleanup-only, especially before vault lock or configuration restore.
+        self.job = QueueJob::CleanupOnly { path: path.clone() };
+        self.cleanup_error = cleanup_staging_path(&path, &mut self.cleanup_stage_removed).err();
+        self.cleanup_done = self.cleanup_error.is_none();
     }
 }
 
@@ -1107,6 +1114,7 @@ impl QueueManager {
         let mut logger = self.open_task_logger();
 
         match &task.job {
+            QueueJob::CleanupOnly { .. } => Err("Cleanup-only queue entries cannot be executed.".into()),
             QueueJob::RemoteDownload {
                 session,
                 remote_path,

@@ -5432,6 +5432,11 @@ impl CommanderService {
         }
         if !conflicts.is_empty() || !directory_conflicts.is_empty() { return ApiReply { status: 409, payload: json!({"success": false, "error": "Destination exists", "conflicts": conflicts, "directory_conflicts": directory_conflicts, "conflict_versions": conflict_versions}) }; }
         if jobs.is_empty() { return api_error(400, "The file mask does not match any of the selected items."); }
+        // A drop batch is transferred as a whole: otherwise filtered-out
+        // staging files would have no queue owner and could never be cleaned.
+        if body.get("__cleanup_staging").and_then(Value::as_bool) == Some(true) && jobs.len() != names.len() {
+            return api_error(400, "The transfer settings exclude some dropped items; change the file mask and try again.");
+        }
         for (name, source, destination, size, job) in jobs {
             self.queue.enqueue(Some(id), if upload { "upload" } else { "download" }, name, source, destination, size, body.get("priority").and_then(Value::as_bool).unwrap_or(false), job);
         }
@@ -9116,7 +9121,7 @@ impl CommanderService {
             // The private batch may also contain the current partially copied
             // file when a read or write fails. Remove the entire batch, not
             // just the names that completed successfully.
-            let tidy = || { let _ = std::fs::remove_dir_all(&staging); };
+            let tidy = |reply| finish_unqueued_drop(staging.as_path(), reply);
             let mut staged_files = 0usize;
             let mut staged_bytes = 0u64;
             for path in &source_paths {
@@ -9128,21 +9133,18 @@ impl CommanderService {
                 ) {
                     Ok(relative) => relative,
                     Err(error) => {
-                        tidy();
-                        return api_error(400, error);
+                        return tidy(api_error(400, error));
                     }
                 };
                 if names.contains(&relative) {
                     // Two items of one drop cannot share a name: the queue
                     // would upload the same staging path twice.
-                    tidy();
-                    return api_error(400, "Two dropped items have the same name.");
+                    return tidy(api_error(400, "Two dropped items have the same name."));
                 }
                 names.push(relative);
             }
             if names.is_empty() {
-                tidy();
-                return api_error(400, "The drop contained nothing that can be uploaded.");
+                return tidy(api_error(400, "The drop contained nothing that can be uploaded."));
             }
             let mut request = json!({
                 "tab": tab.id,
@@ -9167,7 +9169,7 @@ impl CommanderService {
                 // refusal), so the staged copy is ours again. It has to go now:
                 // the page retries the same drop with the decision, and a
                 // staging entry that already exists would refuse that retry.
-                tidy();
+                return tidy(reply);
             }
             return reply;
         }
@@ -9214,8 +9216,7 @@ impl CommanderService {
         };
         let staged = staging.join(&name);
         if let Err(error) = std::fs::write(&staged, &bytes) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return api_error(500, format!("Cannot stage the dropped file: {error}"));
+            return finish_unqueued_drop(&staging, api_error(500, format!("Cannot stage the dropped file: {error}")));
         }
         let mut request = json!({
             "tab": tab.id,
@@ -9235,7 +9236,7 @@ impl CommanderService {
         let reply = self.queue_transfer_async(request, true, false).await;
         if !reply.payload.get("success").and_then(Value::as_bool).unwrap_or(false) {
             // The queue never took it, so the staged copy is ours to remove.
-            let _ = std::fs::remove_dir_all(&staging);
+            return finish_unqueued_drop(&staging, reply);
         }
         reply
     }
@@ -13209,6 +13210,24 @@ fn direct_connect_failure(spec: &linscp_engine::url_and_raw::ParsedSiteSpec, err
     let endpoint = format!("{}:{}", spec.session.host, spec.session.port);
     error.starts_with(&format!("Could not connect to {endpoint}: "))
         || error == format!("Timed out connecting to {endpoint}.")
+}
+
+// Only call before ownership of any batch member has been given to the queue.
+// A failed cleanup supersedes conflict/approval prompts, so the UI cannot
+// automatically restage and hide a plaintext copy left by the first attempt.
+fn finish_unqueued_drop(path: &Path, reply: ApiReply) -> ApiReply {
+    finish_unqueued_drop_with(path, reply, |p| std::fs::remove_dir_all(p))
+}
+
+fn finish_unqueued_drop_with(path: &Path, reply: ApiReply, remove: impl FnOnce(&Path) -> std::io::Result<()>) -> ApiReply {
+    match remove(path) {
+        Ok(()) => reply,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => reply,
+        Err(error) => {
+            let original = reply.payload.get("error").and_then(Value::as_str).unwrap_or("The drop was not queued.");
+            api_error(500, format!("{original} Temporary drop staging '{}' could not be removed: {error}. It may contain sensitive data; inspect it before removing it manually.", path.display()))
+        }
+    }
 }
 
 fn api_error(status: u16, error: impl Into<String>) -> ApiReply {
@@ -20937,6 +20956,7 @@ mod tests {
         copy_unsupported: Mutex<bool>,
         create_competitor_on_exclusive: Mutex<bool>,
         mutate_local_after_upload: Mutex<Option<PathBuf>>,
+        obstruct_staging_after_upload: Mutex<Option<(PathBuf, PathBuf)>>,
         fail_remove: Mutex<Option<String>>,
         listing_injection: Mutex<Option<(String, String)>>,
         reported_sizes: Mutex<HashMap<String, u64>>,
@@ -20960,6 +20980,7 @@ mod tests {
                 copy_unsupported: Mutex::new(false),
                 create_competitor_on_exclusive: Mutex::new(false),
                 mutate_local_after_upload: Mutex::new(None),
+                obstruct_staging_after_upload: Mutex::new(None),
                 fail_remove: Mutex::new(None),
                 listing_injection: Mutex::new(None),
                 reported_sizes: Mutex::new(HashMap::new()),
@@ -21055,6 +21076,10 @@ mod tests {
             self.docs.lock().expect("m").insert(path.to_string(), MockRemoteDoc { bytes, is_dir: false, mtime });
             if let Some(local) = self.mutate_local_after_upload.lock().expect("m").take() {
                 std::fs::write(local, b"changed while uploading").expect("mutate local fixture");
+            }
+            if let Some((batch, saved)) = self.obstruct_staging_after_upload.lock().unwrap().take() {
+                std::fs::rename(&batch, saved).unwrap();
+                std::fs::write(batch, b"not a directory").unwrap();
             }
             if let Some(report) = progress { report(sent, sent); }
             Ok(sent)
@@ -21357,6 +21382,78 @@ mod tests {
         let deleted = svc.dispatch_async(post(json!({"tab":id,"path":"/deleted.txt","content":"stale","base_mtime":1}))).await;
         assert_eq!(deleted.status, 409, "{}", deleted.payload);
         assert!(session.bytes_of("/deleted.txt").is_none());
+    }
+
+    #[test]
+    fn unqueued_drop_cleanup_failure_suppresses_retry_prompts_and_preserves_original_error() {
+        let path = Path::new("/private/drop-batch");
+        let conflict = || ApiReply { status: 409, payload: json!({"success":false, "error":"Destination exists", "conflicts":["x"]}) };
+        let unchanged = finish_unqueued_drop_with(path, conflict(), |_| Ok(()));
+        assert_eq!(unchanged.status, 409);
+        assert_eq!(unchanged.payload["conflicts"][0], "x");
+        let failed = finish_unqueued_drop_with(path, conflict(), |_| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected failure")));
+        assert_eq!(failed.status, 500);
+        assert!(failed.payload["conflicts"].is_null());
+        let message = failed.payload["error"].as_str().unwrap();
+        assert!(message.contains("Destination exists") && message.contains("/private/drop-batch") && message.contains("injected failure"));
+        let missing = finish_unqueued_drop_with(path, conflict(), |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
+        assert_eq!(missing.status, 409);
+    }
+
+    #[tokio::test]
+    async fn queue_completed_upload_cleanup_failure_is_not_transfer_failure_or_retryable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        let batch = tmp.path().join("drop-completed");
+        let saved = tmp.path().join("saved-batch");
+        std::fs::create_dir(&batch).unwrap();
+        let stage = batch.join("item");
+        std::fs::write(&stage, b"uploaded bytes").unwrap();
+        *session.obstruct_staging_after_upload.lock().unwrap() = Some((batch.clone(), saved.clone()));
+        let id = svc.queue.enqueue(None, "upload", "item".into(), stage.to_string_lossy().into_owned(), "/item".into(), 14, false,
+            queue::QueueJob::RemoteUpload { session: session.clone(), local_src: stage.clone(), remote_dest: "/item".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage), flags: Default::default() });
+        for _ in 0..200 { if !svc.queue.has_unfinished_work() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        assert!(!svc.queue.has_unfinished_work());
+        let row = svc.queue.snapshot().0.pop().unwrap();
+        assert_eq!(row["status"], "Completed", "{row}");
+        assert!(row["error"].is_null());
+        assert!(row["cleanup_error"].as_str().unwrap().contains("Cannot remove temporary upload staging"));
+        assert_eq!(row["retryable"], false);
+        assert!(!svc.queue.retry(id));
+        assert_eq!(session.bytes_of("/item").as_deref(), Some(b"uploaded bytes".as_slice()));
+        assert!(!svc.queue.clear_finished().is_empty());
+        std::fs::remove_file(&batch).unwrap();
+        std::fs::rename(saved, &batch).unwrap();
+        assert!(svc.queue.clear_finished().is_empty());
+        assert!(!batch.exists());
+    }
+
+    #[tokio::test]
+    async fn queue_failed_upload_keeps_staging_until_explicit_retry_or_clear() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        session.add_file("/item", b"other owner");
+        let batch = tmp.path().join("drop-failed");
+        std::fs::create_dir(&batch).unwrap();
+        let stage = batch.join("item");
+        std::fs::write(&stage, b"source").unwrap();
+        let id = svc.queue.enqueue(None, "upload", "item".into(), stage.to_string_lossy().into_owned(), "/item".into(), 6, false,
+            queue::QueueJob::RemoteUpload { session: session.clone(), local_src: stage.clone(), remote_dest: "/item".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage.clone()), flags: Default::default() });
+        for _ in 0..200 { if !svc.queue.has_unfinished_work() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        let row = svc.queue.snapshot().0.pop().unwrap();
+        assert_eq!(row["status"], "Failed", "{row}");
+        assert!(row["cleanup_error"].is_null());
+        assert_eq!(row["retryable"], true);
+        assert_eq!(std::fs::read(&stage).unwrap(), b"source");
+        assert_eq!(session.bytes_of("/item").as_deref(), Some(b"other owner".as_slice()));
+        session.docs.lock().unwrap().remove("/item");
+        assert!(svc.queue.retry(id));
+        for _ in 0..200 { if !svc.queue.has_unfinished_work() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        assert_eq!(svc.queue.snapshot().0[0]["status"], "Completed");
+        assert_eq!(session.bytes_of("/item").as_deref(), Some(b"source".as_slice()));
+        assert!(!batch.exists());
     }
 
     #[tokio::test]

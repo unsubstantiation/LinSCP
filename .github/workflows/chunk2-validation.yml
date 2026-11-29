@@ -1,0 +1,22 @@
+name: Chunk 2 continued validation
+on:
+  push:
+    branches: [arena/c286edb7-linscp]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+      - run: |
+          set +e
+          cargo test -p linscp-service --lib -- --nocapture > build.log 2>&1
+          status=$?
+          if [ "$status" != 0 ]; then
+            python3 -c 'import pathlib; x=pathlib.Path("build.log").read_text(); print("::error::"+x[-10000:].replace("%","%25").replace("\n","%0A").replace("\r","%0D"))'
+          fi
+          exit "$status"
