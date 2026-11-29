@@ -3432,7 +3432,10 @@ impl CommanderService {
 
     fn monitor_settings_get(&self) -> ApiReply {
         let config_root = self.config_root();
-        ApiReply { status: 200, payload: json!({"success": true, "document": monitor::load_settings(&config_root)}) }
+        match monitor::load_settings_with_vault(&config_root, self.secret_vault.as_ref()) {
+            Ok(document) => ApiReply { status: 200, payload: json!({"success": true, "document": document}) },
+            Err(error) => api_error(500, error),
+        }
     }
 
     fn monitor_settings_post(&self, body: Value) -> ApiReply {
@@ -3442,7 +3445,7 @@ impl CommanderService {
             Err(error) => return api_error(400, format!("Invalid monitor settings: {error}")),
         };
         let config_root = self.config_root();
-        match monitor::save_settings(&config_root, doc) {
+        match monitor::save_settings_with_vault(&config_root, self.secret_vault.as_ref(), doc) {
             Ok(doc) => ApiReply { status: 200, payload: json!({"success": true, "document": doc}) },
             Err(error) => api_error(400, error),
         }
@@ -3465,7 +3468,7 @@ impl CommanderService {
             let Some(id) = tabs::parse_tab_id_value(Some(id)) else { return api_error(400, "Invalid monitor tab ID."); };
             if !ids.insert(id) { return api_error(400, "Duplicate monitor tab ID."); }
         }
-        let settings = monitor::load_settings(&self.config_root());
+        let settings = match monitor::load_settings_with_vault(&self.config_root(), self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
         let threshold = settings.settings.outage_threshold;
         let targets = {
             let state = self.state.lock().expect("state mutex");
@@ -4688,8 +4691,8 @@ impl CommanderService {
         if name.is_empty() {
             return api_error(400, "A command name is required.");
         }
-        let template = match ops::read_custom_commands(&config_root)
-            .into_iter()
+        let commands = match ops::read_custom_commands_with_vault(&config_root, self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
+        let template = match commands.into_iter()
             .find(|entry| entry.get("name").and_then(Value::as_str) == Some(name.as_str()))
         {
             Some(template) => template,
@@ -10012,32 +10015,33 @@ impl CommanderService {
         if self.queue.prioritize(id, body.get("position").and_then(Value::as_str).unwrap_or("top")) { ApiReply{ status:200, payload: json!({"success": true})} } else { api_error(400, "Task cannot be prioritized") }
     }
     fn handle_custom_commands(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let cfg = self.state.lock().expect("m").config_root.clone();
         let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("list");
         match action {
             "list" => {
-                let cmds = ops::read_custom_commands(&cfg);
+                let cmds = match ops::read_custom_commands_with_vault(&cfg, self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
                 ApiReply{ status:200, payload: json!({"success": true, "commands": cmds})}
             },
             "save" => {
                 let tmpl = ops::normalize_custom_command(&body);
                 if tmpl.is_none() { return ApiReply{ status:400, payload: json!({"success": false, "error": "A name and a one-line command are required."})}; }
                 let tmpl = tmpl.unwrap();
-                let mut cmds = ops::read_custom_commands(&cfg);
+                let mut cmds = match ops::read_custom_commands_with_vault(&cfg, self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
                 cmds.retain(|c| c.get("name").and_then(|v| v.as_str()) != tmpl.get("name").and_then(|v| v.as_str()));
                 cmds.push(tmpl);
-                if let Err(e) = ops::write_custom_commands(&cfg, &cmds) {
+                if let Err(e) = ops::write_custom_commands_with_vault(&cfg, self.secret_vault.as_ref(), &cmds) {
                     return ApiReply{ status:500, payload: json!({"success": false, "error": e})};
                 }
                 ApiReply{ status:200, payload: json!({"success": true, "commands": cmds})}
             },
             "delete" => {
                 let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let mut cmds = ops::read_custom_commands(&cfg);
+                let mut cmds = match ops::read_custom_commands_with_vault(&cfg, self.secret_vault.as_ref()) { Ok(value) => value, Err(error) => return api_error(500, error) };
                 let before = cmds.len();
                 cmds.retain(|c| c.get("name").and_then(|v| v.as_str()) != Some(name));
                 if cmds.len()==before { return ApiReply{ status:404, payload: json!({"success": false, "error": format!("There is no command '{name}'")})}; }
-                if let Err(e) = ops::write_custom_commands(&cfg, &cmds) {
+                if let Err(e) = ops::write_custom_commands_with_vault(&cfg, self.secret_vault.as_ref(), &cmds) {
                     return ApiReply{ status:500, payload: json!({"success": false, "error": e})};
                 }
                 ApiReply{ status:200, payload: json!({"success": true, "commands": cmds})}
@@ -13509,6 +13513,31 @@ mod tests {
         let bookmarks = service.dispatch(request("GET", "/api/bookmarks", json!({})));
         assert_eq!(bookmarks.status, 200, "{}", bookmarks.payload);
         assert_eq!(bookmarks.payload["bookmarks"]["local"][0]["name"], "sensitive bookmark");
+    }
+
+    #[test]
+    fn desktop_container_monitor_and_commands_are_encrypted_and_locked() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let commands = vec![json!({"name":"secret-command", "command":"echo secret-command"})];
+        ops::write_custom_commands_with_vault(config.path(), service.secret_vault.as_ref(), &commands).unwrap();
+        let monitor = linscp_types::MonitorSettingsDocument::default();
+        monitor::save_settings_with_vault(config.path(), service.secret_vault.as_ref(), monitor.clone()).unwrap();
+        assert!(!config.path().join("custom-commands.json").exists());
+        assert!(!config.path().join("monitor.json").exists());
+        let bytes = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!bytes.windows(b"secret-command".len()).any(|w| w == b"secret-command"));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert!(ops::read_custom_commands_with_vault(config.path(), service.secret_vault.as_ref()).is_err());
+        assert!(monitor::load_settings_with_vault(config.path(), service.secret_vault.as_ref()).is_err());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert_eq!(ops::read_custom_commands_with_vault(config.path(), service.secret_vault.as_ref()).unwrap(), commands);
+        assert_eq!(monitor::load_settings_with_vault(config.path(), service.secret_vault.as_ref()).unwrap(), monitor);
     }
 
     #[test]
