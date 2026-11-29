@@ -1,6 +1,11 @@
 # Convenience wrapper for the native Tauri desktop application.
 cmake_minimum_required(VERSION 3.25)
 project(LinSCP VERSION 2026.11.15 LANGUAGES NONE)
+# Default to a per-user executable directory so the adjacent portable vault is
+# writable. Explicit prefixes remain supported for staging/advanced users.
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+  set(CMAKE_INSTALL_PREFIX "$ENV{HOME}/.local" CACHE PATH "Install prefix" FORCE)
+endif()
 find_program(CARGO cargo REQUIRED)
 find_program(NPM npm REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

@@ -162,7 +162,7 @@ class WorkflowTriggerTests(unittest.TestCase):
     def test_build_artifacts_are_uploaded_as_single_files(self):
         expected = {
             'windows-build.yml': 'target/release/linscp-gui.exe',
-            'debian-build.yml': 'linscp_*_*.deb',
+            'debian-build.yml': 'target/release/linscp-gui',
             'android-build.yml': 'android-artifacts/linscp-android-release.apk',
         }
         for filename, artifact in expected.items():

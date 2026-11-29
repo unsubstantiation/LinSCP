@@ -3,7 +3,7 @@ TOP := ../..
 CARGO ?= cargo
 NPM ?= npm
 PYTHON ?= python3
-PREFIX ?= /usr
+PREFIX ?= $(HOME)/.local
 .PHONY: all check clean install
 all:
 	cd $(TOP) && $(NPM) --prefix ui ci --no-audit --no-fund

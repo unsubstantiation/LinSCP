@@ -222,7 +222,7 @@ jobs:
             exit 1
           fi
 
-      - name: Exercise the native window's application vault
+      - name: Exercise portable executable copied from the package
         run: tools/desktop_container_gui_smoke.sh /usr/bin/linscp-gui
 
       - name: Smoke test the native window on headless Weston
@@ -279,6 +279,7 @@ jobs:
           make -C source/linux install PREFIX="$PREFIX_DIR"
           test -x "$PREFIX_DIR/bin/linscp-gui"
           test -f "$PREFIX_DIR/share/applications/linscp.desktop"
+          tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/linscp-gui" --in-place
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a bash -euo pipefail -c '
             openbox >/dev/null 2>&1 & wm=$!
@@ -304,6 +305,7 @@ jobs:
           cmake --install "$build" --prefix "$PREFIX_DIR"
           test -x "$PREFIX_DIR/bin/linscp-gui"
           test -f "$PREFIX_DIR/share/applications/linscp.desktop"
+          tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/linscp-gui" --in-place
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a bash -euo pipefail -c '
             openbox >/dev/null 2>&1 & wm=$!
@@ -390,10 +392,10 @@ jobs:
           sudo dpkg --purge linscp
           test "$(cat "$LINSCP_CONFIG_DIR/sentinel")" = preserve-user-data
 
-      - name: Upload the Debian package
+      - name: Upload the portable Linux executable
         uses: actions/upload-artifact@v7
         with:
-          path: linscp_*_*.deb
+          path: target/release/linscp-gui
           if-no-files-found: error
           archive: false
           retention-days: 14
