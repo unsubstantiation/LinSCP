@@ -18,16 +18,32 @@ try:
     win=p.stdout.splitlines()[0]; subprocess.run(['xdotool','windowactivate','--sync',win],check=True); time.sleep(8)
     subprocess.run(['xdotool','type','correct vault password'],check=True); subprocess.run(['xdotool','key','Tab'],check=True); subprocess.run(['xdotool','type','correct vault password'],check=True); subprocess.run(['xdotool','key','Return'],check=True); time.sleep(10)
     desktop = pyatspi.Registry.getDesktop(0)
-    out=[]
-    def walk(obj, depth):
-        if depth > 18: return
+    def nodes(obj, depth=0):
+        if depth > 24: return
         try:
-            name=obj.name or ''; role=obj.getRoleName()
-            if name and ('LinSCP' in name or 'backup' in name.lower() or 'preferences' in name.lower() or 'site' in name.lower() or name in ['Tools','Options']): out.append(f'{role}:{name}')
-            for child in obj: walk(child, depth+1)
-        except Exception: pass
-    walk(desktop,0)
-    print('::notice title=Accessibility probe::'+ (' | '.join(out)[:4000] or 'No accessible controls found'), flush=True)
-    if not out: raise RuntimeError('no accessible controls')
+            if obj.getState().contains(pyatspi.STATE_SHOWING): yield obj
+            for child in obj: yield from nodes(child, depth+1)
+        except Exception: return
+    def find(name, role=None):
+        return next((o for o in nodes(desktop) if o.name == name and (role is None or o.getRoleName() == role)), None)
+    def act(obj):
+        action=obj.queryAction()
+        if not action.doAction(0): raise RuntimeError('action failed: '+obj.name)
+    def dump(label):
+        values=[]
+        for obj in nodes(desktop):
+            try:
+                name=obj.name or ''; role=obj.getRoleName()
+                if name and role in ['push button','text','password text','check box','combo box','menu item','label','dialog']: values.append(role+':'+name)
+            except Exception: pass
+        print('::notice title='+label+'::'+ ' | '.join(values)[:10000], flush=True)
+    site=find('Site Manager','push button')
+    if not site: raise RuntimeError('site manager missing')
+    act(site); time.sleep(3); dump('Site dialog')
+    subprocess.run(['xdotool','key','Escape'],check=True); time.sleep(2)
+    option=find('Options','combo box')
+    if not option: raise RuntimeError('options missing')
+    act(option); time.sleep(2); dump('Options menu')
+
 finally:
     app.terminate(); wm.terminate(); app.wait(); wm.wait()
