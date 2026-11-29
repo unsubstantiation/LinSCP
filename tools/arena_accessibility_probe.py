@@ -67,5 +67,9 @@ try:
     if not data.startswith(b'LSCPBKC1') or b'site-secret-smoke' in data: raise RuntimeError('invalid or plaintext backup')
     print('::notice title=Native backup::Saved encrypted backup through native GUI', flush=True)
 
+except Exception as exc:
+    import traceback
+    print("::error title=Native automation::" + traceback.format_exc().replace("\n", "%0A"), flush=True)
+    raise
 finally:
     app.terminate(); wm.terminate(); app.wait(); wm.wait()
