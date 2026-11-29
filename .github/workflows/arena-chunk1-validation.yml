@@ -1,0 +1,20 @@
+name: Temporary chunk one Windows validation
+on:
+  push:
+    branches: [arena/c286edb7-linscp]
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: Swatinem/rust-cache@v2
+      - run: npm --prefix ui ci --no-audit --no-fund
+      - run: npm --prefix ui run build
+      - run: cargo build --release -p linscp-tauri --features native-shell
+      - shell: pwsh
+        run: ./tools/windows_container_gui_smoke.ps1 -Binary "$PWD/target/release/linscp-gui.exe"

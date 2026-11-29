@@ -16,6 +16,8 @@ $vault = Join-Path $appDir 'linscp.dat'
 $lock = "$vault.lock"
 $directoryBefore = (Get-Acl -LiteralPath $appDir).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
 $shell = New-Object -ComObject WScript.Shell
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -58,6 +60,34 @@ function Test-LockHeld {
         catch [System.IO.IOException] { return $true }
     } finally { $f.Dispose() }
 }
+# Query only the application's own window, excluding other runner processes.
+function Find-Control([string]$name, [string]$kind = '') {
+    $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($script:app.MainWindowHandle)
+    if ($null -eq $rootElement) { return $null }
+    $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+    $elements = $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    foreach ($item in $elements) {
+        if (-not $item.Current.IsOffscreen -and ($kind -eq '' -or $item.Current.ControlType.ProgrammaticName -eq "ControlType.$kind")) { return $item }
+    }
+    return $null
+}
+function Wait-Control([string]$name, [string]$kind = '') {
+    $script:foundControl = $null
+    Wait-Condition "control $name ($kind)" { $script:foundControl = Find-Control $name $kind; $null -ne $script:foundControl } 60
+    return $script:foundControl
+}
+function Click-Control([string]$name, [string]$kind = '') {
+    $item = Wait-Control $name $kind
+    $pattern = $null
+    if ($item.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); return }
+    if ($item.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle(); return }
+    $item.SetFocus(); $shell.SendKeys(' ')
+}
+function Set-ControlText([string]$name, [string]$value) {
+    $item = Wait-Control $name 'Edit'
+    $item.SetFocus(); $shell.SendKeys('^a'); $shell.SendKeys($value)
+}
+function Vault-Hash { (Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash }
 function Assert-PrivateAcl([string]$path) {
     $acl = Get-Acl -LiteralPath $path
     if (-not $acl.AreAccessRulesProtected) { throw "File inherits its DACL: $path" }
@@ -102,6 +132,81 @@ try {
     Assert-PrivateAcl $vault
     Assert-PrivateAcl $lock
     Assert-DirectoryUnchanged
+    # Real WebView2 accessibility and native picker exercise the same GUI that
+    # users see. Backups go to a disposable local-pane directory.
+    Set-ControlText 'Local directory path' $workingDir
+    $shell.SendKeys('{ENTER}')
+    Start-Sleep -Seconds 2
+    Click-Control 'Site Manager' 'Button'
+    Set-ControlText 'Site name:' 'smoke-site'
+    Set-ControlText 'Host name:' 'smoke.example.test'
+    Set-ControlText 'User Password:' 'siteSecretSmoke9'
+    $siteBefore = Vault-Hash
+    Click-Control 'Save' 'Button'
+    Wait-Condition 'saved site' { (Vault-Hash) -ne $siteBefore } 90
+    $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 1
+    Click-Control 'Options' 'Button'
+    Click-Control 'Full application backup…'
+    Set-ControlText 'Backup password:' 'backupPassword123'
+    Set-ControlText 'Confirm password (export):' 'backupPassword123'
+    Click-Control 'Export encrypted backup' 'Button'
+    $script:backup = $null
+    Wait-Condition 'encrypted backup' { $script:backup = Get-ChildItem -LiteralPath $workingDir -Filter '*.lscpbak' | Select-Object -First 1; $null -ne $script:backup } 90
+    $backupBytes = [IO.File]::ReadAllBytes($script:backup.FullName)
+    if ([Text.Encoding]::ASCII.GetString($backupBytes, 0, 8) -ne 'LSCPBKC1' -or [Text.Encoding]::UTF8.GetString($backupBytes).Contains('siteSecretSmoke9')) { throw 'Invalid or plaintext backup' }
+    $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 1
+    Click-Control 'Site Manager' 'Button'
+    Set-ControlText 'Site name:' 'after-backup-site'
+    Set-ControlText 'Host name:' 'after.example.test'
+    $siteBefore = Vault-Hash
+    Click-Control 'Save' 'Button'
+    Wait-Condition 'second saved site' { (Vault-Hash) -ne $siteBefore } 90
+    $afterBackup = Vault-Hash
+    $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 1
+    Click-Control 'Options' 'Button'
+    Click-Control 'Full application backup…'
+    Click-Control 'Backup file (restore):'
+    Start-Sleep -Seconds 3
+    # Standard Windows Open dialog, entered as a full path.
+    $shell.SendKeys($script:backup.FullName)
+    $shell.SendKeys('{ENTER}')
+    Start-Sleep -Seconds 3
+    Click-Control 'Replace saved sessions, vault SSH keys and settings on this device'
+    Set-ControlText 'Backup password:' 'incorrectPassword123'
+    Click-Control 'Restore backup' 'Button'
+    Start-Sleep -Seconds 6
+    if ((Vault-Hash) -ne $afterBackup) { throw 'Wrong backup password changed vault' }
+    [void](Wait-Control 'Wrong backup password or corrupted backup.' )
+    Set-ControlText 'Backup password:' 'backupPassword123'
+    Click-Control 'Restore backup' 'Button'
+    Wait-Condition 'restored backup' { (Vault-Hash) -ne $afterBackup } 90
+    $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 2
+    [void](Wait-Control 'smoke-site SFTP')
+    if ($null -ne (Find-Control 'after-backup-site SFTP')) { throw 'Restore retained the later site' }
+    Click-Control 'Options' 'Button'
+    Click-Control 'Preferences...'
+    Click-Control 'Confirmations & Logging'
+    Click-Control 'Change vault password…' 'Button'
+    $oldVault = Vault-Hash
+    Set-ControlText 'Current vault password:' 'wrongVaultPass9'
+    Set-ControlText 'New vault password:' 'newVaultPass9'
+    Set-ControlText 'Confirm new vault password:' 'newVaultPass9'
+    Click-Control 'Change vault password' 'Button'
+    Start-Sleep -Seconds 5
+    if ((Vault-Hash) -ne $oldVault) { throw 'Wrong current password changed vault' }
+    Set-ControlText 'Current vault password:' 'correctVaultPass9'
+    Set-ControlText 'New vault password:' 'newVaultPass9'
+    Set-ControlText 'Confirm new vault password:' 'newVaultPass9'
+    Click-Control 'Change vault password' 'Button'
+    Wait-Condition 'password change' { (Vault-Hash) -ne $oldVault } 90
+    Stop-App
+    Start-App
+    $shell.SendKeys('correctVaultPass9{ENTER}')
+    Start-Sleep -Seconds 5
+    if (Test-LockHeld) { throw 'Old password unlocked rekeyed vault' }
+    $shell.SendKeys('newVaultPass9{ENTER}')
+    Wait-Condition 'new password unlock after restart' { Test-LockHeld } 90
+    Write-Host 'Native Windows GUI: saved sites, backup restore and password change passed.'
     # A portable copy and its vault must reopen independently of the original
     # working/configuration paths. Do not move an active lock file.
     Stop-App
@@ -118,7 +223,7 @@ try {
     $env:LINSCP_CONFIG_DIR = $configDir
     $directoryBefore = (Get-Acl -LiteralPath $appDir).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
     Start-App
-    $shell.SendKeys('correctVaultPass9{ENTER}')
+    $shell.SendKeys('newVaultPass9{ENTER}')
     Wait-Condition 'moved vault unlock' { Test-LockHeld } 120
     if (Test-Path -LiteralPath $originalVault) { throw 'Vault remained at the original location' }
     if ((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ne $originalHash) { throw 'Unlock changed the moved vault' }
