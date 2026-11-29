@@ -199,6 +199,9 @@ try {
             (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty, 'Open')),
             (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))))
     if ($null -eq $dialog) { throw 'Native Open dialog was not found' }
+    $dialogItems = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $desc = @($dialogItems | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.ControlType.ProgrammaticName + ':' + $_.Current.Name + ':' + $_.Current.AutomationId })
+    Write-Host ("::notice title=Native picker tree::handle $($dialog.Current.NativeWindowHandle) " + (($desc -join ' | ') -replace "`r|`n", ' '))
     [void][LinScpSmokeWin32]::SetForegroundWindow([IntPtr]$dialog.Current.NativeWindowHandle)
     [void]$shell.AppActivate('Open')
     $shell.SendKeys('%n')
