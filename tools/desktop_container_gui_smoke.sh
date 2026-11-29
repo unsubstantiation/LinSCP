@@ -29,6 +29,19 @@ start() {
   sleep 5
 }
 stop() { kill "$app"; wait "$app" 2>/dev/null || true; app=''; sleep 1; }
+# The backend holds the stable lock for the lifetime of an unlocked vault.
+assert_vault_lock() {
+  python3 - "$APPDIR_TEST/linscp.dat.lock" "$1" <<'PY'
+import fcntl, pathlib, sys
+with pathlib.Path(sys.argv[1]).open('r+b') as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locked = False
+    except BlockingIOError:
+        locked = True
+    assert locked == (sys.argv[2] == 'held'), 'unexpected vault lock state'
+PY
+}
 start
 [[ ! -e "$APPDIR_TEST/linscp.dat" ]]
 xdotool type --clearmodifiers 'correct vault password'
@@ -44,19 +57,25 @@ assert value.startswith(b'LSCPDAT1') and b'correct vault password' not in value
 PY
 [[ $(stat -c '%a' "$APPDIR_TEST") == 755 ]]
 [[ $(stat -c '%a' "$APPDIR_TEST/linscp.dat") == 600 ]]
+sleep 2
+assert_vault_lock held
 cp "$APPDIR_TEST/linscp.dat" "$APPDIR_TEST/before"
 stop
+assert_vault_lock free
 start
+assert_vault_lock free
 xdotool type --clearmodifiers 'incorrect password'
 xdotool key Return
 sleep 3
+assert_vault_lock free
 cmp "$APPDIR_TEST/before" "$APPDIR_TEST/linscp.dat"
 # A failed attempt selects the existing password input.
 xdotool type --clearmodifiers 'correct vault password'
 xdotool key Return
 sleep 3
 kill -0 "$app"
+assert_vault_lock held
 cmp "$APPDIR_TEST/before" "$APPDIR_TEST/linscp.dat"
 [[ ! -e "$LINSCP_CONFIG_DIR/sessions.key" && ! -e "$LINSCP_CONFIG_DIR/sessions.ini" ]]
-echo 'Native GUI setup and wrong-password preservation passed.'
+echo 'Native GUI setup, wrong-password refusal and correct unlock passed.'
 SCRIPT
