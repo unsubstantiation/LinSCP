@@ -9,13 +9,19 @@ config = root / 'config'; config.mkdir(exist_ok=True)
 subprocess.run(['cp', os.environ['GITHUB_WORKSPACE'] + '/target/release/linscp-gui', str(appdir / 'linscp-gui')], check=True)
 env = dict(os.environ, LINSCP_CONFIG_DIR=str(config), WEBKIT_DISABLE_COMPOSITING_MODE='1', WEBKIT_DISABLE_DMABUF_RENDERER='1', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='0', HOME=str(home))
 wm=subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-app=subprocess.Popen([str(appdir / 'linscp-gui')], env=env, cwd=str(home), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+log=open(root / 'gui.log', 'w+')
+app=subprocess.Popen([str(appdir / 'linscp-gui')], env=env, cwd=str(home), stdout=log, stderr=log)
 try:
     for _ in range(90):
         p=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(app.pid),'--name','^LinSCP'],capture_output=True,text=True)
         if p.returncode == 0: break
+        if app.poll() is not None:
+            log.flush(); log.seek(0)
+            raise RuntimeError('application exited: ' + log.read()[-2000:])
         time.sleep(1)
-    else: raise RuntimeError('window not found')
+    else:
+        log.flush(); log.seek(0)
+        raise RuntimeError('window not found: ' + log.read()[-2000:])
     win=p.stdout.splitlines()[0]; subprocess.run(['xdotool','windowactivate','--sync',win],check=True); time.sleep(8)
     subprocess.run(['xdotool','type','correct vault password'],check=True); subprocess.run(['xdotool','key','Tab'],check=True); subprocess.run(['xdotool','type','correct vault password'],check=True); subprocess.run(['xdotool','key','Return'],check=True); time.sleep(10)
     desktop = pyatspi.Registry.getDesktop(0)
