@@ -11,6 +11,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
       - run: |
+          set +e
           cargo test -p linscp-service staging_cleanup -- --nocapture 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != 0 ]; then
