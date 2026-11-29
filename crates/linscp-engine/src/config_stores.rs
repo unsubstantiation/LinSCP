@@ -135,6 +135,22 @@ impl PreferencesStore {
     pub fn save(config_dir: &Path, prefs: &UserPreferences) -> Result<(), String> {
         write_json_atomic(&config_dir.join("preferences.json"), prefs)
     }
+
+    /// Container-backed preferences are unavailable until the vault is unlocked.
+    /// Legacy backends retain their existing filesystem behavior.
+    pub fn load_with_vault(config_dir: &Path, vault: &dyn linscp_platform::SecretVault) -> Result<UserPreferences, String> {
+        if !vault.supports_session_material_transactions() { return Self::load(config_dir); }
+        match crate::protected_file::read(&config_dir.join("preferences.json"), "preferences", vault)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("Invalid saved preferences: {e}")),
+            None => Ok(UserPreferences::default()),
+        }
+    }
+
+    pub fn save_with_vault(config_dir: &Path, vault: &dyn linscp_platform::SecretVault, prefs: &UserPreferences) -> Result<(), String> {
+        if !vault.supports_session_material_transactions() { return Self::save(config_dir, prefs); }
+        let rendered = zeroize::Zeroizing::new(serde_json::to_vec(prefs).map_err(|e| format!("Cannot serialize preferences: {e}"))?);
+        crate::protected_file::write(&config_dir.join("preferences.json"), "preferences", vault, &rendered)
+    }
 }
 
 pub struct BookmarksStore;

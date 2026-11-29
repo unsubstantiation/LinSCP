@@ -280,7 +280,7 @@ impl CommanderService {
         let preferences = if safe_to_read {
             let _ = linscp_platform::create_private_dir(&config_root.join("shell-manifests"));
             cleanup_stale_temporary_keys(&config_root);
-            PreferencesStore::load(&config_root).unwrap_or_default()
+            if preserve_config_directory { UserPreferences::default() } else { PreferencesStore::load(&config_root).unwrap_or_default() }
         } else {
             UserPreferences::default()
         };
@@ -501,7 +501,7 @@ impl CommanderService {
         if !recovery_needed {
             let _ = linscp_platform::create_private_dir(&config_root.join("shell-manifests"));
             cleanup_stale_temporary_keys(&config_root);
-            let preferences = PreferencesStore::load(&config_root).unwrap_or_default();
+            let preferences = if self.preserve_config_directory { UserPreferences::default() } else { PreferencesStore::load(&config_root).unwrap_or_default() };
             let initial_xml = Self::resolve_xml_log_path(&config_root, &preferences)
                 .ok()
                 .flatten();
@@ -3845,7 +3845,7 @@ impl CommanderService {
                     .insert(canon.to_string(), normalized);
             }
         }
-        if let Err(err) = PreferencesStore::save(&cfg, &prefs) {
+        if let Err(err) = PreferencesStore::save_with_vault(&cfg, self.secret_vault.as_ref(), &prefs) {
             return Err(ApiReply {
                 status: 500,
                 payload: json!({ "success": false, "error": err }),
@@ -5954,7 +5954,7 @@ impl CommanderService {
                 };
             }
         };
-        if let Err(e) = PreferencesStore::save(&cfg, &parsed) {
+        if let Err(e) = PreferencesStore::save_with_vault(&cfg, self.secret_vault.as_ref(), &parsed) {
             return ApiReply{ status: 500, payload: json!({"success": false, "error": e})};
         }
         self.queue.set_xml_log_path(resolved_xml);
@@ -13430,6 +13430,32 @@ mod tests {
     use super::*;
     use linscp_platform::PlatformError;
     use linscp_types::{FileEntry, LocalRootEntry, ProtocolScheme};
+
+    #[test]
+    fn desktop_container_preferences_are_locked_and_survive_restart() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let mut prefs = UserPreferences::default();
+        prefs.custom_install_scripts.insert("mosh".into(), "echo unique-secret-settings".into());
+        let saved = service.dispatch(request("POST", "/api/preferences", json!({"preferences":prefs})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let bytes = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!bytes.windows(b"unique-secret-settings".len()).any(|w| w == b"unique-secret-settings"));
+        assert!(!config.path().join("preferences.json").exists());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
+        let failed = service.dispatch(request("POST", "/api/preferences", json!({"preferences":prefs})));
+        assert_ne!(failed.status, 200);
+        assert_eq!(std::fs::read(app.path().join("linscp.dat")).unwrap(), bytes);
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        assert_eq!(service.state.lock().unwrap().preferences.custom_install_scripts.get("mosh").unwrap(), "echo unique-secret-settings");
+    }
 
     #[test]
     fn desktop_application_selects_container_and_fails_closed() {

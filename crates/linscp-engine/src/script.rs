@@ -1010,7 +1010,7 @@ impl ScriptInterpreter {
             if !available {
                 let pkg = linscp_proto::remote_desktop::server_package_name(kind);
                 let descr = linscp_proto::remote_desktop::server_description(kind);
-                let prefs = crate::PreferencesStore::load(&self.cfg.config_dir).unwrap_or_default();
+                let prefs = crate::PreferencesStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                 let install_script = crate::resolve_install_script(&prefs, kind.as_str())
                     .map(|(eff, _, _)| eff)
                     .unwrap_or_else(|| linscp_proto::remote_desktop::install_script_for_kind(kind));
@@ -1149,7 +1149,7 @@ impl ScriptInterpreter {
                     let pkg = linscp_proto::remote_desktop::server_package_name(kind);
                     let descr = linscp_proto::remote_desktop::server_description(kind);
                     let prefs =
-                        crate::PreferencesStore::load(&self.cfg.config_dir).unwrap_or_default();
+                        crate::PreferencesStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                     let install_script = crate::resolve_install_script(&prefs, kind.as_str())
                         .map(|(eff, _, _)| eff)
                         .unwrap_or_else(|| {
@@ -5771,7 +5771,7 @@ impl ScriptInterpreter {
                 .map_err(|e| e.to_string())?;
             if !installed {
                 let prefs =
-                    crate::PreferencesStore::load(&self.cfg.config_dir).unwrap_or_default();
+                    crate::PreferencesStore::load_with_vault(&self.cfg.config_dir, self.secret_vault.as_deref().unwrap_or(&DefaultOsVault))?;
                 let script = crate::resolve_install_script(&prefs, "mosh")
                     .map(|(eff, _, _)| eff)
                     .unwrap_or_else(linscp_proto::mosh::mosh_install_script);

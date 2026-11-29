@@ -99,8 +99,16 @@ impl CommanderService {
             let _ = self.secret_vault.lock();
             return api_error(500, format!("Could not protect existing session data: {error}"));
         }
-        if self.recovery_gate.load(std::sync::atomic::Ordering::Acquire) {
-            let preferences = PreferencesStore::load(&config_root).unwrap_or_default();
+        if self.secret_vault.supports_session_material_transactions() || self.recovery_gate.load(std::sync::atomic::Ordering::Acquire) {
+            let preferences = match PreferencesStore::load_with_vault(&config_root, self.secret_vault.as_ref()) {
+                Ok(value) => value,
+                Err(error) => { let _ = self.secret_vault.lock(); return api_error(500, format!("Could not load preferences: {error}")); }
+            };
+            let log_path = match Self::resolve_xml_log_path(&config_root, &preferences) {
+                Ok(path) => path,
+                Err(error) => { let _ = self.secret_vault.lock(); return api_error(500, format!("Invalid saved preferences: {error}")); }
+            };
+            self.queue.set_xml_log_path(log_path);
             self.state.lock().expect("state mutex").preferences = preferences;
             self.recovery_gate.store(false, std::sync::atomic::Ordering::Release);
         }
@@ -126,7 +134,11 @@ impl CommanderService {
         if let Err(error) = self.secret_vault.lock() {
             return api_error(500, error.to_string());
         }
+        if self.secret_vault.supports_session_material_transactions() {
+            self.queue.set_xml_log_path(None);
+        }
         let mut state = self.state.lock().expect("state mutex");
+        if self.secret_vault.supports_session_material_transactions() { state.preferences = UserPreferences::default(); }
         let tab_ids: Vec<u64> = state.tabs.keys().copied().collect();
         for tab_id in tab_ids {
             self.queue.cancel_for_tab(tab_id);
