@@ -2083,3 +2083,40 @@ async fn s3_vault_checkpoint_resumes_across_connections_without_sidecar() {
     assert_eq!(download_bytes(&next, "/alpha-bucket/releases/vault.bin", TransferRequest::default()).await.unwrap(), data);
     assert!(vault.records.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn s3_vault_cleanup_skips_live_owner_and_recovers_abandoned_upload() {
+    let pki = common::generate_test_tls_pki(2);
+    let state = Arc::new(Mutex::new(MockS3State::new()));
+    let port = spawn_https_router(Router::new().fallback(handle_mock_s3).with_state(state.clone()), &pki).await;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("s3-conditional-cleanup");
+    std::fs::create_dir(&dir).unwrap();
+    let vault = Arc::new(S3TestRecordVault::default());
+    let id = "a".repeat(32);
+    let domain = format!("s3-cleanup:{id}");
+    let path = dir.join(format!("upload-{id}.lock"));
+    let owner = linscp_platform::create_private_file(&path).unwrap();
+    fs2::FileExt::lock_exclusive(&owner).unwrap();
+    let identity = format!("true\0localhost\0{port}\0us-east-1\0true\0AKIAIOSFODNN7EXAMPLE");
+    let endpoint = compute_digest_hex(DigestAlgorithm::Sha256, identity.as_bytes());
+    let record = serde_json::json!({"endpoint": endpoint, "bucket":"alpha-bucket", "key":"private-key", "upload_id":"abandoned-id"});
+    vault.records.lock().unwrap().insert(domain.clone(), serde_json::to_vec(&record).unwrap());
+    state.lock().await.multiparts.insert("abandoned-id".into(), BTreeMap::new());
+    let connect = || S3ConnectConfig {
+        use_https: true, host: "localhost".into(), port,
+        region: Some("us-east-1".into()), access_key_id: "AKIAIOSFODNN7EXAMPLE".into(),
+        secret_access_key: Zeroizing::new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into()),
+        path_style: true, conditional_cleanup_dir: Some(dir.clone()), conditional_cleanup_vault: Some(vault.clone()),
+        tls: TlsSettings { pinned_public_key: Some(pki.server_spki_pin.clone()), ca_cert_pem: Some(pki.ca_cert_pem.clone()), ..Default::default() },
+        ..Default::default()
+    };
+    S3Session::connect(connect(), None, 0).await.unwrap();
+    assert!(vault.records.lock().unwrap().contains_key(&domain));
+    assert!(state.lock().await.multiparts.contains_key("abandoned-id"));
+    drop(owner);
+    S3Session::connect(connect(), None, 0).await.unwrap();
+    assert!(!vault.records.lock().unwrap().contains_key(&domain));
+    assert!(!state.lock().await.multiparts.contains_key("abandoned-id"));
+    assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
+}
