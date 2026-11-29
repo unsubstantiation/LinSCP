@@ -73,6 +73,14 @@ function Find-Control([string]$name, [string]$kind = '') {
     }
     return $null
 }
+function Find-VisibleNameContaining([string]$text) {
+    $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($script:app.MainWindowHandle)
+    $elements = $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($item in $elements) {
+        if (-not $item.Current.IsOffscreen -and $item.Current.Name -like "*$text*") { return $item }
+    }
+    return $null
+}
 function Wait-Control([string]$name, [string]$kind = '') {
     $script:foundControl = $null
     Wait-Condition "control $name ($kind)" { $script:foundControl = Find-Control $name $kind; $null -ne $script:foundControl } 60
@@ -197,8 +205,8 @@ try {
     Click-Control 'Restore backup' 'Button'
     Wait-Condition 'restored backup' { (Vault-Hash) -ne $afterBackup } 90
     $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 2
-    [void](Wait-Control 'smoke-site SFTP')
-    if ($null -ne (Find-Control 'after-backup-site SFTP')) { throw 'Restore retained the later site' }
+    Wait-Condition 'restored site in session list' { $null -ne (Find-VisibleNameContaining 'smoke-site') } 60
+    if ($null -ne (Find-VisibleNameContaining 'after-backup-site')) { throw 'Restore retained the later site' }
     Click-Control 'Options' 'Button'
     Click-Control 'Preferences...'
     Click-Control 'Confirmations & Logging'
