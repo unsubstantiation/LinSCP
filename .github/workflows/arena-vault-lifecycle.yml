@@ -21,5 +21,7 @@ jobs:
       - run: npm --prefix ui test
       - run: python tools/update_translations.py --check
       - run: cargo test -p linscp-platform container_file::tests -- --nocapture
+      - run: cargo test -p linscp-engine stage_tests -- --nocapture
+      - run: cargo test -p linscp-service container_key_materialization -- --nocapture
       - run: cargo test -p linscp-service desktop_container_password_change -- --nocapture
       - run: cargo test -p linscp-service desktop_container_full_backup -- --nocapture

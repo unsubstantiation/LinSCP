@@ -2539,6 +2539,26 @@ function options(id) {
     else delete window.navigator.userAgent;
   }
 
+  window.openVaultPasswordChange();
+  doc.getElementById('vaultCurrentPassword').value = 'old vault password';
+  doc.getElementById('vaultNewPassword').value = 'new vault password';
+  doc.getElementById('vaultNewPasswordConfirm').value = 'different';
+  await window.changeVaultPassword();
+  check('vault password change rejects mismatched confirmation', !calls.some(call => call.path === '/api/vault/change-password'));
+  doc.getElementById('vaultNewPasswordConfirm').value = 'new vault password';
+  responses['/api/vault/change-password'] = {success: true};
+  await window.changeVaultPassword();
+  const rekey = calls.filter(call => call.path === '/api/vault/change-password').pop();
+  const rekeyBody = JSON.parse(rekey.options.body);
+  check('vault password change sends both passwords and clears inputs',
+    rekeyBody.current_password === 'old vault password' && rekeyBody.new_password === 'new vault password' &&
+    !value('vaultCurrentPassword') && !value('vaultNewPassword') && !value('vaultNewPasswordConfirm') &&
+    text('vaultChangeStatus').includes('Vault password changed.'));
+  doc.getElementById('vaultCurrentPassword').value = 'secret';
+  window.closeVaultPasswordChange();
+  check('closing the password dialog clears secrets', !value('vaultCurrentPassword'));
+  delete responses['/api/vault/change-password'];
+
   window.openFullBackup();
   check('full backup dialog opens', doc.getElementById('fullBackupModal').classList.contains('open'));
   doc.getElementById('fullBackupPassword').value = 'long-backup-password';

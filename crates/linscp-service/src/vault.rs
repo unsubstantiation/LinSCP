@@ -113,8 +113,12 @@ impl CommanderService {
             self.recovery_gate.store(false, std::sync::atomic::Ordering::Release);
         }
         let _ = linscp_platform::create_private_dir(&config_root.join("shell-manifests"));
-        let stale_temp_dir = config_root.join("tmp").join("unlocked-keys").join(std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(stale_temp_dir);
+        // Recover only stages protected by the cross-process owner protocol;
+        // PID-only legacy directories cannot safely be assumed abandoned.
+        if let Err(error) = linscp_engine::vault_material::recover_abandoned_vault_material(&config_root) {
+            let _ = self.secret_vault.lock();
+            return api_error(500, format!("Cannot recover temporary credential files: {error}"));
+        }
         ApiReply { status: 200, payload: json!({"success": true, "vault": "unlocked"}) }
     }
 

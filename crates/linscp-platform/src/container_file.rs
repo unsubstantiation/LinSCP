@@ -163,12 +163,16 @@ impl UnlockedContainer {
     /// The boolean marks a publication error: replacement might have happened,
     /// so callers MUST drop this session and force an unlock before reuse.
     pub fn change_password(&mut self, current: &str, new: &str) -> Result<(), (PlatformError, bool)> {
+        self.change_password_with(current, new, |file, bytes| file.publish(bytes, true))
+    }
+
+    fn change_password_with(&mut self, current: &str, new: &str, publish: impl FnOnce(&ContainerFile, &[u8]) -> Result<(), PlatformError>) -> Result<(), (PlatformError, bool)> {
         let existing = self.file.read_envelope().map_err(|e| (e, false))?;
         let plaintext = self.key.open(&existing).map_err(|e| (e, false))?;
         container_cipher::open(&existing, current).map_err(|e| (e, false))?;
         let encrypted = container_cipher::seal(&plaintext, new).map_err(|e| (e, false))?;
         let (key, _) = container_cipher::unlock(&encrypted, new).map_err(|e| (e, false))?;
-        self.file.publish(&encrypted, true).map_err(|e| (e, true))?;
+        publish(&self.file, &encrypted).map_err(|e| (e, true))?;
         self.key = key;
         Ok(())
     }
@@ -182,6 +186,26 @@ impl UnlockedContainer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rekey_reports_uncertainty_after_publication() {
+        let dir = std::env::temp_dir().join(format!("linscp-rekey-fault-{}-{}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = ContainerFile::try_acquire(&dir.join("linscp.dat")).unwrap();
+        file.create("old password", b"secret").unwrap();
+        let (mut session, _) = file.unlock("old password").ok().unwrap();
+        let (_, uncertain) = session.change_password_with("old password", "new password", |file, bytes| {
+            file.publish(bytes, true)?;
+            Err(PlatformError::Io(std::io::Error::other("injected durability failure")))
+        }).unwrap_err();
+        assert!(uncertain);
+        drop(session);
+        let reopened = ContainerFile::try_acquire(&dir.join("linscp.dat")).unwrap();
+        assert!(reopened.open("old password").is_err());
+        assert_eq!(reopened.open("new password").unwrap().as_slice(), b"secret");
+        drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn password_change_authenticates_and_preserves_data() {
