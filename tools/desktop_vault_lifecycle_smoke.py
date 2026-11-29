@@ -155,6 +155,31 @@ try:
     wait_for(locked, 'new password unlock', 90)
     print('::notice title=Native password change::New password unlocks after restart; old password is rejected', flush=True)
 
+    # Move the executable and vault together only after the first process exits.
+    # Use a different config root to prove the saved site came from the vault.
+    app.terminate(); app.wait(timeout=20)
+    original = (appdir / 'linscp.dat').read_bytes()
+    moved = root / 'moved app'; moved.mkdir()
+    shutil.copy2(appdir / 'linscp-gui', moved / 'linscp-gui')
+    shutil.copy2(appdir / 'linscp.dat', moved / 'linscp.dat')
+    moved_config = root / 'moved config'; moved_config.mkdir()
+    moved_env = dict(env, LINSCP_CONFIG_DIR=str(moved_config))
+    app=subprocess.Popen([str(moved / 'linscp-gui')], env=moved_env, cwd=str(home), stdout=log, stderr=log)
+    for _ in range(90):
+        p=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(app.pid),'--name','^LinSCP'],capture_output=True,text=True)
+        if p.returncode == 0: break
+        if app.poll() is not None: raise RuntimeError('moved application exited')
+        time.sleep(1)
+    else: raise RuntimeError('moved application window not found')
+    subprocess.run(['xdotool','windowactivate','--sync',p.stdout.splitlines()[0]],check=True); time.sleep(8)
+    subprocess.run(['xdotool','type','new vault password'],check=True)
+    subprocess.run(['xdotool','key','Return'],check=True)
+    wait_for(lambda: any((o.name or '').startswith('smoke-site SFTP') for o in nodes(desktop)), 'saved site after moving executable and vault', 90)
+    if (appdir / 'linscp.dat').read_bytes() != original: raise RuntimeError('Moving the app changed the original vault')
+    if (moved / 'linscp.dat').stat().st_mode & 0o777 != 0o600: raise RuntimeError('Moved vault permissions are not private')
+    if (moved_config / 'linscp.dat').exists() or (home / 'linscp.dat').exists(): raise RuntimeError('Vault created in wrong directory')
+    print('::notice title=Portable move::Moved executable and vault reopened with saved site using a new configuration directory', flush=True)
+
 except Exception as exc:
     import traceback
     print("::error title=Native automation::" + traceback.format_exc().replace("\n", "%0A"), flush=True)

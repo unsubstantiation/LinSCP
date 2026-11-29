@@ -44,6 +44,20 @@ fn invalid(message: &str) -> PlatformError {
     PlatformError::Io(std::io::Error::other(message))
 }
 
+// A failed publication may already have replaced the vault (for example if
+// the directory flush failed). Preserve the original error and disclose any
+// ciphertext stage that could not be removed; never suggest retry is harmless.
+fn publication_failure(error: PlatformError, stage: &Path, cleanup: std::io::Result<()>) -> PlatformError {
+    let cleanup_note = match cleanup {
+        Ok(()) => String::new(),
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => format!(" Encrypted temporary file '{}' could not be removed: {e}. Inspect it only after all application instances are closed.", stage.display()),
+    };
+    PlatformError::Io(std::io::Error::other(format!(
+        "Application vault publication failed or durability could not be confirmed; the vault may already have changed. Reopen and verify it before retrying: {error}.{cleanup_note}"
+    )))
+}
+
 /// Exclusive access to a container. Keep the guard while reading and updating.
 /// The lock file is persistent and must not be unlinked while clients may run.
 pub struct ContainerFile {
@@ -124,8 +138,10 @@ impl ContainerFile {
             crate::sync_directory(&self.parent)?;
             Ok(())
         })();
-        if result.is_err() { let _ = std::fs::remove_file(&temp); }
-        result
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) => Err(publication_failure(error, &temp, std::fs::remove_file(&temp))),
+        }
     }
 }
 
@@ -186,6 +202,20 @@ impl UnlockedContainer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publication_failure_preserves_error_and_reports_retained_ciphertext() {
+        let stage = Path::new(".linscp-container-test.tmp");
+        let error = publication_failure(invalid("simulated flush failure"), stage,
+            Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "simulated cleanup failure"))).to_string();
+        assert!(error.contains("simulated flush failure"), "{error}");
+        assert!(error.contains("simulated cleanup failure"), "{error}");
+        assert!(error.contains(".linscp-container-test.tmp"), "{error}");
+        assert!(error.contains("may already have changed"), "{error}");
+        let missing = publication_failure(invalid("publish"), stage,
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))).to_string();
+        assert!(!missing.contains("could not be removed"), "{missing}");
+    }
 
     #[test]
     fn rekey_reports_uncertainty_after_publication() {
