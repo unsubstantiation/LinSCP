@@ -13501,6 +13501,50 @@ mod tests {
         assert_eq!(store.find("site").unwrap().password.as_deref(), Some("hidden password"));
     }
 
+    #[tokio::test]
+    async fn desktop_container_console_session_survives_restart_and_rejects_tampering() {
+        let config = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let key = source.path().join("client.key");
+        std::fs::write(&key, b"private fixture from console").unwrap();
+        let container = app.path().join("linscp.dat");
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
+        let command = format!("savesession console sftp://alice:console-secret@example.test -privatekey=\"{}\"", key.display());
+        let saved = service.dispatch_async(request("POST", "/api/command/exec", json!({"command":command}))).await;
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        assert_eq!(saved.payload["success"], true, "{}", saved.payload);
+        let store = SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap();
+        let site = store.find("console").unwrap();
+        let reference = site.private_key.as_ref().unwrap();
+        assert!(reference.starts_with("vaultkey://"));
+        assert_eq!(site.password.as_deref(), Some("console-secret"));
+        let original = std::fs::read(&container).unwrap();
+        assert!(!original.windows(b"console-secret".len()).any(|w| w == b"console-secret"));
+        assert!(!original.windows(b"private fixture from console".len()).any(|w| w == b"private fixture from console"));
+        assert!(!config.path().join("sessions.ini").exists());
+        assert!(!config.path().join("sessions.key").exists());
+        assert!(!config.path().join("keys").exists());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("GET", "/api/vault/status", json!({}))).payload["vault"], "locked");
+        assert_ne!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"wrong password"}))).status, 200);
+        assert_eq!(std::fs::read(&container).unwrap(), original);
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
+        let store = SessionStore::load_from_dir(config.path(), service.secret_vault.as_ref()).unwrap();
+        assert_eq!(store.find("console").unwrap().password.as_deref(), Some("console-secret"));
+        drop(service);
+        let mut corrupted = original.clone();
+        let last = corrupted.len() - 1;
+        corrupted[last] ^= 1;
+        std::fs::write(&container, &corrupted).unwrap();
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_ne!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"correct password"}))).status, 200);
+        assert_eq!(std::fs::read(&container).unwrap(), corrupted);
+    }
+
     #[test]
     fn container_offlineotp_import_is_atomic_for_sessions_and_materials() {
         use linscp_engine::container_credentials::{ContainerSessionVault, CredentialContainer, NewSshKey, NewTlsMaterial};
