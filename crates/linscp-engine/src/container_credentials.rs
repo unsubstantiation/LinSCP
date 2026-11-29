@@ -78,6 +78,10 @@ impl Drop for Document {
     }
 }
 
+fn valid_s3_resume_domain(domain: &str) -> bool {
+    domain.strip_prefix("s3-resume:").is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
 fn valid_sync_domain(domain: &str) -> bool {
     domain.strip_prefix("sync:").is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
@@ -116,7 +120,7 @@ impl Document {
     fn validate(&self) -> Result<(), String> {
         if self.version != 1 { return Err("Unsupported credential container version".into()); }
         for (domain, encoded) in &self.protected {
-            if !matches!(domain.as_str(), "workspaces" | "ssh-host-keys" | "auto-reconnect" | "preferences" | "bookmarks" | "transfer-presets" | "monitor" | "custom-commands") && !valid_sync_domain(domain) { return Err("Unknown protected container domain".into()); }
+            if !matches!(domain.as_str(), "workspaces" | "ssh-host-keys" | "auto-reconnect" | "preferences" | "bookmarks" | "transfer-presets" | "monitor" | "custom-commands") && !valid_sync_domain(domain) && !valid_s3_resume_domain(domain) { return Err("Unknown protected container domain".into()); }
             if encoded.len() > (MAX_PROTECTED_BYTES + 2) / 3 * 4 { return Err("Protected container data is too large".into()); }
             let value = Zeroizing::new(BASE64.decode(encoded).map_err(|_| "Invalid protected container data")?);
             if value.len() > MAX_PROTECTED_BYTES { return Err("Protected container data is too large".into()); }
@@ -527,6 +531,13 @@ impl ContainerSessionVault {
     }
 
     fn check_protected_path(&self, path: &std::path::Path, domain: &str) -> Result<(), linscp_platform::PlatformError> {
+        if valid_s3_resume_domain(domain) {
+            let hash = domain.strip_prefix("s3-resume:").expect("validated domain");
+            if path.file_name().and_then(|name| name.to_str()) != Some(format!("s3-resume-{hash}.record").as_str()) {
+                return Err(Self::error("S3 checkpoint name does not match its domain"));
+            }
+            return self.check_root(path.parent().ok_or_else(|| Self::error("Invalid S3 checkpoint root"))?);
+        }
         if valid_sync_domain(domain) {
             let hash = domain.strip_prefix("sync:").expect("validated domain");
             if path.file_name().and_then(|name| name.to_str()) != Some(format!("{hash}.state").as_str()) {
@@ -714,6 +725,18 @@ impl linscp_platform::SecretVault for ContainerSessionVault {
         let mut document = session.read().map_err(Self::error)?;
         if let Some(mut previous) = document.protected.insert(domain.to_string(), BASE64.encode(value)) { previous.zeroize(); }
         session.write(&document).map_err(Self::error)?;
+        Ok(true)
+    }
+
+    fn remove_protected_file(&self, path: &std::path::Path, domain: &str) -> Result<bool, linscp_platform::PlatformError> {
+        self.check_protected_path(path, domain)?;
+        let mut guard = self.unlocked.lock().map_err(|_| Self::error("Container session is unavailable"))?;
+        let session = guard.as_mut().ok_or_else(|| Self::error("Vault is locked"))?;
+        let mut document = session.read().map_err(Self::error)?;
+        if let Some(mut value) = document.protected.remove(domain) {
+            value.zeroize();
+            session.write(&document).map_err(Self::error)?;
+        }
         Ok(true)
     }
 

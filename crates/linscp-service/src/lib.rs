@@ -13626,6 +13626,34 @@ mod tests {
     }
 
     #[test]
+    fn desktop_container_s3_checkpoint_virtual_record_is_private() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let req = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let hash = "a".repeat(64);
+        let path = config.path().join(format!("s3-resume-{hash}.record"));
+        let domain = format!("s3-resume:{hash}");
+        assert!(service.secret_vault.write_protected_file(&path, &domain, b"private upload id").unwrap());
+        assert!(!path.exists());
+        let encrypted = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!encrypted.windows(b"private upload id".len()).any(|v| v == b"private upload id"));
+        assert!(service.secret_vault.read_protected_file(&config.path().join("wrong.record"), &domain).is_err());
+        assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 200);
+        assert!(service.secret_vault.remove_protected_file(&path, &domain).is_err());
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        match service.secret_vault.read_protected_file(&path, &domain).unwrap() {
+            linscp_platform::ProtectedFileRead::Plaintext(bytes) => assert_eq!(&*bytes, b"private upload id"),
+            _ => panic!("missing checkpoint"),
+        }
+        assert!(service.secret_vault.remove_protected_file(&path, &domain).unwrap());
+        assert!(matches!(service.secret_vault.read_protected_file(&path, &domain).unwrap(), linscp_platform::ProtectedFileRead::Missing));
+    }
+
+    #[test]
     fn desktop_application_selects_container_and_fails_closed() {
         let app = tempfile::tempdir().unwrap();
         let config = tempfile::tempdir().unwrap();

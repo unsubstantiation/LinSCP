@@ -71,6 +71,7 @@ pub struct MultipartCheckpoint {
 pub struct MultipartResumeStore {
     entries: Mutex<HashMap<String, MultipartCheckpoint>>,
     sidecar_path: Option<PathBuf>,
+    vault: Option<(PathBuf, Arc<dyn linscp_platform::SecretVault>)>,
     // Serialize attempts sharing this store. This is process-local only;
     // separately constructed stores and other processes are not coordinated.
     upload_lock: Mutex<()>,
@@ -89,15 +90,43 @@ impl MultipartResumeStore {
         Arc::new(Self {
             entries: Mutex::new(initial),
             sidecar_path: Some(path),
+            vault: None,
             upload_lock: Mutex::new(()),
         })
     }
 
-    async fn get(&self, target_id: &str) -> Option<MultipartCheckpoint> {
-        self.entries.lock().await.get(target_id).cloned()
+    /// The vault backend stores each target independently; it never writes a
+    /// JSON sidecar and all reads/writes fail closed while locked.
+    pub fn with_vault(root: PathBuf, vault: Arc<dyn linscp_platform::SecretVault>) -> Arc<Self> {
+        Arc::new(Self { entries: Mutex::new(HashMap::new()), sidecar_path: None, vault: Some((root, vault)), upload_lock: Mutex::new(()) })
     }
 
-    async fn upsert(&self, target_id: String, cp: MultipartCheckpoint) {
+    fn vault_path(root: &Path, target_id: &str) -> (PathBuf, String) {
+        let hash = compute_digest_hex(DigestAlgorithm::Sha256, target_id.as_bytes());
+        (root.join(format!("s3-resume-{hash}.record")), format!("s3-resume:{hash}"))
+    }
+
+    async fn get(&self, target_id: &str) -> Result<Option<MultipartCheckpoint>, ProtoError> {
+        if let Some((root, vault)) = &self.vault {
+            let (path, domain) = Self::vault_path(root, target_id);
+            return match vault.read_protected_file(&path, &domain).map_err(|e| ProtoError::Transport(format!("Cannot read S3 checkpoint: {e}")))? {
+                linscp_platform::ProtectedFileRead::Missing => Ok(None),
+                linscp_platform::ProtectedFileRead::Plaintext(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| ProtoError::Transport(format!("Invalid S3 checkpoint: {e}"))),
+                linscp_platform::ProtectedFileRead::Unhandled => Err(ProtoError::Transport("S3 checkpoint vault is unavailable".into())),
+            };
+        }
+        Ok(self.entries.lock().await.get(target_id).cloned())
+    }
+
+    async fn upsert(&self, target_id: String, cp: MultipartCheckpoint) -> Result<(), ProtoError> {
+        if let Some((root, vault)) = &self.vault {
+            let (path, domain) = Self::vault_path(root, &target_id);
+            let bytes = Zeroizing::new(serde_json::to_vec(&cp).map_err(|e| ProtoError::Transport(format!("Cannot encode S3 checkpoint: {e}")))?);
+            if !vault.write_protected_file(&path, &domain, &bytes).map_err(|e| ProtoError::Transport(format!("Cannot persist S3 checkpoint: {e}")))? {
+                return Err(ProtoError::Transport("S3 checkpoint vault is unavailable".into()));
+            }
+            return Ok(());
+        }
         let mut guard = self.entries.lock().await;
         guard.insert(target_id, cp);
         if let Some(path) = &self.sidecar_path {
@@ -105,9 +134,17 @@ impl MultipartResumeStore {
                 let _ = linscp_platform::write_private_file_atomic(path, &json);
             }
         }
+        Ok(())
     }
 
-    async fn remove(&self, target_id: &str) {
+    async fn remove(&self, target_id: &str) -> Result<(), ProtoError> {
+        if let Some((root, vault)) = &self.vault {
+            let (path, domain) = Self::vault_path(root, target_id);
+            if !vault.remove_protected_file(&path, &domain).map_err(|e| ProtoError::Transport(format!("Cannot remove S3 checkpoint: {e}")))? {
+                return Err(ProtoError::Transport("S3 checkpoint vault is unavailable".into()));
+            }
+            return Ok(());
+        }
         let mut guard = self.entries.lock().await;
         guard.remove(target_id);
         if let Some(path) = &self.sidecar_path {
@@ -115,6 +152,7 @@ impl MultipartResumeStore {
                 let _ = linscp_platform::write_private_file_atomic(path, &json);
             }
         }
+        Ok(())
     }
 }
 
@@ -1178,9 +1216,14 @@ impl S3Session {
 
         // The old bucket/key-only namespace could mix checkpoints from
         // different endpoints or accounts. Never adopt those legacy records.
+        // All container-backed stores in this process serialize attempts, not
+        // just attempts from one connection. The container file lock excludes
+        // another application process from opening the same vault.
+        static VAULT_UPLOAD_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+        let _vault_attempt = if self.cfg.resume_store.vault.is_some() { Some(VAULT_UPLOAD_LOCK.get_or_init(|| Mutex::new(())).lock().await) } else { None };
         let _attempt = self.cfg.resume_store.upload_lock.lock().await;
         let store_id = format!("{}:{bucket}/{key}", self.cleanup_endpoint_id());
-        let mut checkpoint = match self.cfg.resume_store.get(&store_id).await {
+        let mut checkpoint = match self.cfg.resume_store.get(&store_id).await? {
             Some(existing)
                 if existing.bucket == bucket && existing.key == key
                     && total_size.is_some_and(|sz| existing.total_size == sz)
@@ -1190,7 +1233,7 @@ impl S3Session {
             }
             Some(stale) => {
                 self.abort_multipart(bucket, key, &stale.upload_id).await;
-                self.cfg.resume_store.remove(&store_id).await;
+                self.cfg.resume_store.remove(&store_id).await?;
                 self.initiate_multipart(bucket, key, total_size.unwrap_or(0), part_size)
                     .await?
             }
@@ -1199,10 +1242,10 @@ impl S3Session {
                     .await?
             }
         };
-        self.cfg
-            .resume_store
-            .upsert(store_id.clone(), checkpoint.clone())
-            .await;
+        if let Err(error) = self.cfg.resume_store.upsert(store_id.clone(), checkpoint.clone()).await {
+            self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
+            return Err(ProtoError::Transport(format!("{error}; multipart abort was requested for upload ID '{}' but may not have been confirmed.", checkpoint.upload_id)));
+        }
 
         let mut part_number = 1u32;
         let mut transferred = 0u64;
@@ -1268,7 +1311,7 @@ impl S3Session {
                     self.cfg
                         .resume_store
                         .upsert(store_id.clone(), checkpoint.clone())
-                        .await;
+                        .await?;
 
                     transferred += chunk_len as u64;
                     if let Some(cb) = progress {
@@ -1300,7 +1343,7 @@ impl S3Session {
         if let Err(err) = upload_res {
             if self.cfg.abort_multipart_on_error {
                 self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
-                self.cfg.resume_store.remove(&store_id).await;
+                self.cfg.resume_store.remove(&store_id).await?;
             }
             return Err(err);
         }
@@ -1330,10 +1373,10 @@ impl S3Session {
         let xml = resp.text().await.unwrap_or_default();
         if !status.is_success() || xml.contains("<Error>") {
             self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
-            self.cfg.resume_store.remove(&store_id).await;
+            self.cfg.resume_store.remove(&store_id).await?;
             return Err(parse_s3_error_xml(status, &xml));
         }
-        self.cfg.resume_store.remove(&store_id).await;
+        self.cfg.resume_store.remove(&store_id).await.map_err(|e| ProtoError::Transport(format!("S3 object was uploaded, but its checkpoint could not be removed: {e}")))?;
         Ok(transferred)
     }
 

@@ -357,6 +357,9 @@ pub trait SecretVault: Send + Sync {
     fn write_protected_file(&self, _path: &Path, _domain: &str, _value: &[u8]) -> Result<bool, PlatformError> {
         Ok(false)
     }
+    /// Remove a virtual protected record. A backend returning false has not
+    /// handled the request; errors must never trigger a filesystem fallback.
+    fn remove_protected_file(&self, _path: &Path, _domain: &str) -> Result<bool, PlatformError> { Ok(false) }
     /// Optional virtual key-material lookup; handled backends must not fall
     /// back to unrelated filesystem material for missing or locked entries.
     fn read_vault_material(&self, _config_dir: &Path, _kind: VaultMaterialKind, _id: &str) -> Result<VaultMaterialRead, PlatformError> {

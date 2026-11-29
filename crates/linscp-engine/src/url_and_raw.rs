@@ -2141,6 +2141,7 @@ pub async fn connect_site_spec_with_vault(
         dest_ssh_cfg,
         tunnel_ssh_cfg,
         tunnel_local_port,
+        vault,
     )
     .await
 }
@@ -2153,6 +2154,7 @@ async fn connect_site_spec_inner(
     dest_ssh_cfg: SshConnectConfig,
     tunnel_ssh_cfg: Option<SshConnectConfig>,
     tunnel_local_port: u16,
+    vault: Option<Arc<dyn linscp_platform::SecretVault>>,
 ) -> Result<Box<dyn RemoteSession>, String> {
     let timeout = Duration::from_secs(spec.timeout_secs.max(1));
     let port = if spec.session.port == 0 {
@@ -2293,8 +2295,10 @@ async fn connect_site_spec_inner(
                     .insert("x-amz-request-payer".to_string(), "requester".to_string());
             }
             let object_write_headers = collect_s3_object_write_headers(&spec.raw_fields);
-            let resume_store =
-                MultipartResumeStore::with_sidecar_file(config_dir.join("s3_multipart_resume.json"));
+            let resume_store = match vault.as_ref().filter(|v| v.supports_session_material_transactions()) {
+                Some(vault) => MultipartResumeStore::with_vault(config_dir.to_path_buf(), vault.clone()),
+                None => MultipartResumeStore::with_sidecar_file(config_dir.join("s3_multipart_resume.json")),
+            };
 
             let mut s3_cfg = S3ConnectConfig {
                 use_https,
@@ -2597,6 +2601,7 @@ pub async fn connect_gui_site_spec(
         dest_ssh_cfg,
         tunnel_ssh_cfg,
         tunnel_local_port,
+        Some(vault.clone()),
     )
     .await
     {
