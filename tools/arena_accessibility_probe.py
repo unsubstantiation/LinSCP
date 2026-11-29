@@ -49,7 +49,9 @@ try:
     def click(name): act(lookup(name))
     def settext(name, value):
         obj=wait_for(lambda: find(name, 'entry') or find(name, 'password text'), name + ' input')
-        obj.queryEditableText().setTextContents(value)
+        if not obj.queryComponent().grabFocus(): raise RuntimeError('cannot focus '+name)
+        subprocess.run(['xdotool', 'key', 'ctrl+a'], check=True)
+        subprocess.run(['xdotool', 'type', '--clearmodifiers', value], check=True)
     click('Site Manager'); time.sleep(2); dump('Site fields')
     settext('Site name:', 'smoke-site')
     settext('Host name:', 'smoke.example.test')
