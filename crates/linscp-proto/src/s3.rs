@@ -2574,7 +2574,7 @@ mod cleanup_sampling_tests {
         let record = super::ConditionalUploadRecord { endpoint: "endpoint".into(), bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "private-id".into() };
         let mut journal = super::ConditionalUploadJournal::create(&dir, &record, Some(&object)).unwrap();
         let path = journal.vault_record.as_ref().unwrap().1.clone();
-        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        assert_eq!(journal.file.metadata().unwrap().len(), 0);
         assert!(super::try_open_journal(&path).is_none());
         assert_eq!(vault.records.lock().unwrap().len(), 1);
         journal.mark_resolved().unwrap();
