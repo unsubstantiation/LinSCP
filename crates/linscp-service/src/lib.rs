@@ -13846,6 +13846,13 @@ mod tests {
         assert_ne!(target.dispatch(import("independent backup password", backup, false)).status, 200);
         let mut tampered = encrypted.clone(); let last = tampered.len() - 1; tampered[last] ^= 1;
         assert_ne!(target.dispatch(import("independent backup password", &BASE64_STD.encode(tampered), true)).status, 200);
+        let snapshot = linscp_engine::backup::open_container_backup(&encrypted, "independent backup password").unwrap();
+        let mut forged: Value = serde_json::from_slice(&snapshot).unwrap();
+        let mut invalid_monitor = serde_json::to_value(linscp_types::MonitorSettingsDocument::default()).unwrap();
+        invalid_monitor["settings"]["outage_threshold"] = json!(0);
+        forged["protected"]["monitor"] = json!(BASE64_STD.encode(serde_json::to_vec(&invalid_monitor).unwrap()));
+        let forged_bytes = linscp_engine::backup::seal_container_backup(&serde_json::to_vec(&forged).unwrap(), "independent backup password").unwrap();
+        assert_ne!(target.dispatch(import("independent backup password", &BASE64_STD.encode(forged_bytes), true)).status, 200);
         assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
         target.queue.pause();
         let job = target.queue.enqueue(None, "local", "fixture".into(), "source".into(), "target".into(), 0, false,
