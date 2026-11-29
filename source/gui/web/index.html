@@ -820,7 +820,7 @@
               <button type="button" class="btn tiny" onclick="closeModal('preferencesModal'); openHostKeysManager()">SSH host keys…</button>
               <button type="button" class="btn tiny" onclick="closeModal('preferencesModal'); openFullBackup()">Full application backup…</button>
               <button type="button" class="btn tiny" onclick="closeModal('preferencesModal'); openCleanup()">Cleanup stored data...</button>
-              <button type="button" class="btn tiny" onclick="closeModal('preferencesModal'); openVaultPasswordChange()">Change vault password…</button>
+              <button type="button" class="btn tiny" id="vaultChangeButton" onclick="closeModal('preferencesModal'); openVaultPasswordChange()">Change vault password…</button>
               <button type="button" class="btn tiny" onclick="closeModal('preferencesModal'); lockLocalVault()">Lock local vault</button>
             </div>
           </div>
@@ -1163,7 +1163,7 @@
   </div>
 
   <div class="modal-overlay" id="vaultPasswordChangeModal" role="dialog" aria-modal="true" aria-label="Change vault password">
-    <div class="modal" style="max-width:480px;">
+    <div class="modal-box" style="width:480px; max-width:96vw;">
       <div class="modal-header"><span>Change vault password</span><button type="button" class="modal-close" onclick="closeVaultPasswordChange()" aria-label="Close">&#10005;</button></div>
       <div class="modal-body">
         <div class="hint">Finish transfers and disconnect remote sessions first. Existing backups keep their own passwords; older copies of the vault retain the old password.</div>
@@ -13468,6 +13468,7 @@
     mountShell();
     const caps = hostCaps();
     if ($('androidShareMenuItem')) $('androidShareMenuItem').hidden = !(caps && caps.platform === 'android' && caps.nativeIpc && window.LinSCPCore?.nativeInvoker(window));
+    if ($('vaultChangeButton')) $('vaultChangeButton').hidden = !!(caps && caps.platform === 'android');
     mountServerMonitor();
     /* The agent hint is static per host: say once why agent login is not
      * offered instead of failing the connection later. */

@@ -274,6 +274,38 @@ fn materialize_one_vault_key(
 mod stage_tests {
     use super::*;
     #[test]
+    fn recovery_does_not_touch_live_other_process_and_recovers_after_crash() {
+        use std::time::{Duration, Instant};
+        const CHILD: &str = "LINSCP_CREDENTIAL_STAGE_TEST_CHILD";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(path);
+            let stage = StageDirectory::create(&root).unwrap();
+            std::fs::write(stage.dir.join("secret"), b"active").unwrap();
+            std::fs::write(root.join("ready"), stage.dir.to_string_lossy().as_bytes()).unwrap();
+            loop { std::thread::sleep(Duration::from_millis(50)); }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact").arg("vault_material::stage_tests::recovery_does_not_touch_live_other_process_and_recovers_after_crash")
+            .env(CHILD, root.path()).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !root.path().join("ready").exists() && Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() { break; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let ready = std::fs::read_to_string(root.path().join("ready"));
+        let live_preserved = if let Ok(path) = &ready {
+            recover_abandoned_vault_material(root.path()).is_ok() && Path::new(path).join("secret").exists()
+        } else { false };
+        let _ = child.kill();
+        let _ = child.wait();
+        let path = ready.expect("child did not create its stage");
+        assert!(live_preserved, "recovery removed a live process stage");
+        recover_abandoned_vault_material(root.path()).unwrap();
+        assert!(!Path::new(&path).exists());
+    }
+
+    #[test]
     fn recovery_removes_only_abandoned_stages() {
         let root = tempfile::tempdir().unwrap();
         let live = StageDirectory::create(root.path()).unwrap();
