@@ -591,7 +591,7 @@ impl QueuedTransferTask {
 }
 
 fn cleanup_staging_path(path: &Path, stage_removed: &mut bool) -> Result<(), String> {
-    cleanup_staging_path_with(path, stage_removed, remove_path_any, std::fs::remove_dir)
+    cleanup_staging_path_with(path, stage_removed, remove_path_any, |parent| std::fs::remove_dir(parent))
 }
 
 // A drop directory can be shared by queued tasks. Only remove it if empty;
