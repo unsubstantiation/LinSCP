@@ -94,16 +94,15 @@ try:
             content=obj.queryText().getText(0,-1)
             if content and any(k in content.lower() for k in ['wrong backup','choose a full backup','confirm replacing','restore failed','corrupted backup']): texts.append(content[:300])
         except Exception: pass
-    print('::notice title=Native restore diagnostic::' + ' | '.join(texts)[:3000], flush=True)
+    if not any('Wrong backup password or corrupted backup' in text for text in texts): raise RuntimeError('Wrong backup password was not rejected: ' + ' | '.join(texts))
     if (appdir / 'linscp.dat').read_bytes() != after: raise RuntimeError('Wrong backup password changed the vault')
     settext('Backup password:', 'independent backup password')
     click('Restore backup')
     wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != after, 'successful restore', 90)
     if (appdir / 'linscp.dat').read_bytes() == after: raise RuntimeError('Restore did not replace vault')
     subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
-    click('Site Manager'); time.sleep(2)
-    wait_for(lambda: find('smoke-site'), 'restored original site')
-    if find('after-backup-site'): raise RuntimeError('Restore retained later session')
+    wait_for(lambda: any((o.name or '').startswith('smoke-site SFTP') for o in nodes(desktop)), 'restored original site')
+    if any((o.name or '').startswith('after-backup-site SFTP') for o in nodes(desktop)): raise RuntimeError('Restore retained later session')
     print('::notice title=Native restore::Wrong password preserved vault and correct password restored the original site', flush=True)
 
 except Exception as exc:
