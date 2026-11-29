@@ -222,6 +222,9 @@ jobs:
             exit 1
           fi
 
+      - name: Exercise the native window's application vault
+        run: tools/desktop_container_gui_smoke.sh /usr/bin/linscp-gui
+
       - name: Smoke test the native window on headless Weston
         run: |
           set -euo pipefail
