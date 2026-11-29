@@ -169,6 +169,10 @@ try {
     $siteBefore = Vault-Hash
     Click-Control 'Save' 'Button'
     Wait-Condition 'saved site' { (Vault-Hash) -ne $siteBefore } 90
+    Set-ControlText 'Host name:' 'edited.example.test'
+    $siteBefore = Vault-Hash
+    Click-Control 'Save' 'Button'
+    Wait-Condition 'edited site' { (Vault-Hash) -ne $siteBefore } 90
     $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 1
     Click-Control 'Options' 'Button'
     Click-Control 'Full application backup…'
@@ -227,7 +231,7 @@ try {
     Wait-Condition 'restored backup' { (Vault-Hash) -ne $afterBackup } 90
     [void](Wait-Control 'Full backup restored.')
     $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 2
-    Wait-Condition 'restored site in session list' { $null -ne (Find-VisibleNameContaining 'smoke-site') } 60
+    [void](Wait-Control 'smoke-site SFTP user@edited.example.test' 'Button')
     if ($null -ne (Find-Control 'after-backup-site SFTP user@after.example.test' 'Button')) { throw 'Restore retained the later site' }
     Click-Control 'Options' 'Button'
     Click-Control 'Preferences...'
