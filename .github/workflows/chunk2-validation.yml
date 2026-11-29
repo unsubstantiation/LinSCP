@@ -1,0 +1,16 @@
+name: Chunk 2 validation
+on:
+  push:
+    branches: [arena/c286edb7-linscp]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+      - run: cargo test -p linscp-service staging_cleanup -- --nocapture
+      - run: cargo test -p linscp-service queue_cancel_cleanup_failure -- --nocapture
+      - run: cargo test -p linscp-service drop_batch_isolation -- --nocapture
+      - run: node --test ui/tests/TransportAndPlatform.test.mjs

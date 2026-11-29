@@ -10090,7 +10090,11 @@ impl CommanderService {
         let id = body.get("task_id").and_then(Value::as_u64).unwrap_or(0);
         if self.queue.cancel(id) { ApiReply{ status:200, payload: json!({"success": true})} } else { api_error(400, "Task cannot be cancelled") }
     }
-    fn handle_queue_clear(&self) -> ApiReply { self.queue.clear_finished(); ApiReply{ status:200, payload: json!({"success": true})}}
+    fn handle_queue_clear(&self) -> ApiReply {
+        let errors = self.queue.clear_finished();
+        if errors.is_empty() { ApiReply { status: 200, payload: json!({"success": true}) } }
+        else { api_error(500, format!("Some finished transfers could not be cleared because staging cleanup failed. They remain in the queue: {}", errors.join("; "))) }
+    }
     fn handle_queue_retry(&self, body: Value) -> ApiReply {
         let _guard = self.session_key_lock.lock().expect("session key lock");
         if self.secret_vault.supports_session_material_transactions() {
@@ -21353,6 +21357,36 @@ mod tests {
         let deleted = svc.dispatch_async(post(json!({"tab":id,"path":"/deleted.txt","content":"stale","base_mtime":1}))).await;
         assert_eq!(deleted.status, 409, "{}", deleted.payload);
         assert!(session.bytes_of("/deleted.txt").is_none());
+    }
+
+    #[tokio::test]
+    async fn queue_cancel_cleanup_failure_remains_visible_and_cannot_retry_partial_stage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        svc.queue.pause();
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let stage = blocker.join("stage");
+        let id = svc.queue.enqueue(Some(7), "upload", "staged".into(), stage.to_string_lossy().into_owned(), "/dest".into(), 0, false,
+            queue::QueueJob::RemoteUpload { session, local_src: stage.clone(), remote_dest: "/dest".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage.clone()), flags: Default::default() });
+        assert!(svc.queue.cancel(id));
+        let row = svc.queue.snapshot().0.pop().unwrap();
+        assert_eq!(row["status"], "Cancelled");
+        assert_eq!(row["error"], "Cancelled by user.");
+        assert!(row["cleanup_error"].as_str().unwrap().contains("Cannot remove temporary upload staging"));
+        assert_eq!(row["retryable"], false);
+        assert!(!svc.queue.retry(id));
+        let response = svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/queue/clear".into(), body: json!({}) });
+        assert_eq!(response.status, 500, "{}", response.payload);
+        assert_eq!(svc.queue.snapshot().0.len(), 1);
+        std::fs::remove_file(&blocker).unwrap();
+        std::fs::create_dir(&blocker).unwrap();
+        std::fs::write(&stage, b"remaining stage").unwrap();
+        let response = svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/queue/clear".into(), body: json!({}) });
+        assert_eq!(response.status, 200, "{}", response.payload);
+        assert!(!stage.exists());
+        assert!(svc.queue.snapshot().0.is_empty());
     }
 
     #[tokio::test]

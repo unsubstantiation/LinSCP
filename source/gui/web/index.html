@@ -7871,16 +7871,17 @@
         actions.push('<button class="btn tiny"' + disLast + ' title="' + escapeHtml(t("Move to end of queue")) + '" onclick="prioritizeTask(' + task.id + ', \'bottom\')">' + escapeHtml(t("Bottom")) + '</button>');
       }
       if (status === 'Running' || status === 'Queued') actions.push('<button class="btn tiny" onclick="cancelTask(' + task.id + (")\">" + escapeHtml(t("Cancel")) + "</button>"));
-      if (status === 'Failed' || status === 'Cancelled') actions.push('<button class="btn tiny" onclick="retryTask(' + task.id + (")\">" + escapeHtml(t("Retry")) + "</button>"));
+      if ((status === 'Failed' || status === 'Cancelled') && task.retryable !== false) actions.push('<button class="btn tiny" onclick="retryTask(' + task.id + (")\">" + escapeHtml(t("Retry")) + "</button>"));
       row.innerHTML =
         '<td>' + escapeHtml(t(task.type)) + '</td>' +
         '<td title="' + escapeHtml(task.source) + '">' + escapeHtml(task.source) + '</td>' +
         '<td title="' + escapeHtml(task.destination) + '">' + escapeHtml(task.destination) + '</td>' +
         '<td>' + bar + '</td>' +
         '<td><span class="status status-' + status.toLowerCase().replace(/[^a-z]/g, '') + '">' +
-        escapeHtml(t(status)) + '</span><br>' + actions.join(' ') + '</td>';
-      if (task.error) {
-        row.title = task.error;
+        escapeHtml(t(status)) + '</span><br>' + actions.join(' ') +
+        (task.cleanup_error ? '<div class="queue-cleanup-error" role="alert">' + escapeHtml(task.cleanup_error) + '</div>' : '') + '</td>';
+      if (task.error || task.cleanup_error) {
+        row.title = [task.error, task.cleanup_error].filter(Boolean).join('\n');
       }
       tbody.appendChild(row);
     }
@@ -7893,7 +7894,7 @@
     await apiPost(state.paused ? '/api/queue/resume' : '/api/queue/pause', {});
     refreshQueue();
   }
-  async function clearFinished() { await apiPost('/api/queue/clear', {}); refreshQueue(); }
+  async function clearFinished() { const result = await apiPost('/api/queue/clear', {}); if (!result || !result.success) toast(errorMessage(result && result.error, t('Error')), true); await refreshQueue(); }
   async function cancelAllTasks() {
     for (const task of state.queue) {
       if (task.status === 'Running' || task.status === 'Queued') await cancelTask(task.id);
@@ -11351,7 +11352,7 @@
     if (!confirm(t('Clear the XML action log file?'))) return;
     const result = await apiPost('/api/logs/xml/clear', {});
     if (!result || !result.success) {
-      toast(errorMessage(result && result.error, t('Cannot clear the XML action log.')), true);
+      toast(errorMessage(result && result.error, t('Error')), true);
       return;
     }
     await refreshXmlLogViewer();
