@@ -110,6 +110,45 @@ try:
     wait_for(lambda: any((o.name or '').startswith('smoke-site SFTP') for o in nodes(desktop)), 'restored original site')
     if any((o.name or '').startswith('after-backup-site SFTP') for o in nodes(desktop)): raise RuntimeError('Restore retained later session')
     print('::notice title=Native restore::Wrong password preserved vault and correct password restored the original site', flush=True)
+    click('Preferences'); time.sleep(1)
+    click('Confirmations & Logging'); time.sleep(1)
+    click('Change vault password…'); time.sleep(1)
+    old=(appdir / 'linscp.dat').read_bytes()
+    settext('Current vault password:', 'incorrect vault password')
+    settext('New vault password:', 'new vault password')
+    settext('Confirm new vault password:', 'new vault password')
+    click('Change vault password'); time.sleep(5)
+    if (appdir / 'linscp.dat').read_bytes() != old: raise RuntimeError('Wrong vault password changed the vault')
+    settext('Current vault password:', 'correct vault password')
+    settext('New vault password:', 'new vault password')
+    settext('Confirm new vault password:', 'new vault password')
+    click('Change vault password')
+    wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != old, 'native password change', 90)
+    time.sleep(3)
+    app.terminate(); app.wait(timeout=20)
+    app=subprocess.Popen([str(appdir / 'linscp-gui')], env=env, cwd=str(home), stdout=log, stderr=log)
+    for _ in range(90):
+        p=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(app.pid),'--name','^LinSCP'],capture_output=True,text=True)
+        if p.returncode == 0: break
+        if app.poll() is not None: raise RuntimeError('application exited on restart')
+        time.sleep(1)
+    else: raise RuntimeError('window did not restart')
+    subprocess.run(['xdotool','windowactivate','--sync',p.stdout.splitlines()[0]],check=True); time.sleep(8)
+    subprocess.run(['xdotool','type','correct vault password'],check=True)
+    subprocess.run(['xdotool','key','Return'],check=True); time.sleep(5)
+    import fcntl
+    def locked():
+        with (appdir / 'linscp.dat.lock').open('r+b') as lock:
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                fcntl.flock(lock,fcntl.LOCK_UN)
+                return False
+            except BlockingIOError: return True
+    if locked(): raise RuntimeError('Old password unlocked rekeyed vault')
+    subprocess.run(['xdotool','type','new vault password'],check=True)
+    subprocess.run(['xdotool','key','Return'],check=True)
+    wait_for(locked, 'new password unlock', 90)
+    print('::notice title=Native password change::New password unlocks after restart; old password is rejected', flush=True)
 
 except Exception as exc:
     import traceback
