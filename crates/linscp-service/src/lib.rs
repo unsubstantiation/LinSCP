@@ -21506,6 +21506,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn drop_staging_preserves_protocol_refusals_without_orphaning_batch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("config");
+        let local = tmp.path().join("local");
+        std::fs::create_dir_all(&local).unwrap();
+        let svc = CommanderService::new(cfg.clone(), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        let tab = insert_remote_tab(&svc, session.clone(), &local.to_string_lossy());
+        for scheme in [ProtocolScheme::Ftp, ProtocolScheme::Sftp, ProtocolScheme::S3] {
+            session.set_scheme(scheme);
+            let mut body = json!({"tab":tab, "remote_dir":"/", "name":"fixture", "data_base64":BASE64_STD.encode(b"sensitive")});
+            if scheme != ProtocolScheme::Ftp { body["resume"] = json!(true); }
+            let reply = svc.dispatch_async(ApiEnvelope { method:"POST".into(), path:"/api/transfer/drop".into(), body }).await;
+            assert_ne!(reply.status, 200, "{scheme:?}: {}", reply.payload);
+            if scheme == ProtocolScheme::Ftp { assert_eq!(reply.payload["ftp_rename_risk"], true); }
+            assert!(svc.queue.snapshot().0.is_empty());
+            assert!(std::fs::read_dir(cfg.join("drop-staging")).unwrap().next().is_none());
+            assert!(session.bytes_of("/fixture").is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn queue_cancel_cleanup_failure_remains_visible_and_cannot_retry_partial_stage() {
         let tmp = tempfile::tempdir().unwrap();
         let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));

@@ -32,9 +32,11 @@ to clear finished tasks; cleanup failures remain in the in-memory queue, without
 changing the result of an already completed lock or restore. Inspect the stated
 path and remote destination before manually removing retained staging or retrying
 an upload. Staged copies may contain sensitive plaintext. Queue state and cleanup
-diagnostics are not durable: crashes or restart can leave orphan batches, and
-pre-queue staging cleanup remains best effort. Do not automatically remove
-unknown batches or assume cleanup is atomic. The configuration root and its
+diagnostics are not durable: crashes or restart can leave orphan batches.
+Before enqueue, a failed drop reports any batch cleanup error and suppresses
+automatic conflict approval retries; it may still leave plaintext behind. A
+partially filtered batch is refused rather than leaving unowned files. Do not
+automatically remove unknown batches or assume cleanup is atomic. The configuration root and its
 ancestors must be trusted; same-account pathname replacement is not prevented.
 
 ## Directories and moves
