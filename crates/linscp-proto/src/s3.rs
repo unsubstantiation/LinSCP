@@ -1272,6 +1272,16 @@ impl S3Session {
             .await;
     }
 
+    async fn abort_multipart_confirmed(&self, bucket: &str, key: &str, upload_id: &str) -> Result<(), ProtoError> {
+        let qp = vec![("uploadId".to_string(), upload_id.to_string())];
+        let response = tokio::time::timeout(Duration::from_secs(3), self.send_signed(Method::DELETE, Some(bucket), key, &qp, &[], Vec::new())).await
+            .map_err(|_| ProtoError::Transport(format!("S3 multipart abort timed out; upload ID '{upload_id}' remains recorded")))??;
+        if response.status().as_u16() != 204 {
+            return Err(ProtoError::Transport(format!("S3 multipart abort was not confirmed (HTTP {}); upload ID '{upload_id}' remains recorded", response.status())));
+        }
+        Ok(())
+    }
+
     async fn upload_multipart(
         &self,
         bucket: &str,
@@ -1305,7 +1315,11 @@ impl S3Session {
                 existing
             }
             Some(stale) => {
-                self.abort_multipart(bucket, key, &stale.upload_id).await;
+                if self.cfg.resume_store.vault.is_some() {
+                    self.abort_multipart_confirmed(bucket, key, &stale.upload_id).await?;
+                } else {
+                    self.abort_multipart(bucket, key, &stale.upload_id).await;
+                }
                 self.cfg.resume_store.remove(&store_id).await?;
                 self.initiate_multipart(bucket, key, total_size.unwrap_or(0), part_size)
                     .await?
@@ -1415,7 +1429,13 @@ impl S3Session {
 
         if let Err(err) = upload_res {
             if self.cfg.abort_multipart_on_error {
-                self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
+                if self.cfg.resume_store.vault.is_some() {
+                    if let Err(abort_error) = self.abort_multipart_confirmed(bucket, key, &checkpoint.upload_id).await {
+                        return Err(ProtoError::Transport(format!("{err}; {abort_error}")));
+                    }
+                } else {
+                    self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
+                }
                 self.cfg.resume_store.remove(&store_id).await?;
             }
             return Err(err);
@@ -1445,9 +1465,16 @@ impl S3Session {
         let status = resp.status();
         let xml = resp.text().await.unwrap_or_default();
         if !status.is_success() || xml.contains("<Error>") {
-            self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
+            let completion_error = parse_s3_error_xml(status, &xml);
+            if self.cfg.resume_store.vault.is_some() {
+                if let Err(abort_error) = self.abort_multipart_confirmed(bucket, key, &checkpoint.upload_id).await {
+                    return Err(ProtoError::Transport(format!("{completion_error}; {abort_error}")));
+                }
+            } else {
+                self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
+            }
             self.cfg.resume_store.remove(&store_id).await?;
-            return Err(parse_s3_error_xml(status, &xml));
+            return Err(completion_error);
         }
         self.cfg.resume_store.remove(&store_id).await.map_err(|e| ProtoError::Transport(format!("S3 object was uploaded, but its checkpoint could not be removed: {e}")))?;
         Ok(transferred)
