@@ -21435,12 +21435,12 @@ mod tests {
                 queue::QueueJob::RemoteUpload { session: Arc::new(MockSession::new()), local_src: stage.clone(), remote_dest: "/file".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage.clone()), flags: Default::default() });
             let gate = Arc::new(std::sync::Barrier::new(3));
             std::thread::scope(|scope| {
-                let queue = svc.queue.clone(); let gate = gate.clone();
-                scope.spawn(move || { gate.wait(); assert!(queue.cancel(id)); });
-                let queue = svc.queue.clone(); let gate = gate.clone();
-                scope.spawn(move || { gate.wait(); assert!(!queue.retry(id)); });
-                let queue = svc.queue.clone(); let gate = gate.clone();
-                scope.spawn(move || { gate.wait(); let _ = queue.clear_finished(); });
+                let queue = svc.queue.clone(); let cancel_gate = gate.clone();
+                scope.spawn(move || { cancel_gate.wait(); assert!(queue.cancel(id)); });
+                let queue = svc.queue.clone(); let retry_gate = gate.clone();
+                scope.spawn(move || { retry_gate.wait(); assert!(!queue.retry(id)); });
+                let queue = svc.queue.clone(); let clear_gate = gate.clone();
+                scope.spawn(move || { clear_gate.wait(); let _ = queue.clear_finished(); });
             });
             assert!(!stage.exists());
             assert!(!svc.queue.retry(id));
