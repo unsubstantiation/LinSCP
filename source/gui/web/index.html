@@ -10619,6 +10619,7 @@
       const result = await apiPost('/api/vault/change-password', {current_password: current, new_password: next});
       if (!result || !result.success) {
         $('vaultChangeStatus').textContent = result && result.error ? String(result.error) : t('Could not change vault password.');
+        clearVaultPasswordChange();
         await requireLocalVaultUnlock();
       } else $('vaultChangeStatus').textContent = t('Vault password changed.');
     } catch (error) { $('vaultChangeStatus').textContent = String(error && error.message ? error.message : error); }
