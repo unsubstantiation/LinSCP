@@ -191,7 +191,16 @@ try {
     Click-Control 'Full application backup…'
     Click-Control 'Backup file (restore):'
     Start-Sleep -Seconds 3
-    # Standard Windows Open dialog, entered as a full path.
+    # Activate the separate native dialog explicitly: invoking the WebView
+    # control does not reliably transfer the runner's foreground window.
+    $dialog = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+        [System.Windows.Automation.TreeScope]::Children,
+        (New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty, 'Open')),
+            (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))))
+    if ($null -eq $dialog) { throw 'Native Open dialog was not found' }
+    [void][LinScpSmokeWin32]::SetForegroundWindow([IntPtr]$dialog.Current.NativeWindowHandle)
+    [void]$shell.AppActivate('Open')
     $shell.SendKeys('%n')
     Start-Sleep -Milliseconds 500
     $shell.SendKeys('^a')
