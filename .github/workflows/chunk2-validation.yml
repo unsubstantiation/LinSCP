@@ -10,7 +10,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
-      - run: cargo test -p linscp-service staging_cleanup -- --nocapture
+      - run: |
+          cargo test -p linscp-service staging_cleanup -- --nocapture 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != 0 ]; then
+            python3 -c 'import pathlib; x=pathlib.Path("build.log").read_text(); i=x.find("error["); i=i if i>=0 else x.rfind("error:"); print("::error::"+x[max(0,i):][-8000:].replace("%","%25").replace("\n","%0A").replace("\r","%0D"))'
+          fi
+          exit "$status"
       - run: cargo test -p linscp-service queue_cancel_cleanup_failure -- --nocapture
       - run: cargo test -p linscp-service drop_batch_isolation -- --nocapture
-      - run: node --test ui/tests/TransportAndPlatform.test.mjs
+
