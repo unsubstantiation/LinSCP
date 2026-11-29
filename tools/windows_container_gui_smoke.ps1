@@ -190,18 +190,17 @@ try {
     Click-Control 'Backup file (restore):'
     Start-Sleep -Seconds 3
     # Standard Windows Open dialog, entered as a full path.
+    $shell.SendKeys('%n')
+    Start-Sleep -Milliseconds 500
+    $shell.SendKeys('^a')
     $shell.SendKeys($script:backup.FullName)
     $shell.SendKeys('{ENTER}')
-    Start-Sleep -Seconds 3
+    Wait-Condition 'backup file selection' { $null -ne (Find-VisibleNameContaining $script:backup.Name) -and $null -eq (Find-VisibleNameContaining 'No file chosen') } 60
     Click-Control 'Replace saved sessions, vault SSH keys and settings on this device'
     Set-ControlText 'Backup password:' 'incorrectPassword123'
     Click-Control 'Restore backup' 'Button'
     Start-Sleep -Seconds 6
     if ((Vault-Hash) -ne $afterBackup) { throw 'Wrong backup password changed vault' }
-    $tree = [System.Windows.Automation.AutomationElement]::FromHandle($script:app.MainWindowHandle)
-    $all = $tree.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    $visible = @($all | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -match '(?i)backup|restore|select|file|wrong|confirm' } | ForEach-Object { $_.Current.ControlType.ProgrammaticName + ':' + $_.Current.Name })
-    Write-Host ("::notice title=Backup restore controls::{0}" -f (($visible -join ' | ') -replace "`r|`n", ' '))
     [void](Wait-Control 'Wrong backup password or corrupted backup')
     Set-ControlText 'Backup password:' 'backupPassword123'
     Click-Control 'Restore backup' 'Button'
