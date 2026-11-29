@@ -28,6 +28,18 @@ fn create_owner_file(_path: &Path) -> Result<File, PlatformError> {
     Err(PlatformError::Unsupported("Secure container files are not supported on this platform".into()))
 }
 
+// Add actionable context only for actual permission failures. Do not turn
+// contention, corruption, or wrong passwords into misleading location errors.
+fn creation_error(error: PlatformError, parent: &Path) -> PlatformError {
+    match error {
+        PlatformError::Io(ref e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            PlatformError::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
+                format!("Cannot create the application vault or lock in {}: {e}. Run the portable executable from a writable, trusted folder; move the existing linscp.dat with it. Do not run as administrator to work around this.", parent.display())))
+        }
+        other => other,
+    }
+}
+
 fn invalid(message: &str) -> PlatformError {
     PlatformError::Io(std::io::Error::other(message))
 }
@@ -53,8 +65,8 @@ impl ContainerFile {
         let lock_path = parent.join(lock_name);
         let lock = match create_owner_file(&lock_path) {
             Ok(file) => file,
-            Err(PlatformError::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => crate::open_private_file_no_follow(&lock_path)?,
-            Err(e) => return Err(e),
+            Err(PlatformError::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => crate::open_private_file_no_follow(&lock_path).map_err(|e| creation_error(e, &parent))?,
+            Err(e) => return Err(creation_error(e, &parent)),
         };
         lock.try_lock().map_err(|e| invalid(&format!("Cannot acquire container lock: {e}")))?;
         Ok(Self { path, parent, _lock: lock })
@@ -100,7 +112,7 @@ impl ContainerFile {
         rand::thread_rng().fill_bytes(&mut random);
         let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
         let temp = self.parent.join(format!(".linscp-container-{suffix}.tmp"));
-        let mut file = create_owner_file(&temp)?;
+        let mut file = create_owner_file(&temp).map_err(|e| creation_error(e, &self.parent))?;
         let result = (|| -> Result<(), PlatformError> {
             file.write_all(encrypted)?;
             file.sync_all()?;
@@ -147,6 +159,24 @@ impl UnlockedContainer {
         self.file.publish(&encrypted, true)
     }
 
+    /// Verify the current password, then publish a fresh salt/key atomically.
+    /// The boolean marks a publication error: replacement might have happened,
+    /// so callers MUST drop this session and force an unlock before reuse.
+    pub fn change_password(&mut self, current: &str, new: &str) -> Result<(), (PlatformError, bool)> {
+        self.change_password_with(current, new, |file, bytes| file.publish(bytes, true))
+    }
+
+    fn change_password_with(&mut self, current: &str, new: &str, publish: impl FnOnce(&ContainerFile, &[u8]) -> Result<(), PlatformError>) -> Result<(), (PlatformError, bool)> {
+        let existing = self.file.read_envelope().map_err(|e| (e, false))?;
+        let plaintext = self.key.open(&existing).map_err(|e| (e, false))?;
+        container_cipher::open(&existing, current).map_err(|e| (e, false))?;
+        let encrypted = container_cipher::seal(&plaintext, new).map_err(|e| (e, false))?;
+        let (key, _) = container_cipher::unlock(&encrypted, new).map_err(|e| (e, false))?;
+        publish(&self.file, &encrypted).map_err(|e| (e, true))?;
+        self.key = key;
+        Ok(())
+    }
+
     /// Erase the key but retain the stable file lock for a later unlock.
     pub fn lock(self) -> ContainerFile {
         self.file
@@ -156,6 +186,50 @@ impl UnlockedContainer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rekey_reports_uncertainty_after_publication() {
+        let dir = std::env::temp_dir().join(format!("linscp-rekey-fault-{}-{}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = ContainerFile::try_acquire(&dir.join("linscp.dat")).unwrap();
+        file.create("old password", b"secret").unwrap();
+        let (mut session, _) = file.unlock("old password").ok().unwrap();
+        let (_, uncertain) = session.change_password_with("old password", "new password", |file, bytes| {
+            file.publish(bytes, true)?;
+            Err(PlatformError::Io(std::io::Error::other("injected durability failure")))
+        }).unwrap_err();
+        assert!(uncertain);
+        drop(session);
+        let reopened = ContainerFile::try_acquire(&dir.join("linscp.dat")).unwrap();
+        assert!(reopened.open("old password").is_err());
+        assert_eq!(reopened.open("new password").unwrap().as_slice(), b"secret");
+        drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn password_change_authenticates_and_preserves_data() {
+        let dir = std::env::temp_dir().join(format!("linscp-rekey-{}-{}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("linscp.dat");
+        let file = ContainerFile::try_acquire(&path).unwrap();
+        file.create("old password", b"secret").unwrap();
+        let (mut session, _) = file.unlock("old password").ok().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(session.change_password("wrong password", "new password").is_err());
+        assert!(session.change_password("old password", "short").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        session.change_password("old password", "new password").unwrap();
+        assert_ne!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(session.open().unwrap().as_slice(), b"secret");
+        session.save(b"updated").unwrap();
+        drop(session);
+        let file = ContainerFile::try_acquire(&path).unwrap();
+        assert!(file.open("old password").is_err());
+        assert_eq!(file.open("new password").unwrap().as_slice(), b"updated");
+        drop(file);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn unlocked_session_saves_without_retaining_password_and_rejects_swapped_file() {
@@ -185,6 +259,30 @@ mod tests {
         let (reopened, value) = ContainerFile::try_acquire(&path).unwrap().unlock("test password").ok().unwrap();
         assert_eq!(value.as_slice(), b"foreign");
         drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unwritable_application_directory_reports_portable_location() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("linscp-container-readonly-{}-{}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = ContainerFile::try_acquire(&dir.join("linscp.dat"));
+        // Privileged users can bypass filesystem mode bits. CI runs unprivileged.
+        if let Err(error) = &result {
+            let message = error.to_string();
+            assert!(message.contains("writable, trusted folder"), "{message}");
+            assert!(message.contains(&dir.display().to_string()), "{message}");
+            assert!(!dir.join("linscp.dat").exists());
+            assert!(!dir.join("linscp.dat.lock").exists());
+        } else {
+            eprintln!("Skipping permission assertion: process bypasses directory mode bits");
+        }
+        drop(result);
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o555);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

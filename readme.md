@@ -51,11 +51,18 @@ cargo build --release -p linscp-tauri --features native-shell
 ```
 
 Run `target/release/linscp-gui` on Linux or
-`target/release/linscp-gui.exe` on Windows. The frontend is embedded in the
-executable; the system WebView and its platform dependencies are still
-required. User settings are stored in the normal platform configuration
-directory, not alongside the executable. Windows CI uploads the executable
-as a portable, uninstalled application.
+`target/release/linscp-gui.exe` on Windows. No installation is required: copy
+the executable to a **writable, trusted directory** and open it. On Linux make
+it executable (`chmod +x linscp-gui`) if needed. The frontend is embedded;
+WebKitGTK on Linux or WebView2 on Windows is still required. A fresh launch
+sets up `linscp.dat` beside the executable; keep it with the executable when
+moving it, and back it up separately. A small lock file and temporary encrypted
+files may also exist there. The application does not change that directory's
+permissions. Do not use a directory writable by untrusted users or run as
+administrator to bypass a permissions error. Some integration and temporary
+operational files still use the normal user configuration directory.
+
+Linux and Windows CI provide the individual portable executable as an artifact.
 
 The binary also carries the file-manager integration, which is what its own
 command line is for:
@@ -77,22 +84,15 @@ connection. See [Windows URL handlers](docs/windows-url-handlers.md).
 Run `cargo test --workspace --all-targets` and `npm --prefix ui test` for the
 Rust and frontend tests. CMake and `source/linux/Makefile` are convenience
 wrappers around the same build and install the one application.
-The Makefile installs under `/usr` by default; for a staged custom prefix use
-`make -C source/linux install PREFIX=/opt/linscp DESTDIR=/tmp/package-root`.
-CMake uses its standard `CMAKE_INSTALL_PREFIX` (or `cmake --install --prefix`).
-The Make and CMake desktop entries point to the installed binary under that
-prefix rather than depending on the desktop session's `PATH`. `DESTDIR` is only
-a staging root, not a runtime prefix. Desktop discovery may still require the
-prefix's `share` directory in `XDG_DATA_DIRS`.
+Make and CMake default to the user's `~/.local` prefix. Their installed
+`bin` directory must be writable and trusted because it is the executable's
+application directory. Explicit prefixes and `DESTDIR` can still be used for
+staging, but system-owned locations such as `/usr/bin` are not supported for
+normal vault use; do not install there expecting a working vault. Use the
+portable executable in a writable folder instead. See [Debian notes](docs/debian.md).
 
 The version shown in the app is the date of the build, not a release
 counter; see [docs/versioning.md](docs/versioning.md).
-
-## Debian package
-
-Install the build dependencies listed in `debian/control`, then run
-`dpkg-buildpackage -b -us -uc`. The package installs the native GUI and its
-desktop entry; see [docs/debian.md](docs/debian.md).
 
 ## Android
 

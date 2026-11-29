@@ -1,41 +1,25 @@
 # LinSCP on Debian
 
-**The native desktop application is experimental and not ready for production
-transfers.** See the [README](../readme.md#transfer-safety) and
-[transfer safety](transfer-safety.md) for protocol restrictions and recovery
-caveats.
+**The native application is experimental and not ready for production transfers.**
+See [transfer safety](transfer-safety.md).
 
-The Debian package contains the native Tauri application, not a standalone
-browser server, CLI, PowerShell module or .NET wrapper.
+The supported desktop distribution is the portable `linscp-gui` executable.
+Install its WebKitGTK and other runtime dependencies, copy it to a writable,
+trusted directory, make it executable if necessary, and open it directly. The
+vault `linscp.dat` is created next to that executable on setup. Move the vault
+with the executable and keep a separate backup; the directory must not be
+writable by untrusted users. No installer or root privileges are required.
+See the [README](../readme.md#build-the-desktop-application).
 
-## Build
+Make and CMake offer optional per-user installation under `~/.local` by default.
+Their executable directory must remain writable and trusted. The existing Debian
+packaging recipe is retained for build and lifecycle testing, but its system-wide
+`/usr/bin` installation cannot create the adjacent vault as an ordinary user.
+**It is not a supported runnable installation and is not published as a release
+artifact.** Do not run it as root or change system-directory permissions; use a
+portable copy instead. CI uploads the portable Linux executable separately.
 
-Install Rust 1.89+, Node.js 22+, npm, `dpkg-dev`, `pkg-config`,
-`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, and
-`librsvg2-dev`. Build from the repository root:
-
-```sh
-dpkg-buildpackage -b -us -uc
-```
-
-The resulting package installs `linscp-gui`, one desktop entry and icons.
-`linscp-gui` also carries the optional, per-user file-manager
-integration: `linscp-gui --install-shell-integration` adds an "Upload with LinSCP"
-entry to Dolphin, GNOME Files and Nemo, which stages the selection and returns,
-and `linscp-gui --uninstall-shell-integration` removes exactly what it wrote. The
-window then offers the staged selection for confirmation; nothing is transferred
-without it. The frontend is embedded in the executable, but WebKitGTK and other
-shared libraries are runtime dependencies. Launch LinSCP from the desktop menu
-or run `linscp-gui` in a graphical session; settings live in the normal user
-configuration directory.
-
-The Debian CI smoke runs the installed GUI under Xvfb and headless Weston
-(with the GTK Wayland backend forced). The Weston check observes a configured
-and committed Wayland toplevel, not rendered pixels or user interaction. CI
-also tests upgrade from a synthetic older version of the same package payload,
-then removal and purge; it does not validate migration from a released version.
-Package removal does not remove optional per-user file-manager integration or
-user configuration. Uninstall the integration using the command above before
-removing the package if those actions should also be removed.
-
-For an uninstalled build and test commands, see the [main README](../readme.md).
+The file-manager actions are optional per-user integration and do not transfer
+files without confirmation. The CI headless Weston smoke observes a configured
+and committed toplevel, not interactive rendering; package upgrade testing uses
+a synthetic same-payload version, not a historical release.

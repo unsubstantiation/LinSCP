@@ -1,5 +1,6 @@
 """Guard the native-only desktop distribution against CLI regressions."""
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -103,7 +104,7 @@ class GuiDistributionTests(unittest.TestCase):
             default_stage = pathlib.Path(tmp) / 'default stage'
             subprocess.run(['make', '-C', str(root / 'source/linux'), '-o', 'all', 'install',
                             'DESTDIR=' + str(default_stage)], check=True, capture_output=True, text=True)
-            self.assertTrue((default_stage / 'usr/bin/linscp-gui').is_file())
+            self.assertTrue((default_stage / os.environ['HOME'].lstrip('/') / '.local/bin/linscp-gui').is_file())
 
     @unittest.skipUnless(shutil.which('cmake'), 'cmake required')
     def test_cmake_install_honors_prefix_and_destdir(self):

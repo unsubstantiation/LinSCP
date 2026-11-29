@@ -143,7 +143,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y -qq --no-install-recommends \
             build-essential cmake dpkg-dev debhelper pkg-config \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
-            xvfb xdotool xauth openbox x11-utils weston
+            xvfb xdotool xauth openbox x11-utils weston dbus-x11 python3-pyatspi at-spi2-core
 
       - name: Build the frontend bundle
         run: |
@@ -222,8 +222,11 @@ jobs:
             exit 1
           fi
 
-      - name: Exercise the native window's application vault
+      - name: Exercise portable executable copied from the package
         run: tools/desktop_container_gui_smoke.sh /usr/bin/linscp-gui
+
+      - name: Exercise native session editing, backup, restore and rekey
+        run: dbus-run-session -- xvfb-run -a /usr/bin/python3 tools/desktop_vault_lifecycle_smoke.py target/release/linscp-gui
 
       - name: Smoke test the native window on headless Weston
         run: |
@@ -270,6 +273,22 @@ jobs:
           echo "Wayland toplevel did not configure and commit within 120 seconds" >&2
           exit 1
 
+      - name: Validate per-user Make and CMake vault setup
+        run: |
+          set -euo pipefail
+          test_home=$(mktemp -d)
+          build_dir=$(mktemp -d)
+          trap 'rm -rf "$test_home" "$build_dir"' EXIT
+          export HOME="$test_home/make home"
+          mkdir -p "$HOME"
+          make -C source/linux -o all install
+          tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/linscp-gui" --in-place
+          export HOME="$test_home/cmake home"
+          mkdir -p "$HOME"
+          cmake -S . -B "$build_dir"
+          cmake --install "$build_dir"
+          tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/linscp-gui" --in-place
+
       - name: Build and smoke test a custom-prefix Make install
         run: |
           set -euo pipefail
@@ -279,6 +298,7 @@ jobs:
           make -C source/linux install PREFIX="$PREFIX_DIR"
           test -x "$PREFIX_DIR/bin/linscp-gui"
           test -f "$PREFIX_DIR/share/applications/linscp.desktop"
+          tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/linscp-gui" --in-place
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a bash -euo pipefail -c '
             openbox >/dev/null 2>&1 & wm=$!
@@ -304,6 +324,7 @@ jobs:
           cmake --install "$build" --prefix "$PREFIX_DIR"
           test -x "$PREFIX_DIR/bin/linscp-gui"
           test -f "$PREFIX_DIR/share/applications/linscp.desktop"
+          tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/linscp-gui" --in-place
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a bash -euo pipefail -c '
             openbox >/dev/null 2>&1 & wm=$!
@@ -390,10 +411,10 @@ jobs:
           sudo dpkg --purge linscp
           test "$(cat "$LINSCP_CONFIG_DIR/sentinel")" = preserve-user-data
 
-      - name: Upload the Debian package
+      - name: Upload the portable Linux executable
         uses: actions/upload-artifact@v7
         with:
-          path: linscp_*_*.deb
+          path: target/release/linscp-gui
           if-no-files-found: error
           archive: false
           retention-days: 14

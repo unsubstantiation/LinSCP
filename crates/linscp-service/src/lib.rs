@@ -554,7 +554,7 @@ impl CommanderService {
             return false;
         }
         match req.path.split('?').next() {
-            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/retry-lock" | "/api/cleanup") => true,
+            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/change-password" | "/api/vault/retry-lock" | "/api/cleanup") => true,
             Some("/api/command/exec") => req
                 .body
                 .get("command")
@@ -638,6 +638,7 @@ impl CommanderService {
             ("POST", "/api/vault/retry-lock") => self.handle_vault_retry_lock(),
             ("POST", "/api/vault/unlock") => self.handle_vault_unlock(req.body),
             ("POST", "/api/vault/lock") => self.handle_vault_lock(),
+            ("POST", "/api/vault/change-password") => self.handle_vault_change_password(req.body),
             ("GET", "/api/vault/keys") => self.handle_vault_ssh_keys(),
             ("POST", "/api/vault/keys/import") => self.handle_vault_ssh_key_import(req.body),
             ("POST", "/api/vault/keys/delete") => self.handle_vault_ssh_key_delete(req.body),
@@ -4529,6 +4530,9 @@ impl CommanderService {
                 }
             }
         }
+        if existing.is_none() && expected.is_some() && !create_only {
+            return api_error(409, "The file was removed while it was open in the editor; reload before saving.");
+        }
         let encoding_opt = body.get("encoding").and_then(Value::as_str);
         let eol_opt = body.get("eol").and_then(Value::as_str);
         let include_bom = body.get("bom").and_then(Value::as_bool);
@@ -4539,8 +4543,11 @@ impl CommanderService {
         if encoded_bytes.len() as u64 > ops::MAX_GUI_EDIT_BYTES {
             return api_error(400, "Edited content is too large for the built-in editor.");
         }
-        // The editor writes through the same upload path as a queued
-        // transfer, so the transport's own atomic replace is what the user gets.
+        // New files must use the transport's exclusive-create primitive; a
+        // stat followed by a normal upload can overwrite a concurrent creator.
+        // Unsupported transports must fail closed, not fall back to upload.
+        // Existing-file saves on protocols without conditional writes retain
+        // the documented best-effort mtime check and are not atomic CAS.
         let preserved_mode = existing
             .as_ref()
             .map(|entry| linscp_engine::filemask::mode_from_permissions_str(&entry.permissions))
@@ -4549,8 +4556,15 @@ impl CommanderService {
             permissions: preserved_mode,
             ..linscp_proto::TransferRequest::default()
         };
-        match linscp_proto::upload_bytes(session.as_ref(), &path, &encoded_bytes, save_opts).await
-        {
+        let upload = if create_only {
+            let mut source = std::io::Cursor::new(encoded_bytes.as_slice());
+            session.upload_exclusive(&path, save_opts, &mut source, Some(encoded_bytes.len() as u64), None).await
+        } else {
+            linscp_proto::upload_bytes(session.as_ref(), &path, &encoded_bytes, save_opts).await
+        };
+        match upload {
+            Ok(written) if written != encoded_bytes.len() as u64 => api_error(500,
+                "Editor upload was incomplete; the remote destination may be partial. Inspect it before retrying."),
             Ok(_) => {
                 self.record_gui_xml_action(&tab.name, |logger| {
                     logger.record_transfer(true, "(editor)", &path, Some(encoded_bytes.len() as u64), Ok(()));
@@ -4568,7 +4582,7 @@ impl CommanderService {
                 self.record_gui_xml_action(&tab.name, |logger| {
                     logger.record_transfer(true, "(editor)", &path, Some(encoded_bytes.len() as u64), Err(&msg));
                 });
-                api_error(400, msg)
+                api_error(400, format!("Editor save failed; a partial or completed remote destination may remain. Inspect it before retrying: {msg}"))
             }
         }
     }
@@ -13795,6 +13809,30 @@ mod tests {
     }
 
     #[test]
+    fn desktop_container_password_change_survives_restart() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let req = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"old vault password"}))).status, 200);
+        assert_eq!(service.dispatch(req("/api/sessions/save", json!({"name":"saved", "session":{"protocol":"sftp", "host":"example.test", "password":"secret"}}))).status, 200);
+        let path = app.path().join("linscp.dat");
+        let before = std::fs::read(&path).unwrap();
+        assert_ne!(service.dispatch(req("/api/vault/change-password", json!({"current_password":"incorrect", "new_password":"new vault password"}))).status, 200);
+        assert_ne!(service.dispatch(req("/api/vault/change-password", json!({"current_password":"old vault password", "new_password":"short"}))).status, 200);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let result = service.dispatch(req("/api/vault/change-password", json!({"current_password":"old vault password", "new_password":"new vault password"})));
+        assert_eq!(result.status, 200, "{}", result.payload);
+        assert_ne!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 200);
+        assert_ne!(service.dispatch(req("/api/vault/unlock", json!({"password":"old vault password"}))).status, 200);
+        drop(service);
+        let reopened = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(reopened.dispatch(req("/api/vault/unlock", json!({"password":"new vault password"}))).status, 200);
+        assert_eq!(SessionStore::load_from_dir(config.path(), reopened.secret_vault.as_ref()).unwrap().sites().len(), 1);
+    }
+
+    #[test]
     fn desktop_container_full_backup_restores_settings_and_preserves_device_recovery() {
         use linscp_engine::sync_planner::{SyncState, SyncStateEntry};
         let app = tempfile::tempdir().unwrap();
@@ -20893,6 +20931,7 @@ mod tests {
         lost: Mutex<bool>,
         scheme_override: Mutex<Option<ProtocolScheme>>,
         copy_unsupported: Mutex<bool>,
+        create_competitor_on_exclusive: Mutex<bool>,
         mutate_local_after_upload: Mutex<Option<PathBuf>>,
         fail_remove: Mutex<Option<String>>,
         listing_injection: Mutex<Option<(String, String)>>,
@@ -20915,6 +20954,7 @@ mod tests {
                 lost: Mutex::new(false),
                 scheme_override: Mutex::new(None),
                 copy_unsupported: Mutex::new(false),
+                create_competitor_on_exclusive: Mutex::new(false),
                 mutate_local_after_upload: Mutex::new(None),
                 fail_remove: Mutex::new(None),
                 listing_injection: Mutex::new(None),
@@ -21276,6 +21316,9 @@ mod tests {
         }
 
         async fn upload_exclusive(&self, remote_path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            if std::mem::take(&mut *self.create_competitor_on_exclusive.lock().expect("m")) {
+                self.add_file(remote_path, b"concurrent owner");
+            }
             if self.docs.lock().expect("m").contains_key(remote_path) {
                 return Err(ProtoError::Transport(format!("Remote file '{remote_path}' already exists.")));
             }
@@ -21290,6 +21333,26 @@ mod tests {
         let tab = TabRuntime { id: 7, name: "mock".to_string(), site_name: None, is_local: false, connected: true, local_dir: local_dir.to_string(), remote_dir: "/".to_string(), other_local_dir: String::new(), observed_hostkey: String::new(), hostkey_role: "destination".to_string(), hostkey_changed: false, error: String::new(), spec: None, session_json: json!({"protocol": "dav"}), remote: Some(session) };
         service.state.lock().expect("state mutex").tabs.insert(tab.id, tab);
         7
+    }
+
+    #[tokio::test]
+    async fn editor_create_only_refuses_racing_destination_and_deleted_original() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        session.set_scheme(ProtocolScheme::Sftp);
+        let id = insert_remote_tab(&svc, session.clone(), &tmp.path().to_string_lossy());
+        let post = |body| ApiEnvelope { method: "POST".into(), path: "/api/remote/save".into(), body };
+        *session.create_competitor_on_exclusive.lock().unwrap() = true;
+        let race = svc.dispatch_async(post(json!({"tab":id,"path":"/race.txt","content":"mine","create_only":true}))).await;
+        assert_ne!(race.status, 200, "{}", race.payload);
+        assert_eq!(session.bytes_of("/race.txt").unwrap(), b"concurrent owner");
+        let created = svc.dispatch_async(post(json!({"tab":id,"path":"/fresh.txt","content":"fresh","create_only":true}))).await;
+        assert_eq!(created.status, 200, "{}", created.payload);
+        assert_eq!(session.bytes_of("/fresh.txt").unwrap(), b"fresh");
+        let deleted = svc.dispatch_async(post(json!({"tab":id,"path":"/deleted.txt","content":"stale","base_mtime":1}))).await;
+        assert_eq!(deleted.status, 409, "{}", deleted.payload);
+        assert!(session.bytes_of("/deleted.txt").is_none());
     }
 
     #[tokio::test]

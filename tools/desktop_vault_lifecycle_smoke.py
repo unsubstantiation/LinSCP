@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Native Linux vault lifecycle smoke using AT-SPI and real keyboard input.
+
+Run under dbus-run-session and xvfb-run with WebKitGTK, pyatspi and openbox.
+The binary is copied into a disposable writable portable application directory.
+"""
+import os, subprocess, time, sys, tempfile, shutil
+from pathlib import Path
+import pyatspi
+root = Path(tempfile.mkdtemp(prefix='linscp-atspi-', dir=os.environ.get('RUNNER_TEMP')))
+home = root / 'home'; home.mkdir(exist_ok=True)
+appdir = root / 'app'; appdir.mkdir(exist_ok=True)
+config = root / 'config'; config.mkdir(exist_ok=True)
+subprocess.run(['cp', str(Path(sys.argv[1]).resolve()), str(appdir / 'linscp-gui')], check=True)
+env = dict(os.environ, LINSCP_CONFIG_DIR=str(config), WEBKIT_DISABLE_COMPOSITING_MODE='1', WEBKIT_DISABLE_DMABUF_RENDERER='1', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='0', HOME=str(home))
+wm=subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+log=open(root / 'gui.log', 'w+')
+app=subprocess.Popen([str(appdir / 'linscp-gui')], env=env, cwd=str(home), stdout=log, stderr=log)
+try:
+    for _ in range(90):
+        p=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(app.pid),'--name','^LinSCP'],capture_output=True,text=True)
+        if p.returncode == 0: break
+        if app.poll() is not None:
+            log.flush(); log.seek(0)
+            raise RuntimeError('application exited: ' + log.read()[-2000:])
+        time.sleep(1)
+    else:
+        log.flush(); log.seek(0)
+        raise RuntimeError('window not found: ' + log.read()[-2000:])
+    win=p.stdout.splitlines()[0]; subprocess.run(['xdotool','windowactivate','--sync',win],check=True); time.sleep(8)
+    subprocess.run(['xdotool','type','correct vault password'],check=True); subprocess.run(['xdotool','key','Tab'],check=True); subprocess.run(['xdotool','type','correct vault password'],check=True); subprocess.run(['xdotool','key','Return'],check=True); time.sleep(10)
+    desktop = pyatspi.Registry.getDesktop(0)
+    def nodes(obj, depth=0):
+        if depth > 24: return
+        try:
+            if obj.getState().contains(pyatspi.STATE_SHOWING): yield obj
+            for child in obj: yield from nodes(child, depth+1)
+        except Exception: return
+    def find(name, role=None):
+        return next((o for o in nodes(desktop) if o.name == name and (role is None or o.getRoleName() == role)), None)
+    def act(obj):
+        action=obj.queryAction()
+        if not action.doAction(0): raise RuntimeError('action failed: '+obj.name)
+    def dump(label):
+        values=[]
+        for obj in nodes(desktop):
+            try:
+                name=obj.name or ''; role=obj.getRoleName()
+                if name and role in ['push button','entry','text','password text','check box','combo box','menu item','label','dialog','file chooser']: values.append(role+':'+name)
+            except Exception: pass
+        print('::notice title='+label+'::'+ ' | '.join(values)[-10000:], flush=True)
+    def wait_for(predicate, label, seconds=45):
+        for _ in range(seconds * 5):
+            value=predicate()
+            if value: return value
+            time.sleep(.2)
+        dump('Timed out '+label)
+        raise RuntimeError('timeout: '+label)
+    def lookup(name): return wait_for(lambda: find(name),name)
+    def click(name, role=None): act(wait_for(lambda: find(name, role), name))
+    def settext(name, value):
+        obj=wait_for(lambda: find(name, 'entry') or find(name, 'password text'), name + ' input')
+        if not obj.queryComponent().grabFocus(): raise RuntimeError('cannot focus '+name)
+        subprocess.run(['xdotool', 'key', 'ctrl+a'], check=True)
+        subprocess.run(['xdotool', 'type', '--clearmodifiers', value], check=True)
+    click('Site Manager'); time.sleep(2)
+    settext('Site name:', 'smoke-site')
+    settext('Host name:', 'smoke.example.test')
+    settext('User Password:', 'site-secret-smoke')
+    before=(appdir / 'linscp.dat').read_bytes()
+    click('Save')
+    wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != before, 'saved site')
+    subprocess.run(['xdotool','key','Escape'],check=True); time.sleep(1)
+    click('Options'); click('Full application backup…'); time.sleep(1)
+    settext('Backup password:', 'independent backup password')
+    settext('Confirm password (export):', 'independent backup password')
+    click('Export encrypted backup')
+    backup=wait_for(lambda: next(home.glob('*.lscpbak'), None), 'backup export', 90)
+    data=backup.read_bytes()
+    if not data.startswith(b'LSCPBKC1') or b'site-secret-smoke' in data: raise RuntimeError('invalid or plaintext backup')
+    print('::notice title=Native backup::Saved encrypted backup through native GUI', flush=True)
+    subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
+    click('Site Manager'); time.sleep(1)
+    settext('Site name:', 'after-backup-site')
+    settext('Host name:', 'after.example.test')
+    before=(appdir / 'linscp.dat').read_bytes()
+    click('Save')
+    wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != before, 'second site saved')
+    after=(appdir / 'linscp.dat').read_bytes()
+    subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
+    click('Options'); click('Full application backup…'); time.sleep(1)
+    click('Backup file (restore):'); time.sleep(3)
+    subprocess.run(['xdotool', 'key', 'ctrl+l'], check=True)
+    subprocess.run(['xdotool', 'type', '--clearmodifiers', str(backup)], check=True)
+    subprocess.run(['xdotool', 'key', 'Return'], check=True); time.sleep(2)
+    if find('Select File', 'file chooser'): click('Open')
+    wait_for(lambda: not find('Select File', 'file chooser'), 'file chooser close')
+    click('Replace saved sessions, vault SSH keys and settings on this device')
+    settext('Backup password:', 'incorrect backup password')
+    click('Restore backup')
+    time.sleep(8)
+    texts=[]
+    for obj in nodes(desktop):
+        try:
+            content=obj.queryText().getText(0,-1)
+            if content and any(k in content.lower() for k in ['wrong backup','choose a full backup','confirm replacing','restore failed','corrupted backup']): texts.append(content[:300])
+        except Exception: pass
+    if not any('Wrong backup password or corrupted backup' in text for text in texts): raise RuntimeError('Wrong backup password was not rejected: ' + ' | '.join(texts))
+    if (appdir / 'linscp.dat').read_bytes() != after: raise RuntimeError('Wrong backup password changed the vault')
+    settext('Backup password:', 'independent backup password')
+    click('Restore backup')
+    wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != after, 'successful restore', 90)
+    if (appdir / 'linscp.dat').read_bytes() == after: raise RuntimeError('Restore did not replace vault')
+    subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
+    wait_for(lambda: any((o.name or '').startswith('smoke-site SFTP') for o in nodes(desktop)), 'restored original site')
+    if any((o.name or '').startswith('after-backup-site SFTP') for o in nodes(desktop)): raise RuntimeError('Restore retained later session')
+    print('::notice title=Native restore::Wrong password preserved vault and correct password restored the original site', flush=True)
+    click('Preferences'); time.sleep(1)
+    click('Confirmations & Logging'); time.sleep(1)
+    click('Change vault password…'); time.sleep(1)
+    old=(appdir / 'linscp.dat').read_bytes()
+    settext('Current vault password:', 'incorrect vault password')
+    settext('New vault password:', 'new vault password')
+    settext('Confirm new vault password:', 'new vault password')
+    click('Change vault password', 'push button'); time.sleep(5)
+    if (appdir / 'linscp.dat').read_bytes() != old: raise RuntimeError('Wrong vault password changed the vault')
+    settext('Current vault password:', 'correct vault password')
+    settext('New vault password:', 'new vault password')
+    settext('Confirm new vault password:', 'new vault password')
+    click('Change vault password', 'push button')
+    wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != old, 'native password change', 90)
+    time.sleep(3)
+    app.terminate(); app.wait(timeout=20)
+    app=subprocess.Popen([str(appdir / 'linscp-gui')], env=env, cwd=str(home), stdout=log, stderr=log)
+    for _ in range(90):
+        p=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(app.pid),'--name','^LinSCP'],capture_output=True,text=True)
+        if p.returncode == 0: break
+        if app.poll() is not None: raise RuntimeError('application exited on restart')
+        time.sleep(1)
+    else: raise RuntimeError('window did not restart')
+    subprocess.run(['xdotool','windowactivate','--sync',p.stdout.splitlines()[0]],check=True); time.sleep(8)
+    subprocess.run(['xdotool','type','correct vault password'],check=True)
+    subprocess.run(['xdotool','key','Return'],check=True); time.sleep(5)
+    import fcntl
+    def locked():
+        with (appdir / 'linscp.dat.lock').open('r+b') as lock:
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                fcntl.flock(lock,fcntl.LOCK_UN)
+                return False
+            except BlockingIOError: return True
+    if locked(): raise RuntimeError('Old password unlocked rekeyed vault')
+    subprocess.run(['xdotool','type','new vault password'],check=True)
+    subprocess.run(['xdotool','key','Return'],check=True)
+    wait_for(locked, 'new password unlock', 90)
+    print('::notice title=Native password change::New password unlocks after restart; old password is rejected', flush=True)
+
+except Exception as exc:
+    import traceback
+    print("::error title=Native automation::" + traceback.format_exc().replace("\n", "%0A"), flush=True)
+    raise
+finally:
+    if app.poll() is None: app.terminate()
+    if wm.poll() is None: wm.terminate()
+    app.wait(); wm.wait(); log.close()
+    shutil.rmtree(root, ignore_errors=True)

@@ -113,9 +113,30 @@ impl CommanderService {
             self.recovery_gate.store(false, std::sync::atomic::Ordering::Release);
         }
         let _ = linscp_platform::create_private_dir(&config_root.join("shell-manifests"));
-        let stale_temp_dir = config_root.join("tmp").join("unlocked-keys").join(std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(stale_temp_dir);
+        // Recover only stages protected by the cross-process owner protocol;
+        // PID-only legacy directories cannot safely be assumed abandoned.
+        if let Err(error) = linscp_engine::vault_material::recover_abandoned_vault_material(&config_root) {
+            let _ = self.secret_vault.lock();
+            return api_error(500, format!("Cannot recover temporary credential files: {error}"));
+        }
         ApiReply { status: 200, payload: json!({"success": true, "vault": "unlocked"}) }
+    }
+
+    pub(super) fn handle_vault_change_password(&self, mut body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
+        let quiescent = self.ensure_full_restore_quiescent();
+        let result = if quiescent.is_ok() {
+            let current = body.get("current_password").and_then(Value::as_str).unwrap_or("");
+            let new = body.get("new_password").and_then(Value::as_str).unwrap_or("");
+            self.secret_vault.change_password(&self.config_root(), current, new)
+        } else { Err(linscp_platform::PlatformError::SecretVault(quiescent.err().unwrap())) };
+        for field in ["current_password", "new_password"] {
+            if let Some(Value::String(password)) = body.get_mut(field) { zeroize::Zeroize::zeroize(password); }
+        }
+        match result {
+            Ok(()) => ApiReply { status: 200, payload: json!({"success": true}) },
+            Err(error) => api_error(400, error.to_string()),
+        }
     }
 
     pub(super) fn handle_vault_lock(&self) -> ApiReply {
