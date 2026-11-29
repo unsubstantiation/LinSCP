@@ -130,6 +130,11 @@ impl Document {
         Ok(entries)
     }
 
+    fn strip_device_state(&mut self) {
+        let domains: Vec<_> = self.protected.keys().filter(|key| key.as_str() == "auto-reconnect" || valid_sync_domain(key) || valid_s3_resume_domain(key) || valid_s3_cleanup_domain(key)).cloned().collect();
+        for domain in domains { if let Some(mut value) = self.protected.remove(&domain) { value.zeroize(); } }
+    }
+
     fn master_bytes(&self) -> Result<Zeroizing<[u8; 32]>, String> {
         let raw = Zeroizing::new(BASE64.decode(&self.session_key_b64).map_err(|_| "Invalid session key encoding")?);
         let mut key = Zeroizing::new([0u8; 32]);
@@ -490,6 +495,49 @@ impl UnlockedCredentialContainer {
     }
 }
 
+/// Parsed settings used to validate a portable container backup before publication.
+pub struct ContainerBackupPreview {
+    pub preferences: linscp_types::UserPreferences,
+    pub monitor: Option<linscp_types::MonitorSettingsDocument>,
+}
+
+/// Validates the complete credential schema, references, and persistent settings.
+/// Device-local state is never accepted from a portable backup.
+pub fn validate_container_snapshot(bytes: &[u8]) -> Result<ContainerBackupPreview, String> {
+    let document = Document::decode(bytes)?;
+    let mut preferences = linscp_types::UserPreferences::default();
+    let mut monitor = None;
+    for (domain, encoded) in &document.protected {
+        if domain == "auto-reconnect" || valid_sync_domain(domain) || valid_s3_resume_domain(domain) || valid_s3_cleanup_domain(domain) {
+            return Err("Portable backup contains device-local operational state".into());
+        }
+        let bytes = Zeroizing::new(BASE64.decode(encoded).map_err(|_| "Invalid backup settings encoding")?);
+        match domain.as_str() {
+            "preferences" => {
+                preferences = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid backup preferences: {e}"))?;
+                crate::config_stores::sanitize_custom_install_scripts_map(&preferences.custom_install_scripts)?;
+            }
+            "monitor" => monitor = Some(serde_json::from_slice(&bytes).map_err(|e| format!("Invalid backup monitor settings: {e}"))?),
+            "ssh-host-keys" => crate::hostkeys::HostKeyCache::validate(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?,
+            "transfer-presets" => { crate::presets::TransferPresetStore::parse_ini(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?, "backup presets")?; },
+            "workspaces" => {
+                let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid backup workspaces: {e}"))?;
+                if !value.is_array() && !value.get("workspaces").is_some_and(serde_json::Value::is_object) { return Err("Invalid backup workspace structure".into()); }
+            }
+            "bookmarks" => {
+                let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid backup bookmarks: {e}"))?;
+                if !value.is_array() && !["local", "remote"].iter().all(|key| value.get(*key).is_some_and(serde_json::Value::is_array)) { return Err("Invalid backup bookmark structure".into()); }
+            }
+            "custom-commands" => {
+                let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid backup custom commands: {e}"))?;
+                if !value.is_array() && !value.get("commands").is_some_and(serde_json::Value::is_array) { return Err("Invalid backup custom command structure".into()); }
+            }
+            _ => return Err("Unsupported backup settings domain".into()),
+        }
+    }
+    Ok(ContainerBackupPreview { preferences, monitor })
+}
+
 /// Container-backed session, secret material and protected-domain storage.
 /// Desktop services use this bridge; full backup and other settings remain
 /// separate work and legacy full backup is explicitly disabled.
@@ -818,6 +866,33 @@ impl linscp_platform::SecretVault for ContainerSessionVault {
         }
         if removed.iter().any(|entry| entry.exists) { session.write(&document).map_err(Self::error)?; }
         Ok(Some(removed))
+    }
+
+    fn export_container_snapshot(&self, root: &std::path::Path) -> Result<Option<Zeroizing<Vec<u8>>>, linscp_platform::PlatformError> {
+        self.check_root(root)?;
+        let guard = self.unlocked.lock().map_err(|_| Self::error("Container session is unavailable"))?;
+        let mut document = guard.as_ref().ok_or_else(|| Self::error("Vault is locked"))?.read().map_err(Self::error)?;
+        document.strip_device_state();
+        let bytes = document.encoded().map_err(Self::error)?;
+        validate_container_snapshot(&bytes).map_err(Self::error)?;
+        Ok(Some(bytes))
+    }
+
+    fn restore_container_snapshot(&self, root: &std::path::Path, bytes: &[u8]) -> Result<bool, linscp_platform::PlatformError> {
+        self.check_root(root)?;
+        validate_container_snapshot(bytes).map_err(Self::error)?;
+        let mut incoming = Document::decode(bytes).map_err(Self::error)?;
+        let mut guard = self.unlocked.lock().map_err(|_| Self::error("Container session is unavailable"))?;
+        let session = guard.as_mut().ok_or_else(|| Self::error("Vault is locked"))?;
+        let mut current = session.read().map_err(Self::error)?;
+        // Pending uploads belong to this device and must remain recoverable;
+        // sync baselines and reconnect intentions are intentionally discarded.
+        let recovery: Vec<_> = current.protected.keys().filter(|key| valid_s3_resume_domain(key) || valid_s3_cleanup_domain(key)).cloned().collect();
+        for domain in recovery {
+            if let Some(value) = current.protected.remove(&domain) { incoming.protected.insert(domain, value); }
+        }
+        session.write(&incoming).map_err(Self::error)?;
+        Ok(true)
     }
 
     fn read_session_ini(&self, config_dir: &std::path::Path) -> Result<linscp_platform::SessionIniRead, linscp_platform::PlatformError> {

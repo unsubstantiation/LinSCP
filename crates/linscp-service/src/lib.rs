@@ -13795,6 +13795,73 @@ mod tests {
     }
 
     #[test]
+    fn desktop_container_full_backup_restores_settings_and_preserves_device_recovery() {
+        use linscp_engine::sync_planner::{SyncState, SyncStateEntry};
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let source = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(source.dispatch(request("POST", "/api/vault/unlock", json!({"password":"source vault password"}))).status, 200);
+        let key = source.dispatch(request("POST", "/api/vault/keys/import", json!({"name":"test key", "private_key":"private fixture"})));
+        let reference = key.payload["reference"].as_str().unwrap().to_owned();
+        assert_eq!(source.dispatch(request("POST", "/api/sessions/save", json!({"name":"saved site", "session":{"protocol":"sftp", "host":"example.test", "password":"hidden session password", "keyfile":reference}}))).status, 200);
+        assert_eq!(source.dispatch(request("POST", "/api/bookmarks/save", json!({"side":"local", "name":"important bookmark", "path":"/private"}))).status, 200);
+        let mut prefs = UserPreferences::default();
+        prefs.custom_install_scripts.insert("mosh".into(), "echo backup settings".into());
+        assert_eq!(source.dispatch(request("POST", "/api/preferences", json!({"preferences":prefs}))).status, 200);
+        assert_eq!(source.dispatch(request("POST", "/api/presets/save", json!({"name":"backup preset", "mask":"*.txt"}))).status, 200);
+        let source_sync = SyncState::state_path(config.path(), "source baseline");
+        let mut baseline = SyncState::default();
+        baseline.update("fixture".into(), SyncStateEntry { local_time: 1, remote_time: 2, size: 3 });
+        baseline.save_with_vault(&source_sync, source.secret_vault.as_ref()).unwrap();
+        let source_cleanup_domain = format!("s3-cleanup:{}", "b".repeat(32));
+        let source_cleanup_path = config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "b".repeat(32)));
+        source.secret_vault.write_protected_file(&source_cleanup_path, &source_cleanup_domain, b"source device record").unwrap();
+        let exported = source.dispatch(request("POST", "/api/backup/export", json!({"password":"independent backup password"})));
+        assert_eq!(exported.status, 200, "{}", exported.payload);
+        let backup = exported.payload["data_base64"].as_str().unwrap();
+        let encrypted = BASE64_STD.decode(backup).unwrap();
+        assert!(!encrypted.windows(b"hidden session password".len()).any(|w| w == b"hidden session password"));
+        assert!(linscp_engine::backup::is_container_backup(&encrypted));
+        let target_app = tempfile::tempdir().unwrap();
+        let target_config = tempfile::tempdir().unwrap();
+        let target = CommanderService::desktop_application(target_config.path().into(), Arc::new(NativeLocalFs::new()), Ok(target_app.path().into()));
+        assert_eq!(target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"target vault password"}))).status, 200);
+        assert_eq!(target.dispatch(request("POST", "/api/sessions/save", json!({"name":"old", "session":{"protocol":"sftp", "host":"old.test"}}))).status, 200);
+        let target_sync = SyncState::state_path(target_config.path(), "target baseline");
+        baseline.save_with_vault(&target_sync, target.secret_vault.as_ref()).unwrap();
+        let target_cleanup_domain = format!("s3-cleanup:{}", "c".repeat(32));
+        let target_cleanup_path = target_config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "c".repeat(32)));
+        target.secret_vault.write_protected_file(&target_cleanup_path, &target_cleanup_domain, b"target device record").unwrap();
+        let before = std::fs::read(target_app.path().join("linscp.dat")).unwrap();
+        let import = |password: &str, data: &str, confirm: bool| request("POST", "/api/backup/import", json!({"password":password,"data_base64":data,"confirm_replace":confirm}));
+        assert_ne!(target.dispatch(import("wrong backup password", backup, true)).status, 200);
+        assert_ne!(target.dispatch(import("independent backup password", backup, false)).status, 200);
+        let mut tampered = encrypted.clone(); let last = tampered.len() - 1; tampered[last] ^= 1;
+        assert_ne!(target.dispatch(import("independent backup password", &BASE64_STD.encode(tampered), true)).status, 200);
+        assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
+        let restored = target.dispatch(import("independent backup password", backup, true));
+        assert_eq!(restored.status, 200, "{}", restored.payload);
+        let sessions = SessionStore::load_from_dir(target_config.path(), target.secret_vault.as_ref()).unwrap();
+        assert_eq!(sessions.find("saved site").unwrap().password.as_deref(), Some("hidden session password"));
+        assert!(sessions.find("old").is_none());
+        assert!(matches!(target.secret_vault.read_vault_material(target_config.path(), linscp_platform::VaultMaterialKind::SshPrivate, reference.strip_prefix("vaultkey://").unwrap()).unwrap(), linscp_platform::VaultMaterialRead::Plaintext(_)));
+        assert_eq!(target.state.lock().unwrap().preferences.custom_install_scripts.get("mosh").unwrap(), "echo backup settings");
+        assert_eq!(target.dispatch(request("GET", "/api/bookmarks", json!({}))).payload["bookmarks"]["local"][0]["name"], "important bookmark");
+        assert!(linscp_engine::presets::TransferPresetStore::load_with_vault(target_config.path(), target.secret_vault.as_ref()).unwrap().find("backup preset").is_some());
+        assert!(SyncState::load_with_vault(&target_sync, target.secret_vault.as_ref()).unwrap().lookup("fixture").is_none());
+        assert!(matches!(target.secret_vault.read_protected_file(&target_cleanup_path, &target_cleanup_domain).unwrap(), linscp_platform::ProtectedFileRead::Plaintext(_)));
+        let foreign = target_config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "b".repeat(32)));
+        assert!(matches!(target.secret_vault.read_protected_file(&foreign, &source_cleanup_domain).unwrap(), linscp_platform::ProtectedFileRead::Missing));
+        assert_eq!(target.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        drop(target);
+        let target = CommanderService::desktop_application(target_config.path().into(), Arc::new(NativeLocalFs::new()), Ok(target_app.path().into()));
+        assert_ne!(target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"source vault password"}))).status, 200);
+        assert_eq!(target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"target vault password"}))).status, 200);
+        assert!(SessionStore::load_from_dir(target_config.path(), target.secret_vault.as_ref()).unwrap().find("saved site").is_some());
+    }
+
+    #[test]
     fn desktop_application_selects_container_and_fails_closed() {
         let app = tempfile::tempdir().unwrap();
         let config = tempfile::tempdir().unwrap();
@@ -13834,8 +13901,7 @@ mod tests {
         let blocked = service.dispatch(request("POST", "/api/vault/keys/delete", json!({"reference":reference,"confirm":true})));
         assert_eq!(blocked.status, 409, "{}", blocked.payload);
         let full_backup = service.dispatch(request("POST", "/api/backup/export", json!({"password":"long backup password"})));
-        assert_ne!(full_backup.status, 200);
-        assert!(full_backup.payload["error"].as_str().unwrap_or("").contains("not yet supported"));
+        assert_eq!(full_backup.status, 200, "{}", full_backup.payload);
         let exported = service.dispatch(request("POST", "/api/vault/export", json!({"password":"backup password"})));
         assert_eq!(exported.status, 200, "{}", exported.payload);
         assert!(!BASE64_STD.decode(exported.payload["data_base64"].as_str().unwrap()).unwrap().windows(b"private fixture".len()).any(|b| b == b"private fixture"));

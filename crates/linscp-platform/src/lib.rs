@@ -374,6 +374,10 @@ pub trait SecretVault: Send + Sync {
     /// None means the backend does not implement container cleanup.
     fn container_cleanup_catalog(&self, _config_dir: &Path) -> Result<Option<Vec<ContainerCleanupEntry>>, PlatformError> { Ok(None) }
     fn container_cleanup(&self, _config_dir: &Path, _ids: &[String]) -> Result<Option<Vec<ContainerCleanupEntry>>, PlatformError> { Ok(None) }
+    /// Export and replace a validated container snapshot in memory. Implementations
+    /// must retain device-local recovery records and publish restore atomically.
+    fn export_container_snapshot(&self, _config_dir: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, PlatformError> { Ok(None) }
+    fn restore_container_snapshot(&self, _config_dir: &Path, _snapshot: &[u8]) -> Result<bool, PlatformError> { Ok(false) }
     /// Optional virtual key-material lookup; handled backends must not fall
     /// back to unrelated filesystem material for missing or locked entries.
     fn read_vault_material(&self, _config_dir: &Path, _kind: VaultMaterialKind, _id: &str) -> Result<VaultMaterialRead, PlatformError> {
