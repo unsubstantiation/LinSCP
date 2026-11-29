@@ -6537,10 +6537,32 @@ impl CommanderService {
         Ok(value)
     }
 
+    fn read_bookmark_store(&self, path: &Path) -> Result<Value, String> {
+        if !self.secret_vault.supports_session_material_transactions() {
+            return Self::read_json_store(path, json!({"local": [], "remote": []}), "bookmarks");
+        }
+        let Some(bytes) = linscp_engine::protected_file::read(path, "bookmarks", self.secret_vault.as_ref())? else {
+            return Ok(json!({"local": [], "remote": []}));
+        };
+        let value: Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid bookmarks: {e}"))?;
+        if !value.is_object() || !["local", "remote"].iter().all(|key| value.get(*key).is_some_and(Value::is_array)) || !value.get("both").is_none_or(Value::is_array) {
+            return Err("Invalid bookmarks structure".into());
+        }
+        Ok(value)
+    }
+
+    fn write_bookmark_store(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        if self.secret_vault.supports_session_material_transactions() {
+            linscp_engine::protected_file::write(path, "bookmarks", self.secret_vault.as_ref(), bytes)
+        } else {
+            write_private_file_atomic(path, bytes).map_err(|e| e.to_string())
+        }
+    }
+
     fn handle_get_bookmarks(&self, query: &BTreeMap<String,String>) -> ApiReply {
         let cfg = self.state.lock().expect("m").config_root.clone();
         let path = cfg.join("bookmarks.json");
-        let data = match Self::read_json_store(&path, json!({"local": [], "remote": []}), "bookmarks") { Ok(data) => data, Err(e) => return api_error(500, e) };
+        let data = match self.read_bookmark_store(&path) { Ok(data) => data, Err(e) => return api_error(500, e) };
         if let Some(side) = query.get("side") {
             if !matches!(side.as_str(), "local" | "remote" | "both") {
                 return ApiReply{ status: 400, payload: json!({"success": false, "error": "side must be local, remote or both"})};
@@ -6552,11 +6574,12 @@ impl CommanderService {
         }
     }
     fn handle_save_bookmarks(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         // POST /api/bookmarks with raw bookmarks object
         let cfg = self.state.lock().expect("m").config_root.clone();
         let next = body.get("bookmarks").cloned().unwrap_or(body.clone());
         let path = cfg.join("bookmarks.json");
-        if let Err(e) = Self::read_json_store(&path, json!({"local": [], "remote": []}), "bookmarks") { return api_error(500, e); }
+        if let Err(e) = self.read_bookmark_store(&path) { return api_error(500, e); }
         if !next.is_object()
             || !["local", "remote"].iter().all(|key| next.get(*key).is_some_and(Value::is_array))
             || !next.get("both").is_none_or(Value::is_array)
@@ -6564,12 +6587,13 @@ impl CommanderService {
             return api_error(400, "Invalid bookmarks structure.");
         }
         let bytes = serde_json::to_vec_pretty(&next).unwrap_or_default();
-        if let Err(e) = write_private_file_atomic(&path, &bytes) {
+        if let Err(e) = self.write_bookmark_store(&path, &bytes) {
             return ApiReply{ status: 500, payload: json!({"success": false, "error": e.to_string()})};
         }
         ApiReply{ status: 200, payload: json!({"success": true, "file": path.to_string_lossy()})}
     }
     fn handle_bookmarks_save(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let side = body.get("side").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let old_name = body
@@ -6604,7 +6628,7 @@ impl CommanderService {
         };
         let cfg = self.state.lock().expect("m").config_root.clone();
         let file = cfg.join("bookmarks.json");
-        let mut data = match Self::read_json_store(&file, json!({"local": [], "remote": []}), "bookmarks") { Ok(data) => data, Err(e) => return api_error(500, e) };
+        let mut data = match self.read_bookmark_store(&file) { Ok(data) => data, Err(e) => return api_error(500, e) };
         if !data.is_object() { data = json!({"local": [], "remote": []}); }
         if data.get(&side).is_none() {
             if let Some(obj) = data.as_object_mut() {
@@ -6630,12 +6654,13 @@ impl CommanderService {
             }
         }
         let bytes = serde_json::to_vec_pretty(&data).unwrap_or_default();
-        if let Err(e) = write_private_file_atomic(&file, &bytes) {
+        if let Err(e) = self.write_bookmark_store(&file, &bytes) {
             return ApiReply{ status: 500, payload: json!({"success": false, "error": e.to_string()})};
         }
         ApiReply{ status: 200, payload: json!({"success": true, "bookmark": entry_json, "file": file.to_string_lossy()})}
     }
     fn handle_bookmarks_reorder(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let side = body.get("side").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !matches!(side.as_str(), "local" | "remote" | "both") {
             return ApiReply {
@@ -6664,7 +6689,7 @@ impl CommanderService {
         }
         let cfg = self.state.lock().expect("m").config_root.clone();
         let file = cfg.join("bookmarks.json");
-        let mut data = match Self::read_json_store(&file, json!({"local": [], "remote": []}), "bookmarks") {
+        let mut data = match self.read_bookmark_store(&file) {
             Ok(data) => data,
             Err(e) => return api_error(500, e),
         };
@@ -6684,7 +6709,7 @@ impl CommanderService {
         }
         let updated = arr.clone();
         let bytes = serde_json::to_vec_pretty(&data).unwrap_or_default();
-        if let Err(e) = write_private_file_atomic(&file, &bytes) {
+        if let Err(e) = self.write_bookmark_store(&file, &bytes) {
             return api_error(500, e.to_string());
         }
         ApiReply {
@@ -6694,6 +6719,7 @@ impl CommanderService {
     }
 
     fn handle_bookmarks_delete(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
         let side = body.get("side").and_then(|v| v.as_str()).unwrap_or("").to_string();
         if !matches!(side.as_str(), "local" | "remote" | "both") {
             return ApiReply{ status: 400, payload: json!({"success": false, "error": "side must be local, remote or both"})};
@@ -6701,12 +6727,12 @@ impl CommanderService {
         let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let cfg = self.state.lock().expect("m").config_root.clone();
         let file = cfg.join("bookmarks.json");
-        let mut data = match Self::read_json_store(&file, json!({"local": [], "remote": []}), "bookmarks") { Ok(data) => data, Err(e) => return api_error(500, e) };
+        let mut data = match self.read_bookmark_store(&file) { Ok(data) => data, Err(e) => return api_error(500, e) };
         if let Some(a) = data.get_mut(&side).and_then(|v| v.as_array_mut()) {
             a.retain(|e| e.get("name").and_then(|v| v.as_str()).unwrap_or("") != name);
         }
         let bytes = serde_json::to_vec_pretty(&data).unwrap_or_default();
-        if let Err(e) = write_private_file_atomic(&file, &bytes) { return api_error(500, e.to_string()); }
+        if let Err(e) = self.write_bookmark_store(&file, &bytes) { return api_error(500, e.to_string()); }
         ApiReply{ status: 200, payload: json!({"success": true, "file": file.to_string_lossy()})}
     }
 
@@ -13455,6 +13481,30 @@ mod tests {
         assert!(service.state.lock().unwrap().preferences.custom_install_scripts.is_empty());
         assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
         assert_eq!(service.state.lock().unwrap().preferences.custom_install_scripts.get("mosh").unwrap(), "echo unique-secret-settings");
+    }
+
+    #[test]
+    fn desktop_container_bookmarks_are_encrypted_and_locked() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let saved = service.dispatch(request("POST", "/api/bookmarks/save", json!({"side":"local", "name":"sensitive bookmark", "path":"/some/private/path"})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let bytes = std::fs::read(app.path().join("linscp.dat")).unwrap();
+        assert!(!bytes.windows(b"sensitive bookmark".len()).any(|w| w == b"sensitive bookmark"));
+        assert!(!config.path().join("bookmarks.json").exists());
+        assert_eq!(service.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_ne!(service.dispatch(request("GET", "/api/bookmarks", json!({}))).status, 200);
+        assert_ne!(service.dispatch(request("POST", "/api/bookmarks/save", json!({"side":"local", "name":"other", "path":"/tmp"}))).status, 200);
+        assert_eq!(std::fs::read(app.path().join("linscp.dat")).unwrap(), bytes);
+        drop(service);
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let bookmarks = service.dispatch(request("GET", "/api/bookmarks", json!({})));
+        assert_eq!(bookmarks.status, 200, "{}", bookmarks.payload);
+        assert_eq!(bookmarks.payload["bookmarks"]["local"][0]["name"], "sensitive bookmark");
     }
 
     #[test]
