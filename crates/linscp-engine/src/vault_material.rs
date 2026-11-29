@@ -41,7 +41,12 @@ fn is_stage_name(name: &str) -> bool {
 /// lack ownership locks and cannot safely be identified as abandoned.
 pub fn recover_abandoned_vault_material(config_root: &Path) -> Result<(), String> {
     let root = stage_root(config_root);
-    if !root.exists() { return Ok(()); }
+    match std::fs::symlink_metadata(&root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Cannot inspect credential stage directory: {e}")),
+        Ok(metadata) if !metadata.file_type().is_dir() || metadata.file_type().is_symlink() => return Err("Credential stage root is not a directory".into()),
+        Ok(_) => {},
+    }
     let _coordinator = coordinator(&root)?;
     for entry in std::fs::read_dir(&root).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;

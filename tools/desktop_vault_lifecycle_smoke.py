@@ -1,12 +1,17 @@
-import os, subprocess, time, sys
+#!/usr/bin/env python3
+"""Native Linux vault lifecycle smoke using AT-SPI and real keyboard input.
+
+Run under dbus-run-session and xvfb-run with WebKitGTK, pyatspi and openbox.
+The binary is copied into a disposable writable portable application directory.
+"""
+import os, subprocess, time, sys, tempfile, shutil
 from pathlib import Path
 import pyatspi
-root = Path(os.environ['RUNNER_TEMP']) / 'linscp-atspi'
-root.mkdir(exist_ok=True)
+root = Path(tempfile.mkdtemp(prefix='linscp-atspi-', dir=os.environ.get('RUNNER_TEMP')))
 home = root / 'home'; home.mkdir(exist_ok=True)
 appdir = root / 'app'; appdir.mkdir(exist_ok=True)
 config = root / 'config'; config.mkdir(exist_ok=True)
-subprocess.run(['cp', os.environ['GITHUB_WORKSPACE'] + '/target/release/linscp-gui', str(appdir / 'linscp-gui')], check=True)
+subprocess.run(['cp', str(Path(sys.argv[1]).resolve()), str(appdir / 'linscp-gui')], check=True)
 env = dict(os.environ, LINSCP_CONFIG_DIR=str(config), WEBKIT_DISABLE_COMPOSITING_MODE='1', WEBKIT_DISABLE_DMABUF_RENDERER='1', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='0', HOME=str(home))
 wm=subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 log=open(root / 'gui.log', 'w+')
@@ -58,7 +63,7 @@ try:
         if not obj.queryComponent().grabFocus(): raise RuntimeError('cannot focus '+name)
         subprocess.run(['xdotool', 'key', 'ctrl+a'], check=True)
         subprocess.run(['xdotool', 'type', '--clearmodifiers', value], check=True)
-    click('Site Manager'); time.sleep(2); dump('Site fields')
+    click('Site Manager'); time.sleep(2)
     settext('Site name:', 'smoke-site')
     settext('Host name:', 'smoke.example.test')
     settext('User Password:', 'site-secret-smoke')
@@ -66,7 +71,7 @@ try:
     click('Save')
     wait_for(lambda: (appdir / 'linscp.dat').read_bytes() != before, 'saved site')
     subprocess.run(['xdotool','key','Escape'],check=True); time.sleep(1)
-    click('Options'); click('Full application backup…'); time.sleep(1); dump('Backup dialog')
+    click('Options'); click('Full application backup…'); time.sleep(1)
     settext('Backup password:', 'independent backup password')
     settext('Confirm password (export):', 'independent backup password')
     click('Export encrypted backup')
@@ -155,4 +160,7 @@ except Exception as exc:
     print("::error title=Native automation::" + traceback.format_exc().replace("\n", "%0A"), flush=True)
     raise
 finally:
-    app.terminate(); wm.terminate(); app.wait(); wm.wait()
+    if app.poll() is None: app.terminate()
+    if wm.poll() is None: wm.terminate()
+    app.wait(); wm.wait(); log.close()
+    shutil.rmtree(root, ignore_errors=True)
