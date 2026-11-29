@@ -10,6 +10,7 @@ New-Item -ItemType Directory -Force -Path $appDir, $configDir, $workingDir | Out
 $exe = Join-Path $appDir 'linscp-gui.exe'
 Copy-Item -LiteralPath $Binary -Destination $exe
 $env:LINSCP_CONFIG_DIR = $configDir
+$env:USERPROFILE = $workingDir
 $env:APPDATA = Join-Path $root 'appdata'
 New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
 $vault = Join-Path $appDir 'linscp.dat'
@@ -158,9 +159,6 @@ try {
     Assert-DirectoryUnchanged
     # Real WebView2 accessibility and native picker exercise the same GUI that
     # users see. Backups go to a disposable local-pane directory.
-    Set-ControlText 'Local directory path' $workingDir
-    $shell.SendKeys('{ENTER}')
-    Start-Sleep -Seconds 2
     Click-Control 'Site Manager' 'Button'
     Set-ControlText 'Site name:' 'smoke-site'
     Set-ControlText 'Host name:' 'smoke.example.test'
