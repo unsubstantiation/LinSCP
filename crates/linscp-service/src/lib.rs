@@ -10016,6 +10016,14 @@ impl CommanderService {
     }
     fn handle_queue_clear(&self) -> ApiReply { self.queue.clear_finished(); ApiReply{ status:200, payload: json!({"success": true})}}
     fn handle_queue_retry(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
+        if self.secret_vault.supports_session_material_transactions() {
+            match self.secret_vault.status(&self.config_root()) {
+                Ok("unlocked") => {},
+                Ok(_) => return api_error(409, "Unlock the vault before retrying queued work."),
+                Err(error) => return api_error(500, error.to_string()),
+            }
+        }
         if body.get("all").and_then(Value::as_bool).unwrap_or(false) {
             let retried = self.queue.retry_all_failed();
             return ApiReply {
