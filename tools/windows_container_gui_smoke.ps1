@@ -194,7 +194,7 @@ try {
     # Activate the separate native dialog explicitly: invoking the WebView
     # control does not reliably transfer the runner's foreground window.
     $dialog = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
-        [System.Windows.Automation.TreeScope]::Children,
+        [System.Windows.Automation.TreeScope]::Descendants,
         (New-Object System.Windows.Automation.AndCondition(
             (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty, 'Open')),
             (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))))
