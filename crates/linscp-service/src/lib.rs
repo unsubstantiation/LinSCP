@@ -8546,7 +8546,12 @@ impl CommanderService {
     }
     fn handle_cleanup_get(&self) -> ApiReply {
         let cfg = self.state.lock().expect("m").config_root.clone();
-        let locs = ops::list_cleanup_locations(&cfg);
+        let mut locs = ops::list_cleanup_locations(&cfg);
+        if self.secret_vault.supports_session_material_transactions() {
+            // These entries refer to legacy files, not the encrypted container.
+            // Do not advertise them as a way to erase container data.
+            locs.retain(|entry| !is_container_cleanup_target(entry["id"].as_str().unwrap_or("")));
+        }
         ApiReply{ status: 200, payload: json!({"success": true, "locations": locs, "any": locs.iter().any(|v| v.get("exists").and_then(|e| e.as_bool()).unwrap_or(false))})}
     }
     fn handle_cleanup_post(&self, body: Value) -> ApiReply {
@@ -8555,6 +8560,9 @@ impl CommanderService {
         }
         let ids: Vec<String> = body.get("ids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
         if ids.is_empty() { return ApiReply{ status: 400, payload: json!({"success": false, "error": "Select at least one item to remove."})}; }
+        if self.secret_vault.supports_session_material_transactions() && ids.iter().any(|id| is_container_cleanup_target(id)) {
+            return api_error(409, "Cleanup of encrypted container data is not yet supported; no items were removed.");
+        }
         if ids.iter().any(|id| id == "external_edit") {
             let drained: Vec<ExternalEditSession> = self
                 .state
@@ -8576,7 +8584,8 @@ impl CommanderService {
         let cfg = self.state.lock().expect("m").config_root.clone();
         match ops::execute_cleanup(&cfg, &ids) {
             Ok(removed) => {
-                let locs = ops::list_cleanup_locations(&cfg);
+                let mut locs = ops::list_cleanup_locations(&cfg);
+                if self.secret_vault.supports_session_material_transactions() { locs.retain(|entry| !is_container_cleanup_target(entry["id"].as_str().unwrap_or(""))); }
                 ApiReply{ status: 200, payload: json!({"success": true, "removed": removed, "locations": locs})}
             },
             Err(e) => ApiReply{ status: 400, payload: json!({"success": false, "error": e})},
@@ -13295,6 +13304,10 @@ fn checksum_algorithm(raw: &str) -> Option<String> {
 /// The plan as the page draws it: one item per path with the action, the
 /// relative path and the reason, plus the counts the summary line shows. The
 /// action names match the page's own (`delete-local`, not `deletelocal`).
+fn is_container_cleanup_target(id: &str) -> bool {
+    matches!(id, "sessions" | "passwords" | "hostkeys" | "workspaces" | "bookmarks" | "commands" | "preferences" | "presets" | "sync_state" | "monitor" | "auto_reconnect")
+}
+
 fn sync_plan_json(items: &[linscp_engine::sync_planner::SyncItem]) -> Value {
     use linscp_engine::sync_planner::SyncAction;
     let mut counts: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
@@ -13575,6 +13588,33 @@ mod tests {
         assert_eq!(SyncState::load_with_vault(&other, service.secret_vault.as_ref()).unwrap().lookup("sensitive filename").unwrap().remote_time, 2);
         linscp_engine::protected_file::write(&file, &format!("sync:{}", SyncState::hash_key("account and paths")), service.secret_vault.as_ref(), b"corrupt record").unwrap();
         assert!(SyncState::load_with_vault(&file, service.secret_vault.as_ref()).is_err());
+    }
+
+    #[tokio::test]
+    async fn desktop_container_sync_queue_saves_baseline_and_blocks_lock() {
+        let app = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let remote = tempfile::tempdir().unwrap();
+        std::fs::write(local.path().join("private-name.txt"), b"payload").unwrap();
+        let service = CommanderService::desktop_application(config.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        let req = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        assert_eq!(service.dispatch(req("/api/vault/unlock", json!({"password":"local password"}))).status, 200);
+        let opened = service.create_local_tab(local.path().to_string_lossy().into_owned(), remote.path().to_string_lossy().into_owned());
+        let id = opened.payload["tab"]["id"].as_u64().unwrap();
+        service.queue.pause();
+        let body = json!({"tab": id, "local_dir": local.path(), "remote_dir": remote.path(), "mode": "both"});
+        let run = service.dispatch_async(req("/api/sync/run", body.clone())).await;
+        assert_eq!(run.status, 200, "{}", run.payload);
+        assert_eq!(service.dispatch(req("/api/vault/lock", json!({}))).status, 409);
+        service.queue.resume();
+        wait_for_task(&service, "Completed").await;
+        assert_eq!(std::fs::read(remote.path().join("private-name.txt")).unwrap(), b"payload");
+        assert!(!config.path().join("sync").exists());
+        let preview = service.dispatch_async(req("/api/sync/preview", body)).await;
+        assert_eq!(preview.status, 200, "{}", preview.payload);
+        let denied = service.dispatch(req("/api/cleanup", json!({"confirm":true, "ids":["sync_state"]})));
+        assert_eq!(denied.status, 409);
     }
 
     #[test]
