@@ -83,7 +83,11 @@ function Click-Control([string]$name, [string]$kind = '') {
     $pattern = $null
     if ($item.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); return }
     if ($item.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle(); return }
-    try { $item.SetFocus(); $shell.SendKeys(' ') } catch { throw "Cannot activate $name : $_" }
+    $rect = $item.Current.BoundingRectangle
+    if ($rect.IsEmpty -or $rect.Width -lt 1 -or $rect.Height -lt 1) { throw "Control $name has no clickable bounds" }
+    [void][LinScpSmokeWin32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+    [LinScpSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [LinScpSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 }
 function Set-ControlText([string]$name, [string]$value) {
     $item = Wait-Control $name 'Edit'
