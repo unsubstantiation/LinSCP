@@ -116,7 +116,9 @@ function Assert-DirectoryUnchanged {
 try {
     Start-App
     if (Test-Path -LiteralPath $vault) { throw 'A fresh install unexpectedly created a vault before setup' }
-    $shell.SendKeys('correctVaultPass9{TAB}correctVaultPass9{ENTER}')
+    Set-ControlText 'Vault password' 'correctVaultPass9'
+    Set-ControlText 'Confirm vault password' 'correctVaultPass9'
+    Click-Control 'Create vault' 'Button'
     Wait-Condition 'encrypted vault creation' { Test-Path -LiteralPath $vault } 120
     Wait-Condition 'unlocked vault ownership lock' { Test-LockHeld } 120
     $bytes = [IO.File]::ReadAllBytes($vault)
@@ -130,12 +132,14 @@ try {
     if (Test-LockHeld) { throw 'Vault lock was not released after exit' }
     Start-App
     if (Test-LockHeld) { throw 'Vault unlocked before a password was supplied' }
-    $shell.SendKeys('wrongVaultPass9{ENTER}')
+    Set-ControlText 'Vault password' 'wrongVaultPass9'
+    Click-Control 'Unlock vault' 'Button'
     Start-Sleep -Seconds 5
     if (Test-LockHeld) { throw 'An incorrect password unlocked the vault' }
     if ((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ne $before) { throw 'Incorrect password changed vault bytes' }
     # On failure the page selects the password input for retry.
-    $shell.SendKeys('correctVaultPass9{ENTER}')
+    Set-ControlText 'Vault password' 'correctVaultPass9'
+    Click-Control 'Unlock vault' 'Button'
     Wait-Condition 'correct password unlock' { Test-LockHeld } 120
     if ((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ne $before) { throw 'Unlock changed vault bytes' }
     foreach ($path in @((Join-Path $workingDir 'linscp.dat'), (Join-Path $configDir 'linscp.dat'), (Join-Path $configDir 'sessions.key'), (Join-Path $configDir 'sessions.ini'))) {
@@ -188,7 +192,7 @@ try {
     Click-Control 'Restore backup' 'Button'
     Start-Sleep -Seconds 6
     if ((Vault-Hash) -ne $afterBackup) { throw 'Wrong backup password changed vault' }
-    [void](Wait-Control 'Wrong backup password or corrupted backup.' )
+    [void](Wait-Control 'Wrong backup password or corrupted backup')
     Set-ControlText 'Backup password:' 'backupPassword123'
     Click-Control 'Restore backup' 'Button'
     Wait-Condition 'restored backup' { (Vault-Hash) -ne $afterBackup } 90
@@ -213,10 +217,12 @@ try {
     Wait-Condition 'password change' { (Vault-Hash) -ne $oldVault } 90
     Stop-App
     Start-App
-    $shell.SendKeys('correctVaultPass9{ENTER}')
+    Set-ControlText 'Vault password' 'correctVaultPass9'
+    Click-Control 'Unlock vault' 'Button'
     Start-Sleep -Seconds 5
     if (Test-LockHeld) { throw 'Old password unlocked rekeyed vault' }
-    $shell.SendKeys('newVaultPass9{ENTER}')
+    Set-ControlText 'Vault password' 'newVaultPass9'
+    Click-Control 'Unlock vault' 'Button'
     Wait-Condition 'new password unlock after restart' { Test-LockHeld } 90
     Write-Host 'Native Windows GUI: saved sites, backup restore and password change passed.'
     # A portable copy and its vault must reopen independently of the original
@@ -235,7 +241,8 @@ try {
     $env:LINSCP_CONFIG_DIR = $configDir
     $directoryBefore = (Get-Acl -LiteralPath $appDir).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
     Start-App
-    $shell.SendKeys('newVaultPass9{ENTER}')
+    Set-ControlText 'Vault password' 'newVaultPass9'
+    Click-Control 'Unlock vault' 'Button'
     Wait-Condition 'moved vault unlock' { Test-LockHeld } 120
     if (Test-Path -LiteralPath $originalVault) { throw 'Vault remained at the original location' }
     if ((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ne $originalHash) { throw 'Unlock changed the moved vault' }
