@@ -3041,6 +3041,18 @@ function options(id) {
       safeQueue.querySelector('.progress-bar').style.width === '0%', safeQueue.innerHTML);
   check('queue progress is clamped to the range zero to one hundred',
     safeQueue.querySelectorAll('.progress-bar')[1].style.width === '100%');
+  responses['/api/transfers'] = { paused: false, transfers: [
+    { id: 21, status: 'Completed', type: 'Upload', cleanup_error: 'cleanup <img src=x> failed', retryable: false },
+    { id: 22, status: 'Cancelled', type: 'Upload', error: 'cancelled', cleanup_error: 'partial cleanup', retryable: false },
+    { id: 23, status: 'Failed', type: 'Upload', error: 'network failure', retryable: true }
+  ] };
+  await window.refreshQueue();
+  const cleanupRows = doc.querySelectorAll('#queueList tr');
+  check('completed transfer remains completed and visibly reports inert cleanup error',
+    cleanupRows[0].textContent.includes('Completed') && cleanupRows[0].textContent.includes('cleanup <img src=x> failed') &&
+    !cleanupRows[0].querySelector('img') && !cleanupRows[0].textContent.includes('Retry'));
+  check('partially cleaned cancellation cannot retry, but failed transfer can',
+    !cleanupRows[1].textContent.includes('Retry') && cleanupRows[2].textContent.includes('Retry'));
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
 

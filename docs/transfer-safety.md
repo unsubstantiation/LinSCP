@@ -21,6 +21,22 @@ downloads use temporary staging with best-effort cleanup; cleanup can fail.
 Staging and publication require a trusted destination directory and ancestors;
 pathname races and same-account access remain possible.
 
+Queued remote drops use private per-drop staging batches under the configuration
+root. A failed upload keeps its staging for retry until the user clears it.
+Completed and cancelled uploads attempt cleanup; cleanup diagnostics are shown
+separately from the transfer outcome. Clearing finished tasks retries cleanup and
+keeps any row whose cleanup still fails. Once cleanup starts, retry is refused:
+a partially deleted source is not a safe transfer source. A non-empty shared
+batch is left alone for its other tasks. Lock and successful restore also attempt
+to clear finished tasks; cleanup failures remain in the in-memory queue, without
+changing the result of an already completed lock or restore. Inspect the stated
+path and remote destination before manually removing retained staging or retrying
+an upload. Staged copies may contain sensitive plaintext. Queue state and cleanup
+diagnostics are not durable: crashes or restart can leave orphan batches, and
+pre-queue staging cleanup remains best effort. Do not automatically remove
+unknown batches or assume cleanup is atomic. The configuration root and its
+ancestors must be trusted; same-account pathname replacement is not prevented.
+
 ## Directories and moves
 
 SFTP and WebDAV directory downloads can stage a new tree before publication;
