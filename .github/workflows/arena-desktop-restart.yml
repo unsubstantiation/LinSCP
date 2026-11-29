@@ -11,4 +11,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test -p linscp-service desktop_container_console_session -- --nocapture
+      - run: cargo test -p linscp-service desktop_container_ -- --nocapture

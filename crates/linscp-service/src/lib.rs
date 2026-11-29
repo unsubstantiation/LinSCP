@@ -13546,6 +13546,47 @@ mod tests {
     }
 
     #[test]
+    fn desktop_container_key_session_interchange_roundtrip() {
+        let app1 = tempfile::tempdir().unwrap();
+        let cfg1 = tempfile::tempdir().unwrap();
+        let app2 = tempfile::tempdir().unwrap();
+        let cfg2 = tempfile::tempdir().unwrap();
+        let source = CommanderService::desktop_application(cfg1.path().into(), Arc::new(NativeLocalFs::new()), Ok(app1.path().into()));
+        let target = CommanderService::desktop_application(cfg2.path().into(), Arc::new(NativeLocalFs::new()), Ok(app2.path().into()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        for svc in [&source, &target] {
+            let r = svc.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local password"})));
+            assert_eq!(r.status, 200, "{}", r.payload);
+        }
+        let key = source.dispatch(request("POST", "/api/vault/keys/import", json!({"name":"portable key", "private_key":"private ssh material"})));
+        assert_eq!(key.status, 200, "{}", key.payload);
+        let saved = source.dispatch(request("POST", "/api/sessions/save", json!({"name":"portable", "session":{
+            "protocol":"sftp", "host":"example.test", "username":"alice", "password":"session secret", "keyfile":key.payload["reference"]
+        }})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let export = source.dispatch(request("POST", "/api/vault/export", json!({"password":"interchange password", "include_vault_keys":true})));
+        assert_eq!(export.status, 200, "{}", export.payload);
+        let data = export.payload["data_base64"].as_str().unwrap();
+        let target_path = app2.path().join("linscp.dat");
+        let before = std::fs::read(&target_path).unwrap();
+        let bad = target.dispatch(request("POST", "/api/vault/import", json!({"password":"wrong password", "data_base64":data})));
+        assert_ne!(bad.status, 200);
+        assert_eq!(std::fs::read(&target_path).unwrap(), before);
+        let imported = target.dispatch(request("POST", "/api/vault/import", json!({"password":"interchange password", "data_base64":data})));
+        assert_eq!(imported.status, 200, "{}", imported.payload);
+        let store = SessionStore::load_from_dir(cfg2.path(), target.secret_vault.as_ref()).unwrap();
+        let site = store.find("portable").unwrap();
+        assert_eq!(site.password.as_deref(), Some("session secret"));
+        let id = site.private_key.as_deref().unwrap().strip_prefix("vaultkey://").unwrap();
+        match target.secret_vault.read_vault_material(cfg2.path(), linscp_platform::VaultMaterialKind::SshPrivate, id).unwrap() {
+            linscp_platform::VaultMaterialRead::Plaintext(bytes) => assert_eq!(bytes.as_slice(), b"private ssh material"),
+            _ => panic!("Imported SSH key is missing"),
+        }
+        assert!(!cfg2.path().join("sessions.ini").exists());
+        assert!(!cfg2.path().join("keys").exists());
+    }
+
+    #[test]
     fn container_offlineotp_import_is_atomic_for_sessions_and_materials() {
         use linscp_engine::container_credentials::{ContainerSessionVault, CredentialContainer, NewSshKey, NewTlsMaterial};
         let source_dir = tempfile::tempdir().unwrap();
