@@ -198,6 +198,10 @@ try {
     Click-Control 'Restore backup' 'Button'
     Start-Sleep -Seconds 6
     if ((Vault-Hash) -ne $afterBackup) { throw 'Wrong backup password changed vault' }
+    $tree = [System.Windows.Automation.AutomationElement]::FromHandle($script:app.MainWindowHandle)
+    $all = $tree.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $visible = @($all | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -match '(?i)backup|restore|select|file|wrong|confirm' } | ForEach-Object { $_.Current.ControlType.ProgrammaticName + ':' + $_.Current.Name })
+    Write-Host ("::notice title=Backup restore controls::{0}" -f (($visible -join ' | ') -replace "`r|`n", ' '))
     [void](Wait-Control 'Wrong backup password or corrupted backup')
     Set-ControlText 'Backup password:' 'backupPassword123'
     Click-Control 'Restore backup' 'Button'
