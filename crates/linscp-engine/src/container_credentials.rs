@@ -522,11 +522,15 @@ pub fn validate_container_snapshot(bytes: &[u8]) -> Result<ContainerBackupPrevie
             "transfer-presets" => { crate::presets::TransferPresetStore::parse_ini(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?, "backup presets")?; },
             "workspaces" => {
                 let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid backup workspaces: {e}"))?;
-                if !value.is_array() && !value.get("workspaces").is_some_and(serde_json::Value::is_object) { return Err("Invalid backup workspace structure".into()); }
+                if value.is_array() {
+                    let entries: Vec<linscp_types::WorkspaceSnapshot> = serde_json::from_value(value).map_err(|e| format!("Invalid backup workspaces: {e}"))?;
+                    let mut names = BTreeSet::new();
+                    if entries.iter().any(|entry| !names.insert(&entry.name)) { return Err("Duplicate backup workspace name".into()); }
+                } else if !value.get("workspaces").is_some_and(serde_json::Value::is_object) { return Err("Invalid backup workspace structure".into()); }
             }
             "bookmarks" => {
                 let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid backup bookmarks: {e}"))?;
-                if !value.is_array() && !["local", "remote"].iter().all(|key| value.get(*key).is_some_and(serde_json::Value::is_array)) { return Err("Invalid backup bookmark structure".into()); }
+                if !["local", "remote"].iter().all(|key| value.get(*key).is_some_and(serde_json::Value::is_array)) || !value.get("both").is_none_or(serde_json::Value::is_array) { return Err("Invalid backup bookmark structure".into()); }
             }
             "custom-commands" => {
                 let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid backup custom commands: {e}"))?;
@@ -893,6 +897,20 @@ impl linscp_platform::SecretVault for ContainerSessionVault {
         }
         session.write(&incoming).map_err(Self::error)?;
         Ok(true)
+    }
+
+    fn validate_container_export_destination(&self, path: &std::path::Path) -> Result<(), linscp_platform::PlatformError> {
+        // Compare canonical existing paths: the live container and its stable
+        // lock always exist while unlocked, including through parent symlinks.
+        if let Ok(target) = std::fs::canonicalize(path) {
+            let mut lock = self.path.as_os_str().to_os_string(); lock.push(".lock");
+            for protected in [&self.path, std::path::Path::new(&lock)] {
+                if std::fs::canonicalize(protected).is_ok_and(|existing| existing == target) {
+                    return Err(Self::error("Backup destination would overwrite the live vault or its lock"));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn read_session_ini(&self, config_dir: &std::path::Path) -> Result<linscp_platform::SessionIniRead, linscp_platform::PlatformError> {

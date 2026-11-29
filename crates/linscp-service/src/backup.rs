@@ -101,6 +101,11 @@ impl CommanderService {
         let _guard = self.session_key_lock.lock().expect("session key lock");
         let cfg = self.config_root();
         if !self.secret_vault.supports_session_material_transactions() { return Err(api_error(400, "This desktop container backup cannot be restored by the legacy vault.")); }
+        match self.secret_vault.status(&cfg) {
+            Ok("unlocked") => {},
+            Ok(_) => return Err(api_error(423, "Unlock the local vault before restoring a full backup.")),
+            Err(error) => return Err(api_error(500, error.to_string())),
+        }
         if let Err(error) = self.ensure_full_restore_quiescent() { return Err(api_error(409, error)); }
         let preview = linscp_engine::container_credentials::validate_container_snapshot(snapshot).map_err(|e| api_error(400, e))?;
         if let Some(monitor) = preview.monitor { monitor::validate_settings(monitor).map_err(|e| api_error(400, e))?; }

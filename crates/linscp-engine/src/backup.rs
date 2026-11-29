@@ -1010,6 +1010,7 @@ pub fn open_container_backup(bytes: &[u8], password: &str) -> Result<zeroize::Ze
 }
 
 pub fn export_backup_to_file(config_dir: &Path, dest_path: &Path, vault: &dyn SecretVault, password: &str) -> Result<(), String> {
+    vault.validate_container_export_destination(dest_path).map_err(|e| e.to_string())?;
     let bytes = if vault.supports_session_material_transactions() {
         let snapshot = vault.export_container_snapshot(config_dir).map_err(|e| e.to_string())?.ok_or("Container backup is unavailable")?;
         seal_container_backup(&snapshot, password)?

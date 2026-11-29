@@ -13810,6 +13810,10 @@ mod tests {
         prefs.custom_install_scripts.insert("mosh".into(), "echo backup settings".into());
         assert_eq!(source.dispatch(request("POST", "/api/preferences", json!({"preferences":prefs}))).status, 200);
         assert_eq!(source.dispatch(request("POST", "/api/presets/save", json!({"name":"backup preset", "mask":"*.txt"}))).status, 200);
+        source.write_workspace_store(&config.path().join("workspaces.json"), &json!({"workspaces":{"saved workspace":{"tabs":[],"active":0}}})).unwrap();
+        let commands = vec![json!({"name":"saved command", "command":"echo saved"})];
+        ops::write_custom_commands_with_vault(config.path(), source.secret_vault.as_ref(), &commands).unwrap();
+        monitor::save_settings_with_vault(config.path(), source.secret_vault.as_ref(), linscp_types::MonitorSettingsDocument::default()).unwrap();
         let source_sync = SyncState::state_path(config.path(), "source baseline");
         let mut baseline = SyncState::default();
         baseline.update("fixture".into(), SyncStateEntry { local_time: 1, remote_time: 2, size: 3 });
@@ -13834,12 +13838,21 @@ mod tests {
         let target_cleanup_path = target_config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "c".repeat(32)));
         target.secret_vault.write_protected_file(&target_cleanup_path, &target_cleanup_domain, b"target device record").unwrap();
         let before = std::fs::read(target_app.path().join("linscp.dat")).unwrap();
+        assert!(linscp_engine::backup::export_backup_to_file(target_config.path(), &target_app.path().join("linscp.dat"), target.secret_vault.as_ref(), "independent backup password").is_err());
+        assert!(linscp_engine::backup::export_backup_to_file(target_config.path(), &target_app.path().join("linscp.dat.lock"), target.secret_vault.as_ref(), "independent backup password").is_err());
+        assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
         let import = |password: &str, data: &str, confirm: bool| request("POST", "/api/backup/import", json!({"password":password,"data_base64":data,"confirm_replace":confirm}));
         assert_ne!(target.dispatch(import("wrong backup password", backup, true)).status, 200);
         assert_ne!(target.dispatch(import("independent backup password", backup, false)).status, 200);
         let mut tampered = encrypted.clone(); let last = tampered.len() - 1; tampered[last] ^= 1;
         assert_ne!(target.dispatch(import("independent backup password", &BASE64_STD.encode(tampered), true)).status, 200);
         assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
+        target.queue.pause();
+        let job = target.queue.enqueue(None, "local", "fixture".into(), "source".into(), "target".into(), 0, false,
+            queue::QueueJob::LocalCopyOrMove { source: "source".into(), target: "target".into(), move_item: false, policy: queue::ConflictPolicy::Ask, flags: linscp_engine::transfer::TransferFlags::default() });
+        assert_eq!(target.dispatch(import("independent backup password", backup, true)).status, 409);
+        assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
+        assert!(target.queue.cancel(job));
         let restored = target.dispatch(import("independent backup password", backup, true));
         assert_eq!(restored.status, 200, "{}", restored.payload);
         let sessions = SessionStore::load_from_dir(target_config.path(), target.secret_vault.as_ref()).unwrap();
@@ -13849,11 +13862,15 @@ mod tests {
         assert_eq!(target.state.lock().unwrap().preferences.custom_install_scripts.get("mosh").unwrap(), "echo backup settings");
         assert_eq!(target.dispatch(request("GET", "/api/bookmarks", json!({}))).payload["bookmarks"]["local"][0]["name"], "important bookmark");
         assert!(linscp_engine::presets::TransferPresetStore::load_with_vault(target_config.path(), target.secret_vault.as_ref()).unwrap().find("backup preset").is_some());
+        assert!(target.read_workspace_store(&target_config.path().join("workspaces.json")).unwrap()["workspaces"].get("saved workspace").is_some());
+        assert_eq!(ops::read_custom_commands_with_vault(target_config.path(), target.secret_vault.as_ref()).unwrap(), commands);
+        assert_eq!(monitor::load_settings_with_vault(target_config.path(), target.secret_vault.as_ref()).unwrap(), linscp_types::MonitorSettingsDocument::default());
         assert!(SyncState::load_with_vault(&target_sync, target.secret_vault.as_ref()).unwrap().lookup("fixture").is_none());
         assert!(matches!(target.secret_vault.read_protected_file(&target_cleanup_path, &target_cleanup_domain).unwrap(), linscp_platform::ProtectedFileRead::Plaintext(_)));
         let foreign = target_config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "b".repeat(32)));
         assert!(matches!(target.secret_vault.read_protected_file(&foreign, &source_cleanup_domain).unwrap(), linscp_platform::ProtectedFileRead::Missing));
         assert_eq!(target.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_eq!(target.dispatch(import("independent backup password", backup, true)).status, 423);
         drop(target);
         let target = CommanderService::desktop_application(target_config.path().into(), Arc::new(NativeLocalFs::new()), Ok(target_app.path().into()));
         assert_ne!(target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"source vault password"}))).status, 200);
