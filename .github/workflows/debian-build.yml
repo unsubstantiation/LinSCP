@@ -270,6 +270,22 @@ jobs:
           echo "Wayland toplevel did not configure and commit within 120 seconds" >&2
           exit 1
 
+      - name: Validate per-user Make and CMake vault setup
+        run: |
+          set -euo pipefail
+          test_home=$(mktemp -d)
+          build_dir=$(mktemp -d)
+          trap 'rm -rf "$test_home" "$build_dir"' EXIT
+          export HOME="$test_home/make home"
+          mkdir -p "$HOME"
+          make -C source/linux -o all install
+          tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/linscp-gui" --in-place
+          export HOME="$test_home/cmake home"
+          mkdir -p "$HOME"
+          cmake -S . -B "$build_dir"
+          cmake --install "$build_dir"
+          tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/linscp-gui" --in-place
+
       - name: Build and smoke test a custom-prefix Make install
         run: |
           set -euo pipefail
