@@ -11,7 +11,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'crates/linscp-proto/src/remote_desktop.rs'
 
 
-@unittest.skipUnless(shutil.which('bash'), 'requires bash')
+# These cases run a Debian installer script, so they need a POSIX platform and
+# not merely a bash on PATH. The shipped X2Go and KDrive installers are
+# `#!/bin/bash` scripts; under a Windows runner's Git bash they fail for reasons
+# that are not about the scripts - no `id`, no `apt-get` semantics, no XDG
+# session to probe and no mode bits. Windows reaches an X2Go target through the
+# built-in KDrive viewer, not through these scripts.
+@unittest.skipUnless(os.name == 'posix' and shutil.which('bash'),
+                     'the installer is a Debian bash script')
 class X2GoInstallerTests(unittest.TestCase):
     def run_installer(self, fail_update=False, desktop=False, kdrive=True):
         source = SOURCE.read_text(encoding='utf-8')

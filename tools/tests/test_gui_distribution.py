@@ -111,7 +111,13 @@ class GuiDistributionTests(unittest.TestCase):
                             'DESTDIR=' + str(default_stage)], check=True, capture_output=True, text=True)
             self.assertTrue((default_stage / os.environ['HOME'].lstrip('/') / '.local/bin/linscp-gui').is_file())
 
-    @unittest.skipUnless(shutil.which('cmake'), 'cmake required')
+    # The same subject as the make case above, and the same reason it cannot run
+    # everywhere: this installs the Debian layout (bin/linscp-gui, a .desktop
+    # entry, pixmaps) and asserts the 0o755 mode bit a Windows file does not
+    # have. cmake exists on a Windows runner, so "is the tool there" is not the
+    # question - the artifact is.
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('cmake'),
+                         'the CMake install rules build the Debian layout')
     def test_cmake_install_honors_prefix_and_destdir(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / 'source'

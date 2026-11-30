@@ -113,6 +113,19 @@ jobs:
               if picked:
                   body = "\n".join(picked)
                   digest.append("[%s]\n%s" % (os.path.basename(path), body[:per_log]))
+          # Name every failed case before the excerpts: a log excerpt is capped,
+          # and a cap that hides the fourth failure is how a red job reads as one
+          # problem instead of four.
+          names = []
+          for path in sorted(glob.glob(os.path.join(log_dir, "*.log"))):
+              with open(path, errors="replace") as handle:
+                  for line in handle.read().splitlines():
+                      if re.match(r"^(FAIL|ERROR): ", line) or line.startswith("---- ") or \
+                              re.match(r"^test result: FAILED", line):
+                          names.append("[%s] %s" % (os.path.basename(path), line.strip()))
+          if names:
+              digest.insert(0, "[failed cases]\n" + "\n".join(names)[:4000])
+
           text = "\n".join(digest)
           if not text.strip():
               text = "no failure line was found; logs were %s" % sorted(os.listdir(log_dir))

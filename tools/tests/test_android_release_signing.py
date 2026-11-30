@@ -9,6 +9,7 @@ contract, the Gradle patch and the properties file, and they pin the workflow
 and the docs to the environment the secrets actually live in.
 """
 import base64
+import os
 import pathlib
 import shutil
 import subprocess
@@ -193,17 +194,30 @@ class PropertiesTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = pathlib.Path(self.tmp.name)
 
-    def test_the_properties_file_round_trips_and_stays_private(self):
+    def test_the_properties_file_round_trips(self):
         keystore = self.root / 'release.jks'
         path = self.root / 'keystore.properties'
         body = signing.signing_properties(keystore, 'release', r'pa\ss:word', 'key')
         signing.write_private(path, body)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         properties = signing.read_signing_properties(path)
         self.assertEqual(properties[signing.STOREFILE], str(keystore))
         self.assertEqual(properties[signing.STOREPASSWORD], r'pa\ss:word')
         self.assertEqual(properties[signing.KEYALIAS], 'release')
         self.assertEqual(properties[signing.KEYPASSWORD], 'key')
+
+    # 0o600 is a POSIX mode bit. On Windows `chmod` only toggles the read-only
+    # flag, so `st_mode` there reports 0o666 for a file nobody but the owner can
+    # open, and asserting it would be a claim about Python rather than about this
+    # tool. The Windows guarantee is the owner-only DACL that
+    # crates/linscp-platform/src/windows.rs applies and the platform-windows-acl
+    # suite reads back; the signing tool itself runs in the Android job, on
+    # Ubuntu.
+    @unittest.skipUnless(os.name == 'posix', 'a Windows file has no 0o600 to read back')
+    def test_the_properties_file_is_written_private(self):
+        path = self.root / 'keystore.properties'
+        signing.write_private(path, signing.signing_properties(
+            self.root / 'release.jks', 'release', 'store-secret', 'key'))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_a_missing_properties_file_reads_as_none(self):
         self.assertIsNone(signing.read_signing_properties(self.root / 'absent.properties'))
@@ -429,13 +443,25 @@ class KeytoolIntegrationTests(unittest.TestCase):
         self.assertEqual(configured['digest'],
                          signing.certificate_digest(self.keystore, self.PASSWORD, 'linscp'))
         self.assertEqual(len(configured['digest']), 64)
-        self.assertEqual(configured['keystore'].stat().st_mode & 0o777, 0o600)
-        self.assertEqual(configured['properties'].stat().st_mode & 0o777, 0o600)
         self.assertIn(signing.RELEASE_SIGNING, configured['gradle'].read_text(encoding='utf-8'))
         properties = signing.read_signing_properties(configured['properties'])
         self.assertEqual(properties[signing.STOREPASSWORD], self.PASSWORD)
         self.assertEqual(pathlib.Path(properties[signing.STOREFILE]).read_bytes(),
                          self.keystore.read_bytes())
+
+    # 0o600 is a POSIX mode bit. On Windows `chmod` only toggles the read-only
+    # flag, so `st_mode` there reports 0o666 for a file nobody but the owner can
+    # open, and asserting it would be a claim about Python rather than about this
+    # tool. The Windows guarantee is the owner-only DACL that
+    # crates/linscp-platform/src/windows.rs applies and the platform-windows-acl
+    # suite reads back; the signing tool itself runs in the Android job, on
+    # Ubuntu.
+    @unittest.skipUnless(os.name == 'posix', 'a Windows file has no 0o600 to read back')
+    def test_the_configured_keystore_and_properties_are_private(self):
+        self.make_keystore('linscp')
+        configured = signing.configure(self.generated, self.environment())
+        self.assertEqual(configured['keystore'].stat().st_mode & 0o777, 0o600)
+        self.assertEqual(configured['properties'].stat().st_mode & 0o777, 0o600)
 
     def test_running_it_twice_changes_nothing(self):
         self.make_keystore('linscp')
