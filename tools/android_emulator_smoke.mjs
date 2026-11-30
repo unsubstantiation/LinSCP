@@ -14,11 +14,11 @@ const application = process.argv[3];
 // compare it with the directory the device reports for the installed package.
 const rootFile = process.argv[4];
 const phase = process.argv[5] || 'initial';
-assert.ok(['initial', 'backup-setup', 'reopen-vault', 'tampered-key', 'tampered-sessions', 'backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen', 'damaged-journal', 'saf-pick-start', 'saf-pick-finish', 'saf-reopen', 'share-fail', 'share-intent', 'bio-setup', 'bio-enroll-start', 'bio-enroll-finish', 'bio-unlock-start', 'bio-wrong-check', 'bio-unlock-finish', 'bio-invalidated'].includes(phase), 'unknown smoke phase');
+assert.ok(['initial', 'backup-setup', 'interruption-export', 'interruption-import', 'interruption-recover', 'reopen-vault', 'tampered-key', 'tampered-sessions', 'backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen', 'damaged-journal', 'saf-pick-start', 'saf-pick-finish', 'saf-reopen', 'share-fail', 'share-intent', 'bio-setup', 'bio-enroll-start', 'bio-enroll-finish', 'bio-unlock-start', 'bio-wrong-check', 'bio-unlock-finish', 'bio-invalidated'].includes(phase), 'unknown smoke phase');
 assert.ok(application && application.includes('.'), 'the harness must pass the application ID');
 const portableFile = process.argv[6];
-if (phase.startsWith('portable-')) assert.ok(portableFile, 'portable backup phase requires a private host file');
-const portableBackup = ['portable-import', 'portable-reopen'].includes(phase) ? JSON.parse(readFileSync(portableFile, 'utf8')) : null;
+if (phase.startsWith('portable-') || ['interruption-export', 'interruption-import'].includes(phase)) assert.ok(portableFile, 'portable backup phase requires a private host file');
+const portableBackup = ['portable-import', 'portable-reopen', 'interruption-import'].includes(phase) ? JSON.parse(readFileSync(portableFile, 'utf8')) : null;
 
 let pages;
 for (let i = 0; i < 60; i++) {
@@ -44,6 +44,38 @@ const expression = `
     await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
     await invoke('POST', '/api/sessions/save', {name: 'android-smoke-vault-site', session: {protocol: 'dav', host: '127.0.0.1', port: ${port}, username: 'testuser', password: 'testpass', local_dir: root, initial_dir: '/'}});
     return {root, backupFixture: true};
+  }
+  if (${JSON.stringify(phase)} === 'interruption-export') {
+    await invoke('POST', '/api/vault/unlock', {password: 'different destination vault password'});
+    // Enough disposable keys to keep staging active while adb observes the
+    // durable journal. They are deliberately not real credentials.
+    for (let i = 0; i < 100; i++) {
+      await invoke('POST', '/api/vault/keys/import', {name: 'interrupt-fixture-' + i, private_key: 'test-only-' + i + '-' + 'x'.repeat(4096)});
+    }
+    await invoke('POST', '/api/sessions/save', {name: 'interruption-only', session: {protocol: 'sftp', host: 'invalid.example', username: 'test'}});
+    const exported = await invoke('POST', '/api/vault/export', {password: 'interruption backup password', include_vault_keys: true});
+    if (!exported.success || !exported.data_base64) throw new Error('Cannot export interruption fixture');
+    const root = (await invoke('GET', '/api/status')).local_dir;
+    return {root, portableData: {backupBase64: exported.data_base64}};
+  }
+  if (${JSON.stringify(phase)} === 'interruption-import') {
+    await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
+    // The harness force-stops the app after the actual journal appears.
+    await invoke('POST', '/api/vault/import', {password: 'interruption backup password', data_base64: ${JSON.stringify(portableBackup)}.backupBase64, replace: true});
+    throw new Error('Interruption fixture finished before force-stop');
+  }
+  if (${JSON.stringify(phase)} === 'interruption-recover') {
+    let blocked = false;
+    try { await invoke('GET', '/api/sessions'); } catch (error) { blocked = error.status === 503; }
+    if (!blocked) throw new Error('Interrupted import did not gate configuration');
+    let rejected = false;
+    try { await invoke('POST', '/api/vault/unlock', {password: 'wrong password'}); } catch (error) { rejected = error.status === 400; }
+    if (!rejected) throw new Error('Wrong password unlocked pending recovery');
+    await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
+    const sessions = (await invoke('GET', '/api/sessions')).sessions;
+    if (!sessions.some(site => site.name === 'android-smoke-vault-site') || sessions.some(site => site.name === 'interruption-only')) throw new Error('Interrupted import did not recover original sessions');
+    const root = (await invoke('GET', '/api/status')).local_dir;
+    return {root, interruptedImportRecovered: true};
   }
   async function verifyAndroidBiometrics() {
     const phase = ${JSON.stringify(phase)};
@@ -1077,10 +1109,10 @@ for (let i = 0; i < 60 && stable < 2; i++) {
   if (stable < 2) await new Promise(resolve => setTimeout(resolve, 1000));
 }
 assert.equal(stable, 2, 'WebView did not become ready');
-const reply = await evaluate(expression, ['backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen'].includes(phase) ? 300000 : 120000);
+const reply = await evaluate(expression, ['backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen', 'interruption-export', 'interruption-import', 'interruption-recover'].includes(phase) ? 300000 : 120000);
 socket.close();
 if (reply.error || reply.result?.exceptionDetails) throw new Error(JSON.stringify(reply));
-if (phase === 'portable-export') {
+if (phase === 'portable-export' || phase === 'interruption-export') {
   const value = reply.result.result.value;
   assert.ok(typeof value.portableData?.backupBase64 === 'string' && value.portableData.backupBase64.length > 0, 'portable backup missing');
   writeFileSync(portableFile, JSON.stringify(value.portableData), {mode: 0o600});

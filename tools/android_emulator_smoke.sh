@@ -6,9 +6,11 @@ smoke_log=$(mktemp)
 ssh_root=$(mktemp -d)
 ssh_key_dir=$(mktemp -d)
 ssh_server=''
+import_pid=''
 cleanup() {
-  kill "$server" ${ssh_server:+"$ssh_server"} 2>/dev/null || true
-  rm -f "${oversize_download_fixture:-}" "$log" "$ssh_log" "$smoke_log" "${app_root_file:-}" "${key_file:-}" "${sessions_file:-}" "${tampered:-}" "${observed:-}" "${portable_file:-}" "${source_key:-}" "${source_ssh_key:-}"
+  [[ -z "$import_pid" ]] || pkill -P "$import_pid" 2>/dev/null || true
+  kill "$server" ${ssh_server:+"$ssh_server"} ${import_pid:+"$import_pid"} 2>/dev/null || true
+  rm -f "${oversize_download_fixture:-}" "$log" "$ssh_log" "$smoke_log" "$smoke_log.import" "${app_root_file:-}" "${key_file:-}" "${sessions_file:-}" "${tampered:-}" "${observed:-}" "${portable_file:-}" "${source_key:-}" "${source_ssh_key:-}"
   rm -rf -- "$ssh_root" "$ssh_key_dir"
 }
 LSCP_TEST_PORT=0 LSCP_TEST_DROP_DELETE=/android-partial/b.txt python3 source/linux/tests/TestDavServer.py >"$log" 2>&1 &
@@ -121,6 +123,43 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
   restart_and_run portable-setup
   restart_and_run portable-import
   restart_and_run portable-reopen
+  # Start a substantial selective merge, observe its actual durable journal,
+  # then force-stop the APK while it is active. This tests process interruption,
+  # not power-loss guarantees. The fixture is never printed to CI logs.
+  restart_and_run interruption-export
+  adb shell am force-stop "$application"
+  [[ $(adb shell pm clear "$application" | tr -d '\r') == Success ]]
+  adb shell pm grant "$application" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+  restart_and_run backup-setup
+  sessions_file=$(mktemp)
+  observed=$(mktemp)
+  adb exec-out run-as "$application" cat config/sessions.ini > "$sessions_file"
+  restart_and_run interruption-import >"$smoke_log.import" 2>&1 &
+  import_pid=$!
+  found=0
+  for _ in $(seq 1 300); do
+    if adb shell run-as "$application" test -f config/.full-restore-journal; then found=1; break; fi
+    if ! kill -0 "$import_pid" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  if [[ "$found" != 1 ]]; then
+    wait "$import_pid" || true
+    echo "Did not observe an active selective-import journal" >&2
+    cat "$smoke_log.import" >&2
+    exit 1
+  fi
+  adb shell am force-stop "$application"
+  pkill -P "$import_pid" 2>/dev/null || true
+  kill "$import_pid" 2>/dev/null || true
+  wait "$import_pid" 2>/dev/null || true
+  rm -f "$smoke_log.import"
+  restart_and_run interruption-recover
+  if adb shell run-as "$application" test -e config/.full-restore-journal; then
+    echo "Interrupted import left a recovery journal" >&2; exit 1
+  fi
+  adb exec-out run-as "$application" cat config/sessions.ini > "$observed"
+  cmp "$sessions_file" "$observed" || { echo "Interrupted import changed original sessions" >&2; exit 1; }
+  restart_and_run reopen-vault
   exit 0
 fi
 # A focused disposable-emulator run avoids unrelated provider/UI fixtures.
