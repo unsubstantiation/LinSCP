@@ -2,12 +2,13 @@
 set -euo pipefail
 log=$(mktemp)
 ssh_log=$(mktemp)
+smoke_log=$(mktemp)
 ssh_root=$(mktemp -d)
 ssh_key_dir=$(mktemp -d)
 ssh_server=''
 cleanup() {
   kill "$server" ${ssh_server:+"$ssh_server"} 2>/dev/null || true
-  rm -f "${oversize_download_fixture:-}" "$log" "$ssh_log" "${app_root_file:-}" "${key_file:-}" "${sessions_file:-}" "${tampered:-}" "${observed:-}" "${portable_file:-}" "${source_key:-}" "${source_ssh_key:-}"
+  rm -f "${oversize_download_fixture:-}" "$log" "$ssh_log" "$smoke_log" "${app_root_file:-}" "${key_file:-}" "${sessions_file:-}" "${tampered:-}" "${observed:-}" "${portable_file:-}" "${source_key:-}" "${source_ssh_key:-}"
   rm -rf -- "$ssh_root" "$ssh_key_dir"
 }
 LSCP_TEST_PORT=0 LSCP_TEST_DROP_DELETE=/android-partial/b.txt python3 source/linux/tests/TestDavServer.py >"$log" 2>&1 &
@@ -75,10 +76,13 @@ restart_and_run() {
   done
   if [[ -z "${pid:-}" ]]; then adb logcat -d -t 500; exit 1; fi
   adb forward tcp:9222 "localabstract:webview_devtools_remote_${pid}"
-  if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" "$phase" "${portable_file:-}"; then
+  if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" "$phase" "${portable_file:-}" >"$smoke_log" 2>&1; then
     adb logcat -d --pid="$pid" -t 200 || true
+    echo "Android smoke phase $phase failed:" >&2
+    cat "$smoke_log" >&2
     exit 1
   fi
+  cat "$smoke_log"
 }
 exercise_biometrics() {
   python3 tools/android_enroll_emulator_fingerprint.py
@@ -109,10 +113,13 @@ if [[ ${LINSCP_BIOMETRIC_ONLY:-0} == 1 ]]; then
   exercise_biometrics
   exit 0
 fi
-if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file"; then
+if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" >"$smoke_log" 2>&1; then
   adb logcat -d --pid="$pid" -t 200 || true
+  echo "Android initial smoke failed:" >&2
+  cat "$smoke_log" >&2
   exit 1
 fi
+cat "$smoke_log"
 if [[ $(adb shell cat /sdcard/Documents/LinSCP-Ungranted-Smoke/marker.txt | tr -d '\r') != saf-original ]]; then
   echo "Ungranted SAF write changed the shared-storage marker" >&2; exit 1
 fi
