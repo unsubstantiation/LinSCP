@@ -40,7 +40,7 @@
     "policy": "A status of 'verified' means the behavior was checked, not that it looked right while somebody was reading the code. So an entry carries 'verified_on': for each platform LinSCP ships on, the suites whose tests cover it. LinSCP ships on Linux, Windows, and Android - the Rust workspace plus Tauri v2 - so an entry may be 'verified' only when 'linux', 'windows' and 'android' appear in that map naming the suites that actually ran it. The rule is still written for any number of platforms, and a suite that is not listed under a platform cannot be cited for it, because evidence nobody can reproduce is not evidence. The notes stay authoritative about what is missing either way - evidence for the parts that are covered does not certify the rest, which is why --require-full fails while any entry is not verified. A suite flagged not runnable under a platform executes no case there and cannot be cited for it; a capability's citations name only suites whose cases its checks list.",
     "platforms": {
       "linux": {
-        "how": "debian-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport); `cargo test -p linscp-platform -p linscp-types -p linscp-i18n -p linscp-crypto -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-tauri` (platform-signals, proto-ssh, proto-proxy, proto-tunnel, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-url-raw, engine-editor, backup, vault-password, platform-saf, engine-sync, terminal) and `cargo test -p linscp-service` (service, service-commands, service-tabs); dpkg-buildpackage runs debian/rules, which runs `cargo test --workspace --all-targets` (gui-cli, gui-shell-actions, gui-shell-definitions); `python3 tools/check_upstream_parity.py` and the repo-state suites tools/tests/test_parity_inventory.py, test_platform_conversion.py, test_wayland_compatibility.py, test_translations.py and test_repo_hygiene.py; the file-manager smoke drives the installed linscp-gui the way a file manager does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
+        "how": "debian-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport); `cargo test -p linscp-platform -p linscp-types -p linscp-i18n -p linscp-crypto -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-tauri` (platform-signals, proto-ssh, proto-proxy, proto-tunnel, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-url-raw, engine-editor, backup, vault-password, platform-saf, engine-sync, terminal) and `cargo test -p linscp-service` (service, service-commands, service-tabs, service-terminal); dpkg-buildpackage runs debian/rules, which runs `cargo test --workspace --all-targets` (gui-cli, gui-shell-actions, gui-shell-definitions); `python3 tools/check_upstream_parity.py` and the repo-state suites tools/tests/test_parity_inventory.py, test_platform_conversion.py, test_wayland_compatibility.py, test_translations.py and test_repo_hygiene.py; the file-manager smoke drives the installed linscp-gui the way a file manager does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
         "date": "2026-11-15",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
@@ -91,7 +91,8 @@
           "proto-proxy": "crates/linscp-proto/src/proxy.rs - the proxy dialer's own cases: a SOCKS5 handshake round-trips an IPv4, a domain and an IPv6 address and rejects a wildcard bind; a relay the session configured credentials for refuses to run unauthenticated and rejects a downgrade to no-auth; and a proxy that fails never falls back to a direct connection.",
           "proto-tunnel": "crates/linscp-proto/src/tunnel.rs - the port-forward relay's own cases: the tunnel spec parser enforces strict ports and IPv6 brackets, the local-forward relay streams both directions and shuts down when it is dropped, and the relay forwards only what was asked for, so it is not an open proxy.",
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
-          "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream."
+          "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
+          "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C."
         },
         "not_runnable": {
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -106,7 +107,7 @@
         }
       },
       "windows": {
-        "how": "windows-build.yml: `npm test` in ui/ (gui, gui-localization, ui-transport); `cargo test --workspace` (proto-ssh, proto-proxy, proto-tunnel, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-url-raw, engine-editor, service, service-commands, service-tabs, backup, vault-password, gui-cli, gui-shell-actions, platform-saf, engine-sync, terminal; gui-shell-definitions compiles to zero tests on Windows); `python3 -m unittest discover -s tools/tests -p 'test_*.py'` runs the whole Python harness, so the repository-state suites (platform-conversion, translation-tests, gui-distribution's static assertions, the parity ledger, hygiene and workflow-trigger checks) are Windows evidence too, with the POSIX-only installer, install-staging, mode-bit and procfs cases skipping by design (that step is new: this record still dates from the last Windows run, and the first run to produce harness evidence there has not happened yet); the Explorer smoke drives the built linscp-gui.exe the way Explorer does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
+        "how": "windows-build.yml: `npm test` in ui/ (gui, gui-localization, ui-transport); `cargo test --workspace` (proto-ssh, proto-proxy, proto-tunnel, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-url-raw, engine-editor, service, service-commands, service-tabs, service-terminal, backup, vault-password, gui-cli, gui-shell-actions, platform-saf, engine-sync, terminal; gui-shell-definitions compiles to zero tests on Windows); `python3 -m unittest discover -s tools/tests -p 'test_*.py'` runs the whole Python harness, so the repository-state suites (platform-conversion, translation-tests, gui-distribution's static assertions, the parity ledger, hygiene and workflow-trigger checks) are Windows evidence too, with the POSIX-only installer, install-staging, mode-bit and procfs cases skipping by design (that step is new: this record still dates from the last Windows run, and the first run to produce harness evidence there has not happened yet); the Explorer smoke drives the built linscp-gui.exe the way Explorer does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
         "date": "2026-11-15",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
@@ -155,7 +156,8 @@
           "proto-proxy": "crates/linscp-proto/src/proxy.rs - the proxy dialer's own cases: a SOCKS5 handshake round-trips an IPv4, a domain and an IPv6 address and rejects a wildcard bind; a relay the session configured credentials for refuses to run unauthenticated and rejects a downgrade to no-auth; and a proxy that fails never falls back to a direct connection.",
           "proto-tunnel": "crates/linscp-proto/src/tunnel.rs - the port-forward relay's own cases: the tunnel spec parser enforces strict ports and IPv6 brackets, the local-forward relay streams both directions and shuts down when it is dropped, and the relay forwards only what was asked for, so it is not an open proxy.",
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
-          "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream."
+          "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
+          "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C."
         },
         "not_runnable": {
           "gui-shell-definitions": "the four cases are #[cfg(target_os = \"linux\")]; a Windows `cargo test` run executes none of them",
@@ -237,7 +239,7 @@
           "translation-tests": "locale-catalog check; no Android step runs it",
           "unit": "no build target: CMakeLists.txt declares LANGUAGES NONE, and neither libssh nor PathUtil headers are vendored, so it cannot be compiled",
           "wayland-compatibility": "Linux display-server guard; no Android step runs it",
-          "shell-bridge": "android-build.yml runs `cargo test -p linscp-platform -p linscp-proto -p linscp-engine -p linscp-service` only; the shell crate's own cases execute on the desktop hosts, and the installed app's dispatch path is the emulator smoke's evidence"
+          "shell-bridge": "android-build.yml runs `cargo test -p linscp-platform -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-service` only; the shell crate's own cases execute on the desktop hosts, and the installed app's dispatch path is the emulator smoke's evidence"
         }
       }
     }
@@ -1026,7 +1028,7 @@
     {
       "name": "Transfers",
       "status": "partial",
-      "notes": "Binary/ASCII/automatic transfers with LinSCP file masks, transfer presets, .filepart staging and resume (S3 historical downloads use a version-ID-specific staging suffix), -append, -speed= pacing/throttling, -preservetime[=all] and -permissions, live PTY progress callbacks (curl's meter and the native engines' own), and GUI transfer queue prioritization and cancellation, covered by unit, script, live-sftp, live-scp, live-dav, live-curl, gui and the retired GUI harness. (live-curl, live-dav, live-scp, live-sftp, and script need a `linscp` binary this repo does not build; unit has no build target and cannot be compiled; the retired GUI harness fails against the shipped service; see the suite registry. This area is partial until runnable evidence exists.)",
+      "notes": "Binary/ASCII/automatic transfers with LinSCP file masks, transfer presets, .filepart staging and resume (S3 historical downloads use a version-ID-specific staging suffix), -append, -speed= pacing/throttling, -preservetime[=all] and -permissions, the byte progress the native engines report while a transfer runs (upstream's live PTY percentage line belonged to its CLI and is not part of the GUI-only distribution: transfer.curl-progress records that decision), and GUI transfer queue prioritization and cancellation, covered by the runnable engine-sftp, engine-conditional-resume, engine-ftp-ascii, engine-dav-ascii, proto-dav-s3, engine-script, service, gui and android-emulator cases. (live-curl, live-dav, live-scp, live-sftp, and script need a `linscp` binary this repo does not build; unit has no build target and cannot be compiled; the retired GUI harness fails against the shipped service; see the suite registry. This area is partial until runnable evidence exists.)",
       "verified_on": {
         "linux": [
           "unit",
@@ -1090,7 +1092,7 @@
     {
       "name": "Sessions/configuration",
       "status": "partial",
-      "notes": "Shared `sessions.ini` site manager with `sessions.key` password encryption, folder trees (`sessions folders`, `sessions [folder/]`, `rmsession -folder` and GUI folder headers), transfer presets, stored proxy, FTP/TLS and S3 raw settings, and named workspaces in workspaces.json that restore tab order, the active tab and both pane paths. Covered by the unit, script, live-sftp, live-curl, gui and gui-local suites. Tunnel connection policy and encrypted jump credentials are shared with the GUI. Import from an OpenSSH client configuration and FileZilla sitemanager.xml encrypts imported passwords with sessions.key and keeps unrelated sites and comments in sessions.ini. (live-curl, live-sftp, and script need a `linscp` binary this repo does not build; unit has no build target and cannot be compiled; gui-local fails against the shipped service; see the suite registry. This area is partial until runnable evidence exists.)",
+      "notes": "Shared `sessions.ini` site manager with `sessions.key` password encryption, folder trees (`sessions folders`, `sessions [folder/]`, `rmsession -folder` and GUI folder headers), transfer presets, stored proxy, FTP/TLS and S3 raw settings, and named workspaces in workspaces.json that restore tab order, the active tab and both pane paths. Covered by the runnable engine-script, engine-url-raw, proto-proxy, proto-tunnel, service, gui, gui-localization, vault-password, platform-windows-acl, backup and android-emulator cases. Tunnel connection policy and encrypted jump credentials are shared with the GUI. Import from an OpenSSH client configuration and FileZilla sitemanager.xml encrypts imported passwords with sessions.key and keeps unrelated sites and comments in sessions.ini. (live-curl, live-sftp, and script need a `linscp` binary this repo does not build; unit has no build target and cannot be compiled; gui-local fails against the shipped service; see the suite registry. This area is partial until runnable evidence exists.)",
       "verified_on": {
         "linux": [
           "unit",
@@ -1170,7 +1172,7 @@
     {
       "name": "Desktop integration",
       "status": "partial",
-      "notes": "The GUI can review pasted or desktop-launched session URLs. The Debian desktop entry advertises transfer URI handlers, Windows has opt-in per-user handler registration, and the native launcher delivers a URL in memory to the primary window for explicit review. Launcher/core lookup and live desktop behavior require separate validation. Local and remote pane desktop drops are tested using browser API fixtures, and a display-session decision that ignores Wayland is refused by the compatibility check. File-manager integration is per-user opt-in and, since the audit's A3 item, reachable: 'linscp-gui --install-shell-integration' writes 'Upload with LinSCP' actions for Dolphin, GNOME Files and Nemo, or the Explorer Send To shortcut on Windows, which hold a validated selection for the Commander's confirmation dialog instead of transferring anything; the shipped binary now reads its own command line (it did not, so none of this could run), and both desktop CI jobs drive the built binary through install, upload and uninstall. Covered by the retired GUI harness, gui-shell, gui-cli, gui-shell-definitions, script, gui, the retired GUI harness, unit and wayland-compatibility; real browser/desktop combinations and a live compositor still need acceptance validation, which no fixture here certifies.",
+      "notes": "The GUI can review pasted or desktop-launched session URLs. The Debian desktop entry advertises transfer URI handlers, Windows has opt-in per-user handler registration, and the native launcher delivers a URL in memory to the primary window for explicit review. Live desktop behavior requires separate validation; a launcher/core lookup is not part of the GUI-only distribution (desktop.launcher-prefix records that decision), and menu discovery and scheme selection from a custom prefix belong to platform.make-linux, platform.cmake-linux and desktop.scheme-handlers. Local and remote pane desktop drops are tested using browser API fixtures, and a display-session decision that ignores Wayland is refused by the compatibility check. File-manager integration is per-user opt-in and, since the audit's A3 item, reachable: 'linscp-gui --install-shell-integration' writes 'Upload with LinSCP' actions for Dolphin, GNOME Files and Nemo, or the Explorer Send To shortcut on Windows, which hold a validated selection for the Commander's confirmation dialog instead of transferring anything; the shipped binary now reads its own command line (it did not, so none of this could run), and both desktop CI jobs drive the built binary through install, upload and uninstall. Covered by the runnable gui, gui-cli, gui-shell-actions, gui-shell-definitions, service, ui-transport, platform-linux, android-emulator and wayland-compatibility cases; real browser/desktop combinations and a live compositor still need acceptance validation, which no fixture here certifies.",
       "verified_on": {
         "linux": [
           "gui-cli",
@@ -1215,7 +1217,7 @@
     {
       "name": "Packaging/platforms",
       "status": "partial",
-      "notes": "Linux-only build and packaging across source/linux/Makefile (including DESTDIR/PREFIX install), CMakeLists.txt/CTest, and Debian packaging files, with relocatable prefix lookup, POSIX runtime services, terminal/console handling, display-session detection for Wayland and X11, and inotify file events, covered by unit, script, live-dav, the retired GUI harness and wayland-compatibility. (live-dav and script need a `linscp` binary this repo does not build; unit has no build target and cannot be compiled; the retired GUI harness fails against the shipped service; see the suite registry. This area is partial until runnable evidence exists.)",
+      "notes": "Linux-only build and packaging across source/linux/Makefile (including DESTDIR/PREFIX install), CMakeLists.txt/CTest, and Debian packaging files, with PREFIX and DESTDIR install staging, POSIX runtime services, the embedded terminal's screen, display-session detection for Wayland and X11, and inotify file events, covered by the runnable gui-distribution, terminal, service-terminal, engine-watcher, engine-sftp, engine-script, engine-sync, platform-linux, platform-saf, platform-signals, platform-conversion, service, service-share, shell-bridge, gui, ui-transport, proto-ssh and wayland-compatibility cases. A separate PREFIX/bin core to look up is not part of the GUI-only distribution (platform.prefix-lookup records that decision), and the retired console entry point is named in platform.terminal-and-console, whose evidence is the shipped embedded terminal. (live-dav and script need a `linscp` binary this repo does not build; unit has no build target and cannot be compiled; the retired GUI harness fails against the shipped service; see the suite registry. This area is partial until runnable evidence exists.)",
       "verified_on": {
         "linux": [
           "unit",
@@ -2704,44 +2706,14 @@
     {
       "id": "transfer.curl-progress",
       "area": "Transfers",
-      "status": "partial",
-      "notes": "The HTTP-backed downloads and uploads report the bytes as they move: the byte-progress callback is told what has been transferred and how much there is, while the transfer runs, and a download that stages its bytes writes them to the `.filepart` file first. Upstream reads the same numbers out of curl's progress meter and renders them live in the terminal; this build has no curl meter and no live percentage line, so that half of the upstream claim is not implemented here.",
-      "source": [
-        "crates/linscp-platform/src/linux.rs",
-        "crates/linscp-proto/src/webdav.rs"
-      ],
-      "checks": {
-        "unit": [
-          "TestCurlProgress"
-        ],
-        "live-curl": [
-          "test_pty_curl_progress_and_filepart_staging"
-        ],
-        "proto-dav-s3": [
-          "dav_reports_the_byte_progress_while_the_transfer_runs"
-        ]
-      },
-      "verified_on": {
-        "linux": [
-          "live-curl",
-          "unit",
-          "proto-dav-s3"
-        ],
-        "windows": [
-          "live-curl",
-          "unit",
-          "proto-dav-s3"
-        ],
-        "android": [
-          "live-curl",
-          "unit",
-          "proto-dav-s3"
-        ]
-      },
-      "gap": "The upstream half is still unevidenced: live-curl needs a `linscp` binary this repo does not build, and unit has no build target and cannot be compiled. Runnable residue: proto-dav-s3, which reports the byte progress of an upload and of a download while they run. The live percentage line is not implemented in this build.",
+      "status": "missing",
+      "notes": "Upstream rendered a live percentage line in a terminal while its CLI ran a transfer, from libcurl's progress callback. This distribution ships no CLI and no terminal progress line. The progress a user sees is the byte count the engine reports while a transfer runs, which the transfer queue renders; gui.transfer-queue-controls cites the case that produces those bytes.",
+      "source": [],
+      "checks": {},
+      "gap": "The live terminal percentage line is not part of the GUI-only distribution: there is no CLI to render it in, and the retired live-curl and UnitTest.cpp cases that covered it need a binary this repo does not build and have no build target respectively.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Render the transfer progress as a live percentage line in the terminal, the way upstream does."
+        "No restoration is planned for the GUI-only distribution.",
+        "The progress this product does report - the byte count the engine hands the queue while an upload or a download runs - stays cited by gui.transfer-queue-controls."
       ]
     },
     {
@@ -3009,8 +2981,8 @@
       },
       "gap": "Android emulator coverage now includes rename, connection and site/folder deletion through the packaged app, but not site import/export, filter/sort interaction or physical devices. Linux and Windows exercise the service and GUI with host tests.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures."
+        "Extend the packaged Android smoke to the two behaviours it does not drive yet: site import and export, and filter and sort interaction in the site list.",
+        "Physical devices remain outstanding - an emulator run is not evidence about a device's own storage or lifecycle (chunk 11)."
       ]
     },
     {
@@ -3102,33 +3074,39 @@
         "crates/linscp-engine/src/session_store.rs"
       ],
       "checks": {
-        "live-sftp": [
-          "test_a_socks5_proxy_carries_the_session",
-          "test_a_stored_session_keeps_its_proxy",
-          "test_http_connect_proxy_and_direct_isolation"
-        ],
         "engine-script": [
           "test_a_stored_session_keeps_its_proxy"
+        ],
+        "proto-proxy": [
+          "socks5_requires_configured_auth_and_rejects_downgrade",
+          "failed_proxy_never_connects_directly"
+        ],
+        "engine-url-raw": [
+          "invalid_proxy_policy_does_not_silently_choose_bypass_or_default_port",
+          "proxy_bypass_uses_real_loopback_and_actual_jump_endpoint"
         ]
       },
       "verified_on": {
         "linux": [
-          "live-sftp",
-          "engine-script"
+          "engine-script",
+          "engine-url-raw",
+          "proto-proxy"
         ],
         "windows": [
-          "live-sftp",
-          "engine-script"
+          "engine-script",
+          "engine-url-raw",
+          "proto-proxy"
         ],
         "android": [
-          "live-sftp",
-          "engine-script"
+          "engine-script",
+          "engine-url-raw",
+          "proto-proxy"
         ]
       },
-      "gap": "The live half is still unevidenced: live-sftp needs a `linscp` binary this repo does not build. Runnable residue: engine-script, which keeps the proxy a site stores and refuses a proxy method the protocol cannot run or one without a host.",
+      "gap": "What no host test can produce is the live half: a session carried through a real SOCKS5 proxy and a real HTTP CONNECT proxy, with a wrong proxy credential refused end to end. The retired live-sftp cases described that and need a `linscp` binary this repo does not build; the dialer-level behaviour behind it - the handshake, the refusal to run unauthenticated or to accept a downgrade, the rule that a failed proxy never falls back to a direct connection, and the policy built from the stored names - is cited here from cases that run on all three platforms.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures."
+        "Carry a session through a real SOCKS5 proxy and a real HTTP CONNECT proxy against a third-party server, and refuse a wrong proxy credential end to end (chunk 10).",
+        "Observe the same on a physical Android device, where the proxy and its credentials are the device network's (chunk 11)."
       ]
     },
     {
@@ -3147,35 +3125,29 @@
           "test_ftp_and_tls_raw_settings",
           "test_raw_settings_survive_a_stored_session"
         ],
-        "live-curl": [
-          "test_saved_session_keeps_ftp_and_tls_settings"
-        ],
-        "unit": [
-          "TestFtpAndTlsSettings"
+        "engine-url-raw": [
+          "invalid_proxy_policy_does_not_silently_choose_bypass_or_default_port",
+          "mosh_raw_settings_and_direct_udp_constraints_validate_cleanly"
         ]
       },
       "verified_on": {
         "linux": [
           "engine-script",
-          "unit",
-          "live-curl"
+          "engine-url-raw"
         ],
         "windows": [
           "engine-script",
-          "unit",
-          "live-curl"
+          "engine-url-raw"
         ],
         "android": [
           "engine-script",
-          "unit",
-          "live-curl"
+          "engine-url-raw"
         ]
       },
-      "gap": "The live half is still unevidenced: live-curl needs a `linscp` binary this repo does not build, and unit has no build target and cannot be compiled. Runnable residue: engine-script, which refuses an unknown setting by name, validates every value, and reads the stored settings back.",
+      "gap": "The accepted set the notes list is asserted family by family rather than name by name: ProxyTelnetCommand, ProxyLocalCommand, FtpAccount, TlsCertificateKeyFile, CaCertificateDir and PinnedPublicKey pass the same gate but no case names them, so an edit could drop one and every suite would stay green. The retired coverage is not a route: live-curl needs a `linscp` binary this repo does not build and UnitTest.cpp has no build target, so neither can ever be cited.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.",
-        "Give UnitTest.cpp a build target, or port its cases to Rust tests."
+        "Name every setting the notes list in the case that asserts its family, so the accepted set is the tested set and a dropped name fails a suite.",
+        "Keep the refusal explicit at both ends: an unsupported name and an invalid value are refused before any connection, and 'savesession' writes only what it applied."
       ]
     },
     {
@@ -3363,38 +3335,46 @@
         "crates/linscp-proto/src/webdav.rs"
       ],
       "checks": {
-        "live-sftp": [
-          "test_proxy_credentials_are_used_and_a_wrong_one_is_refused",
-          "test_http_connect_proxy_and_direct_isolation"
+        "proto-proxy": [
+          "failed_proxy_never_connects_directly",
+          "socks5_requires_configured_auth_and_rejects_downgrade",
+          "socks5_packet_round_trips_ipv4_domain_ipv6_and_rejects_wildcard"
         ],
-        "live-dav": [
-          "test_the_curl_path_goes_through_a_proxy"
+        "proto-tunnel": [
+          "local_forward_relay_is_not_an_open_proxy"
         ],
-        "engine-script": [
-          "test_a_stored_session_keeps_its_proxy"
+        "proto-ssh": [
+          "jump_socks_relay_requires_secret_and_supports_reqwest"
+        ],
+        "engine-url-raw": [
+          "proxy_bypass_uses_real_loopback_and_actual_jump_endpoint",
+          "invalid_proxy_policy_does_not_silently_choose_bypass_or_default_port"
         ]
       },
       "verified_on": {
         "linux": [
-          "live-dav",
-          "live-sftp",
-          "engine-script"
+          "engine-url-raw",
+          "proto-proxy",
+          "proto-ssh",
+          "proto-tunnel"
         ],
         "windows": [
-          "live-dav",
-          "live-sftp",
-          "engine-script"
+          "engine-url-raw",
+          "proto-proxy",
+          "proto-ssh",
+          "proto-tunnel"
         ],
         "android": [
-          "live-dav",
-          "live-sftp",
-          "engine-script"
+          "engine-url-raw",
+          "proto-proxy",
+          "proto-ssh",
+          "proto-tunnel"
         ]
       },
-      "gap": "Mock SSH jump, authenticated SOCKS relay, failed HTTP CONNECT and bypass regressions now run on Linux and Windows. Broader live protocol and Android proxy coverage is still needed; the historical live-dav and live-sftp suites require a retired binary.",
+      "gap": "Isolation is asserted at the dialer, on every platform: a proxy that fails never connects directly, an unauthenticated relay is refused and a downgrade to no-auth rejected, the forward relay passes only what was asked for, and an invalid policy fails closed instead of choosing bypass or a default port. What remains is isolation observed end to end - traffic through a real SOCKS relay and a real HTTP CONNECT proxy with the bypass list honoured against a third-party server - and on a device's own network. The retired live-sftp and live-dav cases described that and need a `linscp` binary this repo does not build.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures."
+        "Run the isolation regressions against a real proxy and a third-party server, including a bypass-list entry that must not be proxied and a wrong credential that must not fall back to a direct connection (chunk 10).",
+        "Repeat the bypass and failed-proxy regressions on a physical Android device (chunk 11)."
       ]
     },
     {
@@ -3609,26 +3589,33 @@
       "id": "gui.transfer-queue-controls",
       "area": "GUI",
       "status": "verified",
-      "notes": "The transfer queue renders progress, retry, SIGINT cancel and priority reordering controls (/api/queue/priority). the retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "The transfer queue renders progress, retry, SIGINT cancel and priority reordering controls (/api/queue/priority). The bytes behind the rendered progress are the engine's own: proto-dav-s3 reports the byte progress of an upload and of a download while they run, which is the case the retired CLI's terminal percentage line was tracking (transfer.curl-progress records that decision). the retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
       "source": [
         "crates/linscp-service/src/lib.rs",
-        "ui/src/index.ts"
+        "ui/src/index.ts",
+        "crates/linscp-proto/src/webdav.rs"
       ],
       "checks": {
         "gui": [
           "failed task offers Retry",
           "prioritizeTask posts to /api/queue/priority"
+        ],
+        "proto-dav-s3": [
+          "dav_reports_the_byte_progress_while_the_transfer_runs"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "proto-dav-s3"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "proto-dav-s3"
         ],
         "android": [
-          "gui"
+          "gui",
+          "proto-dav-s3"
         ]
       }
     },
@@ -4060,42 +4047,37 @@
         "crates/linscp-service/src/lib.rs"
       ],
       "checks": {
-        "unit": [
-          "TestEditorHelpers"
-        ],
-        "live-sftp": [
-          "test_remote_edit_and_xml_action_log"
-        ],
         "service-commands": [
           "the_editor_refuses_what_it_cannot_represent"
         ],
         "engine-editor": [
           "edit_normalizes_the_line_endings_before_the_upload"
+        ],
+        "gui": [
+          "editor save forwards encoding, eol and bom metadata",
+          "undecodable file offers encoding retry without opening the editor"
         ]
       },
       "verified_on": {
         "linux": [
-          "live-sftp",
-          "unit",
+          "service-commands",
           "engine-editor",
-          "service-commands"
+          "gui"
         ],
         "windows": [
-          "live-sftp",
-          "unit",
-          "service-commands"
+          "service-commands",
+          "gui"
         ],
         "android": [
-          "live-sftp",
-          "unit",
+          "service-commands",
           "engine-editor",
-          "service-commands"
+          "gui"
         ]
       },
-      "gap": "The live half is still unevidenced: live-sftp needs a `linscp` binary this repo does not build. Runnable residue: service-commands, which refuses a binary file and a byte sequence the encoding cannot hold; and engine-editor, which normalizes the line endings before the upload (the editor double is a shell command, so that case runs on the Unix hosts).",
+      "gap": "The normalization case is #[cfg(unix)] because its editor double is a shell command, so Windows cites the refusal path and the page's encoding metadata but has no case for line endings normalized before an upload. Nothing here drives a real edit round trip against a server either; the retired live-sftp and UnitTest.cpp cases that described one need a `linscp` binary this repo does not build and have no build target respectively.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures."
+        "Give Windows a normalization case that does not need a shell editor double, so the pre-upload line-ending policy is cited on every platform.",
+        "Exercise a real edit round trip - download, edit, upload with a chosen encoding and line ending - against a third-party server (chunk 10)."
       ]
     },
     {
@@ -4278,36 +4260,14 @@
     {
       "id": "desktop.launcher-prefix",
       "area": "Desktop integration",
-      "status": "partial",
-      "notes": "The native GUI embeds its frontend and engine in one executable; there is no separate core to locate. Make and CMake now generate a desktop entry targeting the runtime prefix instead of PATH; a GIO test launches a stub with a URL from a special-character prefix. Native desktop menu and default-handler selection remain untested. Linux CI also launched the real custom-prefix GUI via its desktop entry using GIO and an SFTP URL, with the prefix absent from PATH. An isolated XDG configuration selects the generated entry as the default SFTP handler; GIO discovers it and passes the URL to a stub without PATH lookup.",
-      "source": [
-        "CMakeLists.txt",
-        "source/linux/Makefile",
-        "debian/linscp.desktop",
-        "tools/install_desktop_entry.py"
-      ],
-      "checks": {
-        "script": [
-          "test_gui_launcher_is_selected_beside_the_running_binary",
-          "test_gui_launcher_finds_source_tree_from_make_and_cmake_builds"
-        ]
-      },
-      "verified_on": {
-        "linux": [
-          "script"
-        ],
-        "windows": [
-          "script"
-        ],
-        "android": [
-          "script"
-        ]
-      },
-      "gap": "The historical separate-core launcher no longer exists; desktop menu resolution and scheme selection at a custom prefix have not been tested. The old Python tests require the retired CLI.",
+      "status": "missing",
+      "notes": "The native GUI embeds its frontend and its engine in one executable, so there is no separate core to locate beside a running binary and no source tree to find from a build directory: the launcher lookup this row described has nothing to look up. What remains of the subject is owned elsewhere - a generated desktop entry naming the runtime prefix and its launch without a PATH lookup are platform.make-linux and platform.cmake-linux, and scheme-handler selection is desktop.scheme-handlers.",
+      "source": [],
+      "checks": {},
+      "gap": "A separate-core launcher is not part of the GUI-only distribution. The old Python cases that drove it need the retired CLI, and the residue - menu discovery and scheme selection from a custom prefix - is tracked by the rows that own it.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.",
-        "Write a suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on."
+        "No restoration is planned for the GUI-only distribution.",
+        "Validate desktop menu discovery and scheme-handler selection from a custom-prefix install under platform.make-linux, platform.cmake-linux and desktop.scheme-handlers, which cite runnable cases."
       ]
     },
     {
@@ -4597,19 +4557,14 @@
     {
       "id": "platform.prefix-lookup",
       "area": "Packaging/platforms",
-      "status": "partial",
-      "notes": "The GUI embeds its engine and does not look up a separate PREFIX/bin/linscp core. The Make and CMake installers generate desktop entries pointing to the effective runtime prefix; DESTDIR is excluded. A GIO test launches a stub with a URL without the prefix on PATH. Linux CI also launched the real custom-prefix GUI via its desktop entry using GIO and an SFTP URL, with the prefix absent from PATH. An isolated XDG configuration selects the generated entry as the default SFTP handler; GIO discovers it and passes the URL to a stub without PATH lookup.",
-      "source": [
-        "source/linux/Makefile",
-        "CMakeLists.txt",
-        "debian/linscp.desktop",
-        "tools/install_desktop_entry.py"
-      ],
+      "status": "missing",
+      "notes": "The GUI embeds its engine and does not look up a separate PREFIX/bin/linscp core, so the lookup this row described is not a behaviour of this product. The installers' own prefix behaviour is real and is cited where it runs: Make and CMake honour PREFIX and DESTDIR, the generated desktop entry names the effective runtime prefix rather than the session PATH, and a GIO launch reaches it from a prefix with spaces and special characters that is absent from PATH - platform.make-linux and platform.cmake-linux.",
+      "source": [],
       "checks": {},
-      "gap": "The separate-core prefix lookup described by the retired Python harness is not part of the GUI-only product. Desktop menu and scheme-handler discovery under a custom prefix remain unverified.",
+      "gap": "A separate core to find under a prefix is not part of the GUI-only distribution. This row cited no runnable case at all: the Python cases it named need the retired CLI, and the prefix behaviour that does ship is tracked by the installer rows.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Write a suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on."
+        "No restoration is planned for the GUI-only distribution.",
+        "Keep the shipped prefix behaviour cited by platform.make-linux and platform.cmake-linux, whose gui-distribution cases run in the Debian job."
       ]
     },
     {
@@ -4664,38 +4619,51 @@
       "id": "platform.terminal-and-console",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Linux command-line parsing, terminal-facing configuration and the native console entry point are built from the Linux sources. Which terminal 'terminal' starts depends on the display server the session runs on; that behavior is its own row, desktop.wayland-session.",
+      "notes": "The shipped terminal is the embedded one. crates/linscp-terminal holds the screen the page renders: a VT parser that completes an escape sequence split across two socket reads instead of printing it as text, scrollback that survives a read of all text, a selection that names the cells the window drew, and a title that follows the stream. The service's bridge recognizes the shell's prompt at every byte boundary, refuses control characters and cancels on Ctrl-C. The page's own surface is asserted in jsdom: a terminal the backend refuses is reported rather than left black, closing a terminal ends the shell it was showing, and Escape inside an active terminal reaches the PTY without closing the modal. Upstream's console entry point and its separate command-line client are not part of the GUI-only distribution, and no case is planned for either. Which terminal program `terminal` starts, and how that depends on the display server, is desktop.wayland-session.",
       "source": [
-        "crates/linscp-platform/src/terminal.rs",
-        "crates/linscp-platform/src/linux.rs"
+        "crates/linscp-terminal/src/lib.rs",
+        "crates/linscp-service/src/terminal_bridge.rs",
+        "source/gui/web/index.html"
       ],
       "checks": {
-        "engine-script": [
-          "test_help_lists_commands_and_command_help"
+        "terminal": [
+          "an_escape_sequence_split_across_reads_is_completed_by_the_next",
+          "all_text_joins_soft_wraps_and_preserves_unicode",
+          "scrolling_keeps_history_and_reports_the_offset",
+          "a_selection_copies_the_cells_the_window_named",
+          "the_window_title_follows_the_stream"
         ],
-        "unit": [
-          "TestTerminalCommandLine"
+        "service-terminal": [
+          "recognizes_split_prompt_only_after_input_and_once_per_submission",
+          "recognizes_prompt_split_at_every_byte_boundary",
+          "refuses_control_characters_and_cancels_on_control_c"
+        ],
+        "gui": [
+          "a terminal the backend refuses is reported, not left black",
+          "closing a terminal ends the shell it was showing",
+          "Escape inside active embedded terminal sends ESC to PTY without closing terminalModal"
         ]
       },
       "verified_on": {
         "linux": [
-          "engine-script",
-          "unit"
+          "terminal",
+          "service-terminal",
+          "gui"
         ],
         "windows": [
-          "engine-script",
-          "unit"
+          "terminal",
+          "service-terminal",
+          "gui"
         ],
         "android": [
-          "engine-script",
-          "unit"
+          "terminal",
+          "gui"
         ]
       },
-      "gap": "The Linux build targets themselves are still unevidenced: unit has no build target and cannot be compiled. Runnable residue: engine-script, which checks the command list and each command's own help.",
+      "gap": "No case drives a real shell end to end: the terminal crate is the screen model, the bridge cases are the dispatch side, and the page cases run in jsdom against a stubbed backend, so nothing here shows a PTY's output arriving in the rendered screen. Android's citation is host-side - the terminal crate runs in the Android job, and the service bridge does not run there at all - so it proves the code the APK carries behaves, not the device's terminal.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.",
-        "Give UnitTest.cpp a build target, or port its cases to Rust tests."
+        "Open the embedded terminal against a real shell in a desktop session and show that what the shell wrote is what the screen renders, including a prompt the bridge recognizes (chunk 9).",
+        "Repeat it on a physical Android device, where the PTY and the foreground service are the device's own (chunk 11)."
       ]
     },
     {
@@ -4708,37 +4676,33 @@
         "crates/linscp-platform/src/watcher.rs"
       ],
       "checks": {
-        "live-dav": [
-          "test_keepuptodate_reflects_local_files_on_the_remote_side",
-          "test_keepuptodate_wakes_on_a_local_change"
-        ],
         "engine-sftp": [
           "test_keepuptodate_wakes_on_a_local_change"
         ],
         "engine-watcher": [
-          "failed_native_watch_falls_back_to_polling_changes"
+          "failed_native_watch_falls_back_to_polling_changes",
+          "changes_during_initial_sync_trigger_an_immediate_second_pass"
         ]
       },
       "verified_on": {
         "linux": [
-          "live-dav",
           "engine-sftp",
           "engine-watcher"
         ],
         "windows": [
-          "live-dav",
           "engine-sftp",
           "engine-watcher"
         ],
         "android": [
-          "live-dav",
-          "engine-sftp"
+          "engine-sftp",
+          "engine-watcher"
         ]
       },
-      "gap": "Native watcher wakeup and injected watcher-install failure followed by timed polling are covered on Linux and Windows hosts. Actual OS resource-exhaustion behavior, real third-party server behavior, and Android device behavior remain unverified; the live-dav suite requires a binary this repo does not build.",
+      "gap": "The watcher's own cases run in every platform's job, Android's included, but they run on a Linux host: they prove the code the APK carries wakes on a local change and falls back to timed polling when a watch cannot be installed, not that a device's file events reach it. Actual resource exhaustion - a host whose watch budget is spent - and real third-party server behaviour remain unverified, and the retired live-dav cases that described them need a `linscp` binary this repo does not build.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures."
+        "Spend the native watch budget on a real host (a lowered inotify limit) and show the polling fallback still carries the synchronization.",
+        "Run Keep up to date against a third-party server rather than the fixtures (chunk 10).",
+        "Observe file events through a DocumentsUI-granted folder on a physical Android device (chunk 11)."
       ]
     },
     {

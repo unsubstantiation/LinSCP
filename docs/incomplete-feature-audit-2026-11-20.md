@@ -3,7 +3,7 @@
 **Historical audit:** The priorities and limitations below describe the tree at
 base commit `942381eec6f49bc9307f02d255a7785874d3c113`, before PR #168 merged
 feature-development chunks 1 to 6. Its counts are stale (the ledger now reports
-118 capabilities, 72 verified, 42 partial and 4 missing), and several of its
+118 capabilities, 72 verified, 39 partial and 7 missing, since chunk 7 retired three rows that described a surface of the retired CLI), and several of its
 statements no longer hold: remote editor saves on WebDAV and S3 use strong
 server-enforced validators rather than modification-time comparison, and the
 protocols without conditional replacement are restricted to exclusive creation;

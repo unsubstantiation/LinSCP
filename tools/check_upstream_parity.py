@@ -127,6 +127,10 @@ CASE_SOURCES = {
     # selection and the queries a renderer answers from the stream. The page's
     # terminal cases drive the modal around it; this is the model underneath.
     "terminal": "crates/linscp-terminal/src/lib.rs",
+    # The bridge between the page's embedded terminal and the shell it opened.
+    # It is not the `service` suite: that one maps to lib.rs, and a citation has
+    # to name the file whose cases run.
+    "service-terminal": "crates/linscp-service/src/terminal_bridge.rs",
     # The FTP/FTPS behaviour against the mock server: the native engine's
     # passive and active data connections, the MLSD/MLST and LIST dialects,
     # the resume and append transfers and the TLS policy.
@@ -446,7 +450,7 @@ def check_capabilities(inventory, errors, root=ROOT):
                     expression = r"\btest\(\s*['\"]" + re.escape(case) + r"['\"]"
                 elif suite == "android-emulator":
                     expression = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
-                elif suite in ("proto-proxy", "proto-tunnel", "engine-url-raw", "terminal",
+                elif suite in ("proto-proxy", "proto-tunnel", "engine-url-raw", "terminal", "service-terminal",
                            "service", "service-commands", "gui-cli",
                                "gui-shell-definitions", "gui-shell-actions",
                                "platform-windows-acl", "platform-linux", "platform-saf", "platform-signals", "proto-ssh", "proto-ftp",

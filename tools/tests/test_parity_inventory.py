@@ -26,7 +26,13 @@ class InventoryTests(unittest.TestCase):
         documented = re.findall(r'^\| \[`([^`]+)`\]', triage, re.MULTILINE)
         self.assertEqual(set(documented), gap_ids)
         self.assertEqual(len(documented), len(gap_ids))
-        self.assertEqual(sum(row['status'] == 'missing' for row in inventory['capabilities']), 4)
+        # Four automation interfaces, plus the three chunk-7 retirements that
+        # describe a surface of the retired CLI rather than a gap:
+        # transfer.curl-progress, desktop.launcher-prefix and
+        # platform.prefix-lookup. Each names the rows that carry the
+        # behaviour which does exist, so retiring one is a decision a
+        # reviewer can check, not a deletion.
+        self.assertEqual(sum(row['status'] == 'missing' for row in inventory['capabilities']), 7)
         for row in inventory['capabilities']:
             if row['status'] == 'missing':
                 self.assertIn(f'`{row["id"]}`', triage)

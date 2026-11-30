@@ -74,16 +74,16 @@ Named, per-site and rule-selected presets change transfer settings. The queue re
 
 ## transfer.curl-progress
 
-**Area:** Transfers · **Status:** partial
+**Area:** Transfers · **Status:** missing
 
-The HTTP-backed downloads and uploads report the bytes as they move: the byte-progress callback is told what has been transferred and how much there is, while the transfer runs, and a download that stages its bytes writes them to the `.filepart` file first. Upstream reads the same numbers out of curl's progress meter and renders them live in the terminal; this build has no curl meter and no live percentage line, so that half of the upstream claim is not implemented here.
+Upstream rendered a live percentage line in a terminal while its CLI ran a transfer, from libcurl's progress callback. This distribution ships no CLI and no terminal progress line. The progress a user sees is the byte count the engine reports while a transfer runs, which the transfer queue renders; gui.transfer-queue-controls cites the case that produces those bytes.
 
-**Next:** The upstream half is still unevidenced: live-curl needs a `linscp` binary this repo does not build, and unit has no build target and cannot be compiled. Runnable residue: proto-dav-s3, which reports the byte progress of an upload and of a download while they run. The live percentage line is not implemented in this build.
+**Next:** The live terminal percentage line is not part of the GUI-only distribution: there is no CLI to render it in, and the retired live-curl and UnitTest.cpp cases that covered it need a binary this repo does not build and have no build target respectively.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Render the transfer progress as a live percentage line in the terminal, the way upstream does.
+- [ ] No restoration is planned for the GUI-only distribution.
+- [ ] The progress this product does report - the byte count the engine hands the queue while an upload or a download runs - stays cited by gui.transfer-queue-controls.
 
 ## sync.one-way
 
@@ -119,8 +119,8 @@ Stored sites can be saved, renamed (including nested folders), filtered, sorted 
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.
+- [ ] Extend the packaged Android smoke to the two behaviours it does not drive yet: site import and export, and filter and sort interaction in the site list.
+- [ ] Physical devices remain outstanding - an emulator run is not evidence about a device's own storage or lifecycle (chunk 11).
 
 ## sessions.password-at-rest
 
@@ -141,12 +141,12 @@ The native service encrypts saved session metadata in an authenticated vault env
 
 Upstream proxy setting names are applied by open and stored with a site; both SOCKS5 and HTTP CONNECT proxies carry live SFTP sessions and refuse bad credentials. A proxy method the protocol cannot run, and a proxy without a host, are refused when they are set rather than dropped.
 
-**Next:** The live half is still unevidenced: live-sftp needs a `linscp` binary this repo does not build. Runnable residue: engine-script, which keeps the proxy a site stores and refuses a proxy method the protocol cannot run or one without a host.
+**Next:** What no host test can produce is the live half: a session carried through a real SOCKS5 proxy and a real HTTP CONNECT proxy, with a wrong proxy credential refused end to end. The retired live-sftp cases described that and need a `linscp` binary this repo does not build; the dialer-level behaviour behind it - the handshake, the refusal to run unauthenticated or to accept a downgrade, the rule that a failed proxy never falls back to a direct connection, and the policy built from the stored names - is cited here from cases that run on all three platforms.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.
+- [ ] Carry a session through a real SOCKS5 proxy and a real HTTP CONNECT proxy against a third-party server, and refuse a wrong proxy credential end to end (chunk 10).
+- [ ] Observe the same on a physical Android device, where the proxy and its credentials are the device network's (chunk 11).
 
 ## sessions.rawsettings
 
@@ -154,13 +154,12 @@ Upstream proxy setting names are applied by open and stored with a site; both SO
 
 'open' and 'savesession' take '-rawsettings' with upstream's names: the proxy settings (ProxyMethod, ProxyHost, ProxyPort, ProxyUsername, ProxyPassword, ProxyTelnetCommand, ProxyLocalCommand, ProxyDNS, ProxyLocalhost, ProxyExcludeList), the FTP engine's policy (FtpPasvMode, FtpForcePasvIp, FtpUseMlsd, FtpAccount) and the TLS policy (Ftps, MinTlsVersion, MaxTlsVersion, TlsCertificateFile, TlsCertificateKeyFile, CaCertificateFile, CaCertificateDir, PinnedPublicKey). A name or value outside that set is refused by name before any connection, so a setting is never stored and then dropped at open time, and 'savesession' writes what it applied under the keys a saved site reads back.
 
-**Next:** The live half is still unevidenced: live-curl needs a `linscp` binary this repo does not build, and unit has no build target and cannot be compiled. Runnable residue: engine-script, which refuses an unknown setting by name, validates every value, and reads the stored settings back.
+**Next:** The accepted set the notes list is asserted family by family rather than name by name: ProxyTelnetCommand, ProxyLocalCommand, FtpAccount, TlsCertificateKeyFile, CaCertificateDir and PinnedPublicKey pass the same gate but no case names them, so an edit could drop one and every suite would stay green. The retired coverage is not a route: live-curl needs a `linscp` binary this repo does not build and UnitTest.cpp has no build target, so neither can ever be cited.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.
-- [ ] Give UnitTest.cpp a build target, or port its cases to Rust tests.
+- [ ] Name every setting the notes list in the case that asserts its family, so the accepted set is the tested set and a dropped name fails a suite.
+- [ ] Keep the refusal explicit at both ends: an unsupported name and an invalid value are refused before any connection, and 'savesession' writes only what it applied.
 
 ## security.proxy-isolation
 
@@ -168,12 +167,12 @@ Upstream proxy setting names are applied by open and stored with a site; both SO
 
 The current Rust proxy tests reject a no-auth downgrade when SOCKS credentials are configured and confirm a refused HTTP CONNECT is not retried directly. A loopback mock SSH bastion test checks independently pinned jump authentication, rejects unauthenticated and wrong-password local SOCKS clients, and uses reqwest successfully through the authenticated relay. Linux and Windows passed GitHub Actions run 46108545284; proxy bypass is evaluated on the actual network hop and loopback detection requires a real loopback IP. User-configured localhost and exclusion bypasses are intentional. Historical live-sftp and live-dav tests below require a retired binary and do not supply current evidence.
 
-**Next:** Mock SSH jump, authenticated SOCKS relay, failed HTTP CONNECT and bypass regressions now run on Linux and Windows. Broader live protocol and Android proxy coverage is still needed; the historical live-dav and live-sftp suites require a retired binary.
+**Next:** Isolation is asserted at the dialer, on every platform: a proxy that fails never connects directly, an unauthenticated relay is refused and a downgrade to no-auth rejected, the forward relay passes only what was asked for, and an invalid policy fails closed instead of choosing bypass or a default port. What remains is isolation observed end to end - traffic through a real SOCKS relay and a real HTTP CONNECT proxy with the bypass list honoured against a third-party server - and on a device's own network. The retired live-sftp and live-dav cases described that and need a `linscp` binary this repo does not build.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.
+- [ ] Run the isolation regressions against a real proxy and a third-party server, including a bypass-list entry that must not be proxied and a wrong credential that must not fall back to a direct connection (chunk 10).
+- [ ] Repeat the bypass and failed-proxy regressions on a physical Android device (chunk 11).
 
 ## security.gui-api-token
 
@@ -234,12 +233,12 @@ Native Tauri drops register a numeric transformCallback ID and carry physical po
 
 The browser editor and search enforce UTF-8 text and reject binary files, while CLI 'edit -eol=lf|crlf' normalizes line endings before upload.
 
-**Next:** The live half is still unevidenced: live-sftp needs a `linscp` binary this repo does not build. Runnable residue: service-commands, which refuses a binary file and a byte sequence the encoding cannot hold; and engine-editor, which normalizes the line endings before the upload (the editor double is a shell command, so that case runs on the Unix hosts).
+**Next:** The normalization case is #[cfg(unix)] because its editor double is a shell command, so Windows cites the refusal path and the page's encoding metadata but has no case for line endings normalized before an upload. Nothing here drives a real edit round trip against a server either; the retired live-sftp and UnitTest.cpp cases that described one need a `linscp` binary this repo does not build and have no build target respectively.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.
+- [ ] Give Windows a normalization case that does not need a shell editor double, so the pre-upload line-ending policy is cited on every platform.
+- [ ] Exercise a real edit round trip - download, edit, upload with a chosen encoding and line ending - against a third-party server (chunk 10).
 
 ## automation.command-interpreter
 
@@ -317,17 +316,16 @@ The GUI can parse a manually pasted session URL through /api/session/url, includ
 
 ## desktop.launcher-prefix
 
-**Area:** Desktop integration · **Status:** partial
+**Area:** Desktop integration · **Status:** missing
 
-The native GUI embeds its frontend and engine in one executable; there is no separate core to locate. Make and CMake now generate a desktop entry targeting the runtime prefix instead of PATH; a GIO test launches a stub with a URL from a special-character prefix. Native desktop menu and default-handler selection remain untested. Linux CI also launched the real custom-prefix GUI via its desktop entry using GIO and an SFTP URL, with the prefix absent from PATH. An isolated XDG configuration selects the generated entry as the default SFTP handler; GIO discovers it and passes the URL to a stub without PATH lookup.
+The native GUI embeds its frontend and its engine in one executable, so there is no separate core to locate beside a running binary and no source tree to find from a build directory: the launcher lookup this row described has nothing to look up. What remains of the subject is owned elsewhere - a generated desktop entry naming the runtime prefix and its launch without a PATH lookup are platform.make-linux and platform.cmake-linux, and scheme-handler selection is desktop.scheme-handlers.
 
-**Next:** The historical separate-core launcher no longer exists; desktop menu resolution and scheme selection at a custom prefix have not been tested. The old Python tests require the retired CLI.
+**Next:** A separate-core launcher is not part of the GUI-only distribution. The old Python cases that drove it need the retired CLI, and the residue - menu discovery and scheme selection from a custom prefix - is tracked by the rows that own it.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.
-- [ ] Write a suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
+- [ ] No restoration is planned for the GUI-only distribution.
+- [ ] Validate desktop menu discovery and scheme-handler selection from a custom-prefix install under platform.make-linux, platform.cmake-linux and desktop.scheme-handlers, which cite runnable cases.
 
 ## desktop.wayland-session
 
@@ -395,16 +393,16 @@ debian/rules and debian/control build a native GUI-only package with its desktop
 
 ## platform.prefix-lookup
 
-**Area:** Packaging/platforms · **Status:** partial
+**Area:** Packaging/platforms · **Status:** missing
 
-The GUI embeds its engine and does not look up a separate PREFIX/bin/linscp core. The Make and CMake installers generate desktop entries pointing to the effective runtime prefix; DESTDIR is excluded. A GIO test launches a stub with a URL without the prefix on PATH. Linux CI also launched the real custom-prefix GUI via its desktop entry using GIO and an SFTP URL, with the prefix absent from PATH. An isolated XDG configuration selects the generated entry as the default SFTP handler; GIO discovers it and passes the URL to a stub without PATH lookup.
+The GUI embeds its engine and does not look up a separate PREFIX/bin/linscp core, so the lookup this row described is not a behaviour of this product. The installers' own prefix behaviour is real and is cited where it runs: Make and CMake honour PREFIX and DESTDIR, the generated desktop entry names the effective runtime prefix rather than the session PATH, and a GIO launch reaches it from a prefix with spaces and special characters that is absent from PATH - platform.make-linux and platform.cmake-linux.
 
-**Next:** The separate-core prefix lookup described by the retired Python harness is not part of the GUI-only product. Desktop menu and scheme-handler discovery under a custom prefix remain unverified.
+**Next:** A separate core to find under a prefix is not part of the GUI-only distribution. This row cited no runnable case at all: the Python cases it named need the retired CLI, and the prefix behaviour that does ship is tracked by the installer rows.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Write a suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
+- [ ] No restoration is planned for the GUI-only distribution.
+- [ ] Keep the shipped prefix behaviour cited by platform.make-linux and platform.cmake-linux, whose gui-distribution cases run in the Debian job.
 
 ## platform.posix-runtime-services
 
@@ -423,15 +421,14 @@ Linux provides private filesystem and configuration helpers and signal handling.
 
 **Area:** Packaging/platforms · **Status:** partial
 
-Linux command-line parsing, terminal-facing configuration and the native console entry point are built from the Linux sources. Which terminal 'terminal' starts depends on the display server the session runs on; that behavior is its own row, desktop.wayland-session.
+The shipped terminal is the embedded one. crates/linscp-terminal holds the screen the page renders: a VT parser that completes an escape sequence split across two socket reads instead of printing it as text, scrollback that survives a read of all text, a selection that names the cells the window drew, and a title that follows the stream. The service's bridge recognizes the shell's prompt at every byte boundary, refuses control characters and cancels on Ctrl-C. The page's own surface is asserted in jsdom: a terminal the backend refuses is reported rather than left black, closing a terminal ends the shell it was showing, and Escape inside an active terminal reaches the PTY without closing the modal. Upstream's console entry point and its separate command-line client are not part of the GUI-only distribution, and no case is planned for either. Which terminal program `terminal` starts, and how that depends on the display server, is desktop.wayland-session.
 
-**Next:** The Linux build targets themselves are still unevidenced: unit has no build target and cannot be compiled. Runnable residue: engine-script, which checks the command list and each command's own help.
+**Next:** No case drives a real shell end to end: the terminal crate is the screen model, the bridge cases are the dispatch side, and the page cases run in jsdom against a stubbed backend, so nothing here shows a PTY's output arriving in the rendered screen. Android's citation is host-side - the terminal crate runs in the Android job, and the service bridge does not run there at all - so it proves the code the APK carries behaves, not the device's terminal.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.
-- [ ] Give UnitTest.cpp a build target, or port its cases to Rust tests.
+- [ ] Open the embedded terminal against a real shell in a desktop session and show that what the shell wrote is what the screen renders, including a prompt the bridge recognizes (chunk 9).
+- [ ] Repeat it on a physical Android device, where the PTY and the foreground service are the device's own (chunk 11).
 
 ## platform.linux-file-events
 
@@ -439,12 +436,13 @@ Linux command-line parsing, terminal-facing configuration and the native console
 
 The synchronization watcher uses filesystem events and retains interval polling as a safety net when a watch cannot be installed.
 
-**Next:** Native watcher wakeup and injected watcher-install failure followed by timed polling are covered on Linux and Windows hosts. Actual OS resource-exhaustion behavior, real third-party server behavior, and Android device behavior remain unverified; the live-dav suite requires a binary this repo does not build.
+**Next:** The watcher's own cases run in every platform's job, Android's included, but they run on a Linux host: they prove the code the APK carries wakes on a local change and falls back to timed polling when a watch cannot be installed, not that a device's file events reach it. Actual resource exhaustion - a host whose watch budget is spent - and real third-party server behaviour remain unverified, and the retired live-dav cases that described them need a `linscp` binary this repo does not build.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Drive the protocol cases from a binary this repo builds, or port them to Rust tests over the existing mock fixtures.
+- [ ] Spend the native watch budget on a real host (a lowered inotify limit) and show the polling fallback still carries the synchronization.
+- [ ] Run Keep up to date against a third-party server rather than the fixtures (chunk 10).
+- [ ] Observe file events through a DocumentsUI-granted folder on a physical Android device (chunk 11).
 
 ## platform.conversion-completeness
 
