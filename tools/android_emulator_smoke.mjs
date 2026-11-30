@@ -414,7 +414,7 @@ const expression = `
     await runTask('/api/transfer/upload', {tab, local_dir: tree, remote_dir: '/', names: ['created.txt']});
     const remote = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/created.txt'));
     if (remote.content !== 'created via SAF') throw new Error('SAF upload bytes differ on WebDAV');
-    await invoke('POST', '/api/remote/save', {tab, path: '/saf-down.txt', content: 'download into SAF'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/saf-down.txt', content: 'download into SAF'});
     let refused = false;
     try { await invoke('POST', '/api/transfer/download', {tab, local_dir: tree, remote_dir: '/', names: ['saf-down.txt'], resume: true}); }
     catch (error) { refused = error.status === 400 && /verified resume.*granted folders/i.test(error.message || ''); }
@@ -430,7 +430,7 @@ const expression = `
     try { await invoke('POST', '/api/transfer/download', {tab, local_dir: tree, remote_dir: '/', names: ['saf-down.txt'], accept_saf_publication_risk: true}); }
     catch (error) { conflict = error.status === 409; }
     if (!conflict || (await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-down.txt')).content !== 'download into SAF') throw new Error('Existing SAF destination was not protected');
-    await invoke('POST', '/api/remote/save', {tab, path: '/saf-move.txt', content: 'move into SAF'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/saf-move.txt', content: 'move into SAF'});
     await runTask('/api/transfer/move', {tab, direction: 'download', local_dir: tree, remote_dir: '/', names: ['saf-move.txt'], accept_saf_publication_risk: true});
     const moved = await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-move.txt');
     if (moved.content !== 'move into SAF') throw new Error('SAF move bytes differ');
@@ -444,7 +444,7 @@ const expression = `
   }
   async function verifyAndroidRemoteEditingAndInterruptedDelete(tab) {
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'android-encoding'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/android-encoding/legacy.txt', content: 'café\\r\\n', encoding: 'windows-1252', eol: 'crlf'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/android-encoding/legacy.txt', content: 'café\\r\\n', encoding: 'windows-1252', eol: 'crlf'});
     let refused = false;
     try { await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/android-encoding/legacy.txt')); }
     catch (error) { refused = error.status === 400; }
@@ -457,8 +457,8 @@ const expression = `
     const saved = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/android-encoding/legacy.txt') + '&encoding=windows-1252');
     if (saved.content !== 'naïve\\r\\n') throw new Error('Remote legacy text save failed');
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'android-partial'});
-    for (const name of ['a.txt', 'b.txt']) await invoke('POST', '/api/remote/save', {tab, path: '/android-partial/' + name, content: name});
-    await invoke('POST', '/api/remote/save', {tab, path: '/android-other.txt', content: 'other'});
+    for (const name of ['a.txt', 'b.txt']) await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/android-partial/' + name, content: name});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/android-other.txt', content: 'other'});
     const result = await invoke('POST', '/api/remote/delete', {tab, names: ['android-other.txt', 'android-partial']});
     if (result.deleted?.join(',') !== 'android-other.txt' || result.failed?.[0]?.name !== 'android-partial' || !/partially deleted/.test(result.failed[0].error)) throw new Error('Interrupted remote delete was not reported: ' + JSON.stringify(result));
     const remaining = await invoke('GET', '/api/remote/list?tab=' + tab + '&path=' + encodeURIComponent('/android-partial'));
@@ -495,7 +495,7 @@ const expression = `
     await expectCap('/api/transfer/upload', {tab, local_dir: dir, remote_dir: '/', names: ['oversize.bin']});
     await expectCap('/api/transfer/upload', {tab: local, local_dir: dir, remote_dir: root, names: ['oversize.bin']});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'cap-fixture'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/cap-fixture/oversize.bin', content: 'small remote fixture'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/cap-fixture/oversize.bin', content: 'small remote fixture'});
     await expectCap('/api/sync/preview', {tab, local_dir: dir, remote_dir: '/cap-fixture', mode: 'remote', criteria: 'checksum'});
     const remote = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/cap-fixture/oversize.bin'));
     if (remote.content !== 'small remote fixture') throw new Error('Cap refusal changed remote file');
@@ -521,7 +521,7 @@ const expression = `
     if ((await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/transfer-tree-up/nested/up.txt'))).content !== 'provider tree upload') throw new Error('SAF tree upload differs');
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'transfer-tree-down'});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/transfer-tree-down', name: 'nested'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/transfer-tree-down/nested/down.txt', content: 'provider tree download'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/transfer-tree-down/nested/down.txt', content: 'provider tree download'});
     const download = {tab, local_dir: tree, remote_dir: '/', names: ['transfer-tree-down'], accept_saf_publication_risk: true};
     refused = false;
     try { await invoke('POST', '/api/transfer/download', download); }
@@ -535,7 +535,7 @@ const expression = `
     const mergeTab = (await invoke('POST', '/api/tabs/local', {local_dir: mergeDir, remote_dir: root})).tab.id;
     await invoke('POST', '/api/local/save', {tab: mergeTab, path: 'keep.txt', content: 'keep provider bytes'});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'transfer-merge'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/transfer-merge/new.txt', content: 'merged server bytes'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/transfer-merge/new.txt', content: 'merged server bytes'});
     const merge = {tab, local_dir: tree, remote_dir: '/', names: ['transfer-merge'], accept_directory_copy_risk: true, accept_saf_publication_risk: true};
     refused = false;
     try { await invoke('POST', '/api/transfer/download', merge); }
@@ -544,7 +544,7 @@ const expression = `
     await runTask('/api/transfer/download', {...merge, merge_directories: ['transfer-merge']});
     if ((await invoke('GET', '/api/local/edit?tab=' + mergeTab + '&path=keep.txt')).content !== 'keep provider bytes' ||
         (await invoke('GET', '/api/local/edit?tab=' + mergeTab + '&path=new.txt')).content !== 'merged server bytes') throw new Error('SAF tree merge did not preserve and add files');
-    await invoke('POST', '/api/remote/save', {tab, path: '/transfer-merge/keep.txt', content: 'must not overwrite provider'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/transfer-merge/keep.txt', content: 'must not overwrite provider'});
     const previous = new Set((await invoke('GET', '/api/transfers')).transfers.map(task => task.id));
     const reply = await invoke('POST', '/api/transfer/download', {...merge, merge_directories: ['transfer-merge']});
     if (!reply.success) throw new Error('SAF conflicting tree merge was not queued');
@@ -561,7 +561,7 @@ const expression = `
     const mergeUpTab = (await invoke('POST', '/api/tabs/local', {local_dir: mergeUpDir, remote_dir: root})).tab.id;
     await invoke('POST', '/api/local/save', {tab: mergeUpTab, path: 'new.txt', content: 'merged provider bytes'});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'transfer-merge-up'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/transfer-merge-up/keep.txt', content: 'keep server bytes'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/transfer-merge-up/keep.txt', content: 'keep server bytes'});
     const mergeUp = {tab, local_dir: tree, remote_dir: '/', names: ['transfer-merge-up'], accept_directory_copy_risk: true};
     refused = false;
     try { await invoke('POST', '/api/transfer/upload', mergeUp); }
@@ -619,7 +619,7 @@ const expression = `
     const remoteDir = '/nested-sync';
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: remoteDir, name: 'from-server'});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: remoteDir + '/from-server', name: 'nested'});
-    await invoke('POST', '/api/remote/save', {tab, path: remoteDir + '/from-server/nested/down.txt', content: 'nested server download'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: remoteDir + '/from-server/nested/down.txt', content: 'nested server download'});
     const sync = {tab, local_dir: localDir, remote_dir: remoteDir};
     await runTask('/api/sync/run', {...sync, mode: 'local'});
     const downloadTab = (await invoke('POST', '/api/tabs/local', {local_dir: localDir + '/document/from-server/document/nested', remote_dir: root})).tab.id;
@@ -687,7 +687,7 @@ const expression = `
     const remoteDir = '/sync-fixture';
     const sync = {tab, local_dir: localDir, remote_dir: remoteDir};
     await invoke('POST', '/api/local/save', {tab: syncTab, path: 'upload.txt', content: 'from provider'});
-    await invoke('POST', '/api/remote/save', {tab, path: remoteDir + '/download.txt', content: 'from webdav'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: remoteDir + '/download.txt', content: 'from webdav'});
     const preview = await invoke('POST', '/api/sync/preview', {...sync, mode: 'local'});
     if (!preview.plan?.items?.some(item => item.action === 'download' && item.path === 'download.txt')) throw new Error('SAF sync preview omitted remote file: ' + JSON.stringify(preview));
     await runTask('/api/sync/run', {...sync, mode: 'local'});
@@ -950,7 +950,7 @@ const expression = `
     const verified = await invoke('POST', '/api/tabs/verify', {tab: challenge.tab, role: challenge.role, fingerprint: challenge.fingerprint, remember: false});
     if (!verified.tab?.connected) throw new Error('SFTP fixture did not authenticate');
     const sftpTab = verified.tab.id;
-    await invoke('POST', '/api/remote/save', {tab: sftpTab, path: '/resume-fixture.txt', content: 'Android SFTP resume fixture'});
+    await invoke('POST', '/api/remote/save', {tab: sftpTab, create_only: true, path: '/resume-fixture.txt', content: 'Android SFTP resume fixture'});
     async function checkpoint(dir, bytes) {
       await invoke('POST', '/api/local/mkdir', {tab: sftpTab, name: dir});
       await invoke('POST', '/api/local/save', {path: root + '/' + dir + '/resume-fixture.txt.filepart', content: bytes});
