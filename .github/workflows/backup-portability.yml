@@ -24,6 +24,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config openssh-client
+      - name: Test journaled restore key publication
+        shell: bash
+        run: python3 tools/run_cargo_ci.py cargo test -p linscp-engine --lib restored_key_publication_is_exclusive_and_has_no_unjournaled_staging_file -- --nocapture
       - name: Export disposable encrypted fixture
         shell: bash
         run: python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib cross_os_interchange_export_fixture -- --nocapture
