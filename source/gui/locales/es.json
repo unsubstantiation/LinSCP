@@ -1468,7 +1468,7 @@
   "The remote desktop target cannot be opened by an Android viewer.": "No se puede abrir el destino del escritorio remoto con una aplicación de Android.",
   "The remote side (the open session)": "El lado remoto (la sesión abierta)",
   "The resume size cannot be negative.": "El tamaño de reanudación no puede ser negativo.",
-  "The file changed while it was open in the editor; reload before saving.": "The file changed while it was open in the editor; reload before saving.",
+  "The file changed while it was open in the editor; reload before saving.": "El archivo cambió mientras estaba abierto en el editor; vuelve a cargarlo antes de guardar.",
   "The selected backup file changed since it was read. Read the backup again before importing.": "El archivo de copia de seguridad seleccionado cambió desde que se leyó. Vuelva a leer la copia antes de importar.",
   "The selected desktop service is not installed or not reachable. Install it on the server?\n\nThe script auto-detects Debian/Ubuntu (apt), Fedora/RHEL (dnf/yum), Arch (pacman) and openSUSE (zypper) via /etc/os-release, uses sudo when needed and is safe to inspect before running.": "El servicio de escritorio seleccionado no está instalado o no es accesible. ¿Instalarlo en el servidor?\n\nEl script detecta Debian/Ubuntu (apt), Fedora/RHEL (dnf/yum), Arch (pacman) y openSUSE (zypper) mediante /etc/os-release, usa sudo cuando es necesario y se puede revisar antes de ejecutarlo.",
   "The server did not report the attributes.": "El servidor no informó de los atributos.",
