@@ -30,7 +30,9 @@ Each chunk is independently reviewable. Implement code where needed, add regress
 
 ### Chunk 3 — Conflict-safe remote editing and deletion
 
-**Why:** PR #166 uses exclusive create for new remote editor files and detects a missing original with a supplied base timestamp, but existing-file saves and confirmed Save As replacement still have a non-atomic mtime/check-then-write race. Recursive delete is nontransactional.
+**Progress:** WebDAV/S3 editor reads and replacements use strong, server-enforced validators; Save As uses the destination's validator. FTP/SFTP and other protocols without conditional replacement are restricted to exclusive creation of new files. External-editor staged uploads use the same conditional policy and retain their buffers on conflict; active remote external editors must be closed before tab close or vault lock. Linux mock, full service, GUI and loopback WebDAV/S3 tests passed ([run 46331259364](https://github.com/unsubstantiation/LinSCP/actions/runs/46331259364)); the loopback WebDAV test also exercises encoding and interrupted recursive deletion. Server precondition enforcement, ETag reuse, ambiguous replies, crash recovery, real servers, Windows and physical devices remain limitations; see [editing evidence](synchronization-editing.md).
+
+**Why:** Concurrent editing and interrupted recursive deletion can overwrite or remove data. Recursive delete remains nontransactional, and conditional editing depends on the server's enforcement of its protocol guarantees.
 
 **Work:** Design end-to-end version tracking for WebDAV/S3 editor reads and saves using strong server-enforced validators, conditional reads and conditional writes where supported; handle missing, weak, stale or changed validators without an unguarded fallback. Decide and present an explicit policy for protocols without atomic conditional overwrite, including FTP/SFTP, and for Save As replacement. Preserve encoded text and permissions where supported. Improve partial-delete results and recovery instructions as needed.
 
