@@ -17853,7 +17853,15 @@ mod tests {
         assert_eq!(search.payload["matches"].as_array().unwrap().len(), 1);
         assert_eq!(search.payload["matches"][0]["name"], "legacy.txt");
         assert_eq!(search.payload["skipped"], 1);
-        let save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "naïve\n", "encoding": "windows-1252", "eol": "crlf", "base_etag": edit.payload["info"]["etag"]}))).await;
+        // Real server regression: same path changes after the conditional
+        // read; the old ETag must not overwrite the competing contents.
+        linscp_proto::upload_bytes(session.as_ref(), "/text/legacy.txt", b"concurrent\r\n", Default::default()).await.unwrap();
+        let stale = svc.dispatch_async(post("/api/remote/save", json!({"tab":id, "path":"/text/legacy.txt", "content":"stale", "base_etag": edit.payload["info"]["etag"]}))).await;
+        assert_ne!(stale.status, 200, "{}", stale.payload);
+        assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/text/legacy.txt", Default::default()).await.unwrap(), b"concurrent\r\n");
+        let reloaded = svc.dispatch_async(get("&encoding=windows-1252")).await;
+        assert_eq!(reloaded.status, 200, "{}", reloaded.payload);
+        let save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "naïve\n", "encoding": "windows-1252", "eol": "crlf", "base_etag": reloaded.payload["info"]["etag"]}))).await;
         assert_eq!(save.status, 200, "{}", save.payload);
         assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/text/legacy.txt", Default::default()).await.unwrap(), b"na\xefve\r\n");
         let rejected = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "snowman ☃", "encoding": "windows-1252", "base_etag": edit.payload["info"]["etag"]}))).await;
@@ -21043,6 +21051,7 @@ mod tests {
         lost: Mutex<bool>,
         scheme_override: Mutex<Option<ProtocolScheme>>,
         editor_etag_override: Mutex<Option<String>>,
+        editor_change_on_read: Mutex<Option<String>>,
         copy_unsupported: Mutex<bool>,
         create_competitor_on_exclusive: Mutex<bool>,
         mutate_local_after_upload: Mutex<Option<PathBuf>>,
@@ -21068,6 +21077,7 @@ mod tests {
                 lost: Mutex::new(false),
                 scheme_override: Mutex::new(None),
                 editor_etag_override: Mutex::new(None),
+                editor_change_on_read: Mutex::new(None),
                 copy_unsupported: Mutex::new(false),
                 create_competitor_on_exclusive: Mutex::new(false),
                 mutate_local_after_upload: Mutex::new(None),
@@ -21314,6 +21324,9 @@ mod tests {
         }
 
         async fn download_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            if let Some(changed) = self.editor_change_on_read.lock().unwrap().take() {
+                *self.editor_etag_override.lock().unwrap() = Some(changed);
+            }
             let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
             if etag != tag { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional download refused."))); }
             self.serve(remote_path, opts.resume_offset, sink, progress).await
@@ -21482,6 +21495,8 @@ mod tests {
         let opened = svc.dispatch_async(read()).await;
         assert_eq!(opened.status, 200, "{}", opened.payload);
         assert_eq!(opened.payload["info"]["etag"], MockSession::ETAG);
+        *session.editor_change_on_read.lock().unwrap() = Some("\"race\"".into());
+        assert_ne!(svc.dispatch_async(read()).await.status, 200, "a change between HEAD and GET must fail");
         *session.editor_etag_override.lock().unwrap() = Some("\"changed\"".into());
         session.add_file("/edit.txt", b"other writer");
         let stale = svc.dispatch_async(save(MockSession::ETAG)).await;
