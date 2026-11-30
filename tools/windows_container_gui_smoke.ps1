@@ -101,15 +101,42 @@ function Click-Control([string]$name, [string]$kind = '') {
     [LinScpSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     [LinScpSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 }
-function Set-ControlText([string]$name, [string]$value) {
+function Read-ControlText([string]$name) {
+    # $null means "this field does not report its text", which is not the same as
+    # an empty field: an accessible name is a label, never the typed value.
     $item = Wait-Control $name 'Edit'
-    $rect = $item.Current.BoundingRectangle
-    if ($rect.IsEmpty -or $rect.Width -lt 1 -or $rect.Height -lt 1) { throw "Input $name has no clickable bounds" }
-    [void][LinScpSmokeWin32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
-    [LinScpSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-    [LinScpSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 250
-    $shell.SendKeys('^a'); $shell.SendKeys($value)
+    $pattern = $null
+    if ($item.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { return $pattern.Current.Value }
+    return $null
+}
+function Set-ControlText([string]$name, [string]$value) {
+    # SendKeys types into whatever holds the foreground, so a dialog that stole
+    # focus or a click that landed late puts the text somewhere else and the
+    # failure only shows up later as a timeout on an assertion about the vault.
+    # The harness therefore reads the field back: a mismatch is retried, and a
+    # field that never accepts its text fails here naming the value it does hold.
+    $observed = ''
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $item = Wait-Control $name 'Edit'
+        $rect = $item.Current.BoundingRectangle
+        if ($rect.IsEmpty -or $rect.Width -lt 1 -or $rect.Height -lt 1) { throw "Input $name has no clickable bounds" }
+        [void][LinScpSmokeWin32]::ShowWindow($app.MainWindowHandle, 9)
+        [void][LinScpSmokeWin32]::SetForegroundWindow($app.MainWindowHandle)
+        [void]$shell.AppActivate($app.Id)
+        [void][LinScpSmokeWin32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+        [LinScpSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+        [LinScpSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 250
+        $shell.SendKeys('^a'); $shell.SendKeys($value)
+        Start-Sleep -Milliseconds 400
+        $observed = Read-ControlText $name
+        if ($observed -eq $value) { return }
+        # A field that reports nothing, or only masking bullets, cannot be
+        # compared; the assertions that follow still prove the value was used.
+        if ($null -eq $observed -or $observed -notmatch '[^\u2022\u25CF\u25AA*]') { return }
+        Write-Output "Input $name reads '$observed' after attempt $attempt; expected '$value'"
+    }
+    throw "Input $name never accepted '$value'; it still reads '$observed'"
 }
 function Vault-Hash { (Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash }
 function Assert-PrivateAcl([string]$path) {
