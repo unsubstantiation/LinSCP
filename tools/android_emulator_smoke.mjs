@@ -199,12 +199,26 @@ const expression = `
       await invoke('POST', '/api/sessions/save', {name: 'portable-key-site', session: {protocol: 'sftp', host: '127.0.0.1', port: ${sshPort}, username: 'testuser', keyfile: key.reference, local_dir: root, initial_dir: '/'}});
       const exported = await invoke('POST', '/api/backup/export', {password: 'portable android backup password'});
       if (!exported.success || !atob(exported.data_base64).startsWith('LSCPBAK1')) throw new Error('Portable backup export failed');
-      return {root, portableData: {backupBase64: exported.data_base64, keyReference: key.reference}};
+      const selective = await invoke('POST', '/api/vault/export', {password: 'portable interchange password'});
+      if (!selective.success || !selective.data_base64) throw new Error('Selective export failed');
+      return {root, portableData: {backupBase64: exported.data_base64, selectiveBase64: selective.data_base64, keyReference: key.reference}};
     }
     const portable = ${JSON.stringify(portableBackup)};
     if (phase === 'portable-import') {
       const restored = await invoke('POST', '/api/backup/import', {password: 'portable android backup password', data_base64: portable.backupBase64, confirm_replace: true});
       if (!restored.success) throw new Error('Portable backup restore failed');
+      const before = JSON.stringify((await invoke('GET', '/api/sessions')).sessions);
+      const selective = {password: 'portable interchange password', data_base64: portable.selectiveBase64, sessions: ['portable-key-site'], replace: true};
+      const damaged = Uint8Array.from(atob(portable.selectiveBase64), c => c.charCodeAt(0));
+      damaged[damaged.length - 1] ^= 1;
+      for (const body of [{...selective, password: 'wrong password'}, {...selective, data_base64: btoa(Array.from(damaged, c => String.fromCharCode(c)).join(''))}]) {
+        let status;
+        try { await invoke('POST', '/api/vault/import', body); } catch (error) { status = error.status; }
+        if (!status || status < 400) throw new Error('Invalid selective import was accepted');
+        if (JSON.stringify((await invoke('GET', '/api/sessions')).sessions) !== before) throw new Error('Invalid selective import changed sessions');
+      }
+      const merged = await invoke('POST', '/api/vault/import', selective);
+      if (!merged.success || merged.imported !== 1) throw new Error('Selective import failed');
     }
     const sessions = await invoke('GET', '/api/sessions');
     if (!sessions.sessions?.some(site => site.name === 'android-smoke-vault-site')) throw new Error('Portable restore omitted saved site');
