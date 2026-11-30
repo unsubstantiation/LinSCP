@@ -2612,6 +2612,12 @@ mod tests {
         assert!(!refusal.contains("/document/"), "a refusal must not quote an id: {refusal}");
         let nameless = saf_display_name("", &by_id);
         assert_eq!(nameless, by_id.rsplit('/').next().unwrap(), "the fallback is the decoded leaf");
+        // A name the provider tainted with a control character is not usable in
+        // a message either: it reaches a dialog or a log line, and nothing
+        // obliges a provider to keep either printable. The decoded URI leaf
+        // stands in for it, and the parser has already refused any leaf that
+        // carries a control character of its own.
+        assert_eq!(saf_display_name("budget\u{7}.xlsx", &by_name), "budget.xlsx");
     }
 
     /// A grant withdrawn mid-operation has to fail closed on every call. The
@@ -2754,6 +2760,46 @@ mod tests {
         assert_eq!(fs.publish_from_file(&real, &fresh).unwrap(), payload.len() as u64);
         assert_eq!(bridge.bytes_of(&fresh).unwrap(), payload);
         let _ = std::fs::remove_file(&real);
+    }
+
+    /// The other side of the same ordering: once the destination *is* opened,
+    /// nothing protects it. The provider's output stream truncates on open and
+    /// there is no rollback, so a write that fails part way through leaves a
+    /// document holding neither the bytes it had nor the bytes it was being
+    /// given. Reading the source first narrows that window to the write itself;
+    /// it cannot close it, which is why granted-folder publication is documented
+    /// as not atomic rather than as a staged replacement.
+    #[test]
+    fn a_write_that_fails_after_the_destination_is_opened_leaves_it_holding_neither_version() {
+        let bridge = std::sync::Arc::new(ProviderSaf::new());
+        let fs = NativeLocalFs::with_saf(bridge.clone());
+        let dest = bridge.seed_file(OPAQUE_TREE_A, "target.bin", b"the bytes the user had");
+        let stage = std::env::temp_dir().join(format!(
+            "linscp-interrupted-publish-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let payload: Vec<u8> = (0..android::SAF_CHUNK_BYTES + 4096).map(|index| (index % 211) as u8).collect();
+        std::fs::write(&stage, &payload).unwrap();
+
+        // The provider accepts the create and then refuses its own stream, as
+        // one that runs out of space or loses access mid-write does.
+        bridge.mark_unreadable(&dest);
+        let error = fs.publish_from_file(&stage, &dest).unwrap_err().to_string();
+        assert!(error.contains("refused to write"), "{error}");
+        assert_eq!(
+            bridge.stored("target.bin").as_deref(),
+            Some(b"".as_slice()),
+            "the document was truncated when it was opened and nothing rolled it back"
+        );
+        // The folder still lists the document afterwards, at the size the
+        // truncation left it: what the user sees is an empty file with the name
+        // of the file they had, and the error is the only thing that says why.
+        let listed = fs.list_dir(OPAQUE_TREE_A).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].name, "target.bin");
+        assert_eq!(listed[0].size, 0);
+        let _ = std::fs::remove_file(&stage);
     }
 
     /// Metadata a provider does not report stays absent. Inventing a size, a
