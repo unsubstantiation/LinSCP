@@ -101,23 +101,33 @@ const state = () => evaluate(
   'JSON.stringify({href: location.href, title: document.title, ready: document.readyState,'
   + ' transport: window.LinSCPTransport?.mode ?? null,'
   + ' marker: !!document.getElementById("localPane")})');
-report.before = JSON.parse(String(await state()));
-assert.ok(report.before.href.includes(match), `the packaged document is not the application page: ${JSON.stringify(report.before)}`);
+// The report is the evidence, so a refusal that did not happen is reported
+// rather than thrown away with a bare stack trace.
+try {
+  report.before = JSON.parse(String(await state()));
+  assert.ok(report.before.href.includes(match),
+    `the packaged document is not the application page: ${JSON.stringify(report.before)}`);
 
-// Both attempts are what a shaped launch answer, a hostile server listing or an
-// injected script would use to leave the application document.
-await evaluate(
-  "(() => { setTimeout(() => { location.href = 'https://example.com/';"
-  + " window.open('https://evil.example.test/window.html', '_blank'); }, 0); return true; })()");
-await new Promise(resolve => setTimeout(resolve, 5000));
-report.after = JSON.parse(String(await state()));
-socket.close();
+  // Both attempts are what a shaped launch answer, a hostile server listing or
+  // an injected script would use to leave the application document.
+  await evaluate(
+    "(() => { setTimeout(() => { location.href = 'https://example.com/';"
+    + " window.open('https://evil.example.test/window.html', '_blank'); }, 0); return true; })()");
+  await new Promise(resolve => setTimeout(resolve, 5000));
+  report.after = JSON.parse(String(await state()));
 
-assert.equal(report.after.href, report.before.href,
-  `the packaged WebView left the application document: ${JSON.stringify(report.after)}`);
-assert.equal(report.after.marker, true,
-  `the packaged WebView is not showing the application page any more: ${JSON.stringify(report.after)}`);
-assert.equal(report.after.ready, 'complete',
-  `the packaged WebView document is not usable after the refused navigation: ${JSON.stringify(report.after)}`);
-report.result = 'refused';
-finish(0);
+  assert.equal(report.after.href, report.before.href,
+    `the packaged WebView left the application document: ${JSON.stringify(report.after)}`);
+  assert.equal(report.after.marker, true,
+    `the packaged WebView is not showing the application page any more: ${JSON.stringify(report.after)}`);
+  assert.equal(report.after.ready, 'complete',
+    `the packaged WebView document is not usable after the refused navigation: ${JSON.stringify(report.after)}`);
+  report.result = 'refused';
+  socket.close();
+  finish(0);
+} catch (error) {
+  report.result = 'navigation-not-refused';
+  report.error = String(error?.message ?? error);
+  try { socket.close(); } catch (_) { /* the page may already be gone */ }
+  finish(1);
+}
