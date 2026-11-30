@@ -16,7 +16,8 @@ impl CommanderService {
             return Err("Finish or cancel all queued transfers and synchronization jobs before restoring.".into());
         }
         let state = self.state.lock().map_err(|_| "Configuration state is unavailable.".to_string())?;
-        if state.tabs.values().any(|tab| tab.connected && !tab.is_local)
+        if state.external_edits.values().any(|edit| edit.is_remote)
+            || state.tabs.values().any(|tab| tab.connected && !tab.is_local)
             || !state.pending_connections.is_empty()
             || !state.challenges.is_empty()
             || !state.auto_inflight.is_empty()

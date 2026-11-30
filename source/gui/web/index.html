@@ -7471,15 +7471,18 @@
     await refreshPanes(side);
   }
 
-  function closeEditor() {
+  async function closeEditor() {
     if (state.editor.dirty && !confirm(t("Close without saving your changes?"))) return;
+    if (state.editor && state.editor.externalId) {
+      const result = await apiPost('/api/editor/external/close', { id: state.editor.externalId });
+      if (!result || !result.success) {
+        toast(errorMessage(result && result.error, t('Cannot sync external editor changes.')), true);
+        return;
+      }
+      state.editor.externalId = null;
+    }
     stopEditorPolling();
     if (externalEditorPollTimer) { clearInterval(externalEditorPollTimer); externalEditorPollTimer = null; }
-    if (state.editor && state.editor.externalId) {
-      const editId = state.editor.externalId;
-      state.editor.externalId = null;
-      void apiPost('/api/editor/external/close', { id: editId });
-    }
     closeModal('editorModal');
     if (editorInstance) { editorInstance.destroy(); editorInstance = null; }
   }

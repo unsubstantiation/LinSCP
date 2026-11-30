@@ -7014,6 +7014,9 @@ impl CommanderService {
         let tab_id = body.get("tab").and_then(|v| if v.is_number() { v.as_u64()} else { v.as_str().and_then(|s| s.parse().ok()) }).unwrap_or(0);
         let _guard = self.session_key_lock.lock().expect("session key lock");
         let mut g = self.state.lock().expect("m");
+        if g.external_edits.values().any(|edit| edit.is_remote && edit.tab_id == Some(tab_id)) {
+            return api_error(409, "Close the remote external editor first; its staged changes may not have been uploaded.");
+        }
         let site = g.tabs.get(&tab_id).or_else(|| g.challenges.get(&tab_id))
             .and_then(|tab| tab.site_name.clone());
         if let Some(name) = site {
@@ -8390,7 +8393,11 @@ impl CommanderService {
                     if closed_flag.load(std::sync::atomic::Ordering::Acquire) {
                         break;
                     }
-                    let _ = svc.sync_external_editor_by_id(&eid, false).await;
+                    if let Err(error) = svc.sync_external_editor_by_id(&eid, false).await {
+                        if let Ok(mut state) = svc.state.lock() {
+                            if let Some(edit) = state.external_edits.get_mut(&eid) { edit.last_error = Some(error); }
+                        }
+                    }
                 }
             });
         }
@@ -17849,7 +17856,7 @@ mod tests {
         let save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "naïve\n", "encoding": "windows-1252", "eol": "crlf", "base_etag": edit.payload["info"]["etag"]}))).await;
         assert_eq!(save.status, 200, "{}", save.payload);
         assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/text/legacy.txt", Default::default()).await.unwrap(), b"na\xefve\r\n");
-        let rejected = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "snowman ☃", "encoding": "windows-1252"}))).await;
+        let rejected = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "snowman ☃", "encoding": "windows-1252", "base_etag": edit.payload["info"]["etag"]}))).await;
         assert_eq!(rejected.status, 400, "{}", rejected.payload);
         assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/text/legacy.txt", Default::default()).await.unwrap(), b"na\xefve\r\n");
 
@@ -24254,10 +24261,12 @@ mod tests {
             .collect();
         assert!(target_ids.contains(&"external_edit") && target_ids.contains(&"drop_staging"), "{target_ids:?}");
 
-        assert_eq!(
-            svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/tabs/close".into(), body: json!({"tab": tab_id}) }).status,
-            200
-        );
+        assert_eq!(svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/tabs/close".into(), body: json!({"tab": tab_id}) }).status, 409);
+        assert_eq!(svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/vault/lock".into(), body: json!({}) }).status, 409);
+        assert!(ext3_dir.exists());
+        // The user explicitly discards the preserved external buffer.
+        assert_eq!(svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/editor/external/close".into(), body: json!({"id":"edit-3", "force":true}) }).await.status, 200);
+        assert_eq!(svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/tabs/close".into(), body: json!({"tab": tab_id}) }).status, 200);
         assert!(closed3.load(Ordering::Relaxed));
         assert!(!ext3_dir.exists());
 
