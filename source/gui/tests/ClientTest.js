@@ -5651,6 +5651,45 @@ function options(id) {
     delete responses['/api/desktop/recommendations'];
     delete responses['/api/desktop/ticket'];
 
+    // A launch answer is service output, but it is still data: the page must not
+    // turn a URL field into a navigation or a new window, which in the packaged
+    // app would put remote content in the window that holds the vault and IPC.
+    const savedLaunch = responses['/api/desktop/launch'];
+    const openedWindows = [];
+    const savedWindowOpen = window.open;
+    window.open = (...args) => { openedWindows.push(args); return null; };
+    const locationBefore = doc.location.href;
+    responses['/api/desktop/launch'] = {
+      success: true, kind: 'rdp', url: 'https://evil.example.test/gateway.html'
+    };
+    window.openRemoteDesktop(1);
+    await wait(40);
+    doc.getElementById('remoteDesktopKind').value = 'rdp';
+    window.remoteDesktopKindChanged();
+    await window.launchRemoteDesktop();
+    await wait(20);
+    check('a launch answer URL is shown as text and never opened or navigated to',
+      openedWindows.length === 0 &&
+      doc.location.href === locationBefore &&
+      !doc.body.innerHTML.includes('<iframe') &&
+      text('toast').includes('https://evil.example.test/gateway.html'),
+      JSON.stringify({ openedWindows, href: doc.location.href, toast: text('toast') }));
+    responses['/api/desktop/launch'] = {
+      success: true, kind: 'rdp', gateway: 'rdp://127.0.0.1:45900 (no viewer on this host)',
+      url: 'https://evil.example.test/gateway.html'
+    };
+    await window.launchRemoteDesktop();
+    await wait(20);
+    check('a gateway hint takes precedence over a URL field and stays text',
+      openedWindows.length === 0 && doc.location.href === locationBefore &&
+      text('toast').includes('no viewer on this host') &&
+      !text('toast').includes('evil.example.test'),
+      JSON.stringify({ openedWindows, toast: text('toast') }));
+    window.open = savedWindowOpen;
+    window.closeModal('remoteDesktopModal');
+    if (savedLaunch === undefined) delete responses['/api/desktop/launch'];
+    else responses['/api/desktop/launch'] = savedLaunch;
+
     // 5. Commander Mark menu: select/unselect by mask & compareDirectories.
     window.eval(`
       state.focusPane = 'local';

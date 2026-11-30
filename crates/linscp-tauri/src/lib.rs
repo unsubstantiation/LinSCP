@@ -15,6 +15,7 @@ use linscp_service::CommanderService;
 use linscp_types::{ApiEnvelope, ApiReply};
 
 pub mod android;
+pub mod navigation;
 
 #[derive(Clone)]
 pub struct TauriBridge {
@@ -598,6 +599,17 @@ fn build_native_app_with_bridge(
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
     let builder = builder.plugin(android::mobile_plugin());
+    // Tauri asks every registered plugin about each top-level navigation, for
+    // every webview it creates - including the window declared in
+    // `tauri.conf.json`, which no builder in this file ever sees. This is what
+    // keeps a packaged window on the application's own document: hostile content
+    // cannot replace the UI in the process that holds the vault and the IPC
+    // commands, and cannot turn the window into a browser for a remote origin.
+    let builder = builder.plugin(
+        tauri::plugin::Builder::new("linscp-navigation")
+            .on_navigation(|_webview, url| navigation::allow_webview_navigation(url.as_str()))
+            .build(),
+    );
     // The desktop window can show what it launches; the Android app cannot. The
     // bridge's `Default` already knows which of the two this build is, so a future
     // host cannot forget to say it (A1 was exactly that kind of omission).

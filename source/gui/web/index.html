@@ -10343,8 +10343,13 @@
           triggerDesktopTicketDownload(data.file_content, data.file_extension, data.target || host || kind);
         }
         toast(t('Headless ticket written: {path}', {path: data.ticket || data.file}));
-      } else if (data && data.url) window.open(data.url, '_blank');
-      else if (data && data.gateway) toast(t(data.gateway));
+      } else if (data && (data.url || data.gateway)) {
+        // A gateway address is text to read, never a destination to load: the
+        // packaged WebView stays on the application document, and `window.open`
+        // would hand a launch answer (or anything that can shape one) a way to
+        // put remote content in the window that holds the vault and the IPC.
+        toast(t(String(data.gateway || data.url)));
+      }
       else toast(t('Desktop launched'));
       closeModal('remoteDesktopModal');
     } catch(e) {
