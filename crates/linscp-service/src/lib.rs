@@ -21093,6 +21093,8 @@ mod tests {
         scheme_override: Mutex<Option<ProtocolScheme>>,
         editor_etag_override: Mutex<Option<String>>,
         editor_change_on_read: Mutex<Option<String>>,
+        editor_etag_missing: Mutex<bool>,
+        editor_conditions_unsupported: Mutex<bool>,
         copy_unsupported: Mutex<bool>,
         create_competitor_on_exclusive: Mutex<bool>,
         mutate_local_after_upload: Mutex<Option<PathBuf>>,
@@ -21119,6 +21121,8 @@ mod tests {
                 scheme_override: Mutex::new(None),
                 editor_etag_override: Mutex::new(None),
                 editor_change_on_read: Mutex::new(None),
+                editor_etag_missing: Mutex::new(false),
+                editor_conditions_unsupported: Mutex::new(false),
                 copy_unsupported: Mutex::new(false),
                 create_competitor_on_exclusive: Mutex::new(false),
                 mutate_local_after_upload: Mutex::new(None),
@@ -21365,6 +21369,7 @@ mod tests {
         }
 
         async fn download_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            if *self.editor_conditions_unsupported.lock().unwrap() { return Err(ProtoError::UnsupportedCapability("conditional download", self.scheme())); }
             if let Some(changed) = self.editor_change_on_read.lock().unwrap().take() {
                 *self.editor_etag_override.lock().unwrap() = Some(changed);
             }
@@ -21387,6 +21392,7 @@ mod tests {
         }
 
         async fn dav_get_etag(&self, remote_path: &str) -> Result<(Option<String>, bool), ProtoError> {
+            if *self.editor_etag_missing.lock().unwrap() { return Ok((None, false)); }
             let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
             Ok((Some(tag), !self.docs.lock().unwrap().contains_key(remote_path)))
         }
@@ -21497,6 +21503,7 @@ mod tests {
         }
 
         async fn upload_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            if *self.editor_conditions_unsupported.lock().unwrap() { return Err(ProtoError::UnsupportedCapability("conditional overwrite", self.scheme())); }
             let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
             if etag != tag || !self.docs.lock().unwrap().contains_key(remote_path) {
                 return Err(ProtoError::Transport("Conditional upload refused: target changed or disappeared.".into()));
@@ -21557,6 +21564,20 @@ mod tests {
         assert_eq!(fresh.payload["needs_reload"], true);
         let missing_version = svc.dispatch_async(save("")).await;
         assert_ne!(missing_version.status, 200);
+        *session.editor_etag_missing.lock().unwrap() = true;
+        assert_ne!(svc.dispatch_async(read()).await.status, 200);
+        *session.editor_etag_missing.lock().unwrap() = false;
+        *session.editor_conditions_unsupported.lock().unwrap() = true;
+        assert_ne!(svc.dispatch_async(read()).await.status, 200);
+        assert_ne!(svc.dispatch_async(save("\"changed\"")).await.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"editor".as_slice()));
+        *session.editor_conditions_unsupported.lock().unwrap() = false;
+        session.docs.lock().unwrap().remove("/edit.txt");
+        session.add_file("/edit.txt", b"replacement with same timestamp");
+        *session.editor_etag_override.lock().unwrap() = Some("\"recreated\"".into());
+        assert_ne!(svc.dispatch_async(save("\"changed\"")).await.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"replacement with same timestamp".as_slice()));
+        session.add_file("/edit.txt", b"editor");
         *session.editor_etag_override.lock().unwrap() = Some("W/\"weak\"".into());
         assert_ne!(svc.dispatch_async(read()).await.status, 200);
         assert_ne!(svc.dispatch_async(save("W/\"weak\"")).await.status, 200);
