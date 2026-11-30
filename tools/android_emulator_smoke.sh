@@ -140,21 +140,26 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
     adb exec-out run-as "$application" cat config/sessions.key > "$key_file"
     restart_and_run "$phase" >"$smoke_log.import" 2>&1 &
     import_pid=$!
-    local found=0
-    for _ in $(seq 1 300); do
-      # Wait for both the undo journal and at least one newly staged key.
-      # This proves interruption happened after a target mutation, not merely
-      # after journal creation. Recovery must still gate access on restart.
-      if adb shell run-as "$application" test -f config/.full-restore-journal \
-        && adb exec-out run-as "$application" find config/keys -type f -name '*.key.vault' 2>/dev/null | grep -q .; then
-        found=1; break
-      fi
-      if ! kill -0 "$import_pid" 2>/dev/null; then break; fi
-      sleep 0.1
-    done
-    if [[ "$found" != 1 ]]; then
+    # Poll and pause from *inside* the device. Separate adb round trips can
+    # allow a fast restore to commit after observation but before force-stop.
+    # The debug run-as helper has the app UID and may stop its own process;
+    # no test hook or artificial delay is added to production code.
+    if ! adb shell run-as "$application" sh -s -- "$application" <<'WATCH'
+for i in $(seq 1 600); do
+  if test -f config/.full-restore-journal && find config/keys -type f -name '*.key.vault' 2>/dev/null | grep -q .; then
+    p=$(pidof "$1")
+    if [ -n "$p" ] && kill -STOP $p; then
+      echo "Paused app after journal and key publication"
+      exit 0
+    fi
+  fi
+  sleep 0.1
+done
+exit 1
+WATCH
+    then
       wait "$import_pid" || true
-      echo "Did not observe an active $phase journal and staged key" >&2
+      echo "Did not pause an active $phase after journal and key publication" >&2
       cat "$smoke_log.import" >&2
       exit 1
     fi
