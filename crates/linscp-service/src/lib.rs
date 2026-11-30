@@ -17633,7 +17633,17 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("linscp-ftp-reconnect-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp); std::fs::create_dir_all(&tmp).unwrap();
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/linux/tests/TestFtpServer.py");
-        let child = Command::new("/usr/bin/python3").arg(path).env("LSCP_TEST_ROOT", &tmp).env("LSCP_TEST_FTP_LOGIN_DELAY", "0.3")
+        // The server holds a login until this file exists, so the order these
+        // assertions need - a close that lands while the dial is in flight - is
+        // the test's to choose instead of the runner's. The first connection is
+        // let through; the gate is then removed so the reconnect's login is the
+        // one that waits. A gate nobody releases is refused by the server after
+        // a bounded wait, so a forgotten release fails here rather than hanging
+        // the job until its timeout.
+        let gate = tmp.join("login-gate");
+        std::fs::write(&gate, b"let the first login through").unwrap();
+        let child = Command::new("/usr/bin/python3").arg(path).env("LSCP_TEST_ROOT", &tmp)
+            .env("LSCP_TEST_FTP_LOGIN_GATE", &gate)
             .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let mut server = Server(child); let mut line = String::new();
         BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
@@ -17643,6 +17653,7 @@ mod tests {
         let opened = svc.dispatch_async(request("/api/tabs/open", json!({"session": {"protocol": "ftp", "host": "127.0.0.1", "port": port, "username": "testuser", "password": "testpass", "local_dir": tmp, "initial_dir": "/"}}))).await;
         assert_eq!(opened.status, 200, "{}", opened.payload);
         let id = opened.payload["tab"]["id"].as_u64().unwrap();
+        std::fs::remove_file(&gate).unwrap();
         let other = svc.clone();
         let task = tokio::spawn(async move {
             other.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/reconnect".into(), body: json!({"tab": id}) }).await
@@ -17655,12 +17666,31 @@ mod tests {
         assert!(started, "reconnect did not start");
         let duplicate = svc.dispatch_async(request("/api/tabs/reconnect", json!({"tab": id}))).await;
         assert_eq!(duplicate.status, 409);
+        // The dial is still waiting at the login, so the close cannot be the
+        // call that lost a race: it lands first, by construction, and the
+        // reconnect then answers for a tab that is already gone.
         let closed = svc.dispatch_async(request("/api/tabs/close", json!({"tab": id}))).await;
         assert_eq!(closed.status, 200);
+        std::fs::write(&gate, b"released").unwrap();
         let response = task.await.unwrap();
-        assert_ne!(response.status, 200, "closed tab was reconnected");
-        assert!(!svc.state.lock().unwrap().tabs.contains_key(&id));
-        assert!(!svc.state.lock().unwrap().pending_connections.contains(&id));
+        assert_eq!(response.status, 400, "{}", response.payload);
+        assert!(response.payload["error"].as_str().unwrap().contains("cancelled"), "{}", response.payload);
+        // What the product guarantees is what survives the close, not which call
+        // answered first: nothing that belongs to a closed tab is left alive for
+        // a completed dial to hand back to it.
+        let state = svc.state.lock().unwrap();
+        assert!(!state.tabs.contains_key(&id), "the close left the tab behind");
+        assert!(!state.pending_connections.contains(&id), "the close left a pending connection behind");
+        assert!(!state.pending_sites.contains_key(&id), "the close left a pending site behind");
+        assert!(!state.challenges.contains_key(&id), "the close left a host-key challenge behind");
+        assert!(!state.desktop_tunnels.values().any(|(owner, _)| *owner == Some(id)), "the close left a tunnel behind");
+        assert!(!state.x2go.contains_key(&id), "the close left a remote-desktop viewer behind");
+        assert!(!state.auto_pending.contains(&id), "the close left an automatic reconnect pending");
+        assert!(!state.x2go_pending.contains(&id), "the close left a remote-desktop start pending");
+        assert!(!state.terminals.summaries().iter()
+            .any(|entry| entry.get("tab").and_then(Value::as_u64) == Some(id)),
+            "the close left a terminal behind");
+        drop(state);
         drop(server); let _ = std::fs::remove_dir_all(tmp);
     }
 
