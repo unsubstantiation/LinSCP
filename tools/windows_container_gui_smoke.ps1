@@ -127,6 +127,9 @@ function Assert-DirectoryUnchanged {
 }
 try {
     Start-App
+    # The packaged IPC entry point must be the authenticated loopback activation
+    # socket only, before any vault exists.
+    & "$PSScriptRoot/check_windows_native_listeners.ps1" -ProcessId $app.Id -ConfigDir $configDir
     if (Test-Path -LiteralPath $vault) { throw 'A fresh install unexpectedly created a vault before setup' }
     Set-ControlText 'Vault password' 'correctVaultPass9'
     Set-ControlText 'Confirm vault password' 'correctVaultPass9'
@@ -142,7 +145,17 @@ try {
     $before = (Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash
     Stop-App
     if (Test-LockHeld) { throw 'Vault lock was not released after exit' }
+    if (Test-Path -LiteralPath (Join-Path $configDir '.instance-ipc')) { throw 'Activation record survived exit' }
     Start-App
+    # The restarted instance listener must still be private, and a second launch
+    # must activate through it instead of opening another port or window.
+    & "$PSScriptRoot/check_windows_native_listeners.ps1" -ProcessId $app.Id -ConfigDir $configDir
+    $second = Start-Process -FilePath $exe -WorkingDirectory $workingDir -PassThru
+    if (-not $second.WaitForExit(90000)) { Stop-Process -Id $second.Id -Force; throw 'The second instance did not hand off to the primary and exit' }
+    if ($second.ExitCode -ne 0) { throw "The second instance exited $($second.ExitCode) instead of activating the primary" }
+    $app.Refresh()
+    if ($app.HasExited) { throw 'The primary instance exited when a second instance activated it' }
+    & "$PSScriptRoot/check_windows_native_listeners.ps1" -ProcessId $app.Id -ConfigDir $configDir
     if (Test-LockHeld) { throw 'Vault unlocked before a password was supplied' }
     Set-ControlText 'Vault password' 'wrongVaultPass9'
     Click-Control 'Unlock vault' 'Button'
