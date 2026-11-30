@@ -214,8 +214,10 @@ releases are managed by hand. It then builds an x86-64 debug APK, exercises
 the WebView, Rust IPC and WebDAV transfers on an emulator through the debug
 build's DevTools endpoint, and finally installs the release APK itself with
 `tools/android_release_launch_check.sh`, which proves it starts, keeps running,
-is not debuggable and installs under the configured application ID. It does not
-create an AAB.
+is not debuggable and installs under the configured application ID - and that
+the running release exposes no `webview_devtools_remote` inspection socket and
+owns no listening TCP socket, loopback or routable, while it is idle. It does
+not create an AAB.
 
 ### A granted folder, on a real device
 
