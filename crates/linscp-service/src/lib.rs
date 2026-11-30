@@ -86,6 +86,7 @@ struct ExternalEditSession {
     staged_dir: Option<PathBuf>,
     last_mtime_ns: i128,
     base_remote_mtime: Option<i64>,
+    base_remote_etag: Option<String>,
     editor_label: String,
     upload_count: u64,
     last_error: Option<String>,
@@ -8274,6 +8275,7 @@ impl CommanderService {
                     staged_dir: None,
                     last_mtime_ns: info.mtime_ns,
                     base_remote_mtime: None,
+                    base_remote_etag: None,
                     editor_label: editor_label.clone(),
                     upload_count: 0,
                     last_error: None,
@@ -8311,9 +8313,11 @@ impl CommanderService {
         if entry.size > 16 * 1024 * 1024 {
             return api_error(400, "File exceeds the 16 MiB external editor staging limit.");
         }
-        let bytes = match ops::download_bounded(session.as_ref(), &remote_path, 16 * 1024 * 1024)
-        .await
-        {
+        let remote_etag = match editor_etag(session.as_ref(), &remote_path).await {
+            Ok(tag) => tag,
+            Err(error) => return api_error(409, error),
+        };
+        let bytes = match ops::download_bounded_if_match(session.as_ref(), &remote_path, &remote_etag, 16 * 1024 * 1024).await {
             Ok(b) => b,
             Err(e) => return api_error(400, e.to_string()),
         };
@@ -8370,6 +8374,7 @@ impl CommanderService {
                 staged_dir: Some(stage_dir),
                 last_mtime_ns: initial_mtime_ns,
                 base_remote_mtime: Some(entry.mtime),
+                base_remote_etag: Some(remote_etag),
                 editor_label: editor_label.clone(),
                 upload_count: 0,
                 last_error: None,
@@ -8431,6 +8436,8 @@ impl CommanderService {
             };
             (s, t.name.clone())
         };
+        let base_etag = edit.base_remote_etag.as_deref().filter(|tag| editor_strong_etag(tag))
+            .ok_or_else(|| "External editor has no verified remote version. Preserve the staged file and reopen the editor before uploading.".to_string())?;
         let existing_remote = session
             .stat(&edit.target_path)
             .await
@@ -8465,17 +8472,31 @@ impl CommanderService {
             .as_ref()
             .map(|rem| linscp_engine::filemask::mode_from_permissions_str(&rem.permissions))
             .filter(|&mode| mode != 0);
-        linscp_proto::upload_bytes(
-            session.as_ref(),
-            &edit.target_path,
-            &bytes,
-            linscp_proto::TransferRequest {
-                permissions: preserved_mode,
-                ..linscp_proto::TransferRequest::default()
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
+        let mut source = std::io::Cursor::new(bytes.as_slice());
+        let written = session.upload_if_match(&edit.target_path, base_etag,
+            linscp_proto::TransferRequest { permissions: preserved_mode, ..Default::default() },
+            &mut source, Some(bytes.len() as u64), None).await
+            .map_err(|e| format!("External editor save failed or could not be confirmed; keep the staged file and inspect the remote destination: {e}"))?;
+        if written != bytes.len() as u64 {
+            return Err("External editor upload was incomplete; keep the staged file and inspect the remote destination.".into());
+        }
+        // A fresh HEAD alone could belong to a competing writer. Re-read that
+        // version conditionally and compare bytes before adopting its tag.
+        let verified = async {
+            let tag = editor_etag(session.as_ref(), &edit.target_path).await?;
+            let observed = ops::download_bounded_if_match(session.as_ref(), &edit.target_path, &tag, 16 * 1024 * 1024).await?;
+            if observed != bytes { return Err("Remote content changed after the upload.".to_string()); }
+            Ok::<_, String>(tag)
+        }.await;
+        let new_etag = match verified {
+            Ok(tag) => tag,
+            Err(error) => {
+                if let Ok(mut st) = self.state.lock() {
+                    if let Some(cur) = st.external_edits.get_mut(edit_id) { cur.base_remote_etag = None; }
+                }
+                return Err(format!("Upload completed, but its remote version could not be verified. Keep the staged file and inspect the destination before retrying: {error}"));
+            }
+        };
         let new_remote_mtime = session
             .stat(&edit.target_path)
             .await
@@ -8495,6 +8516,7 @@ impl CommanderService {
             if let Some(cur) = st.external_edits.get_mut(edit_id) {
                 cur.last_mtime_ns = info.mtime_ns;
                 cur.base_remote_mtime = new_remote_mtime;
+                cur.base_remote_etag = Some(new_etag);
                 cur.upload_count += 1;
                 cur.last_error = None;
             }
@@ -21458,6 +21480,15 @@ mod tests {
         let stale = svc.dispatch_async(save(MockSession::ETAG)).await;
         assert_ne!(stale.status, 200);
         assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"other writer".as_slice()));
+        // Save As conflict token is tied to the destination seen at the
+        // confirmation, not to the source editor's version.
+        let conflict = svc.dispatch_async(ApiEnvelope { method:"POST".into(), path:"/api/remote/save".into(), body:json!({"tab":id, "path":"/edit.txt", "content":"replacement", "create_only":true}) }).await;
+        assert_eq!(conflict.payload["conflict_etag"], "\"changed\"");
+        *session.editor_etag_override.lock().unwrap() = Some("\"changed-again\"".into());
+        let race = svc.dispatch_async(save(conflict.payload["conflict_etag"].as_str().unwrap())).await;
+        assert_ne!(race.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"other writer".as_slice()));
+        *session.editor_etag_override.lock().unwrap() = Some("\"changed\"".into());
         let fresh = svc.dispatch_async(save("\"changed\"")).await;
         assert_eq!(fresh.status, 200, "{}", fresh.payload);
         assert_eq!(fresh.payload["needs_reload"], true);
@@ -24107,6 +24138,7 @@ mod tests {
                 staged_dir: Some(ext1_dir.clone()),
                 last_mtime_ns: initial_ns.saturating_sub(1_000_000_000),
                 base_remote_mtime: Some(0),
+                base_remote_etag: Some(MockSession::ETAG.into()),
                 editor_label: "nvim".to_string(),
                 upload_count: 0,
                 last_error: None,
@@ -24140,6 +24172,7 @@ mod tests {
                 staged_dir: Some(ext2_dir.clone()),
                 last_mtime_ns: 1,
                 base_remote_mtime: Some(100),
+                base_remote_etag: None,
                 editor_label: "nvim".to_string(),
                 upload_count: 0,
                 last_error: None,
@@ -24185,6 +24218,7 @@ mod tests {
                     staged_dir: Some(ext3_dir.clone()),
                     last_mtime_ns: 1,
                     base_remote_mtime: Some(0),
+                    base_remote_etag: None,
                     editor_label: "nvim".to_string(),
                     upload_count: 0,
                     last_error: None,
@@ -24202,6 +24236,7 @@ mod tests {
                     staged_dir: Some(ext4_dir.clone()),
                     last_mtime_ns: 1,
                     base_remote_mtime: None,
+                    base_remote_etag: None,
                     editor_label: "nvim".to_string(),
                     upload_count: 0,
                     last_error: None,

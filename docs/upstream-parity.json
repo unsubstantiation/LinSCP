@@ -3916,7 +3916,7 @@
       ],
       "checks": {
         "gui": [
-          "save sent the base modification time",
+          "remote save sent the opened strong validator",
           "the editor mounts with line numbers and a code surface",
           "Ctrl+S in the editor saves the file"
         ]

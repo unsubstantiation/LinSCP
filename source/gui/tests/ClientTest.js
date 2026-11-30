@@ -113,7 +113,7 @@ const responses = {
       local_dir: '/tmp/slowlocal', last_used: 1791876426 }]
   },
   '/api/remote/edit': { success: true, path: '/tmp/slowremote/keep.txt',
-    content: 'keep\n', info: { size: 5, mtime: 1791875271, temp: '/tmp/x', path: '/tmp/slowremote/keep.txt' } },
+    content: 'keep\n', info: { size: 5, mtime: 1791875271, etag: '"editor-v1"', temp: '/tmp/x', path: '/tmp/slowremote/keep.txt' } },
   '/api/local/edit': { success: true, path: '/tmp/slowlocal/a.txt',
     content: 'local text\n', info: { size: 11, mtime: 1791875271, mtime_ns: 1791875271000000000 } },
   '/api/local/save': { success: true,
@@ -894,8 +894,8 @@ function options(id) {
   const save = calls.filter(call => call.path === '/api/remote/save').pop();
   check('save posted the new content',
     save && JSON.parse(save.options.body).content === 'keep\nmore\n');
-  check('save sent the base modification time',
-    save && JSON.parse(save.options.body).base_mtime === 1791875271);
+  check('remote save sent the opened strong validator',
+    save && JSON.parse(save.options.body).base_etag === '"editor-v1"');
 
   // The in-page editor polls for external changes: a clean buffer reloads,
   // a dirty buffer warns instead of losing the edits.
@@ -912,7 +912,7 @@ function options(id) {
     content: 'keep\n', info: { size: 5, mtime: 1791875273, mtime_ns: '1791875273' } };
   await window.pollEditorFile();
   check('a dirty editor warns instead of reloading',
-    text('editorStatus').indexOf('changed on disk') >= 0,
+    text('editorStatus').indexOf('reload before saving') >= 0,
     text('editorStatus'));
   responses['/api/remote/edit'] = originalRemoteEdit;
   window.closeEditor();
