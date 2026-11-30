@@ -3069,8 +3069,9 @@ mod tests {
 
         for (id, name, bytes) in hostile {
             let provider_uri = bridge.uri_for(OPAQUE_TREE_A, id);
-            let parsed = parse_saf_document_uri(&provider_uri)
-                .unwrap_or_else(|error| panic!("the provider's own URI for '{id}' is refused: {error}"));
+            let parsed = parse_saf_document_uri(&provider_uri).unwrap_or_else(|error| {
+                panic!("the provider's own URI for '{id}' is refused: {error}")
+            });
             assert_eq!(parsed.tree_uri(), OPAQUE_TREE_A, "id {id}");
             assert_eq!(
                 parsed.documents.len(),
@@ -3103,7 +3104,10 @@ mod tests {
         assert!(fs.read_bytes(&escape).is_err());
         assert!(fs.remove_file(&escape).is_err());
         assert_eq!(bridge.child_count(OPAQUE_TREE_A), before, "nothing was created");
-        assert_eq!(bridge.stored("spelled-path.pdf").as_deref(), Some(b"the path-shaped id".as_slice()));
+        assert_eq!(
+            bridge.stored("spelled-path.pdf").as_deref(),
+            Some(b"the path-shaped id".as_slice())
+        );
     }
 
     /// A URI carrying a raw character the parser refuses - a question mark, a
