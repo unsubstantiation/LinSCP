@@ -160,6 +160,15 @@ async fn download_bounded_counted(session: &dyn RemoteSession, path: &str, limit
     }
 }
 
+/// Bounded conditional editor read; do not fall back to an unguarded GET.
+pub async fn download_bounded_if_match(session: &dyn RemoteSession, path: &str, etag: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let mut sink = BoundedDownload { bytes: Vec::new(), limit, exceeded: false };
+    let result = session.download_if_match(path, etag, TransferRequest::default(), &mut sink, None).await;
+    if sink.exceeded { return Err(format!("Remote file exceeds the {limit}-byte download limit.")); }
+    result.map_err(|error| error.to_string())?;
+    Ok(sink.bytes)
+}
+
 pub async fn download_bounded(session: &dyn RemoteSession, path: &str, limit: usize) -> Result<Vec<u8>, String> {
     download_bounded_counted(session, path, limit).await.0
 }

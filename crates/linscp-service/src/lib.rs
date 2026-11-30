@@ -4429,6 +4429,9 @@ impl CommanderService {
         };
         if entry.is_dir { return api_error(400, "Cannot open a directory in the text editor.") }
         if entry.is_symlink { return api_error(400, "Refusing to edit a symbolic link.") }
+        let etag = if editor_conditional_protocol(session.as_ref()) {
+            match editor_etag(session.as_ref(), &path).await { Ok(tag) => Some(tag), Err(error) => return api_error(409, error) }
+        } else { None };
         if query.get("stat").is_some_and(|v| v == "1") {
             return ApiReply { status: 200, payload: json!({
                 "success": true,
@@ -4437,6 +4440,7 @@ impl CommanderService {
                     "size": entry.size,
                     "mtime": entry.mtime,
                     "mtime_ns": entry.mtime.to_string(),
+                    "etag": etag,
                 },
             })};
         }
@@ -4447,8 +4451,12 @@ impl CommanderService {
                 "File is too large for the built-in editor ({} bytes; maximum {} bytes).",
                 entry.size, ops::MAX_GUI_EDIT_BYTES));
         }
-        let bytes = match ops::download_bounded(session.as_ref(), &path, ops::MAX_GUI_EDIT_BYTES as usize).await
-        {
+        let read = if let Some(tag) = etag.as_deref() {
+            ops::download_bounded_if_match(session.as_ref(), &path, tag, ops::MAX_GUI_EDIT_BYTES as usize).await
+        } else {
+            ops::download_bounded(session.as_ref(), &path, ops::MAX_GUI_EDIT_BYTES as usize).await
+        };
+        let bytes = match read {
             Ok(bytes) => bytes,
             Err(error) => return api_error(400, error.to_string()),
         };
@@ -4465,6 +4473,7 @@ impl CommanderService {
                 "size": entry.size,
                 "mtime": entry.mtime,
                 "mtime_ns": entry.mtime.to_string(),
+                "etag": etag,
                 "encoding": enc_label,
                 "eol": eol_style,
                 "bom": had_bom,
@@ -4472,9 +4481,8 @@ impl CommanderService {
         })}
     }
 
-    /// Saves the editor's content to a remote path. A remote file has no
-    /// nanosecond mtime on every protocol, so the guard is the second-precision
-    /// mtime the listing shows; comparing it catches the edit that lost a race.
+    /// Saves with exclusive creation or a server-enforced strong ETag. Protocols
+    /// without conditional replacement are restricted to saving a new name.
     async fn remote_save_async(&self, body: Value) -> ApiReply {
         let id = match tabs::parse_tab_id_value(body.get("tab")) { Some(id) => id, None => return api_error(400, "No active tab") };
         let tab = match self.state.lock().expect("state mutex").tabs.get(&id).cloned() {
@@ -4515,14 +4523,14 @@ impl CommanderService {
             if entry.is_dir { return api_error(400, "Cannot overwrite a directory.") }
             if entry.is_symlink { return api_error(400, "Refusing to overwrite a symbolic link from the editor.") }
             if create_only {
-                return ApiReply {
-                    status: 409,
-                    payload: json!({
-                        "success": false,
-                        "exists": true,
-                        "error": "A file with that name already exists.",
-                    }),
+                let tag = match editor_etag(session.as_ref(), &path).await {
+                    Ok(tag) => tag,
+                    Err(error) => return api_error(409, error),
                 };
+                return ApiReply { status: 409, payload: json!({
+                    "success": false, "exists": true, "conflict_etag": tag,
+                    "error": "A file with that name already exists.",
+                }) };
             }
             if let Some(expected) = expected.filter(|seconds| *seconds > 0) {
                 if entry.mtime != expected {
@@ -4532,6 +4540,15 @@ impl CommanderService {
         }
         if existing.is_none() && expected.is_some() && !create_only {
             return api_error(409, "The file was removed while it was open in the editor; reload before saving.");
+        }
+        let base_etag = body.get("base_etag").and_then(Value::as_str);
+        if !create_only {
+            if !editor_conditional_protocol(session.as_ref()) {
+                return api_error(409, "This protocol cannot safely replace an existing remote file. Save to a new name instead.");
+            }
+            if !base_etag.is_some_and(editor_strong_etag) {
+                return api_error(409, "A strong version from the original file is required; reload before saving.");
+            }
         }
         let encoding_opt = body.get("encoding").and_then(Value::as_str);
         let eol_opt = body.get("eol").and_then(Value::as_str);
@@ -4546,8 +4563,7 @@ impl CommanderService {
         // New files must use the transport's exclusive-create primitive; a
         // stat followed by a normal upload can overwrite a concurrent creator.
         // Unsupported transports must fail closed, not fall back to upload.
-        // Existing-file saves on protocols without conditional writes retain
-        // the documented best-effort mtime check and are not atomic CAS.
+        // Existing-file saves require the version obtained by conditional read.
         let preserved_mode = existing
             .as_ref()
             .map(|entry| linscp_engine::filemask::mode_from_permissions_str(&entry.permissions))
@@ -4560,7 +4576,8 @@ impl CommanderService {
             let mut source = std::io::Cursor::new(encoded_bytes.as_slice());
             session.upload_exclusive(&path, save_opts, &mut source, Some(encoded_bytes.len() as u64), None).await
         } else {
-            linscp_proto::upload_bytes(session.as_ref(), &path, &encoded_bytes, save_opts).await
+            let mut source = std::io::Cursor::new(encoded_bytes.as_slice());
+            session.upload_if_match(&path, base_etag.expect("validated ETag"), save_opts, &mut source, Some(encoded_bytes.len() as u64), None).await
         };
         match upload {
             Ok(written) if written != encoded_bytes.len() as u64 => api_error(500,
@@ -4571,10 +4588,10 @@ impl CommanderService {
                 });
                 match session.stat(&path).await {
                     Ok(Some(entry)) => ApiReply { status: 200, payload: json!({
-                        "success": true,
+                        "success": true, "needs_reload": true, "message": "Saved. Reload before making further changes; the saved version has not been re-read.",
                         "info": {"size": entry.size, "mtime": entry.mtime, "mtime_ns": entry.mtime.to_string()},
                     })},
-                    _ => ApiReply { status: 200, payload: json!({"success": true}) },
+                    _ => ApiReply { status: 200, payload: json!({"success": true, "needs_reload": true, "message": "Saved. Reload before making further changes; the saved version has not been re-read."}) },
                 }
             }
             Err(error) => {
@@ -13230,6 +13247,28 @@ fn finish_unqueued_drop_with(path: &Path, reply: ApiReply, remove: impl FnOnce(&
     }
 }
 
+fn editor_strong_etag(tag: &str) -> bool {
+    tag.starts_with('"') && tag.ends_with('"') && tag.len() >= 2
+        && !tag[1..tag.len()-1].contains('"') && !tag.chars().any(char::is_control)
+}
+
+fn editor_conditional_protocol(session: &dyn linscp_proto::RemoteSession) -> bool {
+    matches!(session.scheme(), linscp_types::ProtocolScheme::Dav | linscp_types::ProtocolScheme::Davs | linscp_types::ProtocolScheme::Webdav | linscp_types::ProtocolScheme::Webdavs | linscp_types::ProtocolScheme::S3)
+}
+
+async fn editor_etag(session: &dyn linscp_proto::RemoteSession, path: &str) -> Result<String, String> {
+    let tag = match session.scheme() {
+        linscp_types::ProtocolScheme::Dav | linscp_types::ProtocolScheme::Davs | linscp_types::ProtocolScheme::Webdav | linscp_types::ProtocolScheme::Webdavs => {
+            let (tag, missing) = session.dav_get_etag(path).await.map_err(|e| e.to_string())?;
+            if missing { return Err("The remote file no longer exists.".into()); }
+            tag
+        }
+        linscp_types::ProtocolScheme::S3 => session.s3_get_etag(path).await.map_err(|e| e.to_string())?,
+        _ => return Err("This protocol cannot safely replace an existing remote file. Save to a new name instead.".into()),
+    };
+    tag.filter(|tag| editor_strong_etag(tag)).ok_or_else(|| "The server did not provide a strong ETag; safe editing of this remote file is unavailable.".into())
+}
+
 fn api_error(status: u16, error: impl Into<String>) -> ApiReply {
     ApiReply { status, payload: json!({"success": false, "error": error.into()}) }
 }
@@ -17785,7 +17824,7 @@ mod tests {
         assert_eq!(search.payload["matches"].as_array().unwrap().len(), 1);
         assert_eq!(search.payload["matches"][0]["name"], "legacy.txt");
         assert_eq!(search.payload["skipped"], 1);
-        let save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "naïve\n", "encoding": "windows-1252", "eol": "crlf", "base_mtime": edit.payload["info"]["mtime"]}))).await;
+        let save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "naïve\n", "encoding": "windows-1252", "eol": "crlf", "base_etag": edit.payload["info"]["etag"]}))).await;
         assert_eq!(save.status, 200, "{}", save.payload);
         assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/text/legacy.txt", Default::default()).await.unwrap(), b"na\xefve\r\n");
         let rejected = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "snowman ☃", "encoding": "windows-1252"}))).await;
@@ -17801,7 +17840,7 @@ mod tests {
         let utf16_search = svc.dispatch_async(post("/api/remote/search", json!({"tab": id, "path": "/utf16", "pattern": "*.txt", "search_contents": true, "content_query": "Café", "encoding": "utf-16le"}))).await;
         assert_eq!(utf16_search.status, 200, "{}", utf16_search.payload);
         assert_eq!(utf16_search.payload["matches"].as_array().unwrap().len(), 1);
-        let utf16_save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/utf16/bom.txt", "content": "ok\n", "encoding": "utf-16le", "eol": "crlf", "bom": true, "base_mtime": utf16.payload["info"]["mtime"]}))).await;
+        let utf16_save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/utf16/bom.txt", "content": "ok\n", "encoding": "utf-16le", "eol": "crlf", "bom": true, "base_etag": utf16.payload["info"]["etag"]}))).await;
         assert_eq!(utf16_save.status, 200, "{}", utf16_save.payload);
         assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/utf16/bom.txt", Default::default()).await.unwrap(), b"\xff\xfeo\0k\0\r\0\n\0");
 
@@ -20974,6 +21013,7 @@ mod tests {
         /// a host that was told to shut down leaves behind.
         lost: Mutex<bool>,
         scheme_override: Mutex<Option<ProtocolScheme>>,
+        editor_etag_override: Mutex<Option<String>>,
         copy_unsupported: Mutex<bool>,
         create_competitor_on_exclusive: Mutex<bool>,
         mutate_local_after_upload: Mutex<Option<PathBuf>>,
@@ -20998,6 +21038,7 @@ mod tests {
                 docs: Mutex::new(HashMap::new()),
                 lost: Mutex::new(false),
                 scheme_override: Mutex::new(None),
+                editor_etag_override: Mutex::new(None),
                 copy_unsupported: Mutex::new(false),
                 create_competitor_on_exclusive: Mutex::new(false),
                 mutate_local_after_upload: Mutex::new(None),
@@ -21244,7 +21285,8 @@ mod tests {
         }
 
         async fn download_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            if etag != Self::ETAG { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional download refused."))); }
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            if etag != tag { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional download refused."))); }
             self.serve(remote_path, opts.resume_offset, sink, progress).await
         }
 
@@ -21261,8 +21303,14 @@ mod tests {
             self.rename(from, to).await
         }
 
-        async fn dav_get_etag(&self, _remote_path: &str) -> Result<(Option<String>, bool), ProtoError> {
-            Ok((Some(Self::ETAG.to_string()), false))
+        async fn dav_get_etag(&self, remote_path: &str) -> Result<(Option<String>, bool), ProtoError> {
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            Ok((Some(tag), !self.docs.lock().unwrap().contains_key(remote_path)))
+        }
+
+        async fn s3_get_etag(&self, remote_path: &str) -> Result<Option<String>, ProtoError> {
+            if !self.docs.lock().unwrap().contains_key(remote_path) { return Ok(None); }
+            Ok(Some(self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string())))
         }
 
         async fn dav_lock(&self, remote_path: &str, _timeout_secs: u32) -> Result<String, ProtoError> {
@@ -21365,6 +21413,14 @@ mod tests {
             self.store(remote_path, opts, source, progress).await
         }
 
+        async fn upload_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            if etag != tag || !self.docs.lock().unwrap().contains_key(remote_path) {
+                return Err(ProtoError::Transport("Conditional upload refused: target changed or disappeared.".into()));
+            }
+            self.store(remote_path, opts, source, progress).await
+        }
+
         async fn upload_exclusive(&self, remote_path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
             if std::mem::take(&mut *self.create_competitor_on_exclusive.lock().expect("m")) {
                 self.add_file(remote_path, b"concurrent owner");
@@ -21383,6 +21439,40 @@ mod tests {
         let tab = TabRuntime { id: 7, name: "mock".to_string(), site_name: None, is_local: false, connected: true, local_dir: local_dir.to_string(), remote_dir: "/".to_string(), other_local_dir: String::new(), observed_hostkey: String::new(), hostkey_role: "destination".to_string(), hostkey_changed: false, error: String::new(), spec: None, session_json: json!({"protocol": "dav"}), remote: Some(session) };
         service.state.lock().expect("state mutex").tabs.insert(tab.id, tab);
         7
+    }
+
+    #[tokio::test]
+    async fn editor_conditional_versions_refuse_stale_recreated_weak_and_unsupported_replacements() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        session.add_file("/edit.txt", b"original");
+        let id = insert_remote_tab(&svc, session.clone(), &tmp.path().to_string_lossy());
+        let read = || ApiEnvelope { method: "GET".into(), path: format!("/api/remote/edit?tab={id}&path=%2Fedit.txt"), body: json!({}) };
+        let save = |tag: &str| ApiEnvelope { method: "POST".into(), path: "/api/remote/save".into(), body: json!({"tab":id, "path":"/edit.txt", "content":"editor", "base_etag":tag}) };
+        let opened = svc.dispatch_async(read()).await;
+        assert_eq!(opened.status, 200, "{}", opened.payload);
+        assert_eq!(opened.payload["info"]["etag"], MockSession::ETAG);
+        *session.editor_etag_override.lock().unwrap() = Some("\"changed\"".into());
+        session.add_file("/edit.txt", b"other writer");
+        let stale = svc.dispatch_async(save(MockSession::ETAG)).await;
+        assert_ne!(stale.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"other writer".as_slice()));
+        let fresh = svc.dispatch_async(save("\"changed\"")).await;
+        assert_eq!(fresh.status, 200, "{}", fresh.payload);
+        assert_eq!(fresh.payload["needs_reload"], true);
+        let missing_version = svc.dispatch_async(save("")).await;
+        assert_ne!(missing_version.status, 200);
+        *session.editor_etag_override.lock().unwrap() = Some("W/\"weak\"".into());
+        assert_ne!(svc.dispatch_async(read()).await.status, 200);
+        assert_ne!(svc.dispatch_async(save("W/\"weak\"")).await.status, 200);
+        session.set_scheme(ProtocolScheme::Sftp);
+        assert_ne!(svc.dispatch_async(save("\"changed\"")).await.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"editor".as_slice()));
+        session.set_scheme(ProtocolScheme::S3);
+        *session.editor_etag_override.lock().unwrap() = Some("\"s3\"".into());
+        assert_eq!(svc.dispatch_async(read()).await.payload["info"]["etag"], "\"s3\"");
+        assert_eq!(svc.dispatch_async(save("\"s3\"")).await.status, 200);
     }
 
     #[tokio::test]
@@ -23772,7 +23862,7 @@ mod tests {
         let save = svc.dispatch_async(ApiEnvelope {
             method: "POST".into(),
             path: "/api/remote/save".into(),
-            body: json!({"tab": tab_id, "path": "/work/deploy.sh", "content": "#!/bin/sh\necho v2\n", "base_mtime": 0}),
+            body: json!({"tab": tab_id, "path": "/work/deploy.sh", "content": "#!/bin/sh\necho v2\n", "base_etag": MockSession::ETAG}),
         }).await;
         assert_eq!(save.status, 200, "{}", save.payload);
         assert_eq!(session.mode_of("/work/deploy.sh"), Some(0o755));

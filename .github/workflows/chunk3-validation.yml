@@ -1,0 +1,25 @@
+name: Chunk 3 validation
+on:
+  push:
+    branches: [arena/c286edb7-linscp]
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+      - run: |
+          set +e
+          status=0
+          for test in editor_conditional_versions editor_create_only live_webdav_sync_encoding_and_interrupted_delete drop_batch_isolation; do
+            echo "=== $test ===" >> build.log
+            timeout 180 cargo test -p linscp-service --lib "$test" -- --nocapture >> build.log 2>&1 || { status=$?; break; }
+          done
+          if [ "$status" != 0 ]; then
+            python3 -c 'import pathlib; x=pathlib.Path("build.log").read_text(); print("::error::"+x[-3000:].replace("%","%25").replace("\n","%0A").replace("\r","%0D"))'
+          fi
+          exit "$status"
