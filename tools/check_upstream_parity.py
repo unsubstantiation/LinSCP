@@ -123,6 +123,10 @@ CASE_SOURCES = {
     "proto-proxy": "crates/linscp-proto/src/proxy.rs",
     "proto-tunnel": "crates/linscp-proto/src/tunnel.rs",
     "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs",
+    # The embedded terminal's own screen: the VT parser, the scrollback, the
+    # selection and the queries a renderer answers from the stream. The page's
+    # terminal cases drive the modal around it; this is the model underneath.
+    "terminal": "crates/linscp-terminal/src/lib.rs",
     # The FTP/FTPS behaviour against the mock server: the native engine's
     # passive and active data connections, the MLSD/MLST and LIST dialects,
     # the resume and append transfers and the TLS policy.
@@ -442,7 +446,7 @@ def check_capabilities(inventory, errors, root=ROOT):
                     expression = r"\btest\(\s*['\"]" + re.escape(case) + r"['\"]"
                 elif suite == "android-emulator":
                     expression = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
-                elif suite in ("proto-proxy", "proto-tunnel", "engine-url-raw",
+                elif suite in ("proto-proxy", "proto-tunnel", "engine-url-raw", "terminal",
                            "service", "service-commands", "gui-cli",
                                "gui-shell-definitions", "gui-shell-actions",
                                "platform-windows-acl", "platform-linux", "platform-saf", "platform-signals", "proto-ssh", "proto-ftp",
