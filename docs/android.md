@@ -325,7 +325,14 @@ is the whole of the promise.
   so a successful share retains the batch and cleans it up best-effort at a
   later launch or share. A batch is discarded immediately only when a step
   failed - the private directory is created before anything is staged, so a
-  refusal leaves nothing behind that a receiver could half-read.
+  refusal leaves nothing behind that a receiver could half-read. That rule is
+  `share_export::ExportBatch`, which every host compiles and the host suites
+  test: the batch is discarded on drop unless opening succeeded, so an early
+  return between the two - a remote download the user cancelled - cannot leak
+  it, and the Android-only command no longer has to order its statements
+  correctly to keep that promise. A batch path is also never taken from the
+  WebView: the adapter refuses one that is not among its own active batches
+  inside the export root.
 * **Staging an incoming share is best-effort.** The adapter copies shared
   documents on a background thread; a failure logs and toasts "Cannot import
   shared files" and never reaches the Rust side at all, so the app cannot report

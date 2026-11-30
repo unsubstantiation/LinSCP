@@ -53,7 +53,7 @@ Historical CLI-dependent suites and generic all-platform criteria in the generat
 | [`backup.full-export-import`](remaining-parity-plan.md#backupfull-export-import) | Evidence | Test portability and restored SSH authentication across real platforms, plus Android interrupted recovery. |
 | [`desktop.remote`](remaining-parity-plan.md#desktopremote) | Development + evidence | Validate existing experimental X2Go and external viewers against servers; resolve advertised fallback and security review. |
 | [`platform.android-saf-synchronization`](remaining-parity-plan.md#platformandroid-saf-synchronization) | Evidence | Extend existing sync/poll/cancel coverage to other providers, over-cap paths and physical devices. |
-| [`platform.android-share`](remaining-parity-plan.md#platformandroid-share) | Development + evidence | Lift the outgoing batch lifecycle out of the `#[cfg(target_os = "android")]` command so a host fixture can pin discard-on-failure and retain-on-chooser; name the emulator smoke’s two share phases as verify cases and drive one `ACTION_SEND_MULTIPLE`; show on a device that a partial delivery is reported as a chooser that opened, never as files that arrived. |
+| [`platform.android-share`](remaining-parity-plan.md#platformandroid-share) | Evidence | The batch lifetime and the export cap are host-tested (`share_export::ExportBatch`, `LimitedWriter`); what is left is Android evidence - name the emulator smoke’s two share phases as verify cases, drive one `ACTION_SEND_MULTIPLE`, and show on a device that a partial delivery is reported as a chooser that opened rather than as files that arrived. |
 
 ## Audit notes
 

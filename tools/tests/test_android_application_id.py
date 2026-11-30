@@ -228,12 +228,23 @@ class AndroidApplicationIdTests(unittest.TestCase):
         self.assertIn('batch.absolutePath !in activeExports', export_section)
         self.assertIn('batch.setLastModified', export_section)
         self.assertIn('resolveDocument(uri)', export_section)
+        # The batch used to be discarded by one line of the Android-only
+        # command, which no host compiles. The rule now lives in a type every
+        # host compiles and the service suite tests, so pin both halves: the
+        # command has to use it, and dropping a batch that never reached a
+        # chooser has to discard it.
         host = (ROOT / 'crates/linscp-tauri/src/lib.rs').read_text(encoding='utf-8')
-        self.assertIn('if result.is_err() { let _ = bridge.discard_export(&batch); }', host)
+        self.assertIn('share_export::ExportBatch::prepare(bridge.clone())?', host)
+        self.assertIn('batch.open(&names)?', host)
         self.assertIn('state.service.stage_remote_share', host)
         service = (ROOT / 'crates/linscp-service/src/share_export.rs').read_text(encoding='utf-8')
         self.assertIn('pub const MAX_EXPORT_BYTES', service)
         self.assertIn('struct LimitedWriter', service)
+        self.assertIn('pub struct ExportBatch', service)
+        self.assertIn('impl Drop for ExportBatch', service)
+        self.assertIn('if self.retained {', service)
+        self.assertIn('self.bridge.discard_export(&self.path)', service)
+        self.assertIn('self.retained = result.is_ok();', service)
 
     def test_the_android_workflow_installs_the_cli_and_builds_the_frontend(self):
         # `tauri android init` runs the locally installed Tauri CLI, and the APK

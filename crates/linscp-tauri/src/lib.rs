@@ -483,7 +483,9 @@ pub mod commands {
 
     /// Prepare a private export before granting the chosen Android app read
     /// access. The batch is never supplied by the webview and is discarded on
-    /// every failure; chooser success retains it for the receiver to read.
+    /// every failure; chooser success retains it for the receiver to read. What
+    /// the answer reports is that the chooser opened - never that the receiver
+    /// read anything, which happens afterwards in another process.
     #[cfg(target_os = "android")]
     #[tauri::command]
     pub async fn linscp_share_files(
@@ -505,18 +507,18 @@ pub mod commands {
         if side != "local" && side != "remote" { return Err("Invalid share source.".to_string()); }
         if side == "remote" && tab.is_none() { return Err("No active remote session.".to_string()); }
         let bridge = state.android_state().export_bridge().map_err(|e| e.to_string())?;
-        let batch = bridge.prepare_export().map_err(|e| e.to_string())?;
-        let result = if side == "remote" {
-            state.service.stage_remote_share(tab.unwrap(), &directory, &names, &batch).await
+        // The batch discards itself unless the chooser opened, so every early
+        // return below - a cancelled or refused remote download included -
+        // leaves no private cache behind that nobody was offered. That rule is
+        // `share_export::ExportBatch`, which the host suites test; this command
+        // is compiled for Android only.
+        let batch = linscp_service::share_export::ExportBatch::prepare(bridge.clone())?;
+        if side == "remote" {
+            state.service.stage_remote_share(tab.unwrap(), &directory, &names, batch.path()).await?;
         } else {
-            bridge.stage_local_export(&batch, &directory, &names).map_err(|e| e.to_string())
-        };
-        let result = match result {
-            Ok(()) => bridge.open_export(&batch, &names).map_err(|e| e.to_string()),
-            Err(error) => Err(error),
-        };
-        if result.is_err() { let _ = bridge.discard_export(&batch); }
-        result?;
+            bridge.stage_local_export(batch.path(), &directory, &names).map_err(|e| e.to_string())?;
+        }
+        batch.open(&names)?;
         Ok(json!({ "success": true }))
     }
 
