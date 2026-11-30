@@ -6523,6 +6523,25 @@ function options(id) {
       localSaveCalls[2].create_only === true &&
       wfState.editor.path === '/tmp/slowlocal/copied_note.txt');
     window.closeModal('editorModal');
+    const remoteSaveCalls = [];
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path === '/api/remote/save') {
+        const b = typeof args.envelope.body === 'string' ? JSON.parse(args.envelope.body) : args.envelope.body;
+        remoteSaveCalls.push(b);
+        if (b.create_only) return { status: 409, payload: { success: false, exists: true, conflict_etag: '"target-v1"' } };
+        return { status: 409, payload: { success: false, error: 'Destination changed.' } };
+      }
+      return origInvokeEdit(cmd, args);
+    };
+    await window.openEditor('/tmp/slowremote/keep.txt', 'remote', false);
+    window.setEditorValue('unsaved buffer');
+    window.prompt = () => '/tmp/slowremote/existing.txt';
+    await window.saveEditorFileAs();
+    check('remote Save As binds confirmed overwrite to destination version and preserves failed edit',
+      remoteSaveCalls.length === 2 && remoteSaveCalls[0].create_only === true &&
+      remoteSaveCalls[1].base_etag === '"target-v1"' &&
+      window.getEditorValue() === 'unsaved buffer' && wfState.editor.path === '/tmp/slowremote/keep.txt');
+    window.closeModal('editorModal');
     window.prompt = origPromptEdit;
     window.confirm = origConfirmEdit;
     window.__TAURI_INTERNALS__.invoke = origInvokeEdit;
