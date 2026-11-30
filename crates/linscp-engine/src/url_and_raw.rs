@@ -1714,11 +1714,10 @@ fn build_proxy_config(spec: &ParsedSiteSpec) -> Result<Option<ProxyConfig>, Stri
         "cmd" | "local" | "command" | "5" => ProxyKind::LocalCommand,
         other => return Err(format!("Unknown proxy method '{other}'.")),
     };
-    let proxy_localhost = spec
-        .raw_fields
-        .get("proxy_localhost")
-        .and_then(|v| parse_zero_one(v))
-        .unwrap_or(false);
+    let proxy_localhost = match spec.raw_fields.get("proxy_localhost") {
+        Some(value) => parse_zero_one(value).ok_or("Invalid ProxyLocalhost; expected a boolean.")?,
+        None => false,
+    };
     let exclude = spec
         .raw_fields
         .get("proxy_exclude")
@@ -1739,11 +1738,11 @@ fn build_proxy_config(spec: &ParsedSiteSpec) -> Result<Option<ProxyConfig>, Stri
         .get("proxy_host")
         .cloned()
         .unwrap_or_default();
-    let p_port: u16 = spec
-        .raw_fields
-        .get("proxy_port")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1080);
+    let p_port: u16 = match spec.raw_fields.get("proxy_port") {
+        Some(value) => value.parse::<u16>().ok().filter(|port| *port != 0)
+            .ok_or("Invalid ProxyPort; expected a port from 1 to 65535.")?,
+        None => 1080,
+    };
     let p_cmd = spec
         .raw_fields
         .get("proxy_command")
@@ -3100,6 +3099,22 @@ mod tests {
         assert!(build_proxy_config(&spec).unwrap().is_none());
         spec.raw_fields.insert("proxy_exclude".into(), "127.0.0.1".into());
         assert!(build_proxy_config(&spec).unwrap().is_some());
+    }
+
+    #[test]
+    fn invalid_proxy_policy_does_not_silently_choose_bypass_or_default_port() {
+        let mut spec = parse_site_url("sftp://alice@127.0.0.1/").unwrap();
+        spec.raw_fields.insert("proxy_method".into(), "http".into());
+        spec.raw_fields.insert("proxy_host".into(), "proxy.example".into());
+        spec.raw_fields.insert("proxy_localhost".into(), "typo".into());
+        assert!(build_proxy_config(&spec).is_err());
+        spec.raw_fields.insert("proxy_localhost".into(), "1".into());
+        for port in ["0", "65536", "not-a-port", ""] {
+            spec.raw_fields.insert("proxy_port".into(), port.into());
+            assert!(build_proxy_config(&spec).is_err(), "accepted {port:?}");
+        }
+        spec.raw_fields.remove("proxy_port");
+        assert_eq!(build_proxy_config(&spec).unwrap().unwrap().port, 1080);
     }
 
     #[test]

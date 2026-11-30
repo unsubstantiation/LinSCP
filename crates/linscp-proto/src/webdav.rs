@@ -1872,6 +1872,39 @@ impl RemoteSession for WebDavSession {
 mod tests {
     use super::*;
 
+    // Real loopback sockets verify both WebDAV clients fail closed when a
+    // configured proxy rejects requests. The destination must never see a
+    // fallback connection. This tests client routing, not a real proxy server.
+    #[tokio::test]
+    async fn webdav_proxy_failure_never_retries_direct() {
+        use tokio::io::AsyncWriteExt;
+        let destination = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy.local_addr().unwrap().port();
+        let proxy_task = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = proxy.accept().await.unwrap();
+                stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            }
+        });
+        let cfg = WebDavConnectConfig {
+            scheme: ProtocolScheme::Webdav,
+            host: "127.0.0.1".into(),
+            port: destination.local_addr().unwrap().port(),
+            timeout: Duration::from_secs(3),
+            proxy: Some(ProxyConfig { kind: ProxyKind::HttpConnect, host: "127.0.0.1".into(), port: proxy_port, ..Default::default() }),
+            ..Default::default()
+        };
+        let session = WebDavSession::connect(cfg, None, 0).await.unwrap();
+        let url = session.url_for("/", false);
+        for client in [&session.client, &session.no_redirect_client] {
+            let outcome = tokio::time::timeout(Duration::from_secs(5), client.get(&url).send()).await.unwrap();
+            assert!(outcome.is_err() || !outcome.unwrap().status().is_success());
+        }
+        tokio::time::timeout(Duration::from_secs(5), proxy_task).await.unwrap().unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(300), destination.accept()).await.is_err(), "proxy failure reached destination directly");
+    }
+
     #[test]
     fn dav_if_header_and_xml_helpers_match_rfc4918() {
         assert_eq!(dav_entity_tag("v1"), "\"v1\"");
