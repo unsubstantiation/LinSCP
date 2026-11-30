@@ -56,6 +56,8 @@ Each chunk is independently reviewable. Implement code where needed, add regress
 
 **Done when:** Reproducible packaged tests cover relevant rendering and IPC entry points, proxy failure cannot silently bypass configured policy, and identified issues have tests or explicit mitigations. Independent review and production identity-provider tests remain open until actually performed.
 
+**Progress:** Malformed proxy localhost settings and explicit proxy ports now fail closed instead of silently selecting defaults. Linux and Windows loopback tests exercise ordinary and guarded WebDAV clients against a failing proxy and verify no direct target connection ([run 46345170515](https://github.com/unsubstantiation/LinSCP/actions/runs/46345170515)). This is not coverage of all protocols or packaged IPC; the remaining work and trust assumptions are tracked in [IPC security](authentication-ipc-security.md).
+
 ### Chunk 6 — Android providers and sharing
 
 **Why:** The emulator exercises one external-storage DocumentsProvider, not arbitrary providers or physical devices. SAF publication is not atomic and local/drop paths can buffer whole files. Share delivery is not transactional or exactly once.
