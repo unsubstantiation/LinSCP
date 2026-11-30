@@ -3057,6 +3057,31 @@ function options(id) {
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
 
+  // A remote listing is untrusted server output: the name, symlink target, date
+  // and permission strings all come from the peer, so none of them may become
+  // markup or an event handler in the pane.
+  REMOTE_DIRS['/tmp/hostile-remote'] = [
+    { name: '<img src=x onerror=alert(1)>.txt', size: 10, is_dir: false,
+      date: '<svg/onload=alert(1)>', permissions: '-rw-" onmouseover="window.__remotePwned=1' },
+    { name: 'link\'" onfocus=window.__remotePwned=1', size: 0, is_dir: false, is_symlink: true,
+      date: 'Oct 13 07:07', permissions: 'lrwxrwxrwx',
+      link_target: '"><script>window.__remotePwned=1</script>' },
+    { name: 'normal.txt', size: 5, is_dir: false, date: 'Oct 13 07:09', permissions: '-rw-r--r--' }
+  ];
+  await window.loadRemote('/tmp/hostile-remote');
+  const hostileRemote = doc.getElementById('remoteFileList');
+  check('a hostile server listing renders as inert pane text',
+    hostileRemote.children.length === 3 &&
+      !hostileRemote.querySelector('img,svg,script,[onmouseover],[onfocus],[onerror]') &&
+      hostileRemote.textContent.includes('<img src=x onerror=alert(1)>.txt') &&
+      hostileRemote.textContent.includes('<script>window.__remotePwned=1</script>') &&
+      !window.__remotePwned, hostileRemote.innerHTML);
+  check('selection still addresses the entry by the name the server sent',
+    hostileRemote.children[0].dataset.name === '<img src=x onerror=alert(1)>.txt',
+    hostileRemote.children[0].dataset.name);
+  delete REMOTE_DIRS['/tmp/hostile-remote'];
+  await window.loadRemote('/tmp/slowremote');
+
   const savedLogs = responses['/api/logs'];
   // The panel holds the page's own entries too, so the backend's answer is
   // counted against a fetch that returned nothing usable at all.

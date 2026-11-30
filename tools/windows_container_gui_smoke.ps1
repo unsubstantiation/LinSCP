@@ -145,11 +145,32 @@ try {
     $before = (Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash
     Stop-App
     if (Test-LockHeld) { throw 'Vault lock was not released after exit' }
-    if (Test-Path -LiteralPath (Join-Path $configDir '.instance-ipc')) { throw 'Activation record survived exit' }
+    # A forced exit cannot run the listener's own cleanup, so the record may
+    # survive. What must not survive is a usable endpoint: the port has to be
+    # closed, and the next instance has to publish a fresh token.
+    $record = Join-Path $configDir '.instance-ipc'
+    $stale = if (Test-Path -LiteralPath $record) { @((Get-Content -LiteralPath $record -Raw).Trim() -split '\s+') } else { $null }
+    if ($stale) {
+        $stalePort = [int]($stale[0].Split(':')[-1])
+        $probe = New-Object System.Net.Sockets.TcpClient
+        try {
+            if ($probe.ConnectAsync('127.0.0.1', $stalePort).Wait(3000) -and $probe.Connected) {
+                throw "The exited instance still accepts activation on port $stalePort"
+            }
+        } catch [System.AggregateException] {
+            # Refused or unreachable is the expected answer for a dead listener.
+        } finally {
+            $probe.Close()
+        }
+    }
     Start-App
     # The restarted instance listener must still be private, and a second launch
     # must activate through it instead of opening another port or window.
     & "$PSScriptRoot/check_windows_native_listeners.ps1" -ProcessId $app.Id -ConfigDir $configDir
+    if ($stale) {
+        $fresh = @((Get-Content -LiteralPath $record -Raw).Trim() -split '\s+')
+        if ($fresh[1] -eq $stale[1]) { throw 'A restarted instance reused the previous activation token' }
+    }
     $second = Start-Process -FilePath $exe -WorkingDirectory $workingDir -PassThru
     if (-not $second.WaitForExit(90000)) { Stop-Process -Id $second.Id -Force; throw 'The second instance did not hand off to the primary and exit' }
     if ($second.ExitCode -ne 0) { throw "The second instance exited $($second.ExitCode) instead of activating the primary" }
