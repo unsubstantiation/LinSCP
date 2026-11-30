@@ -396,6 +396,8 @@ pub fn launch_remote_desktop(
     })?;
 
     // Build argv: ticket.argv[0] is the generic viewer name, replace with resolved bin.
+    // Only the macOS repair below mutates it.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut argv = spawn_command_for(ticket, &bin)?;
 
     // `open` must not be handed the FreeRDP flag list. A ticket built on macOS

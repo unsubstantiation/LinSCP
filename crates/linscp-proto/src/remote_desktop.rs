@@ -1165,8 +1165,8 @@ mod tests {
                 hostile.host = "private.example".into();
             }
             let ticket = ticket_from_config(&hostile, kind, target, tunneled, socks.clone());
-            assert!(ticket.argv.is_empty(), "{kind} {target} {socks:?}: {:?}", ticket.argv);
-            assert!(ticket.viewer.is_empty(), "{kind} still names a viewer for {target}");
+            assert!(ticket.argv.is_empty(), "{kind:?} {target} {socks:?}: {:?}", ticket.argv);
+            assert!(ticket.viewer.is_empty(), "{kind:?} still names a viewer for {target}");
         }
 
         // A hostile RDP or SPICE endpoint still offers its sanitized document; only
