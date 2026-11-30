@@ -3907,7 +3907,7 @@
       "id": "editing.remote-editor",
       "area": "Editing/search",
       "status": "verified",
-      "notes": "The in-page editor is a CodeMirror 6 view (line-number gutter, syntax highlighting, search and replace, bracket matching), bundled into the page by ui/scripts/build.mjs; the dialog, the dirty flag and the conflict rules it drives are unchanged. Remote editing downloads, checks modification times and full file contents, supports -eol=lf|crlf and -monitor in the CLI, and saves with conflict detection in the GUI. live-sftp and unit were cited here before the B-suite triage but are not runnable (see the suite registry), so only gui is cited.",
+      "notes": "The in-page CodeMirror editor uses conditional reads and overwrites for WebDAV and S3, relying on strong ETags and server enforcement. Existing-file replacement is refused on protocols without conditional writes; creating a new remote file requires exclusive creation. Save As binds approval to the destination validator. Local and provider editing have separate guarantees. Loopback server tests do not certify all servers; see synchronization-editing.md.",
       "source": [
         "crates/linscp-engine/src/editor.rs",
         "crates/linscp-engine/src/script.rs",

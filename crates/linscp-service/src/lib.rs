@@ -23974,6 +23974,9 @@ mod tests {
         // 4. `/api/remote/save` preserves executable remote POSIX permissions (`0755`).
         session.add_file("/work/deploy.sh", b"#!/bin/sh\necho v1\n");
         session.set_permissions_str("/work/deploy.sh", "-rwxr-xr-x");
+        // This fixture used SFTP for the preceding operations; editor
+        // replacement now requires a conditional-write protocol.
+        session.set_scheme(ProtocolScheme::Dav);
         let save = svc.dispatch_async(ApiEnvelope {
             method: "POST".into(),
             path: "/api/remote/save".into(),
