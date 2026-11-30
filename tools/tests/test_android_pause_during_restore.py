@@ -46,8 +46,12 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
         self.addCleanup(self.release_app)
         self.bindir = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.bindir, True)
+        self.stub_pidof()
+
+    def stub_pidof(self, before_echo=''):
+        """The device's `pidof`, optionally doing something on the way to it."""
         stub = self.bindir / 'pidof'
-        stub.write_text(f'#!/bin/sh\necho {self.app.pid}\n', encoding='utf-8')
+        stub.write_text(f'#!/bin/sh\n{before_echo}echo {self.app.pid}\n', encoding='utf-8')
         stub.chmod(0o755)
 
     def release_app(self):
@@ -92,6 +96,9 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('WATCHER_PAUSED', result.stdout)
         self.assertEqual(process_state(self.app.pid), 'T')
+        # The watcher confirms the stop through the kernel rather than assuming a
+        # queued signal froze the process; if it cannot, it says so.
+        self.assertIn('frozen=yes', result.stdout)
         self.assertLess(elapsed, 60, 'the pause should not need the whole budget')
 
     def test_a_journal_alone_is_not_an_interruption_window(self):
@@ -101,6 +108,27 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('WATCHER_BUDGET', result.stdout)
         self.assertNotEqual(process_state(self.app.pid), 'T')
+
+    def test_a_commit_that_races_the_pause_is_not_reported_as_a_pause(self):
+        """The evidence is read from a process that can no longer change it.
+
+        A restore that committed between the watcher's look at the disk and its
+        `kill -STOP` used to be reported as an interruption, and the recovery
+        phase then found no journal to recover. Removing the journal from inside
+        the process lookup is that race, made deterministic: the stop still
+        happens, the verification sees the journal gone, and the watcher resumes
+        the application and says the transaction closed.
+        """
+        self.write(KEY, 0.1)
+        self.write(JOURNAL, 0.2)
+        self.stub_pidof('rm -f config/.full-restore-journal\n')
+        result, elapsed = self.watch(600)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('WATCHER_CLOSED', result.stdout)
+        self.assertNotIn('WATCHER_PAUSED', result.stdout)
+        # Declining a pause must not leave the application stopped.
+        self.assertNotEqual(process_state(self.app.pid), 'T')
+        self.assertLess(elapsed, 60, result.stdout)
 
     def test_a_transaction_that_finished_says_so_without_spending_the_budget(self):
         """A committed restore is a different failure from a slow app start."""
