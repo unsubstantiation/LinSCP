@@ -152,6 +152,7 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
   pkill -P "$import_pid" 2>/dev/null || true
   kill "$import_pid" 2>/dev/null || true
   wait "$import_pid" 2>/dev/null || true
+  import_pid=''
   rm -f "$smoke_log.import"
   restart_and_run interruption-recover
   if adb shell run-as "$application" test -e config/.full-restore-journal; then

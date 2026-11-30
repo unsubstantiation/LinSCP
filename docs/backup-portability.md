@@ -53,14 +53,13 @@ keys after a failure or restart. This is not a single-file atomic transaction.
 
 ## Evidence and limits
 
-* Linux host run [46334347784](https://github.com/unsubstantiation/LinSCP/actions/runs/46334347784) passed the service, engine and container-publication tests. Its disposable loopback SFTP server accepted a real generated private key after key/session export, import and restart in both directions between desktop container and legacy storage on Linux. This is cross-backend, **not cross-OS**, authentication.
-* Windows host run [46333569670](https://github.com/unsubstantiation/LinSCP/actions/runs/46333569670) passed service, engine and container-publication tests. It includes legacy rollback and restart fixtures and desktop snapshot validation, not live restored-key authentication. One unrelated upload-cleanup fixture is Unix-only because it renames a directory containing an open file; other Windows cleanup-failure tests run.
-* Packaged Android emulator job in [46334347784](https://github.com/unsubstantiation/LinSCP/actions/runs/46334347784) passed `LINSCP_BACKUP_ONLY=1 bash tools/android_emulator_smoke.sh`. It tests full restore and wrong-password/tamper refusal, exports into a fresh Keystore-backed vault, performs a selective merge, restarts and authenticates the restored SSH key to a disposable loopback SFTP server. It does not simulate a mid-transaction device power loss.
-* The full Android smoke before the editor fixture update failed on an obsolete unconditional WebDAV save; the fixture was updated to send its read ETag, but that broader smoke has not been rerun successfully here.
+* Linux host run [46334347784](https://github.com/unsubstantiation/LinSCP/actions/runs/46334347784) passed service, engine and container-publication tests. A disposable loopback SFTP server accepted a generated private key after key/session export, import and restart in both directions between desktop container and legacy storage on Linux.
+* Windows host run [46333569670](https://github.com/unsubstantiation/LinSCP/actions/runs/46333569670) passed service, engine and container-publication tests, including legacy rollback/restart fixtures and desktop snapshot validation. One unrelated upload-cleanup fixture is Unix-only because it renames a directory containing an open file; other Windows cleanup-failure tests run.
+* Run [46339159944](https://github.com/unsubstantiation/LinSCP/actions/runs/46339159944) transferred disposable encrypted key/session backups between real Linux and Windows CI runners in **both directions**. Each destination rejected a wrong password and tampered file without changing its container, imported the backup, updated only the test server's ephemeral port, restarted, and used the restored private key to authenticate and list files on a disposable loopback SFTP server. This is real inter-OS authentication against a fixture, not a physical-device or third-party-server certification. The reproducible workflow is `.github/workflows/backup-portability.yml`; its test artifacts contain only an encrypted disposable backup and public key and expire after one day.
+* The same run passed the packaged Android emulator's full smoke suite and its focused backup suite. The latter tests full restore and wrong-password/tamper refusal, a fresh Keystore-backed destination, selective import, restart and real loopback SFTP public-key authentication. It also force-stops the app after the selective-import journal appears, verifies the recovery gate and wrong-password refusal, and checks byte-for-byte original-session preservation after unlock. This is a real **process interruption**, not a device power-loss simulation. An earlier full-smoke run [46339008990](https://github.com/unsubstantiation/LinSCP/actions/runs/46339008990) passed its backup phases but failed at the SAF picker when the emulator system stopped responding; the subsequent full run passed.
 
-The host journal tests inject a failure after session publication and simulate
-interruption followed by restart and recovery. The platform publication test
-injects errors before and after container replacement; the latter deliberately
-shows that an error can accompany a successfully published new snapshot. These
-are controlled failures, not proof for every filesystem or power-loss behavior.
-No physical Android device or inter-OS restored-key authentication was tested.
+The host journal tests inject failure after session publication. The platform
+publication test injects errors before and after container replacement; the
+latter shows that an error can accompany a successfully published new snapshot.
+These controlled failures do not prove every filesystem or power-loss behavior.
+No physical Android device or real third-party server was tested.

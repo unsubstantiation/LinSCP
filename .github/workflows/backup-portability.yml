@@ -1,0 +1,68 @@
+name: Cross-OS backup portability
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+jobs:
+  export:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: 2
+      LSCP_CROSS_EXPORT_DIR: ${{ github.workspace }}/cross-fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config openssh-client
+      - name: Export disposable encrypted fixture
+        shell: bash
+        run: python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib cross_os_interchange_export_fixture -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-${{ matrix.name }}
+          path: cross-fixture/
+          retention-days: 1
+          if-no-files-found: error
+  import:
+    needs: export
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            source: windows
+            python: python3
+          - os: windows-latest
+            source: linux
+            python: python
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: 2
+      LSCP_CROSS_IMPORT_DIR: ${{ github.workspace }}/cross-fixture
+      LSCP_TEST_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config python3-paramiko
+      - if: runner.os == 'Windows'
+        run: python -m pip install paramiko
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-${{ matrix.source }}
+          path: cross-fixture/
+      - name: Import, restart, and authenticate restored key
+        shell: bash
+        run: python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib cross_os_interchange_import_authenticates_after_restart -- --nocapture

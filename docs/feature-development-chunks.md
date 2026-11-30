@@ -46,7 +46,7 @@ Each chunk is independently reviewable. Implement code where needed, add regress
 
 **Done when:** Per-backend tests cover wrong password, tampering, publication failure and interruption, conflicts, restart and original-data preservation; docs identify which paths are atomic and which require inspection. Real cross-platform/device results are recorded separately from fixture-only evidence.
 
-**Progress:** Desktop transactions and legacy store-journal recovery are mapped in [backup portability](backup-portability.md), including staged-key and uncertain-publication limits. Linux and Windows host tests, real loopback SSH authentication across Linux storage backends, and packaged Android emulator backup/import/restart authentication have run. Physical devices, inter-OS restored-key authentication and Android power-loss interruption remain open; fixture injection is not evidence of those conditions.
+**Progress:** Desktop transactions and legacy store-journal recovery are mapped in [backup portability](backup-portability.md), including staged-key and uncertain-publication limits. Linux and Windows host tests, real restored-key authentication in both Linux/Windows directions, and packaged Android emulator backup/import/restart and force-stop recovery have passed. Physical devices, third-party SSH servers and Android power-loss interruption remain open; process termination and fixture injection are not evidence of those conditions.
 
 ### Chunk 5 — Packaged IPC and connection security
 
