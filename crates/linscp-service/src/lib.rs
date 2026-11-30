@@ -16305,6 +16305,43 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
+    async fn live_s3_editor_conditional_save_rejects_changed_object() {
+        if std::env::var_os("LSCP_LIVE_S3").is_none() { return; }
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        struct Server(std::process::Child);
+        impl Drop for Server { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+        let tmp = tempfile::tempdir().unwrap();
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/linux/tests");
+        let child = Command::new("/usr/bin/python3").arg(tests.join("TestS3Server.py"))
+            .env("LSCP_TEST_PORT", "0").env("LSCP_TEST_SEED", "1")
+            .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut server = Server(child); let mut line = String::new();
+        BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().strip_prefix("READY ").unwrap().parse().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let post = |path: &str, body: Value| ApiEnvelope { method:"POST".into(), path:path.into(), body };
+        let open = svc.dispatch_async(post("/api/tabs/open", json!({"session":{"protocol":"s3", "host":"127.0.0.1", "port":port, "s3_access_key":"AKIDTEST", "s3_secret_key":"testsecret42", "s3_region":"us-east-1", "tls_ca_file":tests.join("fixtures/s3-server-cert.pem"), "local_dir":tmp.path(), "initial_dir":"/photos"}}))).await;
+        assert_eq!(open.status, 200, "{}", open.payload);
+        let id = open.payload["tab"]["id"].as_u64().unwrap();
+        let session = svc.state.lock().unwrap().tabs[&id].remote.as_ref().unwrap().clone();
+        let path = "/photos/editor.txt";
+        linscp_proto::upload_bytes(session.as_ref(), path, b"original", Default::default()).await.unwrap();
+        let read = || ApiEnvelope { method:"GET".into(), path:format!("/api/remote/edit?tab={id}&path=%2Fphotos%2Feditor.txt"), body:json!({}) };
+        let opened = svc.dispatch_async(read()).await;
+        assert_eq!(opened.status, 200, "{}", opened.payload);
+        linscp_proto::upload_bytes(session.as_ref(), path, b"other", Default::default()).await.unwrap();
+        let body = |tag: Value| json!({"tab":id,"path":path,"content":"edited","base_etag":tag});
+        assert_ne!(svc.dispatch_async(post("/api/remote/save", body(opened.payload["info"]["etag"].clone()))).await.status, 200);
+        assert_eq!(linscp_proto::download_bytes(session.as_ref(), path, Default::default()).await.unwrap(), b"other");
+        let reloaded = svc.dispatch_async(read()).await;
+        let saved = svc.dispatch_async(post("/api/remote/save", body(reloaded.payload["info"]["etag"].clone()))).await;
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        assert_eq!(linscp_proto::download_bytes(session.as_ref(), path, Default::default()).await.unwrap(), b"edited");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     async fn live_s3_resume_recovery() {
         if std::env::var_os("LSCP_LIVE_S3").is_none() { return; }
         use std::io::{BufRead, BufReader};

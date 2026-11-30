@@ -9,6 +9,7 @@ jobs:
       CARGO_TERM_COLOR: never
       CARGO_BUILD_JOBS: 2
       LSCP_LIVE_WEBDAV: 1
+      LSCP_LIVE_S3: 1
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -16,7 +17,7 @@ jobs:
       - run: |
           set +e
           status=0
-          for test in editor_conditional_versions editor_create_only live_webdav_sync_encoding_and_interrupted_delete drop_batch_isolation; do
+          for test in editor_conditional_versions editor_create_only live_webdav_sync_encoding_and_interrupted_delete live_s3_editor_conditional_save drop_batch_isolation; do
             echo "=== $test ===" >> build.log
             timeout 180 cargo test -p linscp-service --lib "$test" -- --nocapture >> build.log 2>&1 || { status=$?; break; }
           done
