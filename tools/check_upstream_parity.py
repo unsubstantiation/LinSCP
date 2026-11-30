@@ -97,6 +97,18 @@ CASE_SOURCES = {
     # configuration directory the desktop expects. The file is Linux-only, so a Windows build
     # carries none of these cases.
     "platform-linux": "crates/linscp-platform/src/linux.rs",
+    # The platform crate's own cases: the SAF document-URI parser, the
+    # granted-folder LocalFs and the DocumentsProvider fixtures. One models
+    # shared storage, where a document id happens to spell the path, and one
+    # models a provider that does not - opaque ids, two grants, revocation, a
+    # document that is listed and then refused, duplicate display names - which
+    # is the only way to reach those paths without a device and a third-party
+    # provider. A fixture is a model of the documented contract, not a provider.
+    "platform-saf": "crates/linscp-platform/src/lib.rs",
+    # The synchronization planner's own cases: the decision a pair of existing
+    # entries produces (including a side that reports no timestamp), the
+    # entry-name and case-alias refusals, and the baseline state format.
+    "engine-sync": "crates/linscp-engine/src/sync_planner.rs",
     "platform-signals": "crates/linscp-platform/tests/signal_handling.rs",
     # The SSH/SFTP/SCP/tunnel protocol behaviour against the mock server.
     # Android runs no Rust tests, so Android rows cite other suites instead.
@@ -409,10 +421,10 @@ def check_capabilities(inventory, errors, root=ROOT):
                     expression = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
                 elif suite in ("service", "service-commands", "gui-cli",
                                "gui-shell-definitions", "gui-shell-actions",
-                               "platform-windows-acl", "platform-linux", "platform-signals", "proto-ssh", "proto-ftp",
+                               "platform-windows-acl", "platform-linux", "platform-saf", "platform-signals", "proto-ssh", "proto-ftp",
                                "proto-dav-s3", "proto-webdav", "proto-hostkey", "proto-scp",
                                "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
-                               "vault-password", "service-tabs"):
+                               "engine-sync", "vault-password", "service-tabs"):
                     # A cited case must be a #[test]/#[tokio::test] function,
                     # not merely a function of that name. A helper taking
                     # arguments is not a case: `exercise_remote_delete` was

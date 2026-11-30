@@ -219,17 +219,65 @@ the running release exposes no `webview_devtools_remote` inspection socket and
 owns no listening TCP socket, loopback or routable, while it is idle. It does
 not create an AAB.
 
+### What a granted folder is not
+
+A Storage Access Framework tree is not a directory, and the difference is not
+cosmetic. `crates/linscp-platform/src/android.rs` states the contract the Kotlin
+adapter implements, and every caller has to hold it because none of it can be
+repaired in Rust:
+
+* **Document ids belong to the provider.** Shared storage happens to use the
+  path as the id (`primary:Download/report.pdf`), so a URI leaf looks like a file
+  name. Drive and most third-party providers hand out an opaque token instead.
+  The adapter resolves a name against the provider's own child listing before it
+  builds a URI - parent by parent, so a descendant's id cannot be used to jump
+  the pane boundary - and what a create returns is the application's own
+  parent-relative URI, so a caller must never compare it with the provider's.
+  Messages name the document with `saf_display_name`, which prefers the name the
+  provider reported and falls back to the decoded URI leaf, so a refusal quotes
+  neither an opaque id nor a percent-escaped segment.
+* **A display name is not a key.** Two children may share one, and then the name
+  addresses only the first while the second is reachable by nothing a listing
+  reports; `createDocument` may also store the bytes under a different name when
+  the requested one was taken concurrently, and still report the name it was
+  asked for. Nothing here is exactly once, and on the streamed path every chunk
+  append resolves that name afresh, so the bytes can land in the other writer's
+  document.
+* **Publication is not atomic.** Opening a granted document for writing
+  truncates it, so there is no point at which a reader sees either the old
+  document or the new one and nothing in between. Callers that can choose the
+  order read the source first; that narrows the window to the write itself and
+  cannot close it.
+* **Access can be withdrawn at any moment.** A revoked grant has to fail every
+  call. Answering with an empty listing or a zero size instead would tell a
+  mirror synchronization that the user emptied the folder, and it would delete
+  the other side to match.
+* **Metadata is optional.** No size, an mtime of `0`, and no permissions, owner,
+  group or date string are all answers a provider may give, and they stay absent
+  rather than being invented for a properties row or a comparison.
+
+Two in-memory providers carry this into the host suites: one in
+`crates/linscp-platform` with opaque ids, two grants, revocation, a document
+that is listed and then refused, a size that disagrees with its bytes, duplicate
+display names and a concurrent creator, and one in `crates/linscp-service` that
+resolves a name against its listing the way the adapter does. They are a model
+of the contract above, not a provider - no third-party `DocumentsProvider` and
+no physical device has been run against either.
+
 ### A granted folder, on a real device
 
 The emulator run above proves the app reaches its own private storage through
-Rust. It says nothing about a folder the user granted, because a Storage Access
-Framework tree is handed over by a system picker that no harness can click - so
-every `platform.android-saf-*` capability is evidenced only against an
-in-memory mock in `crates/linscp-service`.
+Rust, and it grants a folder on the emulator's external-storage provider through
+DocumentsUI (`tools/android_select_saf_folder.py`) to drive the
+`platform.android-saf-*` scenarios. What it cannot say is whether another
+provider behaves the same way, and the emulator's provider is the one case where
+a document id happens to spell the path - the shapes a third-party provider
+takes are covered by the two host fixtures above and by nothing else.
 
-`tools/android_saf_smoke.sh` closes that gap by starting from a grant that
-already exists. It runs on any device or emulator with the app installed and a
-folder already granted, which makes the provider real and the run reproducible:
+`tools/android_saf_smoke.sh` closes that gap on hardware you own by starting
+from a grant that already exists. It runs on any device or emulator with the app
+installed and a folder already granted, which makes the provider real - whatever
+provider that device's picker handed over - and the run reproducible:
 the same device and the same permission produce the same result every time.
 
 ```sh

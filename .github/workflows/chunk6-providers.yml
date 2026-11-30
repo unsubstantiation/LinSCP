@@ -28,21 +28,30 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python3 tools/run_cargo_ci.py cargo test -p linscp-platform --lib 2>&1 | tee "$RUNNER_TEMP/01-platform.log"
+          python3 tools/run_cargo_ci.py cargo test -p linscp-platform --lib 2>&1 | tee "$RUNNER_TEMP/01-platform.log" || {
+            echo "::notice title=outcome platform::failed - the digest annotations name it"
+            exit 1
+          }
       - name: Opaque-id and revoked-grant service cases
         id: service
         continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
-          python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib saf_ 2>&1 | tee "$RUNNER_TEMP/02-service-saf.log"
+          python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib saf_ 2>&1 | tee "$RUNNER_TEMP/02-service-saf.log" || {
+            echo "::notice title=outcome service-saf::failed - the digest annotations name it"
+            exit 1
+          }
       - name: Workspace unit tests
         id: workspace
         continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
-          python3 tools/run_cargo_ci.py cargo test --workspace 2>&1 | tee "$RUNNER_TEMP/03-workspace.log"
+          python3 tools/run_cargo_ci.py cargo test --workspace 2>&1 | tee "$RUNNER_TEMP/03-workspace.log" || {
+            echo "::notice title=outcome workspace::failed - the digest annotations name it"
+            exit 1
+          }
       - name: Check the Android harness tools
         id: tools
         continue-on-error: true
@@ -56,6 +65,7 @@ jobs:
           # tests about how a permanent workflow is started are expected to name
           # it. Every other failure is a real result.
           if grep -E '^(FAIL|ERROR): ' "$RUNNER_TEMP/04-tools.log" | grep -v 'test_workflow_triggers'; then
+            echo "::notice title=outcome tools::failed - the digest annotations name it"
             exit 1
           fi
           tail -4 "$RUNNER_TEMP/04-tools.log"
@@ -93,7 +103,7 @@ jobs:
               picked = []
               in_block = False
               for line in lines:
-                  starts = bool(re.match(r"^(error|warning)(\[[A-Z0-9]+\])?:", line)) or line.startswith("---- ") or line.startswith("failures:") or line.startswith("test result:") or "panicked at" in line
+                  starts = bool(re.match(r"^(error|warning)(\[[A-Z0-9]+\])?:", line)) or bool(re.match(r"^(FAIL|ERROR): ", line)) or line.startswith("---- ") or line.startswith("failures:") or line.startswith("test result:") or line.startswith("AssertionError") or line.startswith("Ran ") or line.startswith("FAILED (") or "panicked at" in line
                   if starts:
                       in_block = True
                   elif in_block and not line.strip():

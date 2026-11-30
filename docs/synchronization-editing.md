@@ -31,3 +31,28 @@ The queue safety regression tests for this reporting change passed on Linux in
 [CI run 46130419500](https://github.com/unsubstantiation/LinSCP/actions/runs/46130419500).
 They exercise the reporting helper and a failed baseline write, not a full
 interrupted end-to-end synchronization or a physical device.
+
+A granted folder can lose its permission while a synchronization is in flight,
+and the withdrawal has to fail every call. A revoked grant that answered with an
+empty listing or a zero size would read to a mirror run as a folder the user
+cleared out, and the run would delete the other side to match; the grant also
+leaves the roots the app offers, and a preview over it refuses naming the loss
+and plans nothing. Host fixtures pin both, against a model of the provider
+contract in `crates/linscp-platform/src/android.rs` rather than against a
+provider, so no `DocumentsProvider`'s own behaviour on revocation is confirmed.
+
+Timestamps are optional in the same way. `DocumentsContract` guarantees no
+`LAST_MODIFIED`, a granted document can never be given the remote's time because
+setting one on a SAF document is refused, and a host that answers no `MDTM` and
+lists no modification times reports none the other way round. An unreported
+timestamp is therefore not the epoch: the bidirectional planner applies the time
+criterion only when both sides report one, which is what the one-way comparison
+already did. Reading `0` as 1970 made a first bidirectional run download over
+whatever an undated granted folder held, and re-upload everything to an undated
+host on every run that had no baseline to settle against, since no write it
+could perform would ever make the two timestamps agree. What the rule costs is
+pinned too: a change nobody can date is invisible to a time-only bidirectional
+plan even when the sizes plainly differ, so the size or checksum criterion is
+what has to be enabled to see it, and with no previous synchronization to
+attribute a difference to either side the pair is reported as the conflict it is
+rather than resolved by an unknown.
