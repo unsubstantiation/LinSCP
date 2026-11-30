@@ -96,6 +96,28 @@ jobs:
             echo "The LinSCP window did not open within 120 seconds" >&2
             exit 1
           '
+      # Survey whether WebKitGTK exposes its inspector to a packaged build, so a
+      # real navigation attempt can be driven through the shipped window instead
+      # of only through the Rust predicate's unit tests. --probe reports and never
+      # fails the job; once the channel is known this becomes a hard check.
+      - name: Probe the packaged WebKitGTK navigation guard
+        run: |
+          set -euo pipefail
+          export LINSCP_CONFIG_DIR=$(mktemp -d)
+          trap 'rm -rf "$LINSCP_CONFIG_DIR"' EXIT
+          xvfb-run -a bash -euo pipefail -c '
+            export WEBKIT_DISABLE_COMPOSITING_MODE=1
+            export WEBKIT_DISABLE_DMABUF_RENDERER=1
+            export LIBGL_ALWAYS_SOFTWARE=1
+            export WEBKIT_INSPECTOR_SERVER=127.0.0.1:9333
+            openbox >/dev/null 2>&1 &
+            wm=$!
+            sleep 1
+            target/release/linscp-gui &
+            app=$!
+            trap "kill $app $wm 2>/dev/null || true" EXIT
+            node tools/webview_navigation_smoke.mjs --port 9333 --probe --timeout 90
+          '
       - name: Exercise the portable executable on a disposable directory
         run: tools/desktop_container_gui_smoke.sh target/release/linscp-gui
 
@@ -122,6 +144,26 @@ jobs:
       - name: Exercise the packaged window, IPC listeners and blob downloads
         shell: pwsh
         run: ./tools/windows_container_gui_smoke.ps1 -Binary "$PWD/target/release/linscp-gui.exe"
+      # WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS when the host sets
+      # its own browser arguments, which wry does. Survey the channel before
+      # relying on it: --probe reports what it found and never fails the job.
+      - name: Probe the packaged WebView2 navigation guard
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('linscp-navigation-probe-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $env:LINSCP_CONFIG_DIR = Join-Path $root 'configuration'
+          New-Item -ItemType Directory -Force -Path $env:LINSCP_CONFIG_DIR | Out-Null
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
+          $app = Start-Process -FilePath "$PWD/target/release/linscp-gui.exe" -WorkingDirectory $root -PassThru
+          try {
+            node tools/webview_navigation_smoke.mjs --port 9333 --probe --timeout 90
+          } finally {
+            $app.Refresh()
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+            Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          }
 
   android:
     runs-on: ubuntu-24.04

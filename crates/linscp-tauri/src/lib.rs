@@ -606,7 +606,7 @@ fn build_native_app_with_bridge(
     // cannot replace the UI in the process that holds the vault and the IPC
     // commands, and cannot turn the window into a browser for a remote origin.
     let builder = builder.plugin(
-        tauri::plugin::Builder::new("linscp-navigation")
+        tauri::plugin::Builder::<tauri::Wry, ()>::new("linscp-navigation")
             .on_navigation(|_webview, url| navigation::allow_webview_navigation(url.as_str()))
             .build(),
     );

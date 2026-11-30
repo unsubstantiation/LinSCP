@@ -1108,6 +1108,39 @@ async function evaluate(expression, timeout = 10000) {
     socket.send(JSON.stringify({id, method: 'Runtime.evaluate', params: {expression, awaitPromise: true, returnByValue: true}}));
   });
 }
+// A packaged WebView that accepts a remote document puts untrusted page script
+// in the process holding the vault, the SSH keys and every IPC command, and the
+// shipped CSP allows inline scripts, so the document's own markup is not a
+// defense. The navigation policy is a Rust predicate, but only this run proves
+// the installed APK actually consults it: it drives a real navigation and a real
+// window.open through the device WebView and refuses to accept a moved document.
+async function verifyNavigationGuard(summary) {
+  const documentState = async () => JSON.parse((await evaluate(
+    'JSON.stringify({href: location.href, title: document.title, ready: document.readyState, transport: window.LinSCPTransport?.mode ?? null})'
+  )).result?.result?.value ?? 'null');
+  const pageTargets = async () => (await (await fetch('http://127.0.0.1:9222/json')).json())
+    .filter(item => item.type === 'page');
+  const before = await documentState();
+  assert.ok(before?.href?.includes('tauri.localhost'),
+    `unexpected WebView document before the navigation probe: ${JSON.stringify(before)}`);
+  assert.equal(before.transport, 'tauri', 'WebView lost the Tauri transport before the navigation probe');
+  assert.equal((await pageTargets()).length, 1, 'expected exactly one WebView page before the navigation probe');
+  await evaluate(
+    "(() => { setTimeout(() => { location.href = 'https://example.com/'; window.open('https://evil.example.test/window.html', '_blank'); }, 0); return true; })()",
+    10000);
+  await new Promise(resolve => setTimeout(resolve, 5000));
+  const after = await documentState();
+  assert.equal(after?.href, before.href,
+    `packaged WebView left the application document: ${JSON.stringify(after)}`);
+  assert.equal(after?.transport, 'tauri',
+    'the application document lost its Tauri transport after a refused navigation');
+  assert.equal(after?.ready, 'complete', `WebView document after the navigation probe: ${JSON.stringify(after)}`);
+  const targets = await pageTargets();
+  assert.equal(targets.length, 1,
+    `window.open produced another WebView page: ${JSON.stringify(targets.map(item => item.url))}`);
+  summary.navigationGuardRefusedRemoteDocument = true;
+  summary.navigationGuardRefusedNewWindow = true;
+}
 // Tauri can navigate its initial document while the DevTools endpoint is
 // already available. Only start mutating state after two stable ready probes.
 let stable = 0;
@@ -1118,8 +1151,9 @@ for (let i = 0; i < 60 && stable < 2; i++) {
 }
 assert.equal(stable, 2, 'WebView did not become ready');
 const reply = await evaluate(expression, ['backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen', 'interruption-export', 'interruption-import', 'full-interruption-import', 'interruption-recover'].includes(phase) ? 300000 : 120000);
-socket.close();
 if (reply.error || reply.result?.exceptionDetails) throw new Error(JSON.stringify(reply));
+if (phase === 'initial') await verifyNavigationGuard(reply.result.result.value);
+socket.close();
 if (phase === 'portable-export' || phase === 'interruption-export') {
   const value = reply.result.result.value;
   assert.ok(typeof value.portableData?.backupBase64 === 'string' && value.portableData.backupBase64.length > 0, 'portable backup missing');
