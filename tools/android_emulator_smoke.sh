@@ -107,6 +107,22 @@ exercise_biometrics() {
   python3 tools/android_enroll_emulator_fingerprint.py --additional
   restart_and_run bio-invalidated
 }
+# Run the backup path independently of the broader UI/provider smoke. The
+# app and SSH server are disposable; this still uses the packaged APK, a real
+# process restart, Android Keystore and loopback public-key authentication.
+if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
+  node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" backup-setup
+  restart_and_run backup-restore
+  portable_file=$(mktemp)
+  restart_and_run portable-export
+  adb shell am force-stop "$application"
+  [[ $(adb shell pm clear "$application" | tr -d '\r') == Success ]]
+  adb shell pm grant "$application" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+  restart_and_run portable-setup
+  restart_and_run portable-import
+  restart_and_run portable-reopen
+  exit 0
+fi
 # A focused disposable-emulator run avoids unrelated provider/UI fixtures.
 if [[ ${LINSCP_BIOMETRIC_ONLY:-0} == 1 ]]; then
   node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" bio-setup

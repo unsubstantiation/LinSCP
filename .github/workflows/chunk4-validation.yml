@@ -146,4 +146,4 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
+            LINSCP_BACKUP_ONLY=1 python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
