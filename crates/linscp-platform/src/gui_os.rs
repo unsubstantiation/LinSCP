@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::terminal::local_ymdhms;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-use crate::write_private_file_atomic;
+use crate::write_owner_only_file_atomic;
 use crate::{sys, PlatformError};
 
 /// Best-effort file change detection for an upload followed by deletion.
@@ -453,7 +453,9 @@ fn install_on_this_platform(
         // containing `&` would still be split - but it fails only for a name
         // Explorer itself passed unquoted, and it never mangles a normal selection.
         let body = format!("@echo off\r\n\"{exec_path}\" --shell-upload %*\r\n");
-        write_private_file_atomic(&sendto, body.as_bytes()).map_err(|e| e.to_string())?;
+        // Explorer's *Send To* folder belongs to Windows, not to LinSCP: protect
+        // the wrapper itself and leave the directory's DACL exactly as it was.
+        write_owner_only_file_atomic(&sendto, body.as_bytes()).map_err(|e| e.to_string())?;
         Ok(vec![(
             "Windows Explorer (Send To)".to_string(),
             sendto.display().to_string(),
@@ -517,7 +519,9 @@ exit 0\n"
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            write_private_file_atomic(&path, body.as_bytes()).map_err(|e| e.to_string())?;
+            // These directories belong to Dolphin, Files and Nemo. LinSCP protects
+            // the definition it writes and never rewrites their permissions.
+            write_owner_only_file_atomic(&path, body.as_bytes()).map_err(|e| e.to_string())?;
             #[cfg(unix)]
             if executable {
                 use std::os::unix::fs::PermissionsExt;
@@ -865,6 +869,47 @@ mod shell_integration_tests {
                 .permissions()
                 .mode();
             assert_eq!(mode & 0o111, 0o100, "the script must be executable");
+        }
+        let _ = std::fs::remove_dir_all(&data_home);
+    }
+
+    /// The definition directories belong to Dolphin, Files and Nemo, and on Windows
+    /// the *Send To* folder belongs to Explorer. Installing must protect the file
+    /// LinSCP writes and leave those directories' own permissions untouched, so a
+    /// menu definition can never be the reason another application loses access.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn installing_definitions_does_not_rewrite_file_manager_directory_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = data_home_lock();
+        let data_home = scratch_data_home("directory-modes");
+        let directories = [
+            data_home.join("kio").join("servicemenus"),
+            data_home.join("nautilus").join("scripts"),
+            data_home.join("nemo").join("actions"),
+        ];
+        for directory in &directories {
+            std::fs::create_dir_all(directory).expect("scratch definition directory");
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o755))
+                .expect("a group-readable definition directory");
+        }
+        let previous = std::env::var_os("XDG_DATA_HOME");
+        std::env::set_var("XDG_DATA_HOME", &data_home);
+        let installed = install_shell_integration(Path::new("/opt/linscp/linscp-gui"));
+        match previous {
+            Some(value) => std::env::set_var("XDG_DATA_HOME", value),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+        let installed = installed.expect("install into the scratch directory");
+        assert_eq!(installed.len(), directories.len(), "{installed:?}");
+        for directory in &directories {
+            let mode = std::fs::metadata(directory).expect("metadata").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755, "{} was rewritten to {mode:o}", directory.display());
+        }
+        // The definitions themselves stay private: group and others get nothing.
+        for (_, path, _) in &installed {
+            let mode = std::fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+            assert!(matches!(mode, 0o600 | 0o700), "{path} is {mode:o}");
         }
         let _ = std::fs::remove_dir_all(&data_home);
     }
