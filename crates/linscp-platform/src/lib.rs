@@ -2068,7 +2068,12 @@ mod tests {
     /// * document ids are opaque tokens unrelated to names, and both an id URI
     ///   and a display-name URI resolve - by id first, then by name among the
     ///   parent's own children with the first match winning, exactly as the
-    ///   adapter's `resolveDocument` does;
+    ///   adapter's `resolveDocument` does. The walk is parent by parent, so an
+    ///   id only ever resolves for a direct child of the grant and a descendant's
+    ///   id is refused, which is what keeps a URI inside its pane;
+    /// * what a create or a listing hands back is therefore a URI built from the
+    ///   display name, never from an id, so no caller above the bridge can hold
+    ///   the provider's own handle on a nested document;
     /// * two children may share one display name, which no name can separate;
     /// * a grant can be revoked mid-operation, and every call then fails
     ///   instead of answering with an empty listing or a zero size;
@@ -2176,7 +2181,9 @@ mod tests {
         }
 
         /// Adds a document under `parent` (a tree URI or a folder URI) and
-        /// returns the provider's own URI for it, whose leaf is the opaque id.
+        /// returns the URI the application holds for it, which is built from the
+        /// display name: a listing reports names, never ids, so a name chain is
+        /// the only handle anything above the bridge ever has.
         fn seed(&self, parent: &str, name: &str, bytes: Option<Vec<u8>>) -> String {
             let id = self.new_id();
             self.docs.lock().unwrap().insert(
@@ -2185,7 +2192,7 @@ mod tests {
             );
             let parent_key = self.parent_key(parent);
             self.children.lock().unwrap().entry(parent_key).or_default().push(id.clone());
-            self.uri_for(parent, &id)
+            Self::name_uri(parent, name)
         }
 
         fn seed_file(&self, parent: &str, name: &str, bytes: &[u8]) -> String {
@@ -2211,12 +2218,41 @@ mod tests {
             }
         }
 
-        /// The provider's own URI for a document: the tree plus its opaque id,
-        /// with none of the parent chain in it, because an opaque id has no
-        /// chain to spell.
+        /// The provider's own URI for a document id: the granted tree plus that
+        /// id, with none of the parent chain in it, because an opaque id has no
+        /// chain to spell. `resolveDocument` builds exactly this, and so does
+        /// `DocumentsContract.renameDocument`. It is *not* what a create returns
+        /// to the application, and for a document that is not a direct child of
+        /// the grant it does not resolve at all: the walk is parent by parent,
+        /// so a descendant's id cannot be used to jump the pane boundary.
         fn uri_for(&self, anywhere_in_tree: &str, id: &str) -> String {
             let parsed = parse_saf_document_uri(anywhere_in_tree).expect("a granted tree URI");
             format!("{}/document/{}", parsed.tree_uri(), encode_saf_segment(id))
+        }
+
+        /// The provider's own URI for the document an application URI addresses,
+        /// which is the handle the application can never build for itself.
+        fn id_uri(&self, uri: &str) -> String {
+            let id = self.resolve(uri).expect("the document is there to be identified");
+            self.uri_for(uri, &id)
+        }
+
+        /// The provider's own URI for the `nth` child of `parent` that reports
+        /// `name`. Two children may report one display name, and then the id is
+        /// the only way to tell them apart - which is why the fixture offers it
+        /// and the application cannot.
+        fn nth_id_uri(&self, parent: &str, name: &str, nth: usize) -> String {
+            let key = self.parent_key(parent);
+            let kids = self.children.lock().unwrap().get(&key).cloned().unwrap_or_default();
+            let id = {
+                let docs = self.docs.lock().unwrap();
+                kids.iter()
+                    .filter(|id| docs.get(*id).map(|doc| doc.display_name == name).unwrap_or(false))
+                    .nth(nth)
+                    .cloned()
+            }
+            .unwrap_or_else(|| panic!("no document named '{name}' under '{parent}'"));
+            self.uri_for(parent, &id)
         }
 
         /// The name-based URI the application builds for a child, which is what
@@ -2286,10 +2322,18 @@ mod tests {
 
         /// Creates a document under `parent_key`, honouring a contested name the
         /// way `createDocument` does: the bytes are stored, under a display name
-        /// that is not the one that was asked for.
-        fn create(&self, parent_uri: &str, parent_key: &str, name: &str, bytes: Option<Vec<u8>>) -> String {
+        /// that is not the one that was asked for. Returns the provider's id.
+        fn create(&self, parent_key: &str, name: &str, bytes: Option<Vec<u8>>) -> String {
             let stored = if self.is_contested(name) {
-                format!("{name} (1)")
+                // `createDocument` does not fail on a collision: it picks the
+                // next free name, so a second writer gets `(1)` and a third
+                // `(2)`, and the caller is told about neither.
+                let taken: std::collections::HashSet<String> =
+                    self.docs.lock().unwrap().values().map(|doc| doc.display_name.clone()).collect();
+                (1u32..)
+                    .map(|n| format!("{name} ({n})"))
+                    .find(|candidate| !taken.contains(candidate))
+                    .unwrap_or_else(|| name.to_string())
             } else {
                 name.to_string()
             };
@@ -2303,7 +2347,7 @@ mod tests {
             if is_folder {
                 self.children.lock().unwrap().insert(id.clone(), Vec::new());
             }
-            self.uri_for(parent_uri, &id)
+            id
         }
 
         fn find_child(&self, parent_key: &str, name: &str) -> Option<String> {
@@ -2338,7 +2382,11 @@ mod tests {
         fn list_tree(&self, tree_uri: &str) -> Result<Vec<FileEntry>, PlatformError> {
             let parent = self.resolve(tree_uri)?;
             let kids = self.children.lock().unwrap().get(&parent).cloned().unwrap_or_default();
-            kids.iter().map(|id| self.entry_for(id)).collect()
+            let mut entries: Vec<FileEntry> = kids.iter().map(|id| self.entry_for(id)).collect::<Result<_, _>>()?;
+            // The adapter sorts a listing by display name, which is not the
+            // order the provider's ids happen to be stored in.
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok(entries)
         }
         fn stat_uri(&self, uri: &str) -> Result<FileEntry, PlatformError> {
             self.entry_for(&self.resolve(uri)?)
@@ -2414,9 +2462,15 @@ mod tests {
                         "a folder already has that name: {name}"
                     )));
                 }
-                return Ok(self.uri_for(parent_uri, &id));
+            } else {
+                self.create(&parent, name, Some(data.to_vec()));
             }
-            Ok(self.create(parent_uri, &parent, name, Some(data.to_vec())))
+            // The adapter returns the app's own parent-relative URI, not the
+            // provider's flattened document id, so that the chunk appends that
+            // follow resolve through the same parent. What it therefore reports
+            // is the name that was asked for, whether or not the provider used
+            // it - see `a_concurrent_creator_takes_the_name…`.
+            Ok(Self::name_uri(parent_uri, name))
         }
         fn begin_write_uri(&self, parent_uri: &str, name: &str) -> Result<String, PlatformError> {
             // Opening a granted document for writing truncates it, which is what
@@ -2456,9 +2510,12 @@ mod tests {
                         "an item already has that name: {name}"
                     )));
                 }
-                return Ok(self.uri_for(parent_uri, &id));
+            } else {
+                self.create(&parent, name, None);
             }
-            Ok(self.create(parent_uri, &parent, name, None))
+            // As with a write: the adapter keeps the structured parent chain so
+            // nested operations below this folder still resolve.
+            Ok(Self::name_uri(parent_uri, name))
         }
         fn delete_uri(&self, uri: &str) -> Result<(), PlatformError> {
             let id = self.resolve(uri)?;
@@ -2484,12 +2541,22 @@ mod tests {
         fn rename_uri(&self, uri: &str, new_name: &str) -> Result<String, PlatformError> {
             let id = self.resolve(uri)?;
             self.docs.lock().unwrap().get_mut(&id).unwrap().display_name = new_name.to_string();
-            // An opaque provider keeps the same document id across a rename:
-            // only the display name changed, so the URI is unchanged too. A
-            // caller must not assume either way, because shared storage does the
-            // opposite - there the id *is* the path.
+            // `DocumentsContract.renameDocument` answers with the provider's own
+            // tree-based URI for the renamed document, and a provider is free to
+            // give it a new id: shared storage does, because there the id *is*
+            // the path. This one keeps its id, which no caller may assume
+            // either way. Nothing above the bridge uses the answer - `saf_rename`
+            // discards it - because the app's next URI for this document is the
+            // one it builds from the new display name.
             Ok(self.uri_for(uri, &id))
         }
+    }
+
+    /// The display names a listing reports, in the order the adapter sorted
+    /// them. Ids never appear here, which is the whole point: nothing above the
+    /// bridge can build one.
+    fn names(fs: &NativeLocalFs, uri: &str) -> Vec<String> {
+        fs.list_dir(uri).unwrap().iter().map(|entry| entry.name.clone()).collect()
     }
 
     /// A provider whose ids are opaque still has to be usable through the
@@ -2500,36 +2567,41 @@ mod tests {
         let bridge = std::sync::Arc::new(ProviderSaf::new());
         let fs = NativeLocalFs::with_saf(bridge.clone());
 
-        let seeded = bridge.seed_file(OPAQUE_TREE_A, "budget.xlsx", b"spreadsheet");
-        // The provider's own URI carries an id with nothing of the name in it.
-        assert!(seeded.contains("/document/"), "{seeded}");
-        assert!(!seeded.contains("budget"), "{seeded}");
-        assert_eq!(fs.read_bytes(&seeded).unwrap(), b"spreadsheet");
-        // So does the name-based URI the application builds for the same
-        // document, which is what a pane, a copy and a sync all pass around.
-        let by_name = ProviderSaf::name_uri(OPAQUE_TREE_A, "budget.xlsx");
+        // What a listing gives the application to hold: a URI built from the
+        // display name, because a listing reports names and never ids.
+        let by_name = bridge.seed_file(OPAQUE_TREE_A, "budget.xlsx", b"spreadsheet");
+        assert_eq!(by_name, ProviderSaf::name_uri(OPAQUE_TREE_A, "budget.xlsx"));
         assert_eq!(fs.read_bytes(&by_name).unwrap(), b"spreadsheet");
         assert_eq!(fs.stat(&by_name).unwrap().name, "budget.xlsx");
 
-        // A listing reports display names, so a nested URI the app builds from
-        // them resolves through the provider's own child listing.
+        // The provider's own handle on the same document carries an id with
+        // nothing of the name in it, and it resolves too - a direct child's id
+        // is listed under the grant, which is the shared-storage shape winning.
+        let by_id = bridge.id_uri(&by_name);
+        assert!(by_id.contains("/document/"), "{by_id}");
+        assert!(!by_id.contains("budget"), "{by_id}");
+        assert_eq!(fs.read_bytes(&by_id).unwrap(), b"spreadsheet");
+
+        // A nested document is reachable the same way a listing reaches it: one
+        // name segment per level, each resolved against that folder's children.
         let folder = bridge.seed_folder(OPAQUE_TREE_A, "2026");
         let nested = bridge.seed_file(&folder, "january.pdf", b"report");
-        let nested_by_name = ProviderSaf::name_uri(
-            &ProviderSaf::name_uri(OPAQUE_TREE_A, "2026"),
-            "january.pdf",
-        );
-        assert_eq!(fs.read_bytes(&nested_by_name).unwrap(), b"report");
         assert_eq!(fs.read_bytes(&nested).unwrap(), b"report");
-        let listed = fs.list_dir(&ProviderSaf::name_uri(OPAQUE_TREE_A, "2026")).unwrap();
+        let listed = fs.list_dir(&folder).unwrap();
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(listed[0].name, "january.pdf");
 
-        // A descendant's id does not resolve from the tree root: the walk is
-        // parent by parent, so an id cannot be used to jump the pane boundary.
-        let leaf_id = nested.rsplit('/').next().unwrap();
-        let jumped = format!("{OPAQUE_TREE_A}/document/{leaf_id}");
-        assert!(fs.stat(&jumped).is_err(), "an id from a subfolder is not a child of the grant");
+        // Its id does not resolve. The walk is parent by parent, so a
+        // descendant's opaque id is not a child of the grant and the adapter
+        // refuses it: that refusal is what keeps a URI from jumping the pane
+        // boundary, and it is why nothing above the bridge can hold an id URI
+        // for a nested document at all.
+        let nested_id = bridge.id_uri(&nested);
+        assert!(!nested_id.contains("2026"), "an opaque id spells no chain: {nested_id}");
+        assert!(
+            fs.stat(&nested_id).is_err(),
+            "a descendant's id is not a child of the grant: {nested_id}"
+        );
 
         // Every message about an over-cap document names the display name, and
         // falls back to the decoded URI leaf only when the provider gave none.
@@ -2538,8 +2610,8 @@ mod tests {
         let refusal = saf_document_too_large(&saf_display_name(&info.name, &by_name), info.size);
         assert!(refusal.contains("budget.xlsx"), "{refusal}");
         assert!(!refusal.contains("/document/"), "a refusal must not quote an id: {refusal}");
-        let nameless = saf_display_name("", &seeded);
-        assert_eq!(nameless, seeded.rsplit('/').next().unwrap(), "the fallback is the decoded leaf");
+        let nameless = saf_display_name("", &by_id);
+        assert_eq!(nameless, by_id.rsplit('/').next().unwrap(), "the fallback is the decoded leaf");
     }
 
     /// A grant withdrawn mid-operation has to fail closed on every call. The
@@ -2691,10 +2763,12 @@ mod tests {
     fn metadata_a_provider_does_not_report_is_absent_rather_than_invented() {
         let bridge = std::sync::Arc::new(ProviderSaf::new());
         let fs = NativeLocalFs::with_saf(bridge.clone());
-        let seeded = bridge.seed_file(OPAQUE_TREE_A, "notes.txt", b"0123456789A");
-        let by_name = ProviderSaf::name_uri(OPAQUE_TREE_A, "notes.txt");
+        let by_name = bridge.seed_file(OPAQUE_TREE_A, "notes.txt", b"0123456789A");
+        // The same document under the provider's own handle: both have to carry
+        // exactly the metadata the provider reports, and no more.
+        let by_id = bridge.id_uri(&by_name);
 
-        for uri in [&seeded, &by_name] {
+        for uri in [&by_id, &by_name] {
             let info = fs.stat(uri).unwrap();
             assert_eq!(info.name, "notes.txt", "the display name is the provider's");
             assert_eq!(info.size, 11, "a real size is the document's own length");
@@ -2732,8 +2806,12 @@ mod tests {
     #[test]
     fn duplicate_display_names_resolve_to_the_first_document_and_the_second_is_unreachable_by_name() {
         let bridge = std::sync::Arc::new(ProviderSaf::new());
-        let first = bridge.seed_file(OPAQUE_TREE_A, "report.pdf", b"the first report");
-        let second = bridge.seed_file(OPAQUE_TREE_A, "report.pdf", b"the second report");
+        bridge.seed_file(OPAQUE_TREE_A, "report.pdf", b"the first report");
+        bridge.seed_file(OPAQUE_TREE_A, "report.pdf", b"the second report");
+        // The ids are the only handles that tell them apart, and a listing - the
+        // only place a caller could get an id from - reports names.
+        let first = bridge.nth_id_uri(OPAQUE_TREE_A, "report.pdf", 0);
+        let second = bridge.nth_id_uri(OPAQUE_TREE_A, "report.pdf", 1);
         assert_ne!(first, second, "the provider gave them different ids");
         let fs = NativeLocalFs::with_saf(bridge.clone());
 
@@ -2746,13 +2824,11 @@ mod tests {
         // The id is the only handle on the second one, and an id is only
         // reachable from a listing - which reports names, not ids.
         assert_eq!(fs.read_bytes(&second).unwrap(), b"the second report");
-        let listed: Vec<String> = fs
-            .list_dir(OPAQUE_TREE_A)
-            .unwrap()
-            .iter()
-            .map(|entry| entry.name.clone())
-            .collect();
-        assert_eq!(listed, vec!["report.pdf".to_string(), "report.pdf".to_string()]);
+        assert_eq!(
+            names(&fs, OPAQUE_TREE_A),
+            vec!["report.pdf".to_string(), "report.pdf".to_string()],
+            "a listing cannot tell them apart either"
+        );
         // Writing by name replaces the first and leaves the second alone: what
         // the user sees is a save that did not save the file they meant.
         fs.write_bytes_atomic(&by_name, b"replacement").unwrap();
@@ -2776,8 +2852,13 @@ mod tests {
         bridge.contest_name("fresh.dat");
         let by_name = ProviderSaf::name_uri(OPAQUE_TREE_A, "fresh.dat");
 
-        // The adapter's lookup missed it, so the provider renamed ours.
-        fs.write_bytes_atomic(&by_name, b"our bytes").unwrap();
+        // The adapter's lookup missed it, so the provider renamed ours - and a
+        // create still reports the name that was asked for, because the URI it
+        // hands back is the app's own parent-relative one, not the provider's.
+        let reported =
+            android::SafBridge::write_uri_bytes(&*bridge, OPAQUE_TREE_A, "fresh.dat", b"our bytes")
+                .unwrap();
+        assert_eq!(reported, by_name, "a create reports the name it was asked for");
 
         assert_eq!(
             fs.read_bytes(&by_name).unwrap(),
@@ -2785,16 +2866,49 @@ mod tests {
             "the name the caller wrote to now resolves to the other writer's document"
         );
         assert_eq!(bridge.stored("fresh.dat (1)").as_deref(), Some(b"our bytes".as_slice()));
-        let listed: Vec<String> = fs
-            .list_dir(OPAQUE_TREE_A)
-            .unwrap()
-            .iter()
-            .map(|entry| entry.name.clone())
-            .collect();
         assert_eq!(
-            listed,
+            names(&fs, OPAQUE_TREE_A),
             vec!["fresh.dat".to_string(), "fresh.dat (1)".to_string()],
             "both documents are visible, and only one of them is ours"
         );
+
+        // The streamed path a download takes makes the divergence worse. The
+        // adapter returns the app's name URI from `begin_write_uri` so that the
+        // appends that follow resolve through the same parent, and each of them
+        // therefore resolves the contested name afresh: the chunks land in the
+        // other writer's document, while the one the provider created for this
+        // publication keeps the empty bytes `begin_write_uri` truncated it to.
+        let stage = std::env::temp_dir().join(format!(
+            "linscp-contested-stage-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&stage, b"published bytes").unwrap();
+        assert_eq!(fs.publish_from_file(&stage, &by_name).unwrap(), 15);
+        assert_eq!(
+            bridge.stored("fresh.dat").as_deref(),
+            Some(b"what the other writer storedpublished bytes".as_slice()),
+            "the appends resolved the contested name to the other writer's document"
+        );
+        assert_eq!(
+            bridge.stored("fresh.dat (1)").as_deref(),
+            Some(b"our bytes".as_slice()),
+            "the earlier write is untouched: it is a different document again"
+        );
+        assert_eq!(
+            bridge.stored("fresh.dat (2)").as_deref(),
+            Some(b"".as_slice()),
+            "the document this publication created is the one that stayed empty"
+        );
+        assert_eq!(
+            names(&fs, OPAQUE_TREE_A),
+            vec![
+                "fresh.dat".to_string(),
+                "fresh.dat (1)".to_string(),
+                "fresh.dat (2)".to_string()
+            ],
+            "three documents are visible and nothing above the bridge can say which one was written"
+        );
+        let _ = std::fs::remove_file(&stage);
     }
 }

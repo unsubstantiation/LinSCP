@@ -18,9 +18,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev
-      # Every step reports its own outcome instead of stopping the job, so one
-      # run names the failures of both the platform crate and the whole
-      # workspace. The annotation step at the end is what fails the job.
+      # Every step reports its own outcome instead of stopping the job, because
+      # `cargo test --workspace` aborts at the first crate whose tests fail and
+      # would otherwise hide the crates after it. The digest step at the end is
+      # what fails the job.
       - name: Granted-folder provider fixtures
         id: platform
         continue-on-error: true
@@ -28,36 +29,43 @@ jobs:
         run: |
           set -o pipefail
           python3 tools/run_cargo_ci.py cargo test -p linscp-platform --lib 2>&1 | tee "$RUNNER_TEMP/01-platform.log"
+      - name: Opaque-id and revoked-grant service cases
+        id: service
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib saf_ 2>&1 | tee "$RUNNER_TEMP/02-service-saf.log"
       - name: Workspace unit tests
         id: workspace
         continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
-          python3 tools/run_cargo_ci.py cargo test --workspace 2>&1 | tee "$RUNNER_TEMP/02-workspace.log"
+          python3 tools/run_cargo_ci.py cargo test --workspace 2>&1 | tee "$RUNNER_TEMP/03-workspace.log"
       - name: Check the Android harness tools
         id: tools
         continue-on-error: true
         shell: bash
         run: |
-          python3 -m unittest discover -s tools/tests -p 'test_*.py' > "$RUNNER_TEMP/03-tools.log" 2>&1 || true
-          grep -qE '^Ran [0-9]{3,} tests' "$RUNNER_TEMP/03-tools.log" || {
-            echo "the harness suite never ran"; cat "$RUNNER_TEMP/03-tools.log"; exit 1;
+          python3 -m unittest discover -s tools/tests -p 'test_*.py' > "$RUNNER_TEMP/04-tools.log" 2>&1 || true
+          grep -qE '^Ran [0-9]{3,} tests' "$RUNNER_TEMP/04-tools.log" || {
+            echo "the harness suite never ran"; cat "$RUNNER_TEMP/04-tools.log"; exit 1;
           }
           # This workflow is temporary and push-triggered, so the two policy
           # tests about how a permanent workflow is started are expected to name
           # it. Every other failure is a real result.
-          if grep -E '^(FAIL|ERROR): ' "$RUNNER_TEMP/03-tools.log" | grep -v 'test_workflow_triggers'; then
+          if grep -E '^(FAIL|ERROR): ' "$RUNNER_TEMP/04-tools.log" | grep -v 'test_workflow_triggers'; then
             exit 1
           fi
-          tail -4 "$RUNNER_TEMP/03-tools.log"
+          tail -4 "$RUNNER_TEMP/04-tools.log"
       - name: Put the failures into the run annotations
-        if: steps.platform.outcome != 'success' || steps.workspace.outcome != 'success' || steps.tools.outcome != 'success'
+        if: steps.platform.outcome != 'success' || steps.service.outcome != 'success' || steps.workspace.outcome != 'success' || steps.tools.outcome != 'success'
         shell: bash
         env:
           LOG_DIR: ${{ runner.temp }}
           JOB_OS: ${{ matrix.os }}
-          OUTCOMES: platform=${{ steps.platform.outcome }} workspace=${{ steps.workspace.outcome }} tools=${{ steps.tools.outcome }}
+          OUTCOMES: platform=${{ steps.platform.outcome }} service=${{ steps.service.outcome }} workspace=${{ steps.workspace.outcome }} tools=${{ steps.tools.outcome }}
         run: |
           python3 - <<'PY'
           import glob
@@ -66,13 +74,15 @@ jobs:
 
           log_dir = os.environ["LOG_DIR"]
           label = os.environ["JOB_OS"].split("-")[0]
-          budget = 9 * 2500
+          per_log = 7000
           digest = []
 
           def keep(line):
-              # Drop the source excerpt and the bare gutter rustc prints around
-              # an error: the message, the location, the span and the notes are
-              # what identifies the fix, and annotations are size limited.
+              # Drop the annotation commands run_cargo_ci.py already printed into
+              # the same log, and rustc's source excerpt: the message, the
+              # location, the span and the notes are what identify a fix.
+              if line.startswith("::"):
+                  return False
               if re.match(r"^\s*\d+\s*\|", line) or re.match(r"^\s*\|\s*$", line):
                   return False
               return True
@@ -91,12 +101,13 @@ jobs:
                   if in_block and keep(line):
                       picked.append(line)
               if picked:
-                  digest.append("[%s]\n%s" % (os.path.basename(path), "\n".join(picked)))
+                  body = "\n".join(picked)
+                  digest.append("[%s]\n%s" % (os.path.basename(path), body[:per_log]))
           text = "\n".join(digest)
           if not text.strip():
               text = "no failure line was found; logs were %s" % sorted(os.listdir(log_dir))
           print("outcomes:", os.environ["OUTCOMES"])
-          for index in range(0, min(len(text), budget), 2500):
+          for index in range(0, min(len(text), 9 * 2500), 2500):
               chunk = text[index:index + 2500]
               message = chunk.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               print("::error title=%s failures %02d::%s" % (label, index // 2500 + 1, message))
