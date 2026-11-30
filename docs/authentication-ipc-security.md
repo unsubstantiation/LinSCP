@@ -69,6 +69,31 @@ These are entry-point smoke checks: they do not isolate the IPC from another
 process running as the same user, and they do not place hostile content in the
 WebView.
 
+**Packaged Android surface.** The Android app has no activation socket - its IPC
+is the in-process bridge - so `tools/check_android_listeners.py` requires the
+installed package to own no TCP listener at all while it is idle: once straight
+after launch, and again after the emulator smoke's transfers, tabs and vault
+work ([run 46363650298](https://github.com/unsubstantiation/LinSCP/actions/runs/46363650298)).
+Listeners are attributed through the UID column of `/proc/net/tcp` and
+`/proc/net/tcp6`, because `/proc/<pid>/fd` cannot be read across UIDs on a
+device; the WebView's sandboxed renderers run under isolated UIDs that Android
+denies the INTERNET permission, so they cannot own a socket. The claim is about
+the idle surface, not that the application never listens: active FTP (PORT/EPRT)
+binds the interface it talks to the server from for the length of one data
+transfer, and tunnels and port forwards bind loopback, both by user choice.
+Because an attribution filter that matched nothing would pass for the wrong
+reason, the harness hands the check the port it reversed through adb, and the
+check fails unless adbd appears listening on it as somebody else. The artifact
+that actually ships is checked the same way by `tools/android_release_launch_check.sh`,
+which already refused a debuggable package and now also refuses a
+`webview_devtools_remote_<pid>` socket - the inspection channel the smoke test
+drives, enabled only under `BuildConfig.DEBUG`, whose absence in a release build
+is what keeps the vault window unscriptable by whoever can reach the device - and
+then runs the listener check against a control port it reverses itself. Those
+release assertions run where a signed APK is built rather than on every branch
+push, so branch CI proves the debug build's surface and the static tests in
+`tools/tests/test_android_release_signing.py` keep the release script honest.
+
 **Private file permissions.** On Windows every atomically written private file
 now receives its own protected owner-only DACL at creation instead of inheriting
 its parent's, so the activation record (which holds the IPC token), exported keys

@@ -347,6 +347,40 @@ class RepositoryConfigurationTests(unittest.TestCase):
             self.assertIn(expected, docs)
 
 
+class ReleaseLaunchCheckTests(unittest.TestCase):
+    """What the artifact that ships has to prove on a device.
+
+    The emulator smoke test drives the WebView through a DevTools socket, which
+    only the debuggable build has, so every runtime assertion it makes is about
+    an artifact nobody installs. The release launch check is the one place the
+    signed APK is examined while it runs; these are the assertions it has to
+    keep making, checked statically because the script needs a device.
+    """
+
+    def check(self):
+        return (ROOT / 'tools/android_release_launch_check.sh').read_text(encoding='utf-8')
+
+    def test_the_release_build_exposes_no_webview_inspection_socket(self):
+        script = self.check()
+        # `run-as` answers whether the package is debuggable, and the DevTools
+        # socket answers whether the running WebView can be scripted.
+        self.assertIn('run-as "$application" pwd', script)
+        self.assertIn('/proc/net/unix', script)
+        self.assertIn('webview_devtools_remote_${pid}', script)
+        # A process id is a prefix of another one; without the boundary another
+        # app's inspection socket would stand in for this build's.
+        self.assertIn('webview_devtools_remote_${pid}\\b', script)
+
+    def test_the_release_build_listens_on_nothing_while_idle(self):
+        script = self.check()
+        self.assertIn('tools/check_android_listeners.py "$application"', script)
+        # Without a control row an empty result proves nothing, so the check has
+        # to be handed a listener that belongs to somebody else.
+        self.assertIn('adb reverse "tcp:$control_port" "tcp:$control_port"', script)
+        self.assertIn('--foreign-listener "$control_port"', script)
+        self.assertIn('adb reverse --remove "tcp:$control_port"', script)
+
+
 @unittest.skipUnless(shutil.which('keytool'), 'needs a JDK to create a keystore')
 class KeytoolIntegrationTests(unittest.TestCase):
     """The real keytool on a real keystore, because the parser above reads it.

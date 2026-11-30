@@ -65,4 +65,20 @@ if adb shell run-as "$application" pwd >/dev/null 2>&1; then
   echo "$application is debuggable; a signed release build must not be" >&2
   exit 1
 fi
-echo "Signed release APK installs and runs as $application ($data_dir), not debuggable"
+# The DevTools socket is what lets CI drive the debug build's WebView. The
+# artifact that ships must not have one, or whoever can reach the device could
+# inspect and script the window that holds the vault. The word boundary matters
+# because one process id is a prefix of another: without it, some other app's
+# socket named `..._12345` would convict this build's pid of 1234.
+if adb shell cat /proc/net/unix | tr -d '\r' | grep -qE "webview_devtools_remote_${pid}\b"; then
+  echo "$application exposes a WebView DevTools socket in its release build" >&2
+  exit 1
+fi
+# The same artifact's idle network surface: no TCP listener of its own, loopback
+# or routable. `adb reverse` supplies the control row this check demands, because
+# an attribution filter that matched nothing would pass for the wrong reason.
+control_port=47821
+adb reverse "tcp:$control_port" "tcp:$control_port"
+python3 tools/check_android_listeners.py "$application" --foreign-listener "$control_port"
+adb reverse --remove "tcp:$control_port"
+echo "Signed release APK installs and runs as $application ($data_dir), not debuggable, with no WebView socket and no TCP listener"

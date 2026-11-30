@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the packaged Android app owns no listening TCP socket.
+"""Check the packaged Android app owns no listening TCP socket while it is idle.
 
 The desktop contract is exactly one authenticated loopback activation listener.
 The Android app has no activation socket at all - its IPC is the in-process
@@ -15,13 +15,19 @@ denies the INTERNET permission, so they cannot own a socket at all. The debug
 WebView's remote-inspection socket - the channel the smoke test itself drives -
 is a Unix socket and is not part of this contract.
 
+This is a statement about the idle surface, not a claim that the application
+never listens: active FTP (PORT/EPRT) binds the interface it talks to the server
+from for the length of one data transfer, and a tunnel or port forward binds
+loopback. Both are choices the user made rather than defaults, and neither is
+running while this check runs.
+
 An attribution filter that matched nothing would pass for the wrong reason, so
 `--foreign-listener` names a port the harness reversed through adb: adbd has to
 appear listening on it, and it has to appear as somebody else. Without that row
-the tables this check read prove nothing and it says so.
+the tables this check read prove nothing, and it says so.
 
-This is a surface check, not an isolation proof: it says what the app listens on
-while it is idle, not what a same-UID process could reach.
+What another process holding the same UID could reach is out of scope here, as
+it is for the desktop listener checks.
 """
 import argparse
 import socket
