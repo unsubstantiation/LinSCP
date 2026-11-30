@@ -29,6 +29,9 @@ linscp-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.1", optional = true, features = ["image-png"] }
+# The WebView navigation policy parses URLs itself so it is testable without a
+# WebView toolkit installed; Tauri is optional, this is not.
+url.workspace = true
 zeroize.workspace = true
 
 [lints]

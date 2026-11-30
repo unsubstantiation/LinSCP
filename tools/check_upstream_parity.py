@@ -97,6 +97,18 @@ CASE_SOURCES = {
     # configuration directory the desktop expects. The file is Linux-only, so a Windows build
     # carries none of these cases.
     "platform-linux": "crates/linscp-platform/src/linux.rs",
+    # The platform crate's own cases: the SAF document-URI parser, the
+    # granted-folder LocalFs and the DocumentsProvider fixtures. One models
+    # shared storage, where a document id happens to spell the path, and one
+    # models a provider that does not - opaque ids, two grants, revocation, a
+    # document that is listed and then refused, duplicate display names - which
+    # is the only way to reach those paths without a device and a third-party
+    # provider. A fixture is a model of the documented contract, not a provider.
+    "platform-saf": "crates/linscp-platform/src/lib.rs",
+    # The synchronization planner's own cases: the decision a pair of existing
+    # entries produces (including a side that reports no timestamp), the
+    # entry-name and case-alias refusals, and the baseline state format.
+    "engine-sync": "crates/linscp-engine/src/sync_planner.rs",
     "platform-signals": "crates/linscp-platform/tests/signal_handling.rs",
     # The SSH/SFTP/SCP/tunnel protocol behaviour against the mock server.
     # Android runs no Rust tests, so Android rows cite other suites instead.
@@ -148,13 +160,26 @@ CASE_SOURCES = {
     # these cases run on the Unix hosts only.
     "engine-editor": "crates/linscp-engine/src/editor.rs",
     # The password-only vault: setup/unlock/lock and the retired prefixes.
-    # Android runs no Rust tests, so Android rows cite other suites instead.
+    # android-build.yml runs `cargo test -p linscp-platform`, so these cases
+    # execute in the Android job too - on its Linux host, which proves the code
+    # the APK carries rather than the Android runtime's own Keystore.
     "vault-password": "crates/linscp-platform/src/password_vault.rs",
     # The GUI session parser: the site manager's settings must reach the
     # engine's raw fields instead of being dropped, and explicit Kerberos
     # settings must fail closed naming Linux where no runtime exists.
-    # Android runs no Rust tests, so Android rows cite other suites instead.
+    # android-build.yml runs `cargo test -p linscp-service`, so these cases
+    # execute in the Android job on its Linux host as well.
     "service-tabs": "crates/linscp-service/src/tabs.rs",
+    # The bounded sink a remote share is written through: server metadata is
+    # not a trustworthy size limit, so the 512 MiB export cap is enforced on
+    # the bytes actually written. Part of linscp-service, so the Android job
+    # runs it on its Linux host.
+    "service-share": "crates/linscp-service/src/share_export.rs",
+    # The shell's own IPC bridge: what the WebView's envelope reaches, the
+    # incoming-share hand-off order, and the desktop no-ops. The Android job
+    # tests linscp-platform, -proto, -engine and -service only, so these cases
+    # run on the desktop hosts and the emulator smoke drives the installed app.
+    "shell-bridge": "crates/linscp-tauri/src/lib.rs",
 }
 
 
@@ -394,7 +419,7 @@ def check_capabilities(inventory, errors, root=ROOT):
             if not isinstance(cases, list) or not cases:
                 errors.append(f"{label}: {suite} names no test case")
                 continue
-            text = (root / file).read_text()
+            text = (root / file).read_text(encoding='utf-8')
             for case in cases:
                 if not isinstance(case, str) or not case.strip():
                     errors.append(f"{label}: empty test case in {suite}")
@@ -409,10 +434,11 @@ def check_capabilities(inventory, errors, root=ROOT):
                     expression = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
                 elif suite in ("service", "service-commands", "gui-cli",
                                "gui-shell-definitions", "gui-shell-actions",
-                               "platform-windows-acl", "platform-linux", "platform-signals", "proto-ssh", "proto-ftp",
+                               "platform-windows-acl", "platform-linux", "platform-saf", "platform-signals", "proto-ssh", "proto-ftp",
                                "proto-dav-s3", "proto-webdav", "proto-hostkey", "proto-scp",
                                "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
-                               "vault-password", "service-tabs"):
+                               "engine-sync", "vault-password", "service-tabs",
+                               "service-share", "shell-bridge"):
                     # A cited case must be a #[test]/#[tokio::test] function,
                     # not merely a function of that name. A helper taking
                     # arguments is not a case: `exercise_remote_delete` was
@@ -481,7 +507,7 @@ def case_links(row):
     links = []
     for suite, cases in sorted(row.get('checks', {}).items()):
         path = CASE_SOURCES[suite]
-        text = (ROOT / path).read_text()
+        text = (ROOT / path).read_text(encoding='utf-8')
         for case in cases:
             if suite in ('gui', 'gui-localization'):
                 pattern = r"check\(\s*['\"]" + re.escape(case) + r"['\"]"
@@ -619,7 +645,7 @@ def main():
     parser.add_argument("--list-gaps", action="store_true",
                         help="show unverified Linux capabilities")
     args = parser.parse_args()
-    inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+    inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
     commands = inventory["commands"]
     entries = (list(commands.values()) + inventory["features"] +
                inventory.get("linscp_additions", []))
@@ -633,7 +659,7 @@ def main():
     src_path = None
     for cand in src_candidates:
         if cand.is_file():
-            source = cand.read_text()
+            source = cand.read_text(encoding='utf-8')
             src_path = cand
             break
     if source is None:
@@ -670,7 +696,7 @@ def main():
     if bool(args.upstream_script) != bool(args.upstream_header):
         errors.append("Supply both --upstream-script and --upstream-header")
     elif args.upstream_script:
-        actual = upstream_commands(args.upstream_script.read_text(), args.upstream_header.read_text())
+        actual = upstream_commands(args.upstream_script.read_text(encoding='utf-8'), args.upstream_header.read_text(encoding='utf-8'))
         for command in sorted(actual - commands.keys()):
             errors.append(f"Untracked upstream command: {command}")
         for command in sorted(commands.keys() - actual):
@@ -706,9 +732,9 @@ def main():
         reports = {REPORT: matrix_report(inventory), PLAN_REPORT: plan_report(inventory)}
         for path, text in reports.items():
             if args.write_report:
-                path.write_text(text)
+                path.write_text(text, encoding='utf-8')
                 print("Updated " + str(path.relative_to(ROOT)))
-            elif not path.is_file() or path.read_text() != text:
+            elif not path.is_file() or path.read_text(encoding='utf-8') != text:
                 errors.append(str(path.relative_to(ROOT)) + " is missing or out of date: "
                               "run python3 tools/check_upstream_parity.py --write-report")
     for error in errors:

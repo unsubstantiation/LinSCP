@@ -145,6 +145,13 @@ impl CommanderService {
         if self.secret_vault.supports_session_material_transactions() && self.queue.has_unfinished_work() {
             return api_error(409, "Wait for queued transfers and synchronization to finish or cancel them before locking the vault.");
         }
+        // Do not discard unsynchronized external edits while disconnecting.
+        {
+            let state = self.state.lock().expect("state mutex");
+            if state.external_edits.values().any(|edit| edit.is_remote) {
+                return api_error(409, "Close the remote external editor first; its staged changes may not have been uploaded.");
+            }
+        }
         // Locking explicitly disconnects every tab; do not restore them later.
         {
             let state = self.state.lock().expect("state mutex");

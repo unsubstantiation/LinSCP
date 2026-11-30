@@ -44,7 +44,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
         for name in readers:
             text = (ROOT / name).read_text(encoding='utf-8')
             self.assertNotIn(EXPECTED, text, f'{name} repeats the application ID')
-        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text())
+        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         self.assertEqual(config['identifier'], EXPECTED)
 
     def test_the_android_harness_passes_the_identifier_to_the_smoke_test(self):
@@ -96,7 +96,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
         # `applicationIdSuffix` would install under a different name than the
         # one asserted here. Neither is configured, so the folder keeps the
         # application ID's name in both debug and release builds.
-        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text())
+        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         self.assertNotIn('appDirectoriesOverride', config.get('app', {}))
         android = config.get('bundle', {}).get('android', {})
         self.assertNotIn('debugApplicationIdSuffix', android)
@@ -176,11 +176,11 @@ class AndroidApplicationIdTests(unittest.TestCase):
     <application>
         <activity android:name=".MainActivity"></activity>
     </application>
-</manifest>''')
-            (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n')
+</manifest>''', encoding='utf-8')
+            (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n', encoding='utf-8')
             activity = app / 'src/main/java' / pathlib.Path(*EXPECTED.split('.')) / 'MainActivity.kt'
             activity.parent.mkdir(parents=True, exist_ok=True)
-            activity.write_text('super.onCreate(savedInstanceState)\n')
+            activity.write_text('super.onCreate(savedInstanceState)\n', encoding='utf-8')
             command = [sys.executable, str(root / 'tools/prepare_android_project.py')]
             for _ in range(2):
                 subprocess.run(command, check=True, capture_output=True, text=True)
@@ -209,7 +209,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
             paths = ET.parse(app / 'src/main/res/xml/linscp_outgoing_files.xml').getroot()
             self.assertEqual([(item.tag, item.get('path')) for item in paths], [('cache-path', 'outgoing-shares/')])
             # A pre-existing provider that weakens the policy must fail closed.
-            manifest.write_text(manifest.read_text().replace('android:exported="false"\n            android:grantUriPermissions', 'android:exported="true"\n            android:grantUriPermissions'))
+            manifest.write_text(manifest.read_text(encoding='utf-8').replace('android:exported="false"\n            android:grantUriPermissions', 'android:exported="true"\n            android:grantUriPermissions'), encoding='utf-8')
             rejected = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
             self.assertIn('Invalid outgoing share provider', rejected.stderr)
@@ -228,12 +228,23 @@ class AndroidApplicationIdTests(unittest.TestCase):
         self.assertIn('batch.absolutePath !in activeExports', export_section)
         self.assertIn('batch.setLastModified', export_section)
         self.assertIn('resolveDocument(uri)', export_section)
+        # The batch used to be discarded by one line of the Android-only
+        # command, which no host compiles. The rule now lives in a type every
+        # host compiles and the service suite tests, so pin both halves: the
+        # command has to use it, and dropping a batch that never reached a
+        # chooser has to discard it.
         host = (ROOT / 'crates/linscp-tauri/src/lib.rs').read_text(encoding='utf-8')
-        self.assertIn('if result.is_err() { let _ = bridge.discard_export(&batch); }', host)
+        self.assertIn('share_export::ExportBatch::prepare(bridge.clone())?', host)
+        self.assertIn('batch.open(&names)?', host)
         self.assertIn('state.service.stage_remote_share', host)
         service = (ROOT / 'crates/linscp-service/src/share_export.rs').read_text(encoding='utf-8')
         self.assertIn('pub const MAX_EXPORT_BYTES', service)
         self.assertIn('struct LimitedWriter', service)
+        self.assertIn('pub struct ExportBatch', service)
+        self.assertIn('impl Drop for ExportBatch', service)
+        self.assertIn('if self.retained {', service)
+        self.assertIn('self.bridge.discard_export(&self.path)', service)
+        self.assertIn('self.retained = result.is_ok();', service)
 
     def test_the_android_workflow_installs_the_cli_and_builds_the_frontend(self):
         # `tauri android init` runs the locally installed Tauri CLI, and the APK
@@ -282,9 +293,14 @@ class AndroidApplicationIdTests(unittest.TestCase):
         # Node's --check parses the outer template, not its interpolated
         # contents; escaped slashes and other template escapes can break only
         # after it is sent to the WebView. Compile representative expansions.
+        #
+        # The checkout's line endings are not the repository's: a Windows runner
+        # checks this file out with CRLF, so the anchor below normalizes first
+        # instead of failing on a platform this product supports for a reason
+        # that has nothing to do with the smoke script.
         script = r"""
 const fs = require('fs'), vm = require('vm');
-const source = fs.readFileSync('tools/android_emulator_smoke.mjs', 'utf8');
+const source = fs.readFileSync('tools/android_emulator_smoke.mjs', 'utf8').replace(/\r\n/g, '\n');
 const match = source.match(/const expression = (`[\s\S]*?`);\nlet nextId/);
 if (!match) throw new Error('Cannot find smoke expression');
 const build = Function('phase', 'portableBackup', 'application', 'port', 'sshPort', 'fixtureKey', 'return ' + match[1]);
@@ -292,7 +308,10 @@ for (const phase of ['initial', 'portable-import', 'portable-reopen']) {
   new vm.Script(build(phase, {backupBase64: 'Zm9v', keyReference: 'vaultkey://abc'}, 'com.example.app', 8080, 2222, 'Zm9v'));
 }
 """
-        subprocess.run(['node', '-e', script], cwd=ROOT, check=True, capture_output=True, text=True)
+        # A CalledProcessError prints the command line and hides node's own
+        # diagnostic, which is the only part that says what was wrong.
+        result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
     def test_android_navigation_bar_is_hidden_while_app_is_active(self):
         kotlin = (ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt').read_text(encoding='utf-8')
@@ -321,8 +340,8 @@ for (const phase of ['initial', 'portable-import', 'portable-reopen']) {
     <application>
         <activity android:name=".MainActivity"></activity>
     </application>
-</manifest>''')
-            (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n')
+</manifest>''', encoding='utf-8')
+            (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n', encoding='utf-8')
             activity = app / 'src/main/java' / pathlib.Path(*EXPECTED.split('.')) / 'MainActivity.kt'
             activity.parent.mkdir(parents=True, exist_ok=True)
             activity.write_text(
@@ -335,7 +354,7 @@ for (const phase of ['initial', 'portable-import', 'portable-reopen']) {
                 '    super.onCreate(savedInstanceState)\n'
                 '  }\n'
                 '}\n'
-            )
+            , encoding='utf-8')
             command = [sys.executable, str(root / 'tools/prepare_android_project.py')]
             subprocess.run(command, check=True, capture_output=True, text=True)
             first_pass = activity.read_text(encoding='utf-8')

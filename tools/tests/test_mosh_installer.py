@@ -11,7 +11,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'crates/linscp-proto/src/mosh.rs'
 
 
-@unittest.skipUnless(shutil.which('bash'), 'requires bash')
+# These cases run a Debian installer script, so they need a POSIX platform and
+# not merely a bash on PATH. The shipped Mosh installer is the `#!/bin/bash`
+# script `/api/mosh/install-script` serves; under a Windows runner's Git bash it
+# fails for reasons that are not about the script - no `id`, no `apt-get`/`dnf`
+# semantics, and no mode bits on the private files it writes. Nothing installs a
+# Mosh server on Windows.
+@unittest.skipUnless(os.name == 'posix' and shutil.which('bash'),
+                     'the installer is a Debian bash script')
 class MoshInstallerTests(unittest.TestCase):
     def extract_script(self):
         source = SOURCE.read_text(encoding='utf-8')

@@ -68,22 +68,22 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("Full parity gate failed", result.stderr)
 
     def test_command_drift_detection(self):
-        names = json.loads((ROOT / "docs/upstream-parity.json").read_text())["commands"]
+        names = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))["commands"]
         script = "\n".join(f'FCommands->Register(L"{name}", x);' for name in names)
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "Script.cpp"
             header = pathlib.Path(tmp) / "Script.h"
-            header.write_text("")
+            header.write_text("", encoding='utf-8')
             args = [sys.executable, str(ROOT / "tools/check_upstream_parity.py"),
                     "--upstream-script", str(path), "--upstream-header", str(header)]
-            path.write_text(script)
+            path.write_text(script, encoding='utf-8')
             result = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
-            path.write_text(script + '\nFCommands->Register(L"newcommand", x);')
+            path.write_text(script + '\nFCommands->Register(L"newcommand", x);', encoding='utf-8')
             result = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 1)
             self.assertIn("Untracked upstream command: newcommand", result.stderr)
-            path.write_text(script.replace('FCommands->Register(L"get", x);', ''))
+            path.write_text(script.replace('FCommands->Register(L"get", x);', ''), encoding='utf-8')
             result = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 1)
             self.assertIn("Command no longer registered upstream: get", result.stderr)
@@ -278,7 +278,7 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("Inventory has no capability matrix", errors)
 
     def test_pinned_gaps_cannot_be_deleted_to_fake_full_parity(self):
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         for capability in ("dav.locks", "gui.local-to-local", "sessions.workspaces"):
             with self.subTest(capability=capability):
                 candidate = copy.deepcopy(inventory)
@@ -290,7 +290,7 @@ class InventoryTests(unittest.TestCase):
                               errors)
 
     def test_baseline_review_is_recorded_with_evidence(self):
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         upstream = inventory["upstream"]
         self.assertEqual(upstream["commit"],
                          upstream["latest_command_review"]["commit"])
@@ -309,7 +309,7 @@ class InventoryTests(unittest.TestCase):
                 self.assertIn(item, evidence)
 
     def test_pinned_gap_guard_survives_a_baseline_update(self):
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         inventory["upstream"]["commit"] = "f" * 40
         candidate = copy.deepcopy(inventory)
         candidate["capabilities"] = [row for row in candidate["capabilities"]
@@ -320,8 +320,8 @@ class InventoryTests(unittest.TestCase):
                       errors)
 
     def test_every_dispatcher_name_is_in_exactly_one_group(self):
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
-        dispatched = checker.command_table((ROOT / "crates/linscp-engine/src/script.rs").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        dispatched = checker.command_table((ROOT / "crates/linscp-engine/src/script.rs").read_text(encoding='utf-8'))
         errors = []
         checker.check_command_coverage(inventory, dispatched, errors)
         self.assertEqual(errors, [])
@@ -337,7 +337,7 @@ class InventoryTests(unittest.TestCase):
             self.assertIn(expected, ' | '.join(errors))
 
     def test_area_status_cannot_hide_known_gaps(self):
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         errors = []
         checker.check_feature_rollups(inventory, errors)
         self.assertEqual(errors, [])
@@ -347,9 +347,9 @@ class InventoryTests(unittest.TestCase):
         self.assertIn('verified area has tracked gaps', ' | '.join(errors))
 
     def test_every_gap_has_acceptance_criteria_and_appears_in_plan(self):
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         plan = checker.plan_report(inventory)
-        self.assertEqual((ROOT / 'docs/remaining-parity-plan.md').read_text(), plan)
+        self.assertEqual((ROOT / 'docs/remaining-parity-plan.md').read_text(encoding='utf-8'), plan)
         for row in inventory['capabilities']:
             if row['status'] == 'verified':
                 self.assertNotIn('## ' + row['id'] + '\n', plan)
@@ -364,7 +364,7 @@ class InventoryTests(unittest.TestCase):
                     self.assertIn('needs acceptance criteria', ' | '.join(errors))
 
     def test_complete_report_contains_all_ledger_sections_and_source_links(self):
-        inventory = json.loads((ROOT / 'docs/upstream-parity.json').read_text())
+        inventory = json.loads((ROOT / 'docs/upstream-parity.json').read_text(encoding='utf-8'))
         report = matrix_report(inventory)
         for name in inventory['commands']:
             self.assertIn('| `' + name + '` |', report)
@@ -381,7 +381,7 @@ class InventoryTests(unittest.TestCase):
     def test_gap_plan_drift_fails_the_default_check(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             plan = pathlib.Path(tmp) / 'plan.md'
-            plan.write_text('stale plan')
+            plan.write_text('stale plan', encoding='utf-8')
             error_output = io.StringIO()
             with mock.patch.object(checker, 'PLAN_REPORT', plan), \
                  mock.patch.object(sys, 'argv', ['check_upstream_parity.py']), \
@@ -393,7 +393,7 @@ class InventoryTests(unittest.TestCase):
     def test_verified_rows_cite_only_suites_that_run_where_they_are_cited(self):
         """The B-suite triage guarantee: a verified row's citations are suites
         that execute on the citing platform, naming only checked cases."""
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         platforms = inventory["verification"]["platforms"]
         entries = (list(inventory["commands"].values()) + inventory["features"] +
                    inventory.get("linscp_additions", []) +
@@ -443,7 +443,7 @@ class InventoryTests(unittest.TestCase):
                           "a plain fn is not a case, however much it reads like one")
 
     def test_the_suite_registry_marks_what_does_not_run(self):
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         report = matrix_report(inventory)
         platforms = inventory["verification"]["platforms"]
         flagged = sum(len(record.get("not_runnable", {}))
@@ -463,7 +463,7 @@ class InventoryTests(unittest.TestCase):
     def test_the_real_ledger_is_consistent(self):
         """The shipped inventory has to satisfy its own rules, and the evidence
         it claims has to be evidence the platform it ships on produces."""
-        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         errors = []
         capabilities = check_capabilities(inventory, errors)
         entries = (list(inventory["commands"].values()) + inventory["features"] +
@@ -471,7 +471,7 @@ class InventoryTests(unittest.TestCase):
         check_verification(inventory, entries, errors)
         self.assertEqual(errors, [])
         self.assertGreaterEqual(len(capabilities), 80)
-        self.assertEqual((ROOT / "docs/linux-feature-inventory.md").read_text(),
+        self.assertEqual((ROOT / "docs/linux-feature-inventory.md").read_text(encoding='utf-8'),
                          matrix_report(inventory))
         # LinSCP ships on Linux, Windows, and Android via Rust+Tauri: the
         # ledger names exactly those platforms, so no entry can cite evidence

@@ -86,6 +86,7 @@ struct ExternalEditSession {
     staged_dir: Option<PathBuf>,
     last_mtime_ns: i128,
     base_remote_mtime: Option<i64>,
+    base_remote_etag: Option<String>,
     editor_label: String,
     upload_count: u64,
     last_error: Option<String>,
@@ -519,11 +520,11 @@ impl CommanderService {
             return Err(error.clone());
         }
         if self.recovery_gate.load(std::sync::atomic::Ordering::Acquire) {
-            return Err("Unlock the vault to recover an interrupted full backup restore.".into());
+            return Err("Unlock the vault to recover an interrupted backup restore or key/session import.".into());
         }
         match linscp_engine::backup::restore_recovery_required(&self.config_root()) {
             Ok(false) => Ok(()),
-            Ok(true) => Err("Unlock the vault to recover an interrupted full backup restore.".into()),
+            Ok(true) => Err("Unlock the vault to recover an interrupted backup restore or key/session import.".into()),
             Err(error) => Err(format!("Cannot inspect restore recovery state: {error}")),
         }
     }
@@ -554,7 +555,7 @@ impl CommanderService {
             return false;
         }
         match req.path.split('?').next() {
-            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/change-password" | "/api/vault/retry-lock" | "/api/cleanup") => true,
+            Some("/api/backup/import" | "/api/vault/import" | "/api/vault/unlock" | "/api/vault/lock" | "/api/vault/change-password" | "/api/vault/retry-lock" | "/api/tabs/close" | "/api/editor/external/close" | "/api/cleanup") => true,
             Some("/api/command/exec") => req
                 .body
                 .get("command")
@@ -580,7 +581,7 @@ impl CommanderService {
         match linscp_engine::backup::restore_recovery_required(&self.config_root()) {
             Ok(pending) if pending || self.recovery_gate.load(std::sync::atomic::Ordering::Acquire) => {
                 if allowed_during_recovery { None } else {
-                    Some(api_error(503, "Unlock the vault to recover an interrupted full backup restore."))
+                    Some(api_error(503, "Unlock the vault to recover an interrupted backup restore or key/session import."))
                 }
             }
             Ok(_) => None,
@@ -4429,6 +4430,9 @@ impl CommanderService {
         };
         if entry.is_dir { return api_error(400, "Cannot open a directory in the text editor.") }
         if entry.is_symlink { return api_error(400, "Refusing to edit a symbolic link.") }
+        let etag = if editor_conditional_protocol(session.as_ref()) {
+            match editor_etag(session.as_ref(), &path).await { Ok(tag) => Some(tag), Err(error) => return api_error(409, error) }
+        } else { None };
         if query.get("stat").is_some_and(|v| v == "1") {
             return ApiReply { status: 200, payload: json!({
                 "success": true,
@@ -4437,6 +4441,7 @@ impl CommanderService {
                     "size": entry.size,
                     "mtime": entry.mtime,
                     "mtime_ns": entry.mtime.to_string(),
+                    "etag": etag,
                 },
             })};
         }
@@ -4447,8 +4452,12 @@ impl CommanderService {
                 "File is too large for the built-in editor ({} bytes; maximum {} bytes).",
                 entry.size, ops::MAX_GUI_EDIT_BYTES));
         }
-        let bytes = match ops::download_bounded(session.as_ref(), &path, ops::MAX_GUI_EDIT_BYTES as usize).await
-        {
+        let read = if let Some(tag) = etag.as_deref() {
+            ops::download_bounded_if_match(session.as_ref(), &path, tag, ops::MAX_GUI_EDIT_BYTES as usize).await
+        } else {
+            ops::download_bounded(session.as_ref(), &path, ops::MAX_GUI_EDIT_BYTES as usize).await
+        };
+        let bytes = match read {
             Ok(bytes) => bytes,
             Err(error) => return api_error(400, error.to_string()),
         };
@@ -4465,6 +4474,7 @@ impl CommanderService {
                 "size": entry.size,
                 "mtime": entry.mtime,
                 "mtime_ns": entry.mtime.to_string(),
+                "etag": etag,
                 "encoding": enc_label,
                 "eol": eol_style,
                 "bom": had_bom,
@@ -4472,9 +4482,8 @@ impl CommanderService {
         })}
     }
 
-    /// Saves the editor's content to a remote path. A remote file has no
-    /// nanosecond mtime on every protocol, so the guard is the second-precision
-    /// mtime the listing shows; comparing it catches the edit that lost a race.
+    /// Saves with exclusive creation or a server-enforced strong ETag. Protocols
+    /// without conditional replacement are restricted to saving a new name.
     async fn remote_save_async(&self, body: Value) -> ApiReply {
         let id = match tabs::parse_tab_id_value(body.get("tab")) { Some(id) => id, None => return api_error(400, "No active tab") };
         let tab = match self.state.lock().expect("state mutex").tabs.get(&id).cloned() {
@@ -4515,14 +4524,14 @@ impl CommanderService {
             if entry.is_dir { return api_error(400, "Cannot overwrite a directory.") }
             if entry.is_symlink { return api_error(400, "Refusing to overwrite a symbolic link from the editor.") }
             if create_only {
-                return ApiReply {
-                    status: 409,
-                    payload: json!({
-                        "success": false,
-                        "exists": true,
-                        "error": "A file with that name already exists.",
-                    }),
+                let tag = match editor_etag(session.as_ref(), &path).await {
+                    Ok(tag) => tag,
+                    Err(error) => return api_error(409, error),
                 };
+                return ApiReply { status: 409, payload: json!({
+                    "success": false, "exists": true, "conflict_etag": tag,
+                    "error": "A file with that name already exists.",
+                }) };
             }
             if let Some(expected) = expected.filter(|seconds| *seconds > 0) {
                 if entry.mtime != expected {
@@ -4532,6 +4541,15 @@ impl CommanderService {
         }
         if existing.is_none() && expected.is_some() && !create_only {
             return api_error(409, "The file was removed while it was open in the editor; reload before saving.");
+        }
+        let base_etag = body.get("base_etag").and_then(Value::as_str);
+        if !create_only {
+            if !editor_conditional_protocol(session.as_ref()) {
+                return api_error(409, "This protocol cannot safely replace an existing remote file. Save to a new name instead.");
+            }
+            if !base_etag.is_some_and(editor_strong_etag) {
+                return api_error(409, "A strong version from the original file is required; reload before saving.");
+            }
         }
         let encoding_opt = body.get("encoding").and_then(Value::as_str);
         let eol_opt = body.get("eol").and_then(Value::as_str);
@@ -4546,8 +4564,7 @@ impl CommanderService {
         // New files must use the transport's exclusive-create primitive; a
         // stat followed by a normal upload can overwrite a concurrent creator.
         // Unsupported transports must fail closed, not fall back to upload.
-        // Existing-file saves on protocols without conditional writes retain
-        // the documented best-effort mtime check and are not atomic CAS.
+        // Existing-file saves require the version obtained by conditional read.
         let preserved_mode = existing
             .as_ref()
             .map(|entry| linscp_engine::filemask::mode_from_permissions_str(&entry.permissions))
@@ -4560,7 +4577,8 @@ impl CommanderService {
             let mut source = std::io::Cursor::new(encoded_bytes.as_slice());
             session.upload_exclusive(&path, save_opts, &mut source, Some(encoded_bytes.len() as u64), None).await
         } else {
-            linscp_proto::upload_bytes(session.as_ref(), &path, &encoded_bytes, save_opts).await
+            let mut source = std::io::Cursor::new(encoded_bytes.as_slice());
+            session.upload_if_match(&path, base_etag.expect("validated ETag"), save_opts, &mut source, Some(encoded_bytes.len() as u64), None).await
         };
         match upload {
             Ok(written) if written != encoded_bytes.len() as u64 => api_error(500,
@@ -4571,10 +4589,10 @@ impl CommanderService {
                 });
                 match session.stat(&path).await {
                     Ok(Some(entry)) => ApiReply { status: 200, payload: json!({
-                        "success": true,
+                        "success": true, "needs_reload": true, "message": "Saved. Reload before making further changes; the saved version has not been re-read.",
                         "info": {"size": entry.size, "mtime": entry.mtime, "mtime_ns": entry.mtime.to_string()},
                     })},
-                    _ => ApiReply { status: 200, payload: json!({"success": true}) },
+                    _ => ApiReply { status: 200, payload: json!({"success": true, "needs_reload": true, "message": "Saved. Reload before making further changes; the saved version has not been re-read."}) },
                 }
             }
             Err(error) => {
@@ -5432,6 +5450,11 @@ impl CommanderService {
         }
         if !conflicts.is_empty() || !directory_conflicts.is_empty() { return ApiReply { status: 409, payload: json!({"success": false, "error": "Destination exists", "conflicts": conflicts, "directory_conflicts": directory_conflicts, "conflict_versions": conflict_versions}) }; }
         if jobs.is_empty() { return api_error(400, "The file mask does not match any of the selected items."); }
+        // A drop batch is transferred as a whole: otherwise filtered-out
+        // staging files would have no queue owner and could never be cleaned.
+        if body.get("__cleanup_staging").and_then(Value::as_bool) == Some(true) && jobs.len() != names.len() {
+            return api_error(400, "The transfer settings exclude some dropped items; change the file mask and try again.");
+        }
         for (name, source, destination, size, job) in jobs {
             self.queue.enqueue(Some(id), if upload { "upload" } else { "download" }, name, source, destination, size, body.get("priority").and_then(Value::as_bool).unwrap_or(false), job);
         }
@@ -6991,6 +7014,9 @@ impl CommanderService {
         let tab_id = body.get("tab").and_then(|v| if v.is_number() { v.as_u64()} else { v.as_str().and_then(|s| s.parse().ok()) }).unwrap_or(0);
         let _guard = self.session_key_lock.lock().expect("session key lock");
         let mut g = self.state.lock().expect("m");
+        if g.external_edits.values().any(|edit| edit.is_remote && edit.tab_id == Some(tab_id)) {
+            return api_error(409, "Close the remote external editor first; its staged changes may not have been uploaded.");
+        }
         let site = g.tabs.get(&tab_id).or_else(|| g.challenges.get(&tab_id))
             .and_then(|tab| tab.site_name.clone());
         if let Some(name) = site {
@@ -8252,6 +8278,7 @@ impl CommanderService {
                     staged_dir: None,
                     last_mtime_ns: info.mtime_ns,
                     base_remote_mtime: None,
+                    base_remote_etag: None,
                     editor_label: editor_label.clone(),
                     upload_count: 0,
                     last_error: None,
@@ -8289,9 +8316,11 @@ impl CommanderService {
         if entry.size > 16 * 1024 * 1024 {
             return api_error(400, "File exceeds the 16 MiB external editor staging limit.");
         }
-        let bytes = match ops::download_bounded(session.as_ref(), &remote_path, 16 * 1024 * 1024)
-        .await
-        {
+        let remote_etag = match editor_etag(session.as_ref(), &remote_path).await {
+            Ok(tag) => tag,
+            Err(error) => return api_error(409, error),
+        };
+        let bytes = match ops::download_bounded_if_match(session.as_ref(), &remote_path, &remote_etag, 16 * 1024 * 1024).await {
             Ok(b) => b,
             Err(e) => return api_error(400, e.to_string()),
         };
@@ -8348,6 +8377,7 @@ impl CommanderService {
                 staged_dir: Some(stage_dir),
                 last_mtime_ns: initial_mtime_ns,
                 base_remote_mtime: Some(entry.mtime),
+                base_remote_etag: Some(remote_etag),
                 editor_label: editor_label.clone(),
                 upload_count: 0,
                 last_error: None,
@@ -8363,7 +8393,15 @@ impl CommanderService {
                     if closed_flag.load(std::sync::atomic::Ordering::Acquire) {
                         break;
                     }
-                    let _ = svc.sync_external_editor_by_id(&eid, false).await;
+                    let _activity = match svc.begin_config_activity() {
+                        Ok(guard) => guard,
+                        Err(_) => continue,
+                    };
+                    if let Err(error) = svc.sync_external_editor_by_id(&eid, false).await {
+                        if let Ok(mut state) = svc.state.lock() {
+                            if let Some(edit) = state.external_edits.get_mut(&eid) { edit.last_error = Some(error); }
+                        }
+                    }
                 }
             });
         }
@@ -8409,6 +8447,8 @@ impl CommanderService {
             };
             (s, t.name.clone())
         };
+        let base_etag = edit.base_remote_etag.as_deref().filter(|tag| editor_strong_etag(tag))
+            .ok_or_else(|| "External editor has no verified remote version. Preserve the staged file and reopen the editor before uploading.".to_string())?;
         let existing_remote = session
             .stat(&edit.target_path)
             .await
@@ -8443,17 +8483,31 @@ impl CommanderService {
             .as_ref()
             .map(|rem| linscp_engine::filemask::mode_from_permissions_str(&rem.permissions))
             .filter(|&mode| mode != 0);
-        linscp_proto::upload_bytes(
-            session.as_ref(),
-            &edit.target_path,
-            &bytes,
-            linscp_proto::TransferRequest {
-                permissions: preserved_mode,
-                ..linscp_proto::TransferRequest::default()
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
+        let mut source = std::io::Cursor::new(bytes.as_slice());
+        let written = session.upload_if_match(&edit.target_path, base_etag,
+            linscp_proto::TransferRequest { permissions: preserved_mode, ..Default::default() },
+            &mut source, Some(bytes.len() as u64), None).await
+            .map_err(|e| format!("External editor save failed or could not be confirmed; keep the staged file and inspect the remote destination: {e}"))?;
+        if written != bytes.len() as u64 {
+            return Err("External editor upload was incomplete; keep the staged file and inspect the remote destination.".into());
+        }
+        // A fresh HEAD alone could belong to a competing writer. Re-read that
+        // version conditionally and compare bytes before adopting its tag.
+        let verified = async {
+            let tag = editor_etag(session.as_ref(), &edit.target_path).await?;
+            let observed = ops::download_bounded_if_match(session.as_ref(), &edit.target_path, &tag, 16 * 1024 * 1024).await?;
+            if observed != bytes { return Err("Remote content changed after the upload.".to_string()); }
+            Ok::<_, String>(tag)
+        }.await;
+        let new_etag = match verified {
+            Ok(tag) => tag,
+            Err(error) => {
+                if let Ok(mut st) = self.state.lock() {
+                    if let Some(cur) = st.external_edits.get_mut(edit_id) { cur.base_remote_etag = None; }
+                }
+                return Err(format!("Upload completed, but its remote version could not be verified. Keep the staged file and inspect the destination before retrying: {error}"));
+            }
+        };
         let new_remote_mtime = session
             .stat(&edit.target_path)
             .await
@@ -8473,6 +8527,7 @@ impl CommanderService {
             if let Some(cur) = st.external_edits.get_mut(edit_id) {
                 cur.last_mtime_ns = info.mtime_ns;
                 cur.base_remote_mtime = new_remote_mtime;
+                cur.base_remote_etag = Some(new_etag);
                 cur.upload_count += 1;
                 cur.last_error = None;
             }
@@ -9116,7 +9171,7 @@ impl CommanderService {
             // The private batch may also contain the current partially copied
             // file when a read or write fails. Remove the entire batch, not
             // just the names that completed successfully.
-            let tidy = || { let _ = std::fs::remove_dir_all(&staging); };
+            let tidy = |reply| finish_unqueued_drop(staging.as_path(), reply);
             let mut staged_files = 0usize;
             let mut staged_bytes = 0u64;
             for path in &source_paths {
@@ -9128,21 +9183,18 @@ impl CommanderService {
                 ) {
                     Ok(relative) => relative,
                     Err(error) => {
-                        tidy();
-                        return api_error(400, error);
+                        return tidy(api_error(400, error));
                     }
                 };
                 if names.contains(&relative) {
                     // Two items of one drop cannot share a name: the queue
                     // would upload the same staging path twice.
-                    tidy();
-                    return api_error(400, "Two dropped items have the same name.");
+                    return tidy(api_error(400, "Two dropped items have the same name."));
                 }
                 names.push(relative);
             }
             if names.is_empty() {
-                tidy();
-                return api_error(400, "The drop contained nothing that can be uploaded.");
+                return tidy(api_error(400, "The drop contained nothing that can be uploaded."));
             }
             let mut request = json!({
                 "tab": tab.id,
@@ -9167,7 +9219,7 @@ impl CommanderService {
                 // refusal), so the staged copy is ours again. It has to go now:
                 // the page retries the same drop with the decision, and a
                 // staging entry that already exists would refuse that retry.
-                tidy();
+                return tidy(reply);
             }
             return reply;
         }
@@ -9214,8 +9266,7 @@ impl CommanderService {
         };
         let staged = staging.join(&name);
         if let Err(error) = std::fs::write(&staged, &bytes) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return api_error(500, format!("Cannot stage the dropped file: {error}"));
+            return finish_unqueued_drop(&staging, api_error(500, format!("Cannot stage the dropped file: {error}")));
         }
         let mut request = json!({
             "tab": tab.id,
@@ -9235,7 +9286,7 @@ impl CommanderService {
         let reply = self.queue_transfer_async(request, true, false).await;
         if !reply.payload.get("success").and_then(Value::as_bool).unwrap_or(false) {
             // The queue never took it, so the staged copy is ours to remove.
-            let _ = std::fs::remove_dir_all(&staging);
+            return finish_unqueued_drop(&staging, reply);
         }
         reply
     }
@@ -10090,7 +10141,11 @@ impl CommanderService {
         let id = body.get("task_id").and_then(Value::as_u64).unwrap_or(0);
         if self.queue.cancel(id) { ApiReply{ status:200, payload: json!({"success": true})} } else { api_error(400, "Task cannot be cancelled") }
     }
-    fn handle_queue_clear(&self) -> ApiReply { self.queue.clear_finished(); ApiReply{ status:200, payload: json!({"success": true})}}
+    fn handle_queue_clear(&self) -> ApiReply {
+        let errors = self.queue.clear_finished();
+        if errors.is_empty() { ApiReply { status: 200, payload: json!({"success": true}) } }
+        else { api_error(500, format!("Some finished transfers could not be cleared because staging cleanup failed. They remain in the queue: {}", errors.join("; "))) }
+    }
     fn handle_queue_retry(&self, body: Value) -> ApiReply {
         let _guard = self.session_key_lock.lock().expect("session key lock");
         if self.secret_vault.supports_session_material_transactions() {
@@ -12686,7 +12741,7 @@ fn import_offlineotp_entries(
         if staged_site_names.is_empty() {
             if transactional && !materials.imports().is_empty() {
                 store.save_with_materials(config_root, secret_vault, &materials.imports())
-                    .map_err(|error| format!("Cannot save imported SSH keys: {error}"))?;
+                    .map_err(|error| format!("Cannot confirm imported SSH keys: {error}. Publication may have occurred; reopen and inspect before retrying."))?;
             }
             return Ok((0, skipped, ignored));
         }
@@ -12718,7 +12773,9 @@ fn import_offlineotp_entries(
             store.save_with_materials_and_protected(config_root, secret_vault, &imports, &protected)
         } else {
             store.save_to_dir(config_root, secret_vault)
-        }.map_err(|error| format!("Cannot save imported sessions: {error}"))?;
+        }.map_err(|error| if transactional {
+            format!("Cannot confirm imported sessions: {error}. Publication may have occurred; reopen and inspect before retrying.")
+        } else { format!("Cannot save imported sessions: {error}") })?;
         if hostkeys_changed && !transactional {
             hostkey_cache.save_protected(&config_root.join("sshhostkeys"), secret_vault)
                 .map_err(|error| format!("Cannot save imported SSH host keys: {error}"))?;
@@ -12728,14 +12785,13 @@ fn import_offlineotp_entries(
                 .map_err(|error| format!("Cannot save imported transfer presets: {error}"))?;
         }
         if !transactional && !replaced_existing_names.is_empty() {
-            if let Ok(mut intentions) = auto_reconnect::load(config_root, secret_vault) {
-                let before = intentions.len();
-                for replaced in &replaced_existing_names {
-                    intentions.remove(replaced);
-                }
-                if intentions.len() != before {
-                    let _ = auto_reconnect::save(config_root, secret_vault, &intentions);
-                }
+            let mut intentions = auto_reconnect::load(config_root, secret_vault)
+                .map_err(|error| format!("Cannot load reconnect intentions: {error}"))?;
+            let before = intentions.len();
+            for replaced in &replaced_existing_names { intentions.remove(replaced); }
+            if intentions.len() != before {
+                auto_reconnect::save(config_root, secret_vault, &intentions)
+                    .map_err(|error| format!("Cannot save reconnect intentions: {error}"))?;
             }
         }
         Ok((staged_site_names.len(), skipped, ignored))
@@ -13071,10 +13127,7 @@ fn stage_offlineotp_tls_blob(
                 return Ok(format!("{LOCAL_VAULT_TLS_PREFIX}{id}"));
             }
             Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue,
-            Err(error) => {
-                let _ = std::fs::remove_file(&path);
-                return Err(error.to_string());
-            }
+            Err(error) => return Err(error.to_string()),
         }
     }
     Err(format!("Cannot allocate a unique encrypted {label} file."))
@@ -13096,13 +13149,19 @@ fn stage_offlineotp_key(
     };
     if !key.private_key.is_empty() {
         if let Some(existing_id) = find_existing_vault_key_id(&dir, key.private_key.as_bytes(), secret_vault) {
-            backfill_vault_key_metadata(
-                &dir,
-                &existing_id,
-                Some(key.label.as_str()),
-                &effective_public,
-                false,
-            );
+            // These files may belong to an existing key, but newly created
+            // metadata is still part of this import and must be rolled back
+            // if validation fails before session publication.
+            let label = sanitize_vault_key_label(&key.label);
+            for (suffix, value) in [("pub", effective_public.as_str()), ("label", label.as_str())] {
+                if value.is_empty() { continue; }
+                let path = dir.join(format!("{existing_id}.{suffix}"));
+                match write_exclusive_private_file(&path, value.as_bytes()) {
+                    Ok(()) => created.push(path),
+                    Err(linscp_platform::PlatformError::AlreadyExists(_)) => {},
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
             let public_ref = std::fs::symlink_metadata(dir.join(format!("{existing_id}.pub")))
                 .is_ok_and(|meta| meta.file_type().is_file())
                 .then(|| format!("vaultpub://{existing_id}"));
@@ -13129,7 +13188,6 @@ fn stage_offlineotp_key(
                 }
                 Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue 'attempt,
                 Err(error) => {
-                    let _ = std::fs::remove_file(&path);
                     return Err(error.to_string());
                 }
             }
@@ -13148,7 +13206,6 @@ fn stage_offlineotp_key(
                     continue 'attempt;
                 }
                 Err(error) => {
-                    let _ = std::fs::remove_file(&label_path);
                     if let Some(private) = private_file_path.as_ref() {
                         let _ = std::fs::remove_file(private);
                         created.retain(|created_path| created_path != private);
@@ -13176,7 +13233,6 @@ fn stage_offlineotp_key(
                     continue 'attempt;
                 }
                 Err(error) => {
-                    let _ = std::fs::remove_file(&path);
                     if let Some(label_file) = label_file_path.as_ref() {
                         let _ = std::fs::remove_file(label_file);
                         created.retain(|created_path| created_path != label_file);
@@ -13205,6 +13261,46 @@ fn direct_connect_failure(spec: &linscp_engine::url_and_raw::ParsedSiteSpec, err
     let endpoint = format!("{}:{}", spec.session.host, spec.session.port);
     error.starts_with(&format!("Could not connect to {endpoint}: "))
         || error == format!("Timed out connecting to {endpoint}.")
+}
+
+// Only call before ownership of any batch member has been given to the queue.
+// A failed cleanup supersedes conflict/approval prompts, so the UI cannot
+// automatically restage and hide a plaintext copy left by the first attempt.
+fn finish_unqueued_drop(path: &Path, reply: ApiReply) -> ApiReply {
+    finish_unqueued_drop_with(path, reply, |p| std::fs::remove_dir_all(p))
+}
+
+fn finish_unqueued_drop_with(path: &Path, reply: ApiReply, remove: impl FnOnce(&Path) -> std::io::Result<()>) -> ApiReply {
+    match remove(path) {
+        Ok(()) => reply,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => reply,
+        Err(error) => {
+            let original = reply.payload.get("error").and_then(Value::as_str).unwrap_or("The drop was not queued.");
+            api_error(500, format!("{original} Temporary drop staging '{}' could not be removed: {error}. It may contain sensitive data; inspect it before removing it manually.", path.display()))
+        }
+    }
+}
+
+fn editor_strong_etag(tag: &str) -> bool {
+    tag.starts_with('"') && tag.ends_with('"') && tag.len() >= 2
+        && !tag[1..tag.len()-1].contains('"') && !tag.chars().any(char::is_control)
+}
+
+fn editor_conditional_protocol(session: &dyn linscp_proto::RemoteSession) -> bool {
+    matches!(session.scheme(), linscp_types::ProtocolScheme::Dav | linscp_types::ProtocolScheme::Davs | linscp_types::ProtocolScheme::Webdav | linscp_types::ProtocolScheme::Webdavs | linscp_types::ProtocolScheme::S3)
+}
+
+async fn editor_etag(session: &dyn linscp_proto::RemoteSession, path: &str) -> Result<String, String> {
+    let tag = match session.scheme() {
+        linscp_types::ProtocolScheme::Dav | linscp_types::ProtocolScheme::Davs | linscp_types::ProtocolScheme::Webdav | linscp_types::ProtocolScheme::Webdavs => {
+            let (tag, missing) = session.dav_get_etag(path).await.map_err(|e| e.to_string())?;
+            if missing { return Err("The remote file no longer exists.".into()); }
+            tag
+        }
+        linscp_types::ProtocolScheme::S3 => session.s3_get_etag(path).await.map_err(|e| e.to_string())?,
+        _ => return Err("This protocol cannot safely replace an existing remote file. Save to a new name instead.".into()),
+    };
+    tag.filter(|tag| editor_strong_etag(tag)).ok_or_else(|| "The server did not provide a strong ETag; safe editing of this remote file is unavailable.".into())
 }
 
 fn api_error(status: u16, error: impl Into<String>) -> ApiReply {
@@ -13898,8 +13994,25 @@ mod tests {
         assert_eq!(target.dispatch(import("independent backup password", backup, true)).status, 409);
         assert_eq!(std::fs::read(target_app.path().join("linscp.dat")).unwrap(), before);
         assert!(target.queue.cancel(job));
+        // A cleanup failure survives a successful restore as a cleanup-only
+        // diagnostic, without retaining the remote session across restore/lock.
+        let blocker = target_config.path().join("cleanup-blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let staged = blocker.join("stage");
+        let remote = Arc::new(MockSession::new());
+        let weak = Arc::downgrade(&remote);
+        let staged_id = target.queue.enqueue(None, "upload", "staged".into(), staged.to_string_lossy().into_owned(), "/item".into(), 0, false,
+            queue::QueueJob::RemoteUpload { session: remote.clone(), local_src: staged.clone(), remote_dest: "/item".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(staged), flags: Default::default() });
+        drop(remote);
+        assert!(target.queue.cancel(staged_id));
+        assert!(weak.upgrade().is_none(), "cleanup-only entries must release their remote session");
         let restored = target.dispatch(import("independent backup password", backup, true));
         assert_eq!(restored.status, 200, "{}", restored.payload);
+        let diagnostic = target.queue.snapshot().0;
+        assert_eq!(diagnostic.len(), 1);
+        assert_eq!(diagnostic[0]["status"], "Cancelled");
+        assert!(diagnostic[0]["cleanup_error"].as_str().unwrap().contains("cleanup-blocker"));
+        assert!(!target.queue.retry(staged_id));
         let sessions = SessionStore::load_from_dir(target_config.path(), target.secret_vault.as_ref()).unwrap();
         assert_eq!(sessions.find("saved site").unwrap().password.as_deref(), Some("hidden session password"));
         assert!(sessions.find("old").is_none());
@@ -13915,6 +14028,10 @@ mod tests {
         let foreign = target_config.path().join("s3-conditional-cleanup").join(format!("upload-{}.lock", "b".repeat(32)));
         assert!(matches!(target.secret_vault.read_protected_file(&foreign, &source_cleanup_domain).unwrap(), linscp_platform::ProtectedFileRead::Missing));
         assert_eq!(target.dispatch(request("POST", "/api/vault/lock", json!({}))).status, 200);
+        assert_eq!(target.queue.snapshot().0.len(), 1, "lock keeps the cleanup diagnostic");
+        assert!(weak.upgrade().is_none());
+        std::fs::remove_file(&blocker).unwrap();
+        assert!(target.queue.clear_finished().is_empty());
         assert_eq!(target.dispatch(import("independent backup password", backup, true)).status, 423);
         drop(target);
         let target = CommanderService::desktop_application(target_config.path().into(), Arc::new(NativeLocalFs::new()), Ok(target_app.path().into()));
@@ -14779,6 +14896,178 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_merge_hostkey_publication_failure_rolls_back_sessions_and_restart() {
+        use linscp_platform::PlatformError;
+        struct FailingHostKeyVault<'a>(&'a linscp_platform::password_vault::PasswordSecretVault);
+        impl SecretVault for FailingHostKeyVault<'_> {
+            fn load_master_key(&self, dir: &Path) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, PlatformError> { self.0.load_master_key(dir) }
+            fn load_or_create_master_key(&self, dir: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>, PlatformError> { self.0.load_or_create_master_key(dir) }
+            fn protects_session_store(&self) -> bool { true }
+            fn seal_session_store(&self, bytes: &[u8]) -> Result<Vec<u8>, PlatformError> {
+                if bytes.starts_with(b"LinSCP protected file: ssh-host-keys\n") {
+                    return Err(PlatformError::SecretVault("injected host key write failure".into()));
+                }
+                self.0.seal_session_store(bytes)
+            }
+            fn open_session_store(&self, bytes: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, PlatformError> { self.0.open_session_store(bytes) }
+        }
+        impl linscp_platform::ServiceSecretVault for FailingHostKeyVault<'_> {
+            fn status(&self, dir: &Path) -> Result<&'static str, PlatformError> { self.0.status(dir) }
+            fn unlock_or_setup(&self, dir: &Path, password: &str, legacy: &dyn SecretVault) -> Result<(), PlatformError> { self.0.unlock_or_setup(dir, password, legacy) }
+            fn lock(&self) -> Result<(), PlatformError> { self.0.lock() }
+        }
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let src = linscp_platform::password_vault::PasswordSecretVault::new();
+        let dst = linscp_platform::password_vault::PasswordSecretVault::new();
+        src.unlock_or_setup(source.path(), "source vault password", &NativeSecretVault::new()).unwrap();
+        dst.unlock_or_setup(target.path(), "target vault password", &NativeSecretVault::new()).unwrap();
+        let mut sites = SessionStore::new();
+        sites.upsert(StoredSite::new("new", ProtocolScheme::Sftp, "example.test"));
+        let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
+        hostkeys.upsert("example.test", 22, "ssh-ed25519", "SHA256:new").unwrap();
+        hostkeys.save_protected(&source.path().join("sshhostkeys"), &src).unwrap();
+        let entries = offlineotp_entries_from_sessions(&sites, source.path(), &src, None, false).unwrap();
+        let mut original = SessionStore::new();
+        original.upsert(StoredSite::new("old", ProtocolScheme::Sftp, "old.test"));
+        original.save_to_dir(target.path(), &dst).unwrap();
+        let before = std::fs::read(target.path().join("sessions.ini")).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(target.path()).unwrap();
+        let imported = offlineotp_vault::ImportedCredentialVault { entries, ignored_entries: 0 };
+        let error = backup::import_legacy_key_sessions_transactional(target.path(), original, imported, &FailingHostKeyVault(&dst), None, false, &lock).unwrap_err();
+        assert!(error.contains("injected host key write failure"), "{error}");
+        assert!(error.contains("rolled back"), "{error}");
+        assert_eq!(std::fs::read(target.path().join("sessions.ini")).unwrap(), before);
+        assert!(!linscp_engine::backup::restore_recovery_required(target.path()).unwrap());
+        drop(lock);
+        drop(dst);
+        let reopened = linscp_platform::password_vault::PasswordSecretVault::new();
+        reopened.unlock_or_setup(target.path(), "target vault password", &NativeSecretVault::new()).unwrap();
+        let reopened_store = SessionStore::load_from_dir(target.path(), &reopened).unwrap();
+        assert!(reopened_store.find("old").is_some());
+        assert!(reopened_store.find("new").is_none());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn interrupted_legacy_merge_recovers_original_store_after_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "target vault password", &NativeSecretVault::new()).unwrap();
+        let mut original = SessionStore::new();
+        original.upsert(StoredSite::new("old", ProtocolScheme::Sftp, "old.test"));
+        original.save_to_dir(root.path(), &vault).unwrap();
+        let before = std::fs::read(root.path().join("sessions.ini")).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+        linscp_engine::backup::prepare_selective_merge(root.path(), &vault, &lock).unwrap();
+        let mut changed = SessionStore::new();
+        changed.upsert(StoredSite::new("new", ProtocolScheme::Sftp, "new.test"));
+        changed.save_to_dir(root.path(), &vault).unwrap();
+        drop(lock);
+        drop(vault);
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "target vault password", &NativeSecretVault::new()).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+        assert!(linscp_engine::backup::restore_recovery_required(root.path()).unwrap());
+        assert!(linscp_engine::backup::recover_interrupted_restore(root.path(), &vault, &lock).unwrap());
+        assert_eq!(std::fs::read(root.path().join("sessions.ini")).unwrap(), before);
+        let store = SessionStore::load_from_dir(root.path(), &vault).unwrap();
+        assert!(store.find("old").is_some());
+        assert!(store.find("new").is_none());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn selective_merge_journal_blocks_service_until_recovery_unlock() {
+        let root = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::new(root.path().into(), Arc::new(NativeLocalFs::new()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"vault password"}))).status, 200);
+        assert_eq!(service.dispatch(request("POST", "/api/sessions/save", json!({"name":"old", "session":{"protocol":"sftp", "host":"old.test"}}))).status, 200);
+        {
+            let guard = service.config_lock.lock().unwrap();
+            let lock = guard.as_ref().unwrap();
+            linscp_engine::backup::prepare_selective_merge(root.path(), service.secret_vault.as_ref(), lock).unwrap();
+            let mut changed = SessionStore::new();
+            changed.upsert(StoredSite::new("new", ProtocolScheme::Sftp, "new.test"));
+            changed.save_to_dir(root.path(), service.secret_vault.as_ref()).unwrap();
+        }
+        drop(service);
+        let reopened = CommanderService::new(root.path().into(), Arc::new(NativeLocalFs::new()));
+        assert_eq!(reopened.dispatch(request("GET", "/api/sessions", json!({}))).status, 503);
+        assert_ne!(reopened.dispatch(request("POST", "/api/vault/unlock", json!({"password":"wrong password"}))).status, 200);
+        assert_eq!(reopened.dispatch(request("GET", "/api/sessions", json!({}))).status, 503);
+        let unlock = reopened.dispatch(request("POST", "/api/vault/unlock", json!({"password":"vault password"})));
+        assert_eq!(unlock.status, 200, "{}", unlock.payload);
+        let store = SessionStore::load_from_dir(root.path(), reopened.secret_vault.as_ref()).unwrap();
+        assert!(store.find("old").is_some());
+        assert!(store.find("new").is_none());
+        assert!(!linscp_engine::backup::restore_recovery_required(root.path()).unwrap());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_merge_conflict_removes_backfilled_existing_key_metadata() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let src = linscp_platform::password_vault::PasswordSecretVault::new();
+        let dst = linscp_platform::password_vault::PasswordSecretVault::new();
+        src.unlock_or_setup(source.path(), "source password", &NativeSecretVault::new()).unwrap();
+        dst.unlock_or_setup(target.path(), "target password", &NativeSecretVault::new()).unwrap();
+        let key_file = source.path().join("fixture-key");
+        std::fs::write(&key_file, b"private fixture").unwrap();
+        std::fs::write(source.path().join("fixture-key.pub"), b"ssh-ed25519 public").unwrap();
+        let mut site = StoredSite::new("new", ProtocolScheme::Sftp, "example.test");
+        site.private_key = Some(key_file.to_string_lossy().into_owned());
+        let mut source_store = SessionStore::new();
+        source_store.upsert(site);
+        let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
+        hostkeys.upsert("example.test", 22, "ssh-ed25519", "SHA256:source").unwrap();
+        hostkeys.save_protected(&source.path().join("sshhostkeys"), &src).unwrap();
+        let entries = offlineotp_entries_from_sessions(&source_store, source.path(), &src, None, false).unwrap();
+        let dir = target.path().join("keys");
+        std::fs::create_dir(&dir).unwrap();
+        let id = "1234567890abcdef1234567890abcdef";
+        let key_path = dir.join(format!("{id}.key.vault"));
+        let original_key = dst.seal_local_blob(b"private fixture").unwrap();
+        std::fs::write(&key_path, &original_key).unwrap();
+        let mut conflicting = linscp_engine::hostkeys::HostKeyCache::new();
+        conflicting.upsert("example.test", 22, "ssh-ed25519", "SHA256:other").unwrap();
+        conflicting.save_protected(&target.path().join("sshhostkeys"), &dst).unwrap();
+        let old_hostkeys = std::fs::read(target.path().join("sshhostkeys")).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(target.path()).unwrap();
+        let error = backup::import_legacy_key_sessions_transactional(target.path(), SessionStore::new(), offlineotp_vault::ImportedCredentialVault { entries, ignored_entries: 0 }, &dst, None, false, &lock).unwrap_err();
+        assert!(error.contains("host key"), "{error}");
+        assert_eq!(std::fs::read(key_path).unwrap(), original_key);
+        assert_eq!(std::fs::read(target.path().join("sshhostkeys")).unwrap(), old_hostkeys);
+        assert!(!dir.join(format!("{id}.label")).exists());
+        assert!(!dir.join(format!("{id}.pub")).exists());
+        assert!(!linscp_engine::backup::restore_recovery_required(target.path()).unwrap());
+    }
+
+    #[test]
+    fn legacy_staged_existing_key_metadata_is_tracked_for_rollback() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+        let dir = root.path().join("keys");
+        std::fs::create_dir(&dir).unwrap();
+        let id = "1234567890abcdef1234567890abcdef";
+        let private = dir.join(format!("{id}.key.vault"));
+        let encrypted = vault.seal_local_blob(b"private fixture").unwrap();
+        std::fs::write(&private, &encrypted).unwrap();
+        let key = SshKeyRecord { label: "imported".into(), public_key: "ssh-ed25519 public".into(), private_key: "private fixture".into(), host: String::new(), port: 0, username: String::new(), password: String::new() };
+        let mut created = Vec::new();
+        stage_offlineotp_key(root.path(), &key, &vault, &mut created).unwrap();
+        assert_eq!(created.len(), 2);
+        for path in created { std::fs::remove_file(path).unwrap(); }
+        assert_eq!(std::fs::read(private).unwrap(), encrypted);
+        assert!(!dir.join(format!("{id}.label")).exists());
+        assert!(!dir.join(format!("{id}.pub")).exists());
     }
 
     #[test]
@@ -16189,6 +16478,43 @@ mod tests {
         assert!(stopped);
         assert!(!local.join("resume-slow.bin").exists());
         assert_eq!(std::fs::read(local.join("resume-slow.bin.filepart")).unwrap(), vec![74u8; 1024]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn live_s3_editor_conditional_save_rejects_changed_object() {
+        if std::env::var_os("LSCP_LIVE_S3").is_none() { return; }
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        struct Server(std::process::Child);
+        impl Drop for Server { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+        let tmp = tempfile::tempdir().unwrap();
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/linux/tests");
+        let child = Command::new("/usr/bin/python3").arg(tests.join("TestS3Server.py"))
+            .env("LSCP_TEST_PORT", "0").env("LSCP_TEST_SEED", "1")
+            .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut server = Server(child); let mut line = String::new();
+        BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().strip_prefix("READY ").unwrap().parse().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let post = |path: &str, body: Value| ApiEnvelope { method:"POST".into(), path:path.into(), body };
+        let open = svc.dispatch_async(post("/api/tabs/open", json!({"session":{"protocol":"s3", "host":"127.0.0.1", "port":port, "s3_access_key":"AKIDTEST", "s3_secret_key":"testsecret42", "s3_region":"us-east-1", "tls_ca_file":tests.join("fixtures/s3-server-cert.pem"), "local_dir":tmp.path(), "initial_dir":"/photos"}}))).await;
+        assert_eq!(open.status, 200, "{}", open.payload);
+        let id = open.payload["tab"]["id"].as_u64().unwrap();
+        let session = svc.state.lock().unwrap().tabs[&id].remote.as_ref().unwrap().clone();
+        let path = "/photos/editor.txt";
+        linscp_proto::upload_bytes(session.as_ref(), path, b"original", Default::default()).await.unwrap();
+        let read = || ApiEnvelope { method:"GET".into(), path:format!("/api/remote/edit?tab={id}&path=%2Fphotos%2Feditor.txt"), body:json!({}) };
+        let opened = svc.dispatch_async(read()).await;
+        assert_eq!(opened.status, 200, "{}", opened.payload);
+        linscp_proto::upload_bytes(session.as_ref(), path, b"other", Default::default()).await.unwrap();
+        let body = |tag: Value| json!({"tab":id,"path":path,"content":"edited","base_etag":tag});
+        assert_ne!(svc.dispatch_async(post("/api/remote/save", body(opened.payload["info"]["etag"].clone()))).await.status, 200);
+        assert_eq!(linscp_proto::download_bytes(session.as_ref(), path, Default::default()).await.unwrap(), b"other");
+        let reloaded = svc.dispatch_async(read()).await;
+        let saved = svc.dispatch_async(post("/api/remote/save", body(reloaded.payload["info"]["etag"].clone()))).await;
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        assert_eq!(linscp_proto::download_bytes(session.as_ref(), path, Default::default()).await.unwrap(), b"edited");
     }
 
     #[cfg(target_os = "linux")]
@@ -17741,10 +18067,18 @@ mod tests {
         assert_eq!(search.payload["matches"].as_array().unwrap().len(), 1);
         assert_eq!(search.payload["matches"][0]["name"], "legacy.txt");
         assert_eq!(search.payload["skipped"], 1);
-        let save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "naïve\n", "encoding": "windows-1252", "eol": "crlf", "base_mtime": edit.payload["info"]["mtime"]}))).await;
+        // Real server regression: same path changes after the conditional
+        // read; the old ETag must not overwrite the competing contents.
+        linscp_proto::upload_bytes(session.as_ref(), "/text/legacy.txt", b"concurrent\r\n", Default::default()).await.unwrap();
+        let stale = svc.dispatch_async(post("/api/remote/save", json!({"tab":id, "path":"/text/legacy.txt", "content":"stale", "base_etag": edit.payload["info"]["etag"]}))).await;
+        assert_ne!(stale.status, 200, "{}", stale.payload);
+        assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/text/legacy.txt", Default::default()).await.unwrap(), b"concurrent\r\n");
+        let reloaded = svc.dispatch_async(get("&encoding=windows-1252")).await;
+        assert_eq!(reloaded.status, 200, "{}", reloaded.payload);
+        let save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "naïve\n", "encoding": "windows-1252", "eol": "crlf", "base_etag": reloaded.payload["info"]["etag"]}))).await;
         assert_eq!(save.status, 200, "{}", save.payload);
         assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/text/legacy.txt", Default::default()).await.unwrap(), b"na\xefve\r\n");
-        let rejected = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "snowman ☃", "encoding": "windows-1252"}))).await;
+        let rejected = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/text/legacy.txt", "content": "snowman ☃", "encoding": "windows-1252", "base_etag": edit.payload["info"]["etag"]}))).await;
         assert_eq!(rejected.status, 400, "{}", rejected.payload);
         assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/text/legacy.txt", Default::default()).await.unwrap(), b"na\xefve\r\n");
 
@@ -17757,7 +18091,7 @@ mod tests {
         let utf16_search = svc.dispatch_async(post("/api/remote/search", json!({"tab": id, "path": "/utf16", "pattern": "*.txt", "search_contents": true, "content_query": "Café", "encoding": "utf-16le"}))).await;
         assert_eq!(utf16_search.status, 200, "{}", utf16_search.payload);
         assert_eq!(utf16_search.payload["matches"].as_array().unwrap().len(), 1);
-        let utf16_save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/utf16/bom.txt", "content": "ok\n", "encoding": "utf-16le", "eol": "crlf", "bom": true, "base_mtime": utf16.payload["info"]["mtime"]}))).await;
+        let utf16_save = svc.dispatch_async(post("/api/remote/save", json!({"tab": id, "path": "/utf16/bom.txt", "content": "ok\n", "encoding": "utf-16le", "eol": "crlf", "bom": true, "base_etag": utf16.payload["info"]["etag"]}))).await;
         assert_eq!(utf16_save.status, 200, "{}", utf16_save.payload);
         assert_eq!(linscp_proto::download_bytes(session.as_ref(), "/utf16/bom.txt", Default::default()).await.unwrap(), b"\xff\xfeo\0k\0\r\0\n\0");
 
@@ -18680,6 +19014,180 @@ mod tests {
                 assert_eq!(stages.len(), 2, "unknown lock token must not cause pathname deletion");
             }
             drop(server);
+        }
+    }
+
+    // CI transfers only this encrypted backup and disposable public key to a
+    // runner on the other OS. No production keys or vaults are involved.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn cross_os_interchange_export_fixture() {
+        let Some(output) = std::env::var_os("LSCP_CROSS_EXPORT_DIR") else { return; };
+        let output = PathBuf::from(output);
+        std::fs::create_dir_all(&output).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let key_path = scratch.path().join("fixture-key");
+        let generated = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&key_path).status().unwrap();
+        assert!(generated.success(), "Cannot generate disposable SSH fixture key");
+        let public = std::fs::read(scratch.path().join("fixture-key.pub")).unwrap();
+        std::fs::write(output.join("authorized_keys"), public).unwrap();
+        std::fs::write(output.join("source-os.txt"), std::env::consts::OS).unwrap();
+        let private = zeroize::Zeroizing::new(std::fs::read_to_string(&key_path).unwrap());
+        let cfg = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let service = CommanderService::desktop_application(cfg.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        let request = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        let unlock = service.dispatch(request("/api/vault/unlock", json!({"password":"disposable local vault password"})));
+        assert_eq!(unlock.status, 200, "{}", unlock.payload);
+        let key = service.dispatch(request("/api/vault/keys/import", json!({"name":"cross-os fixture", "private_key":private.as_str()})));
+        assert_eq!(key.status, 200, "{}", key.payload);
+        let saved = service.dispatch(request("/api/sessions/save", json!({"name":"portable-cross-os", "session":{"protocol":"sftp", "host":"127.0.0.1", "port":22, "username":"testuser", "keyfile":key.payload["reference"]}})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let exported = service.dispatch(request("/api/vault/export", json!({"password":"disposable backup password"})));
+        assert_eq!(exported.status, 200, "{}", exported.payload);
+        let bytes = BASE64_STD.decode(exported.payload["data_base64"].as_str().unwrap()).unwrap();
+        assert!(!bytes.windows(private.len()).any(|part| part == private.as_bytes()));
+        std::fs::write(output.join("interchange.bin"), bytes).unwrap();
+        let full = service.dispatch(request("/api/backup/export", json!({"password":"disposable backup password"})));
+        assert_eq!(full.status, 200, "{}", full.payload);
+        let bytes = BASE64_STD.decode(full.payload["data_base64"].as_str().unwrap()).unwrap();
+        assert!(linscp_engine::backup::is_container_backup(&bytes));
+        assert!(!bytes.windows(private.len()).any(|part| part == private.as_bytes()));
+        std::fs::write(output.join("full-backup.bin"), bytes).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[tokio::test]
+    async fn cross_os_interchange_import_authenticates_after_restart() {
+        let Some(input) = std::env::var_os("LSCP_CROSS_IMPORT_DIR") else { return; };
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        struct Server(std::process::Child);
+        impl Drop for Server { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+        let input = PathBuf::from(input);
+        let source_os = std::fs::read_to_string(input.join("source-os.txt")).unwrap();
+        assert_ne!(source_os, std::env::consts::OS, "fixture must originate on the other OS");
+        let temp = tempfile::tempdir().unwrap();
+        let remote = temp.path().join("remote");
+        std::fs::create_dir_all(remote.join(".ssh")).unwrap();
+        std::fs::copy(input.join("authorized_keys"), remote.join(".ssh/authorized_keys")).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/linux/tests/TestSftpServer.py");
+        let python = std::env::var_os("LSCP_TEST_PYTHON").unwrap_or_else(|| "python3".into());
+        let child = Command::new(python).arg(script).env("LSCP_TEST_PORT", "0").env("LSCP_TEST_ROOT", &remote)
+            .stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+        let mut server = Server(child);
+        let mut line = String::new();
+        BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().strip_prefix("READY ").expect("SFTP server failed to start").parse().unwrap();
+        for full in [false, true] {
+            let cfg = tempfile::tempdir().unwrap();
+            let app = tempfile::tempdir().unwrap();
+            let make = || CommanderService::desktop_application(cfg.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+            let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+            let service = make();
+            let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"destination vault password"})));
+            assert_eq!(unlock.status, 200, "{}", unlock.payload);
+            let encrypted = std::fs::read(input.join(if full { "full-backup.bin" } else { "interchange.bin" })).unwrap();
+            let container = app.path().join("linscp.dat");
+            let original = std::fs::read(&container).unwrap();
+            let import = |password: &str, bytes: &[u8]| request("POST", if full { "/api/backup/import" } else { "/api/vault/import" },
+                json!({"password":password, "data_base64":BASE64_STD.encode(bytes), "confirm_replace":true}));
+            assert_ne!(service.dispatch(import("wrong password", &encrypted)).status, 200);
+            let mut damaged = encrypted.clone();
+            let last = damaged.len() - 1;
+            damaged[last] ^= 1;
+            assert_ne!(service.dispatch(import("disposable backup password", &damaged)).status, 200);
+            assert_eq!(std::fs::read(&container).unwrap(), original);
+            let imported = service.dispatch(import("disposable backup password", &encrypted));
+            assert_eq!(imported.status, 200, "full={full}: {}", imported.payload);
+            // The disposable fixture server gets an ephemeral port on each runner.
+            // Update only that device-local endpoint, retaining the restored key.
+            let mut store = SessionStore::load_from_dir(cfg.path(), service.secret_vault.as_ref()).unwrap();
+            let mut site = store.find("portable-cross-os").unwrap().clone();
+            assert!(site.private_key.as_deref().is_some_and(|r| r.starts_with("vaultkey://")));
+            site.port = port;
+            store.upsert(site);
+            store.save_to_dir(cfg.path(), service.secret_vault.as_ref()).unwrap();
+            drop(service);
+            let service = make();
+            let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"destination vault password"})));
+            assert_eq!(unlock.status, 200, "{}", unlock.payload);
+            let opened = service.dispatch_async(request("POST", "/api/tabs/open", json!({"site_name":"portable-cross-os"}))).await;
+            assert_eq!(opened.status, 409, "{}", opened.payload);
+            let challenge = &opened.payload["challenge"];
+            let connected = service.dispatch_async(request("POST", "/api/tabs/verify", json!({"tab":challenge["tab"], "role":"destination", "fingerprint":challenge["fingerprint"], "remember":false}))).await;
+            assert_eq!(connected.status, 200, "full={full}: {}", connected.payload);
+            assert_eq!(connected.payload["tab"]["connected"], true);
+            let id = connected.payload["tab"]["id"].as_u64().unwrap();
+            let listing = service.dispatch_async(request("GET", &format!("/api/remote/list?tab={id}&path=%2F"), json!({}))).await;
+            assert_eq!(listing.status, 200, "{}", listing.payload);
+            service.dispatch(request("POST", "/api/tabs/close", json!({"tab":id})));
+        }
+    }
+
+    /// Real loopback public-key authentication after interchange in both
+    /// directions between the desktop container and legacy file backend.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn live_sftp_restored_interchange_authenticates_across_backends() {
+        if std::env::var_os("LSCP_LIVE_SFTP_BACKUP").is_none() { return; }
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        struct Server(std::process::Child);
+        impl Drop for Server { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+        let temp = tempfile::tempdir().unwrap();
+        let remote = temp.path().join("remote");
+        std::fs::create_dir_all(remote.join(".ssh")).unwrap();
+        let key_path = temp.path().join("key");
+        assert!(Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&key_path).status().unwrap().success());
+        std::fs::copy(temp.path().join("key.pub"), remote.join(".ssh/authorized_keys")).unwrap();
+        let private = std::fs::read_to_string(&key_path).unwrap();
+        let server_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/linux/tests/TestSftpServer.py");
+        let child = Command::new("/usr/bin/python3").arg(server_path).env("LSCP_TEST_PORT", "0").env("LSCP_TEST_ROOT", &remote)
+            .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut server = Server(child);
+        let mut line = String::new();
+        BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().strip_prefix("READY ").expect("SFTP server failed to start").parse().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        for desktop_source in [true, false] {
+            let source_cfg = tempfile::tempdir().unwrap();
+            let source_app = tempfile::tempdir().unwrap();
+            let target_cfg = tempfile::tempdir().unwrap();
+            let target_app = tempfile::tempdir().unwrap();
+            let make = |cfg: &Path, app: &Path, desktop: bool| {
+                if desktop { CommanderService::desktop_application(cfg.into(), Arc::new(NativeLocalFs::new()), Ok(app.into())) }
+                else { CommanderService::new(cfg.into(), Arc::new(NativeLocalFs::new())) }
+            };
+            let source = make(source_cfg.path(), source_app.path(), desktop_source);
+            let target = make(target_cfg.path(), target_app.path(), !desktop_source);
+            for service in [&source, &target] {
+                let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local vault password"})));
+                assert_eq!(unlock.status, 200, "{}", unlock.payload);
+            }
+            let key = source.dispatch(request("POST", "/api/vault/keys/import", json!({"name":"test", "private_key":private})));
+            assert_eq!(key.status, 200, "{}", key.payload);
+            let saved = source.dispatch(request("POST", "/api/sessions/save", json!({"name":"portable", "session":{"protocol":"sftp", "host":"127.0.0.1", "port":port, "username":"testuser", "keyfile":key.payload["reference"]}})));
+            assert_eq!(saved.status, 200, "{}", saved.payload);
+            let backup = source.dispatch(request("POST", "/api/vault/export", json!({"password":"backup password"})));
+            assert_eq!(backup.status, 200, "{}", backup.payload);
+            let imported = target.dispatch(request("POST", "/api/vault/import", json!({"password":"backup password", "data_base64":backup.payload["data_base64"]})));
+            assert_eq!(imported.status, 200, "{}", imported.payload);
+            drop(target);
+            let target = make(target_cfg.path(), target_app.path(), !desktop_source);
+            let unlock = target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local vault password"})));
+            assert_eq!(unlock.status, 200, "{}", unlock.payload);
+            let opened = target.dispatch_async(request("POST", "/api/tabs/open", json!({"site_name":"portable"}))).await;
+            assert_eq!(opened.status, 409, "{}", opened.payload);
+            let challenge = &opened.payload["challenge"];
+            let connected = target.dispatch_async(request("POST", "/api/tabs/verify", json!({"tab":challenge["tab"], "role":"destination", "fingerprint":challenge["fingerprint"], "remember":false}))).await;
+            assert_eq!(connected.status, 200, "{}", connected.payload);
+            assert_eq!(connected.payload["tab"]["connected"], true);
+            let id = connected.payload["tab"]["id"].as_u64().unwrap();
+            let list = target.dispatch_async(request("GET", &format!("/api/remote/list?tab={id}&path=%2F"), json!({}))).await;
+            assert_eq!(list.status, 200, "{}", list.payload);
+            target.dispatch(request("POST", "/api/tabs/close", json!({"tab":id})));
         }
     }
 
@@ -20474,6 +20982,16 @@ mod tests {
         mtime: i64,
         listing_injection: Mutex<Option<String>>,
         reported_sizes: Mutex<HashMap<String, u64>>,
+        /// Display names a provider reports that are not the URI's leaf, which
+        /// is every provider whose document ids are opaque. Without this the
+        /// fixture could only ever be the external-storage shape, where the id
+        /// happens to spell the path.
+        reported_names: Mutex<HashMap<String, String>>,
+        /// The user withdrew the grant from system settings while the app was
+        /// running. Every call then fails, because that is what the provider
+        /// does; the dangerous alternative is an empty listing, which reads to a
+        /// mirror synchronization as a folder the user cleared out.
+        revoked: std::sync::atomic::AtomicBool,
     }
 
     /// A second granted tree, so cross-tree copies and moves have somewhere
@@ -20482,7 +21000,7 @@ mod tests {
 
     impl MockBridge {
         fn with_file(name: &str, content: &[u8]) -> Self {
-            let bridge = MockBridge { docs: Mutex::new(HashMap::new()), mtime: 1_791_875_271, listing_injection: Mutex::new(None), reported_sizes: Mutex::new(HashMap::new()) };
+            let bridge = MockBridge { docs: Mutex::new(HashMap::new()), mtime: 1_791_875_271, listing_injection: Mutex::new(None), reported_sizes: Mutex::new(HashMap::new()), reported_names: Mutex::new(HashMap::new()), revoked: std::sync::atomic::AtomicBool::new(false) };
             bridge.add_file(&Self::doc_uri(name), content);
             bridge
         }
@@ -20494,8 +21012,41 @@ mod tests {
             )
         }
 
+        /// Stores a document under an opaque id, the way every provider except
+        /// external storage does, and reports `name` for it. Nothing in the URI
+        /// then spells the name, so a caller that builds a message or a child
+        /// URI out of a URI segment is wrong in exactly the way a real
+        /// third-party provider exposes.
+        fn add_opaque_file(&self, id: &str, name: &str, content: &[u8]) -> String {
+            let uri = format!(
+                "{SAF_GRANTED_DIR}/document/{}",
+                linscp_platform::encode_saf_segment(id)
+            );
+            self.add_file(&uri, content);
+            self.reported_names.lock().expect("m").insert(uri.clone(), name.to_string());
+            uri
+        }
+
         fn add_file(&self, uri: &str, content: &[u8]) {
             self.docs.lock().expect("m").insert(uri.to_string(), MockDoc { bytes: Some(content.to_vec()) });
+        }
+
+        /// Withdraws the grant, as the user revoking it from system settings
+        /// does while a transfer, a listing or a synchronization is in flight.
+        fn revoke(&self) {
+            self.revoked.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        /// The refusal a revoked grant produces. It is an error and never an
+        /// empty listing or a zero size: either of those would tell a mirror
+        /// synchronization that the user emptied the folder, and it would delete
+        /// the other side to match.
+        fn revoked(&self, uri: &str) -> Option<PlatformError> {
+            self.revoked.load(std::sync::atomic::Ordering::SeqCst).then(|| {
+                PlatformError::Unsupported(format!(
+                    "The permission for '{uri}' was taken away; grant the folder again."
+                ))
+            })
         }
 
         fn add_dir(&self, uri: &str) {
@@ -20512,10 +21063,42 @@ mod tests {
             uri.rsplit_once("/document/").map(|(parent, _)| parent.to_string()).unwrap_or_default()
         }
 
+        /// The name the provider reports for a stored URI, falling back to the
+        /// URI's own leaf - which is the external-storage case, where the
+        /// document id happens to spell the path.
+        fn reported_name(&self, uri: &str) -> String {
+            self.reported_names.lock().expect("m").get(uri).cloned()
+                .unwrap_or_else(|| Self::leaf_of(uri))
+        }
+
+        /// Resolves a URI to the stored document the way the Kotlin adapter's
+        /// `resolveDocument` does: an exact id match wins, and otherwise the
+        /// leaf is taken as a display name and matched against the siblings the
+        /// provider lists. This is what makes an opaque id usable at all, and
+        /// what makes two siblings sharing a display name indistinguishable.
+        fn resolve_uri(&self, uri: &str) -> Option<String> {
+            {
+                let docs = self.docs.lock().expect("m");
+                if docs.contains_key(uri) {
+                    return Some(uri.to_string());
+                }
+            }
+            let wanted = Self::leaf_of(uri);
+            let parent = Self::parent_of(uri);
+            if parent.is_empty() {
+                return None;
+            }
+            let docs = self.docs.lock().expect("m");
+            docs.keys()
+                .filter(|key| Self::parent_of(key) == parent)
+                .find(|key| self.reported_name(key) == wanted)
+                .cloned()
+        }
+
         fn entry_for_uri(&self, uri: &str, doc: &MockDoc) -> FileEntry {
             let size = self.reported_sizes.lock().expect("m").get(uri).copied()
                 .unwrap_or_else(|| doc.bytes.as_ref().map(|bytes| bytes.len() as u64).unwrap_or(0));
-            FileEntry { name: Self::leaf_of(uri), size, is_dir: doc.bytes.is_none(), is_symlink: false, broken_link: false, date: String::new(), mtime: self.mtime, permissions: String::new(), owner: None, group: None }
+            FileEntry { name: self.reported_name(uri), size, is_dir: doc.bytes.is_none(), is_symlink: false, broken_link: false, date: String::new(), mtime: self.mtime, permissions: String::new(), owner: None, group: None }
         }
 
         fn bytes_of(&self, name: &str) -> Option<Vec<u8>> {
@@ -20529,12 +21112,19 @@ mod tests {
 
     impl linscp_platform::android::SafBridge for MockBridge {
         fn request_tree(&self) -> Result<Option<String>, PlatformError> { Ok(None) }
-        fn granted_trees(&self) -> Result<Vec<LocalRootEntry>, PlatformError> { Ok(Vec::new()) }
+        fn granted_trees(&self) -> Result<Vec<LocalRootEntry>, PlatformError> {
+            // A revoked grant disappears from the roots the app offers. That is
+            // not an error: the app has to render the loss, not fail to list.
+            Ok(Vec::new())
+        }
         fn list_tree(&self, tree_uri: &str) -> Result<Vec<FileEntry>, PlatformError> {
+            if let Some(error) = self.revoked(tree_uri) { return Err(error); }
             let docs = self.docs.lock().expect("m");
-            let mut uris: Vec<String> = docs.keys().filter(|uri| Self::parent_of(uri) == tree_uri).cloned().collect();
-            uris.sort();
+            let uris: Vec<String> = docs.keys().filter(|uri| Self::parent_of(uri) == tree_uri).cloned().collect();
             let mut entries: Vec<FileEntry> = uris.iter().map(|uri| self.entry_for_uri(uri, &docs[uri])).collect();
+            // The adapter sorts the listing by display name, which is not the
+            // order opaque ids happen to be stored in.
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
             if let Some(name) = self.listing_injection.lock().expect("m").as_ref() {
                 let mut injected = self.entry_for_uri(tree_uri, &MockDoc { bytes: Some(Vec::new()) });
                 injected.name = name.clone();
@@ -20543,33 +21133,49 @@ mod tests {
             Ok(entries)
         }
         fn stat_uri(&self, uri: &str) -> Result<FileEntry, PlatformError> {
-            let docs = self.docs.lock().expect("m");
-            match docs.get(uri) {
-                Some(doc) => Ok(self.entry_for_uri(uri, doc)),
-                // A tree root (no `/document/` segment) always stats as a
-                // directory, like the plugin's tree-to-document conversion.
-                None if !uri.contains("/document/") => Ok(self.entry_for_uri(uri, &MockDoc { bytes: None })),
-                None => Err(PlatformError::Unsupported(format!("Unknown document: {uri}"))),
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            if let Some(stored) = self.resolve_uri(uri) {
+                let docs = self.docs.lock().expect("m");
+                if let Some(doc) = docs.get(&stored) {
+                    return Ok(self.entry_for_uri(&stored, doc));
+                }
             }
+            // A tree root (no `/document/` segment) always stats as a
+            // directory, like the plugin's tree-to-document conversion.
+            if !uri.contains("/document/") {
+                return Ok(self.entry_for_uri(uri, &MockDoc { bytes: None }));
+            }
+            Err(PlatformError::Unsupported(format!("Unknown document: {uri}")))
         }
         fn read_uri_bytes(&self, uri: &str) -> Result<Vec<u8>, PlatformError> {
-            self.bytes_of_uri(uri).ok_or_else(|| PlatformError::Unsupported(format!("Unknown document: {uri}")))
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            self.resolve_uri(uri)
+                .and_then(|stored| self.bytes_of_uri(&stored))
+                .ok_or_else(|| PlatformError::Unsupported(format!("Unknown document: {uri}")))
         }
         fn write_uri_bytes(&self, parent_uri: &str, name: &str, data: &[u8]) -> Result<String, PlatformError> {
             let uri = format!(
                 "{parent_uri}/document/{}",
                 linscp_platform::encode_saf_segment(name)
             );
+            if let Some(error) = self.revoked(parent_uri) { return Err(error); }
+            // The adapter looks the name up among the parent's own children and
+            // replaces the document it finds, whatever id the provider gave it,
+            // and only creates when there is none.
+            let target = self.resolve_uri(&uri).unwrap_or_else(|| uri.clone());
             let mut docs = self.docs.lock().expect("m");
-            if docs.get(&uri).is_some_and(|doc| doc.bytes.is_none()) {
-                return Err(PlatformError::Unsupported(format!("Cannot replace the directory: {uri}")));
+            if docs.get(&target).is_some_and(|doc| doc.bytes.is_none()) {
+                return Err(PlatformError::Unsupported(format!("Cannot replace the directory: {target}")));
             }
-            docs.insert(uri.clone(), MockDoc { bytes: Some(data.to_vec()) });
+            docs.insert(target.clone(), MockDoc { bytes: Some(data.to_vec()) });
             Ok(uri)
         }
         fn append_uri_chunk(&self, uri: &str, data: &[u8]) -> Result<(), PlatformError> {
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            let stored = self.resolve_uri(uri)
+                .ok_or_else(|| PlatformError::Unsupported(format!("Unknown document: {uri}")))?;
             let mut docs = self.docs.lock().expect("m");
-            let Some(doc) = docs.get_mut(uri) else {
+            let Some(doc) = docs.get_mut(&stored) else {
                 return Err(PlatformError::Unsupported(format!("Unknown document: {uri}")));
             };
             let Some(bytes) = doc.bytes.as_mut() else {
@@ -20582,34 +21188,41 @@ mod tests {
             true
         }
         fn mkdir_uri(&self, parent_uri: &str, name: &str) -> Result<String, PlatformError> {
+            if let Some(error) = self.revoked(parent_uri) { return Err(error); }
             let uri = format!(
                 "{parent_uri}/document/{}",
                 linscp_platform::encode_saf_segment(name)
             );
+            let target = self.resolve_uri(&uri).unwrap_or_else(|| uri.clone());
             let mut docs = self.docs.lock().expect("m");
-            if docs.get(&uri).is_some_and(|doc| doc.bytes.is_some()) {
-                return Err(PlatformError::Unsupported(format!("Cannot make a directory over the file: {uri}")));
+            if docs.get(&target).is_some_and(|doc| doc.bytes.is_some()) {
+                return Err(PlatformError::Unsupported(format!("Cannot make a directory over the file: {target}")));
             }
-            docs.insert(uri.clone(), MockDoc { bytes: None });
+            docs.insert(target, MockDoc { bytes: None });
             Ok(uri)
         }
         fn delete_uri(&self, uri: &str) -> Result<(), PlatformError> {
-            let prefix = format!("{uri}/document/");
-            self.docs.lock().expect("m").retain(|key, _| key.as_str() != uri && !key.as_str().starts_with(prefix.as_str()));
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            let target = self.resolve_uri(uri).unwrap_or_else(|| uri.to_string());
+            let prefix = format!("{target}/document/");
+            self.docs.lock().expect("m").retain(|key, _| key.as_str() != target && !key.as_str().starts_with(prefix.as_str()));
+            self.reported_names.lock().expect("m").remove(&target);
             Ok(())
         }
         fn rename_uri(&self, uri: &str, new_name: &str) -> Result<String, PlatformError> {
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            let target = self.resolve_uri(uri).unwrap_or_else(|| uri.to_string());
             let new_uri = format!(
                 "{}/document/{}",
-                Self::parent_of(uri),
+                Self::parent_of(&target),
                 linscp_platform::encode_saf_segment(new_name)
             );
-            let old_prefix = format!("{uri}/document/");
+            let old_prefix = format!("{target}/document/");
             let new_prefix = format!("{new_uri}/document/");
             let mut docs = self.docs.lock().expect("m");
             let mut moved: HashMap<String, MockDoc> = HashMap::new();
             docs.retain(|key, doc| {
-                if key.as_str() == uri {
+                if key.as_str() == target {
                     moved.insert(new_uri.clone(), MockDoc { bytes: doc.bytes.clone() });
                     false
                 } else if let Some(tail) = key.as_str().strip_prefix(old_prefix.as_str()) {
@@ -20620,6 +21233,9 @@ mod tests {
                 }
             });
             docs.extend(moved);
+            // The renamed document reports its new name from its own leaf, so an
+            // opaque id it was stored under no longer applies.
+            self.reported_names.lock().expect("m").remove(&target);
             Ok(new_uri)
         }
     }
@@ -20930,9 +21546,14 @@ mod tests {
         /// a host that was told to shut down leaves behind.
         lost: Mutex<bool>,
         scheme_override: Mutex<Option<ProtocolScheme>>,
+        editor_etag_override: Mutex<Option<String>>,
+        editor_change_on_read: Mutex<Option<String>>,
+        editor_etag_missing: Mutex<bool>,
+        editor_conditions_unsupported: Mutex<bool>,
         copy_unsupported: Mutex<bool>,
         create_competitor_on_exclusive: Mutex<bool>,
         mutate_local_after_upload: Mutex<Option<PathBuf>>,
+        obstruct_staging_after_upload: Mutex<Option<(PathBuf, PathBuf)>>,
         fail_remove: Mutex<Option<String>>,
         listing_injection: Mutex<Option<(String, String)>>,
         reported_sizes: Mutex<HashMap<String, u64>>,
@@ -20953,9 +21574,14 @@ mod tests {
                 docs: Mutex::new(HashMap::new()),
                 lost: Mutex::new(false),
                 scheme_override: Mutex::new(None),
+                editor_etag_override: Mutex::new(None),
+                editor_change_on_read: Mutex::new(None),
+                editor_etag_missing: Mutex::new(false),
+                editor_conditions_unsupported: Mutex::new(false),
                 copy_unsupported: Mutex::new(false),
                 create_competitor_on_exclusive: Mutex::new(false),
                 mutate_local_after_upload: Mutex::new(None),
+                obstruct_staging_after_upload: Mutex::new(None),
                 fail_remove: Mutex::new(None),
                 listing_injection: Mutex::new(None),
                 reported_sizes: Mutex::new(HashMap::new()),
@@ -21051,6 +21677,10 @@ mod tests {
             self.docs.lock().expect("m").insert(path.to_string(), MockRemoteDoc { bytes, is_dir: false, mtime });
             if let Some(local) = self.mutate_local_after_upload.lock().expect("m").take() {
                 std::fs::write(local, b"changed while uploading").expect("mutate local fixture");
+            }
+            if let Some((batch, saved)) = self.obstruct_staging_after_upload.lock().unwrap().take() {
+                std::fs::rename(&batch, saved).unwrap();
+                std::fs::write(batch, b"not a directory").unwrap();
             }
             if let Some(report) = progress { report(sent, sent); }
             Ok(sent)
@@ -21194,7 +21824,12 @@ mod tests {
         }
 
         async fn download_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            if etag != Self::ETAG { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional download refused."))); }
+            if *self.editor_conditions_unsupported.lock().unwrap() { return Err(ProtoError::UnsupportedCapability("conditional download", self.scheme())); }
+            if let Some(changed) = self.editor_change_on_read.lock().unwrap().take() {
+                *self.editor_etag_override.lock().unwrap() = Some(changed);
+            }
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            if etag != tag { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional download refused."))); }
             self.serve(remote_path, opts.resume_offset, sink, progress).await
         }
 
@@ -21211,8 +21846,15 @@ mod tests {
             self.rename(from, to).await
         }
 
-        async fn dav_get_etag(&self, _remote_path: &str) -> Result<(Option<String>, bool), ProtoError> {
-            Ok((Some(Self::ETAG.to_string()), false))
+        async fn dav_get_etag(&self, remote_path: &str) -> Result<(Option<String>, bool), ProtoError> {
+            if *self.editor_etag_missing.lock().unwrap() { return Ok((None, false)); }
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            Ok((Some(tag), !self.docs.lock().unwrap().contains_key(remote_path)))
+        }
+
+        async fn s3_get_etag(&self, remote_path: &str) -> Result<Option<String>, ProtoError> {
+            if !self.docs.lock().unwrap().contains_key(remote_path) { return Ok(None); }
+            Ok(Some(self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string())))
         }
 
         async fn dav_lock(&self, remote_path: &str, _timeout_secs: u32) -> Result<String, ProtoError> {
@@ -21315,6 +21957,15 @@ mod tests {
             self.store(remote_path, opts, source, progress).await
         }
 
+        async fn upload_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            if *self.editor_conditions_unsupported.lock().unwrap() { return Err(ProtoError::UnsupportedCapability("conditional overwrite", self.scheme())); }
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            if etag != tag || !self.docs.lock().unwrap().contains_key(remote_path) {
+                return Err(ProtoError::Transport("Conditional upload refused: target changed or disappeared.".into()));
+            }
+            self.store(remote_path, opts, source, progress).await
+        }
+
         async fn upload_exclusive(&self, remote_path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
             if std::mem::take(&mut *self.create_competitor_on_exclusive.lock().expect("m")) {
                 self.add_file(remote_path, b"concurrent owner");
@@ -21336,6 +21987,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn editor_conditional_versions_refuse_stale_recreated_weak_and_unsupported_replacements() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        session.add_file("/edit.txt", b"original");
+        let id = insert_remote_tab(&svc, session.clone(), &tmp.path().to_string_lossy());
+        let read = || ApiEnvelope { method: "GET".into(), path: format!("/api/remote/edit?tab={id}&path=%2Fedit.txt"), body: json!({}) };
+        let save = |tag: &str| ApiEnvelope { method: "POST".into(), path: "/api/remote/save".into(), body: json!({"tab":id, "path":"/edit.txt", "content":"editor", "base_etag":tag}) };
+        let opened = svc.dispatch_async(read()).await;
+        assert_eq!(opened.status, 200, "{}", opened.payload);
+        assert_eq!(opened.payload["info"]["etag"], MockSession::ETAG);
+        *session.editor_change_on_read.lock().unwrap() = Some("\"race\"".into());
+        assert_ne!(svc.dispatch_async(read()).await.status, 200, "a change between HEAD and GET must fail");
+        *session.editor_etag_override.lock().unwrap() = Some("\"changed\"".into());
+        session.add_file("/edit.txt", b"other writer");
+        let stale = svc.dispatch_async(save(MockSession::ETAG)).await;
+        assert_ne!(stale.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"other writer".as_slice()));
+        // Save As conflict token is tied to the destination seen at the
+        // confirmation, not to the source editor's version.
+        let conflict = svc.dispatch_async(ApiEnvelope { method:"POST".into(), path:"/api/remote/save".into(), body:json!({"tab":id, "path":"/edit.txt", "content":"replacement", "create_only":true}) }).await;
+        assert_eq!(conflict.payload["conflict_etag"], "\"changed\"");
+        *session.editor_etag_override.lock().unwrap() = Some("\"changed-again\"".into());
+        let race = svc.dispatch_async(save(conflict.payload["conflict_etag"].as_str().unwrap())).await;
+        assert_ne!(race.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"other writer".as_slice()));
+        *session.editor_etag_override.lock().unwrap() = Some("\"changed\"".into());
+        let fresh = svc.dispatch_async(save("\"changed\"")).await;
+        assert_eq!(fresh.status, 200, "{}", fresh.payload);
+        assert_eq!(fresh.payload["needs_reload"], true);
+        let missing_version = svc.dispatch_async(save("")).await;
+        assert_ne!(missing_version.status, 200);
+        *session.editor_etag_missing.lock().unwrap() = true;
+        assert_ne!(svc.dispatch_async(read()).await.status, 200);
+        *session.editor_etag_missing.lock().unwrap() = false;
+        *session.editor_conditions_unsupported.lock().unwrap() = true;
+        assert_ne!(svc.dispatch_async(read()).await.status, 200);
+        assert_ne!(svc.dispatch_async(save("\"changed\"")).await.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"editor".as_slice()));
+        *session.editor_conditions_unsupported.lock().unwrap() = false;
+        session.docs.lock().unwrap().remove("/edit.txt");
+        session.add_file("/edit.txt", b"replacement with same timestamp");
+        *session.editor_etag_override.lock().unwrap() = Some("\"recreated\"".into());
+        assert_ne!(svc.dispatch_async(save("\"changed\"")).await.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"replacement with same timestamp".as_slice()));
+        session.add_file("/edit.txt", b"editor");
+        *session.editor_etag_override.lock().unwrap() = Some("W/\"weak\"".into());
+        assert_ne!(svc.dispatch_async(read()).await.status, 200);
+        assert_ne!(svc.dispatch_async(save("W/\"weak\"")).await.status, 200);
+        session.set_scheme(ProtocolScheme::Sftp);
+        assert_ne!(svc.dispatch_async(save("\"changed\"")).await.status, 200);
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"editor".as_slice()));
+        session.set_scheme(ProtocolScheme::S3);
+        *session.editor_etag_override.lock().unwrap() = Some("\"s3\"".into());
+        assert_eq!(svc.dispatch_async(read()).await.payload["info"]["etag"], "\"s3\"");
+        assert_eq!(svc.dispatch_async(save("\"s3\"")).await.status, 200);
+        assert!(ops::write_remote_text_file(session.as_ref(), "/edit.txt", "legacy overwrite", None, tmp.path()).await.is_err());
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"editor".as_slice()));
+    }
+
+    #[tokio::test]
     async fn editor_create_only_refuses_racing_destination_and_deleted_original() {
         let tmp = tempfile::tempdir().unwrap();
         let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
@@ -21353,6 +22065,164 @@ mod tests {
         let deleted = svc.dispatch_async(post(json!({"tab":id,"path":"/deleted.txt","content":"stale","base_mtime":1}))).await;
         assert_eq!(deleted.status, 409, "{}", deleted.payload);
         assert!(session.bytes_of("/deleted.txt").is_none());
+    }
+
+    #[test]
+    fn unqueued_drop_cleanup_failure_suppresses_retry_prompts_and_preserves_original_error() {
+        let path = Path::new("/private/drop-batch");
+        let conflict = || ApiReply { status: 409, payload: json!({"success":false, "error":"Destination exists", "conflicts":["x"]}) };
+        let unchanged = finish_unqueued_drop_with(path, conflict(), |_| Ok(()));
+        assert_eq!(unchanged.status, 409);
+        assert_eq!(unchanged.payload["conflicts"][0], "x");
+        let failed = finish_unqueued_drop_with(path, conflict(), |_| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected failure")));
+        assert_eq!(failed.status, 500);
+        assert!(failed.payload["conflicts"].is_null());
+        let message = failed.payload["error"].as_str().unwrap();
+        assert!(message.contains("Destination exists") && message.contains("/private/drop-batch") && message.contains("injected failure"));
+        let missing = finish_unqueued_drop_with(path, conflict(), |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
+        assert_eq!(missing.status, 409);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_queue_cancel_retry_and_clear_do_not_requeue_cleaned_staging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        svc.queue.pause();
+        for n in 0..40 {
+            let batch = tmp.path().join(format!("drop-race-{n}"));
+            std::fs::create_dir(&batch).unwrap();
+            let stage = batch.join("file");
+            std::fs::write(&stage, b"private").unwrap();
+            let id = svc.queue.enqueue(None, "upload", "file".into(), stage.to_string_lossy().into_owned(), "/file".into(), 7, false,
+                queue::QueueJob::RemoteUpload { session: Arc::new(MockSession::new()), local_src: stage.clone(), remote_dest: "/file".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage.clone()), flags: Default::default() });
+            let gate = Arc::new(std::sync::Barrier::new(3));
+            std::thread::scope(|scope| {
+                let queue = svc.queue.clone(); let cancel_gate = gate.clone();
+                scope.spawn(move || { cancel_gate.wait(); assert!(queue.cancel(id)); });
+                let queue = svc.queue.clone(); let retry_gate = gate.clone();
+                scope.spawn(move || { retry_gate.wait(); assert!(!queue.retry(id)); });
+                let queue = svc.queue.clone(); let clear_gate = gate.clone();
+                scope.spawn(move || { clear_gate.wait(); let _ = queue.clear_finished(); });
+            });
+            assert!(!stage.exists());
+            assert!(!svc.queue.retry(id));
+            assert!(!svc.queue.has_unfinished_work());
+            assert!(svc.queue.clear_finished().is_empty());
+        }
+    }
+
+    // This fixture renames the staging directory while its source file is
+    // open. Windows denies that rename; other cleanup-failure tests exercise
+    // Windows without relying on Unix directory rename semantics.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn queue_completed_upload_cleanup_failure_is_not_transfer_failure_or_retryable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        let batch = tmp.path().join("drop-completed");
+        let saved = tmp.path().join("saved-batch");
+        std::fs::create_dir(&batch).unwrap();
+        let stage = batch.join("item");
+        std::fs::write(&stage, b"uploaded bytes").unwrap();
+        *session.obstruct_staging_after_upload.lock().unwrap() = Some((batch.clone(), saved.clone()));
+        let id = svc.queue.enqueue(None, "upload", "item".into(), stage.to_string_lossy().into_owned(), "/item".into(), 14, false,
+            queue::QueueJob::RemoteUpload { session: session.clone(), local_src: stage.clone(), remote_dest: "/item".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage), flags: Default::default() });
+        for _ in 0..200 { if !svc.queue.has_unfinished_work() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        assert!(!svc.queue.has_unfinished_work());
+        let row = svc.queue.snapshot().0.pop().unwrap();
+        assert_eq!(row["status"], "Completed", "{row}");
+        assert!(row["error"].is_null());
+        assert!(row["cleanup_error"].as_str().unwrap().contains("Cannot remove temporary upload staging"));
+        assert_eq!(row["retryable"], false);
+        assert!(!svc.queue.retry(id));
+        assert_eq!(session.bytes_of("/item").as_deref(), Some(b"uploaded bytes".as_slice()));
+        assert!(!svc.queue.clear_finished().is_empty());
+        std::fs::remove_file(&batch).unwrap();
+        std::fs::rename(saved, &batch).unwrap();
+        assert!(svc.queue.clear_finished().is_empty());
+        assert!(!batch.exists());
+    }
+
+    #[tokio::test]
+    async fn queue_failed_upload_keeps_staging_until_explicit_retry_or_clear() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        session.add_file("/item", b"other owner");
+        let batch = tmp.path().join("drop-failed");
+        std::fs::create_dir(&batch).unwrap();
+        let stage = batch.join("item");
+        std::fs::write(&stage, b"source").unwrap();
+        let id = svc.queue.enqueue(None, "upload", "item".into(), stage.to_string_lossy().into_owned(), "/item".into(), 6, false,
+            queue::QueueJob::RemoteUpload { session: session.clone(), local_src: stage.clone(), remote_dest: "/item".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage.clone()), flags: Default::default() });
+        for _ in 0..200 { if !svc.queue.has_unfinished_work() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        let row = svc.queue.snapshot().0.pop().unwrap();
+        assert_eq!(row["status"], "Failed", "{row}");
+        assert!(row["error"].as_str().unwrap().contains("inspect the destination"));
+        assert!(row["cleanup_error"].is_null());
+        assert_eq!(row["retryable"], true);
+        assert_eq!(std::fs::read(&stage).unwrap(), b"source");
+        assert_eq!(session.bytes_of("/item").as_deref(), Some(b"other owner".as_slice()));
+        session.docs.lock().unwrap().remove("/item");
+        assert!(svc.queue.retry(id));
+        for _ in 0..200 { if !svc.queue.has_unfinished_work() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        assert_eq!(svc.queue.snapshot().0[0]["status"], "Completed");
+        assert_eq!(session.bytes_of("/item").as_deref(), Some(b"source".as_slice()));
+        assert!(!batch.exists());
+    }
+
+    #[tokio::test]
+    async fn drop_staging_preserves_protocol_refusals_without_orphaning_batch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("config");
+        let local = tmp.path().join("local");
+        std::fs::create_dir_all(&local).unwrap();
+        let svc = CommanderService::new(cfg.clone(), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        let tab = insert_remote_tab(&svc, session.clone(), &local.to_string_lossy());
+        for scheme in [ProtocolScheme::Ftp, ProtocolScheme::Sftp, ProtocolScheme::S3] {
+            session.set_scheme(scheme);
+            let mut body = json!({"tab":tab, "remote_dir":"/", "name":"fixture", "data_base64":BASE64_STD.encode(b"sensitive")});
+            if scheme != ProtocolScheme::Ftp { body["resume"] = json!(true); }
+            let reply = svc.dispatch_async(ApiEnvelope { method:"POST".into(), path:"/api/transfer/drop".into(), body }).await;
+            assert_ne!(reply.status, 200, "{scheme:?}: {}", reply.payload);
+            if scheme == ProtocolScheme::Ftp { assert_eq!(reply.payload["ftp_rename_risk"], true); }
+            assert!(svc.queue.snapshot().0.is_empty());
+            assert!(std::fs::read_dir(cfg.join("drop-staging")).unwrap().next().is_none());
+            assert!(session.bytes_of("/fixture").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn queue_cancel_cleanup_failure_remains_visible_and_cannot_retry_partial_stage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        svc.queue.pause();
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let stage = blocker.join("stage");
+        let id = svc.queue.enqueue(Some(7), "upload", "staged".into(), stage.to_string_lossy().into_owned(), "/dest".into(), 0, false,
+            queue::QueueJob::RemoteUpload { session, local_src: stage.clone(), remote_dest: "/dest".into(), allow_overwrite: false, delete_source: false, cleanup_path: Some(stage.clone()), flags: Default::default() });
+        assert!(svc.queue.cancel(id));
+        let row = svc.queue.snapshot().0.pop().unwrap();
+        assert_eq!(row["status"], "Cancelled");
+        assert_eq!(row["error"], "Cancelled by user.");
+        assert!(row["cleanup_error"].as_str().unwrap().contains("Cannot remove temporary upload staging"));
+        assert_eq!(row["retryable"], false);
+        assert!(!svc.queue.retry(id));
+        let response = svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/queue/clear".into(), body: json!({}) });
+        assert_eq!(response.status, 500, "{}", response.payload);
+        assert_eq!(svc.queue.snapshot().0.len(), 1);
+        std::fs::remove_file(&blocker).unwrap();
+        std::fs::create_dir(&blocker).unwrap();
+        std::fs::write(&stage, b"remaining stage").unwrap();
+        let response = svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/queue/clear".into(), body: json!({}) });
+        assert_eq!(response.status, 200, "{}", response.payload);
+        assert!(!stage.exists());
+        assert!(svc.queue.snapshot().0.is_empty());
     }
 
     #[tokio::test]
@@ -21907,6 +22777,137 @@ mod tests {
         let refused = svc.dispatch_async(preview(json!({"tab": id, "local_dir": SAF_GRANTED_DIR, "remote_dir": "/", "mode": "remote", "criteria": "checksum"}))).await;
         assert_eq!(refused.status, 400, "{}", refused.payload);
         assert!(refused.payload["error"].as_str().unwrap_or("").contains("larger than a granted folder can carry"), "{}", refused.payload);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// A provider whose document ids are opaque and whose grant can be
+    /// withdrawn. The emulator's external-storage provider is neither: there a
+    /// document id spells the path, so a URI segment reads like a file name, and
+    /// a grant lasts as long as the app does. Both of these are what a
+    /// third-party provider does, and both change what a refusal may say and
+    /// what a synchronization may conclude.
+    #[tokio::test]
+    async fn saf_opaque_ids_and_a_revoked_grant_name_the_document_and_never_empty_the_peer() {
+        let tmp = std::env::temp_dir().join(format!("linscp-saf-opaque-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let bridge = Arc::new(MockBridge::with_file("small.txt", b"small"));
+        // Stored under an id that spells nothing and reported under a name with
+        // a space and a '#', so the URI segment and the display name differ in
+        // both shape and escaping.
+        let opaque = bridge.add_opaque_file("1a2B3c4D5e6F", "budget #1.xlsx", b"spreadsheet bytes");
+        let fs: Arc<dyn LocalFs> = Arc::new(NativeLocalFs::with_saf(bridge.clone()));
+        let svc = CommanderService::new(tmp.join("config"), fs.clone());
+        let session = Arc::new(MockSession::new());
+        session.add_file("/small.txt", b"small");
+        session.add_file("/budget #1.xlsx", b"different bytes");
+        let id = insert_remote_tab(&svc, session.clone(), SAF_GRANTED_DIR);
+        let preview = |body: Value| ApiEnvelope { method: "POST".into(), path: "/api/sync/preview".into(), body };
+        let request = |criteria: &str, delete: bool| json!({"tab": id, "local_dir": SAF_GRANTED_DIR, "remote_dir": "/", "mode": "remote", "criteria": criteria, "delete": delete});
+
+        // The document is reachable through the name-based URI the application
+        // builds, which is the only handle it ever has: the provider's id
+        // appears in no listing, so nothing above the bridge can spell it.
+        let by_name = format!(
+            "{SAF_GRANTED_DIR}/document/{}",
+            linscp_platform::encode_saf_segment("budget #1.xlsx")
+        );
+        assert_ne!(by_name, opaque, "the application's URI is not the provider's");
+        let listed: Vec<String> = fs.list_dir(SAF_GRANTED_DIR).unwrap().iter().map(|entry| entry.name.clone()).collect();
+        assert_eq!(listed, vec!["budget #1.xlsx".to_string(), "small.txt".to_string()], "{listed:?}");
+        assert_eq!(fs.read_bytes(&by_name).unwrap(), b"spreadsheet bytes");
+
+        // An over-cap document refuses the plan naming the document the provider
+        // reported: neither the id it is stored under nor the escaped form of
+        // the name is anything the user can find in their own folder.
+        bridge.reported_sizes.lock().expect("m").insert(opaque.clone(), linscp_platform::MAX_SAF_DOCUMENT_BYTES + 1);
+        let refused = svc.dispatch_async(preview(request("checksum", false))).await;
+        assert_eq!(refused.status, 400, "{}", refused.payload);
+        let message = refused.payload["error"].as_str().unwrap_or("");
+        assert!(message.contains("larger than a granted folder can carry"), "{message}");
+        assert!(message.contains("budget #1.xlsx"), "{message}");
+        assert!(!message.contains("1a2B3c4D5e6F"), "a refusal must not quote a provider id: {message}");
+        assert!(!message.contains("%23"), "a refusal must not quote an escaped URI segment: {message}");
+
+        // A withdrawn grant fails every call, and the failure reaches the user
+        // as the loss it is. What must not happen is a plan: with deletions
+        // enabled, an empty granted folder reads as a folder the user cleared
+        // out, and a mirror run would empty the peer to match.
+        bridge.revoke();
+        assert!(fs.list_dir(SAF_GRANTED_DIR).is_err(), "a revoked grant must not list as an empty folder");
+        let revoked = svc.dispatch_async(preview(request("time;size", true))).await;
+        assert_ne!(revoked.status, 200, "{}", revoked.payload);
+        assert!(
+            revoked.payload["error"].as_str().unwrap_or("").contains("taken away"),
+            "{}",
+            revoked.payload
+        );
+        let items = revoked.payload["plan"]["items"].as_array();
+        assert!(items.map(Vec::is_empty).unwrap_or(true), "a revoked grant must plan nothing: {}", revoked.payload);
+        assert_eq!(session.bytes_of("/small.txt").as_deref(), Some(b"small".as_slice()));
+        assert_eq!(session.bytes_of("/budget #1.xlsx").as_deref(), Some(b"different bytes".as_slice()));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// A host that reports no modification time is undated, not ancient - and a
+    /// granted folder is the undated side just as often, because
+    /// `DocumentsContract` guarantees no `LAST_MODIFIED` and a document in a
+    /// granted folder can never be given the remote's timestamp either (setting
+    /// one is refused). Every file this mock session serves reports `mtime` 0,
+    /// the way a host that answers no `MDTM` and lists no times does, so a
+    /// bidirectional preview used to date one side against nothing and plan a
+    /// transfer of every file the pair held - again on every run, since no write
+    /// it could perform would ever make the two timestamps agree.
+    #[tokio::test]
+    async fn saf_bidirectional_preview_leaves_a_peer_it_cannot_date_alone() {
+        let tmp = std::env::temp_dir().join(format!("linscp-saf-undated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let bridge = Arc::new(MockBridge::with_file("small.txt", b"small"));
+        let fs: Arc<dyn LocalFs> = Arc::new(NativeLocalFs::with_saf(bridge.clone()));
+        let svc = CommanderService::new(tmp.join("config"), fs.clone());
+        let session = Arc::new(MockSession::new());
+        session.add_file("/small.txt", b"small");
+        assert_eq!(session.mtime_of("/small.txt"), Some(0), "the host reports no modification time");
+        let id = insert_remote_tab(&svc, session.clone(), SAF_GRANTED_DIR);
+        let preview = |body: Value| ApiEnvelope { method: "POST".into(), path: "/api/sync/preview".into(), body };
+        let request = |criteria: &str| json!({
+            "tab": id, "local_dir": SAF_GRANTED_DIR, "remote_dir": "/", "mode": "both", "criteria": criteria
+        });
+        let small_of = |payload: &Value| -> Value {
+            let items = payload["plan"]["items"]
+                .as_array()
+                .unwrap_or_else(|| panic!("the plan carries no items: {payload}"));
+            items
+                .iter()
+                .find(|item| item["path"] == "small.txt")
+                .cloned()
+                .unwrap_or_else(|| panic!("small.txt is missing from {payload}"))
+        };
+
+        // The granted folder is the dated side here. With only the time
+        // criterion there is no comparison to make, so the pair is left alone
+        // instead of being uploaded over a host that cannot answer when its own
+        // copy changed.
+        let dated = svc.dispatch_async(preview(request("time"))).await;
+        assert_eq!(dated.status, 200, "{}", dated.payload);
+        assert_eq!(small_of(&dated.payload)["action"], "unchanged", "{}", dated.payload);
+        assert_eq!(small_of(&dated.payload)["reason"], "unchanged", "{}", dated.payload);
+
+        // The limitation that comes with it, and the reason a size or checksum
+        // criterion exists: a change nobody can date is not a change a time-only
+        // bidirectional plan can see, even when the sizes plainly differ.
+        session.add_file("/small.txt", b"a different length");
+        let blind = svc.dispatch_async(preview(request("time"))).await;
+        assert_eq!(blind.status, 200, "{}", blind.payload);
+        assert_eq!(small_of(&blind.payload)["action"], "unchanged", "{}", blind.payload);
+
+        // Adding the size criterion sees it, and with no previous
+        // synchronization to attribute the change to either side, the pair is
+        // reported as the conflict it is rather than resolved by an unknown.
+        let sized = svc.dispatch_async(preview(request("time;size"))).await;
+        assert_eq!(sized.status, 200, "{}", sized.payload);
+        assert_eq!(small_of(&sized.payload)["action"], "conflict", "{}", sized.payload);
+        assert_eq!(session.bytes_of("/small.txt").as_deref(), Some(b"a different length".as_slice()));
+        assert_eq!(bridge.bytes_of("small.txt").as_deref(), Some(b"small".as_slice()));
         let _ = std::fs::remove_dir_all(tmp);
     }
 
@@ -23565,10 +24566,13 @@ mod tests {
         // 4. `/api/remote/save` preserves executable remote POSIX permissions (`0755`).
         session.add_file("/work/deploy.sh", b"#!/bin/sh\necho v1\n");
         session.set_permissions_str("/work/deploy.sh", "-rwxr-xr-x");
+        // This fixture used SFTP for the preceding operations; editor
+        // replacement now requires a conditional-write protocol.
+        session.set_scheme(ProtocolScheme::Dav);
         let save = svc.dispatch_async(ApiEnvelope {
             method: "POST".into(),
             path: "/api/remote/save".into(),
-            body: json!({"tab": tab_id, "path": "/work/deploy.sh", "content": "#!/bin/sh\necho v2\n", "base_mtime": 0}),
+            body: json!({"tab": tab_id, "path": "/work/deploy.sh", "content": "#!/bin/sh\necho v2\n", "base_etag": MockSession::ETAG}),
         }).await;
         assert_eq!(save.status, 200, "{}", save.payload);
         assert_eq!(session.mode_of("/work/deploy.sh"), Some(0o755));
@@ -23762,6 +24766,18 @@ mod tests {
             .unwrap_or_default();
         assert!(remaining_batches.is_empty(), "completed drop uploads must clean up batch staging dirs: {remaining_batches:?}");
 
+        // A partially matched batch must never transfer ownership of only some
+        // staged files to the queue: the excluded copies would be orphaned.
+        let source_one = local_dir.join("keep.txt");
+        let source_two = local_dir.join("skip.bin");
+        std::fs::write(&source_one, b"one").unwrap();
+        std::fs::write(&source_two, b"two").unwrap();
+        let filtered = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/drop".into(),
+            body: json!({"tab":tab_id, "remote_dir":"/app1", "source_paths":[source_one, source_two], "filemask":"*.txt"}) }).await;
+        assert_ne!(filtered.status, 200, "{}", filtered.payload);
+        assert!(std::fs::read_dir(&staging_root).unwrap().next().is_none());
+        assert!(session.bytes_of("/app1/keep.txt").is_none());
+
         // 3. SAF `content://` `source_path` drops decode SAF leaf names and read via `SafBridge`.
         let saf_leaf = "invoice #42.pdf";
         let saf_bridge = Arc::new(MockBridge::with_file(saf_leaf, b"saf-pdf-bytes"));
@@ -23801,6 +24817,7 @@ mod tests {
                 staged_dir: Some(ext1_dir.clone()),
                 last_mtime_ns: initial_ns.saturating_sub(1_000_000_000),
                 base_remote_mtime: Some(0),
+                base_remote_etag: Some(MockSession::ETAG.into()),
                 editor_label: "nvim".to_string(),
                 upload_count: 0,
                 last_error: None,
@@ -23834,6 +24851,7 @@ mod tests {
                 staged_dir: Some(ext2_dir.clone()),
                 last_mtime_ns: 1,
                 base_remote_mtime: Some(100),
+                base_remote_etag: None,
                 editor_label: "nvim".to_string(),
                 upload_count: 0,
                 last_error: None,
@@ -23879,6 +24897,7 @@ mod tests {
                     staged_dir: Some(ext3_dir.clone()),
                     last_mtime_ns: 1,
                     base_remote_mtime: Some(0),
+                    base_remote_etag: None,
                     editor_label: "nvim".to_string(),
                     upload_count: 0,
                     last_error: None,
@@ -23896,6 +24915,7 @@ mod tests {
                     staged_dir: Some(ext4_dir.clone()),
                     last_mtime_ns: 1,
                     base_remote_mtime: None,
+                    base_remote_etag: None,
                     editor_label: "nvim".to_string(),
                     upload_count: 0,
                     last_error: None,
@@ -23913,10 +24933,12 @@ mod tests {
             .collect();
         assert!(target_ids.contains(&"external_edit") && target_ids.contains(&"drop_staging"), "{target_ids:?}");
 
-        assert_eq!(
-            svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/tabs/close".into(), body: json!({"tab": tab_id}) }).status,
-            200
-        );
+        assert_eq!(svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/tabs/close".into(), body: json!({"tab": tab_id}) }).status, 409);
+        assert_eq!(svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/vault/lock".into(), body: json!({}) }).status, 409);
+        assert!(ext3_dir.exists());
+        // The user explicitly discards the preserved external buffer.
+        assert_eq!(svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/editor/external/close".into(), body: json!({"id":"edit-3", "force":true}) }).await.status, 200);
+        assert_eq!(svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/tabs/close".into(), body: json!({"tab": tab_id}) }).status, 200);
         assert!(closed3.load(Ordering::Relaxed));
         assert!(!ext3_dir.exists());
 

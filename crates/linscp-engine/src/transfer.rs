@@ -1362,6 +1362,16 @@ pub async fn download_directory_recursive(
         if entry.name == "." || entry.name == ".." {
             continue;
         }
+        // The listing is the peer's output, so a name is untrusted input that
+        // decides where bytes land locally: `../escape`, an absolute path or a
+        // name carrying a separator would write outside the directory the user
+        // chose. Refuse the transfer instead of guessing a safe spelling.
+        safe_tree_name(&entry.name).map_err(|_| {
+            format!(
+                "The server listed '{}' in '{}', which is not a single file name; refusing to write it locally.",
+                entry.name, remote_dir
+            )
+        })?;
         let rel = if rel_prefix.is_empty() {
             entry.name.clone()
         } else {
@@ -1527,9 +1537,14 @@ pub(crate) fn join_saf_child(dir_uri: &str, name: &str) -> String {
     )
 }
 
-/// The leaf of a granted URI, for messages that name a file.
-fn saf_leaf(uri: &str) -> &str {
-    uri.rsplit('/').next().unwrap_or(uri)
+/// The leaf of a granted URI, decoded, for messages that name a file.
+///
+/// A provider's own document id can be what ends up in that segment, so a
+/// caller holding a name the provider reported - a `FileEntry` from `stat` or a
+/// listing - passes it to `saf_display_name` instead and uses this only where
+/// the application chose the name itself.
+fn saf_leaf(uri: &str) -> String {
+    linscp_platform::saf_display_name("", uri)
 }
 
 /// A granted upload source staged onto a plain path. The guard deletes the
@@ -1558,7 +1573,10 @@ pub fn stage_saf_upload_source(
         stage_saf_tree(fs, uri, &root, cancel, 0)?;
     } else {
         if info.size > MAX_SAF_DOCUMENT_BYTES {
-            return Err(saf_document_too_large(saf_leaf(uri), info.size));
+            // The name the provider reported, so a refusal names a document the
+            // user can find instead of an opaque id from the URI.
+            let name = linscp_platform::saf_display_name(&info.name, uri);
+            return Err(saf_document_too_large(&name, info.size));
         }
         fs.stage_to_file(uri, &root).map_err(|e| format!("Cannot stage '{uri}' for upload: {e}"))?;
         let _ = set_local_file_times(&root, info.mtime, info.mtime);
@@ -1614,7 +1632,7 @@ pub fn publish_staged_file_to_saf(
         return Err(format!("Destination '{dest_uri}' already exists."));
     }
     if meta.len() > MAX_SAF_DOCUMENT_BYTES {
-        return Err(saf_document_too_large(saf_leaf(dest_uri), meta.len()));
+        return Err(saf_document_too_large(&saf_leaf(dest_uri), meta.len()));
     }
     if cancel.load(Ordering::SeqCst) { return Err("Transfer cancelled before publication.".to_string()); }
     fs.publish_from_file(staged, dest_uri).map_err(|e| e.to_string())
@@ -1715,5 +1733,190 @@ mod owned_stage_cleanup_tests {
         // leaves it as the same inode, so both are safe to close now.
         drop(cleanup);
         assert_eq!(std::fs::read(&dest).unwrap(), b"existing");
+    }
+}
+
+/// A listing is the peer's own text. These cases drive `download_directory_recursive`
+/// with names no local filesystem should honour and assert that nothing is written
+/// anywhere, rather than only checking the validator in isolation.
+#[cfg(test)]
+mod hostile_listing_tests {
+    use super::{download_directory_recursive, safe_tree_name, TransferFlags};
+    use crate::xml_log::SessionLogger;
+    use linscp_proto::{ProgressCallback, ProtoError, RemoteSession, TransferRequest};
+    use linscp_types::{FileEntry, ProtocolScheme};
+    use std::sync::Mutex;
+    use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+
+    /// A peer that lists whatever names the case hands it and records every
+    /// path it was actually asked to serve.
+    struct HostileListingSession {
+        names: Vec<String>,
+        downloaded: Mutex<Vec<String>>,
+    }
+
+    fn entry(name: &str) -> FileEntry {
+        FileEntry {
+            name: name.to_string(),
+            size: 7,
+            is_dir: false,
+            is_symlink: false,
+            broken_link: false,
+            date: String::new(),
+            mtime: 0,
+            permissions: "-rw-r--r--".to_string(),
+            owner: None,
+            group: None,
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl RemoteSession for HostileListingSession {
+        fn scheme(&self) -> ProtocolScheme {
+            ProtocolScheme::Sftp
+        }
+        async fn pwd(&self) -> Result<String, ProtoError> {
+            Ok("/remote".to_string())
+        }
+        async fn stat(&self, remote_path: &str) -> Result<Option<FileEntry>, ProtoError> {
+            Ok(Some(entry(remote_path.rsplit('/').next().unwrap_or(remote_path))))
+        }
+        async fn list_dir(&self, _remote_path: &str) -> Result<Vec<FileEntry>, ProtoError> {
+            Ok(self.names.iter().map(|name| entry(name)).collect())
+        }
+        async fn mkdir(&self, _remote_path: &str) -> Result<(), ProtoError> {
+            Ok(())
+        }
+        async fn remove_file(&self, _remote_path: &str) -> Result<(), ProtoError> {
+            Ok(())
+        }
+        async fn remove_dir(&self, _remote_path: &str) -> Result<(), ProtoError> {
+            Ok(())
+        }
+        async fn rename(&self, _from: &str, _to: &str) -> Result<(), ProtoError> {
+            Ok(())
+        }
+        async fn copy_file(&self, _from: &str, _to: &str) -> Result<(), ProtoError> {
+            Ok(())
+        }
+        async fn symlink(&self, _target: &str, _link_path: &str) -> Result<(), ProtoError> {
+            Ok(())
+        }
+        async fn chmod(&self, _remote_path: &str, _mode: u32) -> Result<(), ProtoError> {
+            Ok(())
+        }
+        async fn set_mtime(&self, _remote_path: &str, _mtime: i64) -> Result<(), ProtoError> {
+            Ok(())
+        }
+        async fn checksum(&self, _algorithm: &str, _remote_path: &str) -> Result<String, ProtoError> {
+            Ok(String::new())
+        }
+        async fn download(
+            &self,
+            remote_path: &str,
+            _opts: TransferRequest,
+            sink: &mut (dyn AsyncWrite + Unpin + Send),
+            _progress: Option<&ProgressCallback>,
+        ) -> Result<u64, ProtoError> {
+            self.downloaded.lock().expect("m").push(remote_path.to_string());
+            sink.write_all(b"payload")
+                .await
+                .map_err(|e| ProtoError::Transport(e.to_string()))?;
+            Ok(7)
+        }
+        async fn upload(
+            &self,
+            _remote_path: &str,
+            _opts: TransferRequest,
+            _source: &mut (dyn AsyncRead + Unpin + Send),
+            _total_size: Option<u64>,
+            _progress: Option<&ProgressCallback>,
+        ) -> Result<u64, ProtoError> {
+            Ok(0)
+        }
+    }
+
+    fn logger() -> SessionLogger {
+        SessionLogger::open(None, 0, false, None, None, false, "hostile-listing")
+            .expect("an in-memory logger opens")
+    }
+
+    #[tokio::test]
+    async fn a_hostile_listing_cannot_write_outside_the_destination() {
+        for names in [
+            vec!["../escape.txt"],
+            vec!["../../escape.txt", "keep.txt"],
+            vec!["/etc/linscp-escape.txt"],
+            vec!["nested/escape.txt"],
+            vec!["with\\backslash.txt"],
+            vec!["name\nwith-control.txt"],
+            vec![""],
+        ] {
+            let workspace = tempfile::tempdir().unwrap();
+            let destination = workspace.path().join("download");
+            std::fs::create_dir_all(&destination).unwrap();
+            let session = HostileListingSession {
+                names: names.iter().map(|name| name.to_string()).collect(),
+                downloaded: Mutex::new(Vec::new()),
+            };
+            let error = download_directory_recursive(
+                &session,
+                "/remote",
+                &destination,
+                "",
+                &TransferFlags::default(),
+                &mut logger(),
+                None,
+            )
+            .await
+            .expect_err("a hostile listing must not download");
+            assert!(error.contains("not a single file name"), "{names:?}: {error}");
+            assert!(
+                session.downloaded.lock().expect("m").is_empty(),
+                "{names:?}: the peer's bytes were served for {:?}",
+                session.downloaded.lock().expect("m")
+            );
+            let survivors: Vec<_> = std::fs::read_dir(workspace.path())
+                .unwrap()
+                .map(|item| item.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(survivors, vec!["download".to_string()], "{names:?}: {survivors:?}");
+            assert_eq!(
+                std::fs::read_dir(&destination).unwrap().count(),
+                0,
+                "{names:?} wrote into the destination"
+            );
+        }
+    }
+
+    /// The refusal must not be a blanket one: an ordinary listing still downloads,
+    /// and `safe_tree_name` is the rule both the queue and the script engine use.
+    #[tokio::test]
+    async fn an_ordinary_listing_still_downloads_into_the_destination() {
+        let workspace = tempfile::tempdir().unwrap();
+        let destination = workspace.path().join("download");
+        let session = HostileListingSession {
+            names: vec!["keep.txt".to_string(), "report final.txt".to_string()],
+            downloaded: Mutex::new(Vec::new()),
+        };
+        let count = download_directory_recursive(
+            &session,
+            "/remote",
+            &destination,
+            "",
+            &TransferFlags::default(),
+            &mut logger(),
+            None,
+        )
+        .await
+        .expect("an ordinary listing downloads");
+        assert_eq!(count, 2);
+        assert_eq!(std::fs::read(destination.join("keep.txt")).unwrap(), b"payload");
+        assert_eq!(
+            std::fs::read(destination.join("report final.txt")).unwrap(),
+            b"payload"
+        );
+        assert!(safe_tree_name("report final.txt").is_ok());
+        assert!(safe_tree_name("../escape.txt").is_err());
     }
 }

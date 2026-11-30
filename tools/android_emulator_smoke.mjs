@@ -14,11 +14,11 @@ const application = process.argv[3];
 // compare it with the directory the device reports for the installed package.
 const rootFile = process.argv[4];
 const phase = process.argv[5] || 'initial';
-assert.ok(['initial', 'reopen-vault', 'tampered-key', 'tampered-sessions', 'backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen', 'damaged-journal', 'saf-pick-start', 'saf-pick-finish', 'saf-reopen', 'share-fail', 'share-intent', 'bio-setup', 'bio-enroll-start', 'bio-enroll-finish', 'bio-unlock-start', 'bio-wrong-check', 'bio-unlock-finish', 'bio-invalidated'].includes(phase), 'unknown smoke phase');
+assert.ok(['initial', 'backup-setup', 'interruption-export', 'interruption-import', 'full-interruption-import', 'interruption-recover', 'reopen-vault', 'tampered-key', 'tampered-sessions', 'backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen', 'damaged-journal', 'saf-pick-start', 'saf-pick-finish', 'saf-reopen', 'share-fail', 'share-intent', 'bio-setup', 'bio-enroll-start', 'bio-enroll-finish', 'bio-unlock-start', 'bio-wrong-check', 'bio-unlock-finish', 'bio-invalidated'].includes(phase), 'unknown smoke phase');
 assert.ok(application && application.includes('.'), 'the harness must pass the application ID');
 const portableFile = process.argv[6];
-if (phase.startsWith('portable-')) assert.ok(portableFile, 'portable backup phase requires a private host file');
-const portableBackup = ['portable-import', 'portable-reopen'].includes(phase) ? JSON.parse(readFileSync(portableFile, 'utf8')) : null;
+if (phase.startsWith('portable-') || ['interruption-export', 'interruption-import', 'full-interruption-import'].includes(phase)) assert.ok(portableFile, 'portable backup phase requires a private host file');
+const portableBackup = ['portable-import', 'portable-reopen', 'interruption-import', 'full-interruption-import'].includes(phase) ? JSON.parse(readFileSync(portableFile, 'utf8')) : null;
 
 let pages;
 for (let i = 0; i < 60; i++) {
@@ -38,6 +38,53 @@ const expression = `
   for (let i = 0; i < 60 && !window.LinSCPTransport; i++) await sleep(1000);
   if (window.LinSCPTransport?.mode !== 'tauri') throw new Error('Tauri frontend transport not initialized');
   const invoke = (method, path, body = {}) => window.LinSCPTransport.request(method, path, body);
+  if (${JSON.stringify(phase)} === 'backup-setup') {
+    const root = (await invoke('GET', '/api/status')).local_dir;
+    if ((await invoke('GET', '/api/vault/status')).vault !== 'setup_required') throw new Error('Backup fixture expected a fresh vault');
+    await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
+    await invoke('POST', '/api/sessions/save', {name: 'android-smoke-vault-site', session: {protocol: 'dav', host: '127.0.0.1', port: ${port}, username: 'testuser', password: 'testpass', local_dir: root, initial_dir: '/'}});
+    return {root, backupFixture: true};
+  }
+  if (${JSON.stringify(phase)} === 'interruption-export') {
+    await invoke('POST', '/api/vault/unlock', {password: 'different destination vault password'});
+    // Enough disposable keys to keep staging active while adb observes the
+    // durable journal. They are deliberately not real credentials.
+    for (let i = 0; i < 100; i++) {
+      await invoke('POST', '/api/vault/keys/import', {name: 'interrupt-fixture-' + i, private_key: 'test-only-' + i + '-' + 'x'.repeat(4096)});
+    }
+    await invoke('POST', '/api/sessions/save', {name: 'interruption-only', session: {protocol: 'sftp', host: 'invalid.example', username: 'test'}});
+    const exported = await invoke('POST', '/api/vault/export', {password: 'interruption backup password', include_vault_keys: true});
+    if (!exported.success || !exported.data_base64) throw new Error('Cannot export interruption fixture');
+    const full = await invoke('POST', '/api/backup/export', {password: 'interruption backup password'});
+    if (!full.success || !full.data_base64) throw new Error('Cannot export full interruption fixture');
+    const root = (await invoke('GET', '/api/status')).local_dir;
+    return {root, portableData: {backupBase64: exported.data_base64, fullBackupBase64: full.data_base64}};
+  }
+  if (${JSON.stringify(phase)} === 'interruption-import') {
+    await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
+    // The harness force-stops the app after the actual journal appears.
+    await invoke('POST', '/api/vault/import', {password: 'interruption backup password', data_base64: ${JSON.stringify(portableBackup)}.backupBase64, replace: true});
+    throw new Error('Interruption fixture finished before force-stop');
+  }
+  if (${JSON.stringify(phase)} === 'full-interruption-import') {
+    await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
+    // Force-stop after the full-restore undo journal becomes visible.
+    await invoke('POST', '/api/backup/import', {password: 'interruption backup password', data_base64: ${JSON.stringify(portableBackup)}.fullBackupBase64, confirm_replace: true});
+    throw new Error('Full interruption fixture finished before force-stop');
+  }
+  if (${JSON.stringify(phase)} === 'interruption-recover') {
+    let blocked = false;
+    try { await invoke('GET', '/api/sessions'); } catch (error) { blocked = error.status === 503; }
+    if (!blocked) throw new Error('Interrupted import did not gate configuration');
+    let rejected = false;
+    try { await invoke('POST', '/api/vault/unlock', {password: 'wrong password'}); } catch (error) { rejected = error.status === 400; }
+    if (!rejected) throw new Error('Wrong password unlocked pending recovery');
+    await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
+    const sessions = (await invoke('GET', '/api/sessions')).sessions;
+    if (!sessions.some(site => site.name === 'android-smoke-vault-site') || sessions.some(site => site.name === 'interruption-only')) throw new Error('Interrupted import did not recover original sessions');
+    const root = (await invoke('GET', '/api/status')).local_dir;
+    return {root, interruptedImportRecovered: true};
+  }
   async function verifyAndroidBiometrics() {
     const phase = ${JSON.stringify(phase)};
     const native = window.__TAURI_INTERNALS__;
@@ -199,12 +246,26 @@ const expression = `
       await invoke('POST', '/api/sessions/save', {name: 'portable-key-site', session: {protocol: 'sftp', host: '127.0.0.1', port: ${sshPort}, username: 'testuser', keyfile: key.reference, local_dir: root, initial_dir: '/'}});
       const exported = await invoke('POST', '/api/backup/export', {password: 'portable android backup password'});
       if (!exported.success || !atob(exported.data_base64).startsWith('LSCPBAK1')) throw new Error('Portable backup export failed');
-      return {root, portableData: {backupBase64: exported.data_base64, keyReference: key.reference}};
+      const selective = await invoke('POST', '/api/vault/export', {password: 'portable interchange password'});
+      if (!selective.success || !selective.data_base64) throw new Error('Selective export failed');
+      return {root, portableData: {backupBase64: exported.data_base64, selectiveBase64: selective.data_base64, keyReference: key.reference}};
     }
     const portable = ${JSON.stringify(portableBackup)};
     if (phase === 'portable-import') {
       const restored = await invoke('POST', '/api/backup/import', {password: 'portable android backup password', data_base64: portable.backupBase64, confirm_replace: true});
       if (!restored.success) throw new Error('Portable backup restore failed');
+      const before = JSON.stringify((await invoke('GET', '/api/sessions')).sessions);
+      const selective = {password: 'portable interchange password', data_base64: portable.selectiveBase64, sessions: ['portable-key-site'], replace: true};
+      const damaged = Uint8Array.from(atob(portable.selectiveBase64), c => c.charCodeAt(0));
+      damaged[damaged.length - 1] ^= 1;
+      for (const body of [{...selective, password: 'wrong password'}, {...selective, data_base64: btoa(Array.from(damaged, c => String.fromCharCode(c)).join(''))}]) {
+        let status;
+        try { await invoke('POST', '/api/vault/import', body); } catch (error) { status = error.status; }
+        if (!status || status < 400) throw new Error('Invalid selective import was accepted');
+        if (JSON.stringify((await invoke('GET', '/api/sessions')).sessions) !== before) throw new Error('Invalid selective import changed sessions');
+      }
+      const merged = await invoke('POST', '/api/vault/import', selective);
+      if (!merged.success || merged.imported !== 1) throw new Error('Selective import failed');
     }
     const sessions = await invoke('GET', '/api/sessions');
     if (!sessions.sessions?.some(site => site.name === 'android-smoke-vault-site')) throw new Error('Portable restore omitted saved site');
@@ -361,7 +422,7 @@ const expression = `
     await runTask('/api/transfer/upload', {tab, local_dir: tree, remote_dir: '/', names: ['created.txt']});
     const remote = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/created.txt'));
     if (remote.content !== 'created via SAF') throw new Error('SAF upload bytes differ on WebDAV');
-    await invoke('POST', '/api/remote/save', {tab, path: '/saf-down.txt', content: 'download into SAF'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/saf-down.txt', content: 'download into SAF'});
     let refused = false;
     try { await invoke('POST', '/api/transfer/download', {tab, local_dir: tree, remote_dir: '/', names: ['saf-down.txt'], resume: true}); }
     catch (error) { refused = error.status === 400 && /verified resume.*granted folders/i.test(error.message || ''); }
@@ -377,7 +438,7 @@ const expression = `
     try { await invoke('POST', '/api/transfer/download', {tab, local_dir: tree, remote_dir: '/', names: ['saf-down.txt'], accept_saf_publication_risk: true}); }
     catch (error) { conflict = error.status === 409; }
     if (!conflict || (await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-down.txt')).content !== 'download into SAF') throw new Error('Existing SAF destination was not protected');
-    await invoke('POST', '/api/remote/save', {tab, path: '/saf-move.txt', content: 'move into SAF'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/saf-move.txt', content: 'move into SAF'});
     await runTask('/api/transfer/move', {tab, direction: 'download', local_dir: tree, remote_dir: '/', names: ['saf-move.txt'], accept_saf_publication_risk: true});
     const moved = await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-move.txt');
     if (moved.content !== 'move into SAF') throw new Error('SAF move bytes differ');
@@ -391,7 +452,7 @@ const expression = `
   }
   async function verifyAndroidRemoteEditingAndInterruptedDelete(tab) {
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'android-encoding'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/android-encoding/legacy.txt', content: 'café\\r\\n', encoding: 'windows-1252', eol: 'crlf'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/android-encoding/legacy.txt', content: 'café\\r\\n', encoding: 'windows-1252', eol: 'crlf'});
     let refused = false;
     try { await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/android-encoding/legacy.txt')); }
     catch (error) { refused = error.status === 400; }
@@ -400,12 +461,12 @@ const expression = `
     if (edit.content !== 'café\\r\\n' || edit.info.encoding !== 'windows-1252') throw new Error('Remote legacy text decoded incorrectly');
     const search = await invoke('POST', '/api/remote/search', {tab, path: '/android-encoding', pattern: '*.txt', search_contents: true, content_query: 'café', encoding: 'windows-1252'});
     if (search.matches?.length !== 1 || search.matches[0].name !== 'legacy.txt') throw new Error('Remote legacy text search failed: ' + JSON.stringify(search));
-    await invoke('POST', '/api/remote/save', {tab, path: '/android-encoding/legacy.txt', content: 'naïve\\n', encoding: 'windows-1252', eol: 'crlf', base_mtime: edit.info.mtime});
+    await invoke('POST', '/api/remote/save', {tab, path: '/android-encoding/legacy.txt', content: 'naïve\\n', encoding: 'windows-1252', eol: 'crlf', base_etag: edit.info.etag});
     const saved = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/android-encoding/legacy.txt') + '&encoding=windows-1252');
     if (saved.content !== 'naïve\\r\\n') throw new Error('Remote legacy text save failed');
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'android-partial'});
-    for (const name of ['a.txt', 'b.txt']) await invoke('POST', '/api/remote/save', {tab, path: '/android-partial/' + name, content: name});
-    await invoke('POST', '/api/remote/save', {tab, path: '/android-other.txt', content: 'other'});
+    for (const name of ['a.txt', 'b.txt']) await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/android-partial/' + name, content: name});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/android-other.txt', content: 'other'});
     const result = await invoke('POST', '/api/remote/delete', {tab, names: ['android-other.txt', 'android-partial']});
     if (result.deleted?.join(',') !== 'android-other.txt' || result.failed?.[0]?.name !== 'android-partial' || !/partially deleted/.test(result.failed[0].error)) throw new Error('Interrupted remote delete was not reported: ' + JSON.stringify(result));
     const remaining = await invoke('GET', '/api/remote/list?tab=' + tab + '&path=' + encodeURIComponent('/android-partial'));
@@ -442,7 +503,7 @@ const expression = `
     await expectCap('/api/transfer/upload', {tab, local_dir: dir, remote_dir: '/', names: ['oversize.bin']});
     await expectCap('/api/transfer/upload', {tab: local, local_dir: dir, remote_dir: root, names: ['oversize.bin']});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'cap-fixture'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/cap-fixture/oversize.bin', content: 'small remote fixture'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/cap-fixture/oversize.bin', content: 'small remote fixture'});
     await expectCap('/api/sync/preview', {tab, local_dir: dir, remote_dir: '/cap-fixture', mode: 'remote', criteria: 'checksum'});
     const remote = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/cap-fixture/oversize.bin'));
     if (remote.content !== 'small remote fixture') throw new Error('Cap refusal changed remote file');
@@ -468,7 +529,7 @@ const expression = `
     if ((await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/transfer-tree-up/nested/up.txt'))).content !== 'provider tree upload') throw new Error('SAF tree upload differs');
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'transfer-tree-down'});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/transfer-tree-down', name: 'nested'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/transfer-tree-down/nested/down.txt', content: 'provider tree download'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/transfer-tree-down/nested/down.txt', content: 'provider tree download'});
     const download = {tab, local_dir: tree, remote_dir: '/', names: ['transfer-tree-down'], accept_saf_publication_risk: true};
     refused = false;
     try { await invoke('POST', '/api/transfer/download', download); }
@@ -482,7 +543,7 @@ const expression = `
     const mergeTab = (await invoke('POST', '/api/tabs/local', {local_dir: mergeDir, remote_dir: root})).tab.id;
     await invoke('POST', '/api/local/save', {tab: mergeTab, path: 'keep.txt', content: 'keep provider bytes'});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'transfer-merge'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/transfer-merge/new.txt', content: 'merged server bytes'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/transfer-merge/new.txt', content: 'merged server bytes'});
     const merge = {tab, local_dir: tree, remote_dir: '/', names: ['transfer-merge'], accept_directory_copy_risk: true, accept_saf_publication_risk: true};
     refused = false;
     try { await invoke('POST', '/api/transfer/download', merge); }
@@ -491,7 +552,7 @@ const expression = `
     await runTask('/api/transfer/download', {...merge, merge_directories: ['transfer-merge']});
     if ((await invoke('GET', '/api/local/edit?tab=' + mergeTab + '&path=keep.txt')).content !== 'keep provider bytes' ||
         (await invoke('GET', '/api/local/edit?tab=' + mergeTab + '&path=new.txt')).content !== 'merged server bytes') throw new Error('SAF tree merge did not preserve and add files');
-    await invoke('POST', '/api/remote/save', {tab, path: '/transfer-merge/keep.txt', content: 'must not overwrite provider'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/transfer-merge/keep.txt', content: 'must not overwrite provider'});
     const previous = new Set((await invoke('GET', '/api/transfers')).transfers.map(task => task.id));
     const reply = await invoke('POST', '/api/transfer/download', {...merge, merge_directories: ['transfer-merge']});
     if (!reply.success) throw new Error('SAF conflicting tree merge was not queued');
@@ -508,7 +569,7 @@ const expression = `
     const mergeUpTab = (await invoke('POST', '/api/tabs/local', {local_dir: mergeUpDir, remote_dir: root})).tab.id;
     await invoke('POST', '/api/local/save', {tab: mergeUpTab, path: 'new.txt', content: 'merged provider bytes'});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'transfer-merge-up'});
-    await invoke('POST', '/api/remote/save', {tab, path: '/transfer-merge-up/keep.txt', content: 'keep server bytes'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/transfer-merge-up/keep.txt', content: 'keep server bytes'});
     const mergeUp = {tab, local_dir: tree, remote_dir: '/', names: ['transfer-merge-up'], accept_directory_copy_risk: true};
     refused = false;
     try { await invoke('POST', '/api/transfer/upload', mergeUp); }
@@ -566,7 +627,7 @@ const expression = `
     const remoteDir = '/nested-sync';
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: remoteDir, name: 'from-server'});
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: remoteDir + '/from-server', name: 'nested'});
-    await invoke('POST', '/api/remote/save', {tab, path: remoteDir + '/from-server/nested/down.txt', content: 'nested server download'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: remoteDir + '/from-server/nested/down.txt', content: 'nested server download'});
     const sync = {tab, local_dir: localDir, remote_dir: remoteDir};
     await runTask('/api/sync/run', {...sync, mode: 'local'});
     const downloadTab = (await invoke('POST', '/api/tabs/local', {local_dir: localDir + '/document/from-server/document/nested', remote_dir: root})).tab.id;
@@ -634,7 +695,7 @@ const expression = `
     const remoteDir = '/sync-fixture';
     const sync = {tab, local_dir: localDir, remote_dir: remoteDir};
     await invoke('POST', '/api/local/save', {tab: syncTab, path: 'upload.txt', content: 'from provider'});
-    await invoke('POST', '/api/remote/save', {tab, path: remoteDir + '/download.txt', content: 'from webdav'});
+    await invoke('POST', '/api/remote/save', {tab, create_only: true, path: remoteDir + '/download.txt', content: 'from webdav'});
     const preview = await invoke('POST', '/api/sync/preview', {...sync, mode: 'local'});
     if (!preview.plan?.items?.some(item => item.action === 'download' && item.path === 'download.txt')) throw new Error('SAF sync preview omitted remote file: ' + JSON.stringify(preview));
     await runTask('/api/sync/run', {...sync, mode: 'local'});
@@ -875,7 +936,8 @@ const expression = `
     await invoke('POST', '/api/queue/pause');
     await invoke('POST', '/api/transfer/download', {tab, local_dir: root + '/smoke-changed', remote_dir: '/', names: ['smoke-upload.txt'], resume: true});
     // Change the remote bytes after the task pins the ETag but before it runs.
-    const changed = await invoke('POST', '/api/remote/save', {tab, path: '/smoke-upload.txt', content: 'Android Xust-backed transfer'});
+    const original = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/smoke-upload.txt'));
+    const changed = await invoke('POST', '/api/remote/save', {tab, path: '/smoke-upload.txt', content: 'Android Xust-backed transfer', base_etag: original.info.etag});
     if (!changed.success) throw new Error('Cannot change the remote fixture: ' + JSON.stringify(changed));
     await invoke('POST', '/api/queue/resume');
     const changedTask = await waitFailed(4);
@@ -896,7 +958,7 @@ const expression = `
     const verified = await invoke('POST', '/api/tabs/verify', {tab: challenge.tab, role: challenge.role, fingerprint: challenge.fingerprint, remember: false});
     if (!verified.tab?.connected) throw new Error('SFTP fixture did not authenticate');
     const sftpTab = verified.tab.id;
-    await invoke('POST', '/api/remote/save', {tab: sftpTab, path: '/resume-fixture.txt', content: 'Android SFTP resume fixture'});
+    await invoke('POST', '/api/remote/save', {tab: sftpTab, create_only: true, path: '/resume-fixture.txt', content: 'Android SFTP resume fixture'});
     async function checkpoint(dir, bytes) {
       await invoke('POST', '/api/local/mkdir', {tab: sftpTab, name: dir});
       await invoke('POST', '/api/local/save', {path: root + '/' + dir + '/resume-fixture.txt.filepart', content: bytes});
@@ -1046,6 +1108,39 @@ async function evaluate(expression, timeout = 10000) {
     socket.send(JSON.stringify({id, method: 'Runtime.evaluate', params: {expression, awaitPromise: true, returnByValue: true}}));
   });
 }
+// A packaged WebView that accepts a remote document puts untrusted page script
+// in the process holding the vault, the SSH keys and every IPC command, and the
+// shipped CSP allows inline scripts, so the document's own markup is not a
+// defense. The navigation policy is a Rust predicate, but only this run proves
+// the installed APK actually consults it: it drives a real navigation and a real
+// window.open through the device WebView and refuses to accept a moved document.
+async function verifyNavigationGuard(summary) {
+  const documentState = async () => JSON.parse((await evaluate(
+    'JSON.stringify({href: location.href, title: document.title, ready: document.readyState, transport: window.LinSCPTransport?.mode ?? null})'
+  )).result?.result?.value ?? 'null');
+  const pageTargets = async () => (await (await fetch('http://127.0.0.1:9222/json')).json())
+    .filter(item => item.type === 'page');
+  const before = await documentState();
+  assert.ok(before?.href?.includes('tauri.localhost'),
+    `unexpected WebView document before the navigation probe: ${JSON.stringify(before)}`);
+  assert.equal(before.transport, 'tauri', 'WebView lost the Tauri transport before the navigation probe');
+  assert.equal((await pageTargets()).length, 1, 'expected exactly one WebView page before the navigation probe');
+  await evaluate(
+    "(() => { setTimeout(() => { location.href = 'https://example.com/'; window.open('https://evil.example.test/window.html', '_blank'); }, 0); return true; })()",
+    10000);
+  await new Promise(resolve => setTimeout(resolve, 5000));
+  const after = await documentState();
+  assert.equal(after?.href, before.href,
+    `packaged WebView left the application document: ${JSON.stringify(after)}`);
+  assert.equal(after?.transport, 'tauri',
+    'the application document lost its Tauri transport after a refused navigation');
+  assert.equal(after?.ready, 'complete', `WebView document after the navigation probe: ${JSON.stringify(after)}`);
+  const targets = await pageTargets();
+  assert.equal(targets.length, 1,
+    `window.open produced another WebView page: ${JSON.stringify(targets.map(item => item.url))}`);
+  summary.navigationGuardRefusedRemoteDocument = true;
+  summary.navigationGuardRefusedNewWindow = true;
+}
 // Tauri can navigate its initial document while the DevTools endpoint is
 // already available. Only start mutating state after two stable ready probes.
 let stable = 0;
@@ -1055,10 +1150,11 @@ for (let i = 0; i < 60 && stable < 2; i++) {
   if (stable < 2) await new Promise(resolve => setTimeout(resolve, 1000));
 }
 assert.equal(stable, 2, 'WebView did not become ready');
-const reply = await evaluate(expression, ['backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen'].includes(phase) ? 300000 : 120000);
-socket.close();
+const reply = await evaluate(expression, ['backup-restore', 'portable-export', 'portable-setup', 'portable-import', 'portable-reopen', 'interruption-export', 'interruption-import', 'full-interruption-import', 'interruption-recover'].includes(phase) ? 300000 : 120000);
 if (reply.error || reply.result?.exceptionDetails) throw new Error(JSON.stringify(reply));
-if (phase === 'portable-export') {
+if (phase === 'initial') await verifyNavigationGuard(reply.result.result.value);
+socket.close();
+if (phase === 'portable-export' || phase === 'interruption-export') {
   const value = reply.result.result.value;
   assert.ok(typeof value.portableData?.backupBase64 === 'string' && value.portableData.backupBase64.length > 0, 'portable backup missing');
   writeFileSync(portableFile, JSON.stringify(value.portableData), {mode: 0o600});

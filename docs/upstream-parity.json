@@ -40,7 +40,7 @@
     "policy": "A status of 'verified' means the behavior was checked, not that it looked right while somebody was reading the code. So an entry carries 'verified_on': for each platform LinSCP ships on, the suites whose tests cover it. LinSCP ships on Linux, Windows, and Android - the Rust workspace plus Tauri v2 - so an entry may be 'verified' only when 'linux', 'windows' and 'android' appear in that map naming the suites that actually ran it. The rule is still written for any number of platforms, and a suite that is not listed under a platform cannot be cited for it, because evidence nobody can reproduce is not evidence. The notes stay authoritative about what is missing either way - evidence for the parts that are covered does not certify the rest, which is why --require-full fails while any entry is not verified. A suite flagged not runnable under a platform executes no case there and cannot be cited for it; a capability's citations name only suites whose cases its checks list.",
     "platforms": {
       "linux": {
-        "how": "debian-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport); `cargo test -p linscp-platform -p linscp-types -p linscp-i18n -p linscp-crypto -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-tauri` (platform-signals, proto-ssh, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-editor, backup, vault-password) and `cargo test -p linscp-service` (service, service-commands, service-tabs); dpkg-buildpackage runs debian/rules, which runs `cargo test --workspace --all-targets` (gui-cli, gui-shell-actions, gui-shell-definitions); `python3 tools/check_upstream_parity.py` and the repo-state suites tools/tests/test_parity_inventory.py, test_platform_conversion.py, test_wayland_compatibility.py, test_translations.py and test_repo_hygiene.py; the file-manager smoke drives the installed linscp-gui the way a file manager does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
+        "how": "debian-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport); `cargo test -p linscp-platform -p linscp-types -p linscp-i18n -p linscp-crypto -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-tauri` (platform-signals, proto-ssh, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-editor, backup, vault-password, platform-saf, engine-sync) and `cargo test -p linscp-service` (service, service-commands, service-tabs); dpkg-buildpackage runs debian/rules, which runs `cargo test --workspace --all-targets` (gui-cli, gui-shell-actions, gui-shell-definitions); `python3 tools/check_upstream_parity.py` and the repo-state suites tools/tests/test_parity_inventory.py, test_platform_conversion.py, test_wayland_compatibility.py, test_translations.py and test_repo_hygiene.py; the file-manager smoke drives the installed linscp-gui the way a file manager does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
         "date": "2026-11-15",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
@@ -83,7 +83,11 @@
           "engine-conditional-resume": "crates/linscp-engine/tests/ordinary_conditional_resume.rs - loopback WebDAV and S3 conditional prefix comparison, stale and weak ETag refusal, concurrent source change and direct partial refusal.",
           "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs - native watcher installation failure injected into the engine and timed fallback synchronization against a local destination.",
           "engine-xml": "crates/linscp-engine/src/xml_log.rs - XML and text logging unit tests, including multiple credential-bearing URLs in failure messages.",
-          "platform-signals": "crates/linscp-platform/tests/signal_handling.rs - process-isolated Unix signal tests for interrupted and resize flags and restored SIGINT/SIGTERM default dispositions."
+          "platform-signals": "crates/linscp-platform/tests/signal_handling.rs - process-isolated Unix signal tests for interrupted and resize flags and restored SIGINT/SIGTERM default dispositions.",
+          "platform-saf": "crates/linscp-platform/src/lib.rs - the platform crate's own cases: the SAF document-URI parser and the granted-folder LocalFs, plus a DocumentsProvider fixture with opaque ids, two grants, revocation, a listed-then-refused document, a size that disagrees with its bytes, duplicate display names and a concurrent creator, which is what reaches the paths a provider that is not shared storage takes.",
+          "engine-sync": "crates/linscp-engine/src/sync_planner.rs - the synchronization planner's own cases: the decision a pair of existing entries produces, including a side that reports no timestamp, the entry-name and case-alias refusals and the baseline state format.",
+          "shell-bridge": "crates/linscp-tauri/src/lib.rs - the shell's own IPC bridge: what a WebView envelope reaches, the incoming-share hand-off (a staged path is published into a manifest before it is acknowledged, so a blocked publication is retried by the next poll instead of forgotten), the launch-URL queue's bound, and the desktop no-ops for the Android-only bridges.",
+          "service-share": "crates/linscp-service/src/share_export.rs - the two rules an outgoing share is held to: the bounded sink it is written through, and the lifetime of the private batch it is handed over in. A declared total over the 512 MiB export cap is refused before the transfer starts and the cap is enforced again on the bytes actually written, because server metadata is not a trustworthy limit and a lying or changing server must not fill the device while a share is prepared. The batch is discarded unless the chooser opened, so a stage that failed halfway - a remote download the user stopped - leaves no private cache behind that nobody was offered, while a share that reached the chooser keeps its bytes for a receiver that reads them afterwards."
         },
         "not_runnable": {
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -98,7 +102,7 @@
         }
       },
       "windows": {
-        "how": "windows-build.yml: `npm test` in ui/ (gui, gui-localization, ui-transport); `cargo test --workspace` (proto-ssh, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-editor, service, service-commands, service-tabs, backup, vault-password, gui-cli, gui-shell-actions; gui-shell-definitions compiles to zero tests on Windows); the Explorer smoke drives the built linscp-gui.exe the way Explorer does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
+        "how": "windows-build.yml: `npm test` in ui/ (gui, gui-localization, ui-transport); `cargo test --workspace` (proto-ssh, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-editor, service, service-commands, service-tabs, backup, vault-password, gui-cli, gui-shell-actions, platform-saf, engine-sync; gui-shell-definitions compiles to zero tests on Windows); the Explorer smoke drives the built linscp-gui.exe the way Explorer does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
         "date": "2026-11-15",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
@@ -138,7 +142,11 @@
           "engine-ftp-ascii": "Loopback FTP STOU text upload through the engine, including conversion, progress and refusal of conflicting destination guards.",
           "engine-conditional-resume": "crates/linscp-engine/tests/ordinary_conditional_resume.rs - loopback WebDAV and S3 conditional prefix comparison, stale and weak ETag refusal, concurrent source change and direct partial refusal.",
           "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs - native watcher installation failure injected into the engine and timed fallback synchronization against a local destination.",
-          "engine-xml": "crates/linscp-engine/src/xml_log.rs - XML and text logging unit tests, including multiple credential-bearing URLs in failure messages."
+          "engine-xml": "crates/linscp-engine/src/xml_log.rs - XML and text logging unit tests, including multiple credential-bearing URLs in failure messages.",
+          "platform-saf": "crates/linscp-platform/src/lib.rs - the platform crate's own cases, including the granted-folder LocalFs and the DocumentsProvider fixture with opaque ids, revocation and duplicate display names.",
+          "engine-sync": "crates/linscp-engine/src/sync_planner.rs - the synchronization planner's own cases: the decision a pair of existing entries produces, including a side that reports no timestamp, the entry-name and case-alias refusals and the baseline state format.",
+          "shell-bridge": "crates/linscp-tauri/src/lib.rs - the shell's own IPC bridge: what a WebView envelope reaches, the incoming-share hand-off (a staged path is published into a manifest before it is acknowledged, so a blocked publication is retried by the next poll instead of forgotten), the launch-URL queue's bound, and the desktop no-ops for the Android-only bridges.",
+          "service-share": "crates/linscp-service/src/share_export.rs - the two rules an outgoing share is held to: the bounded sink it is written through, and the lifetime of the private batch it is handed over in. A declared total over the 512 MiB export cap is refused before the transfer starts and the cap is enforced again on the bytes actually written, because server metadata is not a trustworthy limit and a lying or changing server must not fill the device while a share is prepared. The batch is discarded unless the chooser opened, so a stage that failed halfway - a remote download the user stopped - leaves no private cache behind that nobody was offered, while a share that reached the chooser keeps its bytes for a receiver that reads them afterwards."
         },
         "not_runnable": {
           "gui-shell-definitions": "the four cases are #[cfg(target_os = \"linux\")]; a Windows `cargo test` run executes none of them",
@@ -157,7 +165,7 @@
         }
       },
       "android": {
-        "how": "android-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport); the Rust workspace suites the APK is built from - `cargo test -p linscp-platform -p linscp-proto -p linscp-engine` (vault-password, proto-ssh, proto-scp, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-scp, engine-script, engine-editor, backup) and `cargo test -p linscp-service` (service-commands, service-tabs), which include the SAF, Keystore and share-export cases; tools/tests/test_android_application_id.py and test_android_release_signing.py; the Tauri APK build, which compiles the service; tools/verify_android_apk.py; the android-emulator WebView/IPC smoke, which drives the dispatch path and a real WebDAV transfer inside the installed app. Those Rust suites run on the job's Linux host, so they prove the code the APK carries behaves correctly; they do not prove the Android runtime behaves like it, the emulator smoke separately exercises Keystore-backed vault restart, a real DocumentsUI-granted folder and an explicit SEND intent with failed manifest recovery after restart. It does not exercise share-sheet resolution, SEND_MULTIPLE or a physical device. Evidence is an exit-0 run with failed=0. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
+        "how": "android-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport); the Rust workspace suites the APK is built from - `cargo test -p linscp-platform -p linscp-proto -p linscp-engine` (vault-password, proto-ssh, proto-scp, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-scp, engine-script, engine-editor, backup, platform-saf, engine-sync) and `cargo test -p linscp-service` (service-commands, service-tabs), which include the SAF, Keystore and share-export cases; tools/tests/test_android_application_id.py and test_android_release_signing.py; the Tauri APK build, which compiles the service; tools/verify_android_apk.py; the android-emulator WebView/IPC smoke, which drives the dispatch path and a real WebDAV transfer inside the installed app. Those Rust suites run on the job's Linux host, so they prove the code the APK carries behaves correctly; they do not prove the Android runtime behaves like it, the emulator smoke separately exercises Keystore-backed vault restart, a real DocumentsUI-granted folder and an explicit SEND intent with failed manifest recovery after restart. It does not exercise share-sheet resolution, SEND_MULTIPLE or a physical device. Evidence is an exit-0 run with failed=0. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
         "date": "2026-11-06",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
@@ -166,9 +174,9 @@
           "engine-script": "crates/linscp-engine/tests/script_engine_cases.rs - the script interpreter's own cases: the parameter, environment and timestamp expansion, the transfer presets and the resume modes, the stored sessions and their export, the raw session settings and the XML action log. The retired Python suite drove a `linscp` binary this repository does not build, so these cases drive the same behaviour through the engine instead. The suite runs on the job's Linux host, so it proves the code the APK carries behaves correctly; it does not prove the Android runtime behaves like it.",
           "engine-sftp": "crates/linscp-engine/tests/sftp_live_cases.rs - the script engine end to end against the mock SSH/SFTP server: the live-sftp cases ported to Rust, plus the change-guards that pin the guarded-upload refusal until guarded SFTP uploads exist.",
           "gui": "source/gui/tests/ClientTest.js under node with jsdom - the real Commander page booted against a stubbed backend: rendering, selection, the editor, synchronization preview and run, filename and full-text search controls/results, the site manager, the embedded terminal (opened only once its modal is on screen, shell output reaching the screen, the poll using the id the backend answered with, a refused terminal reported instead of left black, and polling that stops rather than retrying for ever), queue, host-key verification, synchronized browsing (the counterpart probe, following and refusing when the other side has no such folder) and drag and drop between the panes (payload, drop-target highlight, queued upload with the dragged names, same-pane drop ignored), and browser file/folder drop enumeration with nested paths and explicit empty directories. It also checks the Explorer-style single-panel view (toggle, pane hiding, persisted choice) and the custom-commands dialog (persisted template list, save payload, explicit run confirmation and per-file run results).",
-          "gui-cli": "The `cli_args` parser is compiled for Android by the APK build, and Android's own entry point refuses shell integration by name instead of writing XDG directories inside the app sandbox - but no Android step executes these tests, so they are not cited for Android.",
+          "gui-cli": "The `cli_args` parser is compiled for Android by the APK build, and Android's own entry point refuses shell integration by name instead of writing XDG directories inside the app sandbox. android-build.yml runs `cargo test -p linscp-platform`, so the parser's cases execute in the Android job - but on its Linux host, where the entry point's own rules are not the ones exercised.",
           "gui-localization": "source/gui/tests/LocalizationTest.js under node/jsdom - boots the real English/Spanish page with persisted, server and browser language selection; checks static text and ARIA, queue statuses, plural forms, literal placeholders, host-key verification, editor saves, sync preview and transfer API payloads, and unsaved-edit protection on language changes.",
-          "gui-shell-actions": "The `cli_actions` behavior is Android-relevant (the share sheet records the same manifest the actions write), but no Android step executes these tests, so they are not cited for Android.",
+          "gui-shell-actions": "The `cli_actions` behavior is Android-relevant (the share sheet records the same manifest the actions write). android-build.yml runs `cargo test -p linscp-service`, so these cases execute in the Android job - but on its Linux host, where the shell-integration recording they test is what a desktop shell does, not what the Android share sheet does.",
           "gui-shell-definitions": "The per-user file-manager definitions (Dolphin, GNOME Files, Nemo on Linux; one `.cmd` on Windows; Android refuses by name). No Android step executes these tests, so Android cites other suites instead.",
           "live-curl": "source/linux/tests/LiveCurlTest.py - throwaway pyftpdlib FTP, implicit FTPS and explicit-TLS (AUTH TLS) servers verify authenticated downloads/uploads and FTP .filepart completion; a recording handler proves which commands the session sent, so the suite checks that a listing is MLSD with LIST absent, that FtpUseMlsd=0 and a server refusing MLSD both fall back to LIST, that FtpUseMlsd=2 fails instead of listing without facts (and never sends LIST), and that FtpPasvMode=0 opens the data connection with PORT. The explicit-TLS case walks the TLS policy in one session: ftpes:// and Ftps=3 on an ftp:// URL, a refused handshake when the certificate is not accepted, CaCertificateFile, a PinnedPublicKey that matches, one that does not, MaxTlsVersion=1.1 refused against MinTlsVersion=1.2 accepted, and a host-key fingerprint refused with the setting to use instead. A saved site is stored and reopened by name to prove the FTP/TLS policy travels with it. No SSH protocol is served by curl any more, so none is tested here: sftp:// is LiveSftpTest.py's and scp:// is LiveScpTest.py's.",
           "live-dav": "source/linux/tests/LiveDavTest.py against source/linux/tests/TestDavServer.py - a throwaway WebDAV endpoint over plain HTTP with Basic challenge authentication, which also implements LOCK/UNLOCK (refusing a write from a session that holds no token with 423), PROPPATCH and dead properties, so the lock and property behavior is asserted against the server's own state rather than against the client alone: PROPFIND listings, stat with real size/time/missing-path handling, mkdir/rmdir/MOVE/DELETE, and upload/download; single-file cp uses COPY with an absolute Destination and Overwrite header, verified by a server-side operation counter and an exact readback while the source remains; a 405 refusal also verifies the streamed fallback byte-for-byte. It also checks upstream-shaped console output, aliases and transfer presets. keepuptodate uploads local files to the remote side, and a nested file arrival wakes the inotify watcher rather than waiting for the 30-second rescan. The suite is standard-library-only and needs nothing but curl. It also covers -parents mkdir and literal remote names containing spaces, percent signs, question marks and hashes through DAV PROPFIND/GET/PUT/MOVE/COPY. ETag preconditions are asserted against the server's own recorded state and its If headers: a matching tag writes, a stale one is refused with 412 and changes nothing at the destination, If-None-Match writes only where the version differs, a lock token and a tag travel in one no-tag condition list, '*' is refused rather than sent, and a precondition recorded on a collection guards that collection alone.",
@@ -185,20 +193,24 @@
           "proto-ssh": "crates/linscp-proto/tests/ssh_sftp_scp_tunnel.rs - the SSH/SFTP/SCP/tunnel protocol behaviour against the mock server: host-key acceptance and pins, the authentication chain (explicit key, agent, password, keyboard-interactive), and here the agent step - a connector with no agent contributes its reason to the terminal error, while a silent connector falls back to the generic auth failure. No Android step executes these Rust cases, so Android cites other suites instead.",
           "proto-webdav": "crates/linscp-proto/src/webdav.rs - the WebDAV helpers the protocol is built from: the RFC 4918 If-header and entity-tag forms, the lock-token and dead-property XML, and the timestamp parsing.",
           "script": "source/linux/tests/ScriptTest.py - the command line and script semantics against no server: abbreviations, switches, batch modes and exit codes, local listings, help, -log and -xmllog, and stored-session password encryption (a 'savesession -password' value\nwritten as 'lscp1$' ciphertext under sessions.key and preserved across a\nre-save without the key file). The transfer presets are checked here too: the savepreset/option preset/rmspreset lifecycle, a preset stored with a site and restored when it opens, -permissions on downloads, and -rawtransfersettings validation. So are the synchronization criteria (every word and list '-criteria=' takes, the values it refuses with the names it accepts, and the two the 'both' direction cannot honour) and the raw proxy settings of 'open' and 'savesession': each upstream name applied, an unknown one refused, an incomplete or unusable proxy refused, and the password masked in the echo and in the action log. It checks -literal command input (including GUI filenames with percent placeholders), mkdir -parents argument validation, that an SSH session of either spelling (scp:// or ssh://) is served by this client's own SSH code and never asks the curl on PATH for anything - a fake curl that records every call is the witness - with a host key pin in either digest spelling compared by the client instead of handed to a library whose support cannot be known, and the adjacent -gui launcher plus Makefile/CMake source-tree launchers.",
-          "service": "The service is compiled into the APK and the emulator smoke drives the dispatch path inside the installed app through the WebView's IPC - but the Rust cases below execute in no Android step, so they are not cited for Android.",
+          "service": "crates/linscp-service/src/lib.rs - the service's own cases, including the granted-folder cap and refusal wording and the opaque-id, revoked-grant and undated-timestamp cases. android-build.yml runs `cargo test -p linscp-service --skip live_`, so they execute in the Android job on its Linux host and prove the code the APK carries; they are not cited as Android evidence because the suite's cases are the desktop hosts' own - the Linux-only ones are not a device's - and the installed app's dispatch path is driven by the emulator smoke instead.",
           "service-commands": "cargo test -p linscp-service's own Rust tests for the saved-command run path: the endpoint the page's Run button posts to (an unknown name, a saved template answered per selected file, a name with a space kept one operand, a side/pane mismatch refused) and the expansion layer behind it - one placeholder expansion quoted for the interpreter's tokenizer rather than for a shell, a hostile name proving to be one operand of the tokenized line and none other, {files} covering the whole selection, a template that names no file running once, one file's failure or refused name not stopping the rest, a side/pane disagreement refused by name instead of run on a same-named file of the other side, the store the dialog saves into being the one the run reads, and every shipped template starting with a command the interpreter knows.",
-          "service-tabs": "crates/linscp-service/src/tabs.rs - the GUI session parser: the site manager settings must reach the engine raw fields (Kerberos settings included) instead of being dropped, and explicit Kerberos settings must fail closed naming Linux where no Kerberos runtime exists. Key exchange is refused on every build. No Android step executes these Rust cases, so Android cites other suites instead.",
+          "service-tabs": "crates/linscp-service/src/tabs.rs - the GUI session parser: the site manager settings must reach the engine raw fields (Kerberos settings included) instead of being dropped, and explicit Kerberos settings must fail closed naming Linux where no Kerberos runtime exists. Key exchange is refused on every build. android-build.yml runs `cargo test -p linscp-service`, so these cases execute in the Android job on its Linux host: they prove the code the APK carries rather than the Android runtime.",
           "translation-tests": "tools/tests/test_translations.py - catalog compiler regressions: the embedded CLI table is current, GUI catalogs match the page, a new interface string without a catalog entry is refused, and a walker reports messages of a non-English catalog that are still answered in English.",
           "ui-transport": "ui/tests/TransportAndPlatform.test.mjs under node against the built bundle (ui/dist/linscp-core.mjs): the dual transport selection and error mapping, the host capability matrix and the difference reasons, the touch shell (pane order, the extra-key row and its latched Ctrl, long-press selection, the floating action bar and destroy), the local root switcher, and the operating-system path drop - the request shape one drop produces, the approvals a retry repeats, and what an unusable payload is refused for.",
           "unit": "source/linux/tests/UnitTest.cpp - checks of the parts that need no I/O: permission and mode parsing, masks, path handling, the transfer and synchronization planners (every word and list '-criteria=' takes, the ones it refuses, a plan refused over a file nobody could hash, and '-conflict=skip|local|remote|newer' two-way resolution), the proxy session settings, the FTP engine and TLS policy settings, the S3 object write settings and multipart upload resume state sidecar, the SSH private-key passphrase option and XML action log elements, the host-key pin spellings, the native SCP engine's connection-free parts (the shell quoting a remote path needs, the paths it refuses to send, one 'ls -l' line as an entry including a symbolic link's own name, the exact date columns of '--full-time' with the offset they are in, the rcp header lines read and written byte for byte, header names that cannot traverse directories, and the 'touch -t' stamp), the WebDAV lock-token and dead-property XML, parameter and timestamp expansion, the stored-session file and folder hierarchy helpers, the editor content-comparison and EOL normalization helpers, the file-hash and HMAC helpers, and AWS Signature Version 4 signing. Includes English/Spanish help, security messages, named-placeholder safety, locale fallback and plural-count messages.",
-          "vault-password": "crates/linscp-platform/src/password_vault.rs - the password-only vault: setup/unlock/lock round-trip under Argon2id and AES-256-GCM (LSCPVLT1), local blob sealing that fails closed when locked, and rejection of the retired dpapi1$/aks1$ hardware-key prefixes. No Android step executes these Rust cases, so Android cites other suites instead.",
+          "vault-password": "crates/linscp-platform/src/password_vault.rs - the password-only vault: setup/unlock/lock round-trip under Argon2id and AES-256-GCM (LSCPVLT1), local blob sealing that fails closed when locked, and rejection of the retired dpapi1$/aks1$ hardware-key prefixes. android-build.yml runs `cargo test -p linscp-platform`, so these cases execute in the Android job on its Linux host; the device's own Keystore-backed wrap is the emulator smoke's evidence.",
           "wayland-compatibility": "tools/tests/test_wayland_compatibility.py - the Wayland compatibility guard and its own regressions: it has to find a display-session decision that reads DISPLAY alone, a terminal candidate that does not say which display server it draws on, an X11-only or Wayland-only helper program, a desktop entry no compositor can complete, and the console and graphical detections disagreeing - and it has to stay quiet about the same constructs when the other half of the answer is in view. The real tree is one of its cases.",
           "platform-linux": "Host-side Linux tests of private files and directories and configuration lookup; these do not execute the Android implementation.",
-          "android-emulator": "tools/android_emulator_smoke.mjs - packaged debug APK on an Android emulator; tests granted-folder editing, properties, WebDAV transfers and synchronization and ungranted SAF refusals, WebView rendering, Android full-backup restore, Keystore-backed vault restart, WebDAV and SFTP verified-resume refusals, real SSH agent refusal and native unsafe external viewer URI refusals. It also sends an explicit SEND intent, verifies staging cleanup, failed manifest retry and restart recovery; it does not exercise the share-sheet resolver or SEND_MULTIPLE."
+          "android-emulator": "tools/android_emulator_smoke.mjs - packaged debug APK on an Android emulator; tests granted-folder editing, properties, WebDAV transfers and synchronization and ungranted SAF refusals, WebView rendering, Android full-backup restore, Keystore-backed vault restart, WebDAV and SFTP verified-resume refusals, real SSH agent refusal and native unsafe external viewer URI refusals. It also sends an explicit SEND intent, verifies staging cleanup, failed manifest retry and restart recovery; it does not exercise the share-sheet resolver or SEND_MULTIPLE.",
+          "platform-saf": "crates/linscp-platform/src/lib.rs - the platform crate's own cases, including the granted-folder LocalFs and the DocumentsProvider fixture with opaque ids, revocation and duplicate display names. They run on the Android job's Linux host, so they prove the code the APK carries rather than the Android runtime; the emulator smoke is what exercises a real provider.",
+          "engine-sync": "crates/linscp-engine/src/sync_planner.rs - the synchronization planner's own cases, run on the Android job's Linux host, so they prove the code the APK carries rather than the Android runtime.",
+          "shell-bridge": "crates/linscp-tauri/src/lib.rs - the shell's own IPC bridge, including the incoming-share hand-off order and the desktop no-ops. No Android step executes these cases: android-build.yml tests linscp-platform, -proto, -engine and -service, and the installed app's own dispatch is driven by the emulator smoke instead.",
+          "service-share": "crates/linscp-service/src/share_export.rs - the two rules an outgoing share is held to: the bounded sink it is written through, and the lifetime of the private batch it is handed over in. A declared total over the 512 MiB export cap is refused before the transfer starts and the cap is enforced again on the bytes actually written, because server metadata is not a trustworthy limit and a lying or changing server must not fill the device while a share is prepared. The batch is discarded unless the chooser opened, so a stage that failed halfway - a remote download the user stopped - leaves no private cache behind that nobody was offered, while a share that reached the chooser keeps its bytes for a receiver that reads them afterwards. They run on the Android job's Linux host, so they prove the code the APK carries rather than the Android runtime; the FileProvider and a real receiving app are the emulator's and a device's evidence, not theirs."
         },
         "not_runnable": {
           "gui-cli": "the Android job compiles the command line for its Linux host, so the Android entry point's own rules are not the ones exercised there",
-          "gui-shell-actions": "no Rust test executes in the Android job",
+          "gui-shell-actions": "the cases run on the Android job's Linux host, where they exercise the desktop shell-integration recording rather than the Android share sheet that writes the same manifest",
           "gui-shell-definitions": "no Rust test executes in the Android job, and the cases are Linux-only anyway",
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
           "live-dav": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -212,7 +224,8 @@
           "service": "the service suite's own cases include the desktop hosts' (the Linux-only ones are not a device's); the Android build's own dispatch is driven by the emulator smoke instead",
           "translation-tests": "locale-catalog check; no Android step runs it",
           "unit": "no build target: CMakeLists.txt declares LANGUAGES NONE, and neither libssh nor PathUtil headers are vendored, so it cannot be compiled",
-          "wayland-compatibility": "Linux display-server guard; no Android step runs it"
+          "wayland-compatibility": "Linux display-server guard; no Android step runs it",
+          "shell-bridge": "android-build.yml runs `cargo test -p linscp-platform -p linscp-proto -p linscp-engine -p linscp-service` only; the shell crate's own cases execute on the desktop hosts, and the installed app's dispatch path is the emulator smoke's evidence"
         }
       }
     }
@@ -3907,7 +3920,7 @@
       "id": "editing.remote-editor",
       "area": "Editing/search",
       "status": "verified",
-      "notes": "The in-page editor is a CodeMirror 6 view (line-number gutter, syntax highlighting, search and replace, bracket matching), bundled into the page by ui/scripts/build.mjs; the dialog, the dirty flag and the conflict rules it drives are unchanged. Remote editing downloads, checks modification times and full file contents, supports -eol=lf|crlf and -monitor in the CLI, and saves with conflict detection in the GUI. live-sftp and unit were cited here before the B-suite triage but are not runnable (see the suite registry), so only gui is cited.",
+      "notes": "The in-page CodeMirror editor uses conditional reads and overwrites for WebDAV and S3, relying on strong ETags and server enforcement. Existing-file replacement is refused on protocols without conditional writes; creating a new remote file requires exclusive creation. Save As binds approval to the destination validator. Local and provider editing have separate guarantees. Loopback server tests do not certify all servers; see synchronization-editing.md.",
       "source": [
         "crates/linscp-engine/src/editor.rs",
         "crates/linscp-engine/src/script.rs",
@@ -3916,7 +3929,7 @@
       ],
       "checks": {
         "gui": [
-          "save sent the base modification time",
+          "remote save sent the opened strong validator",
           "the editor mounts with line numbers and a code surface",
           "Ctrl+S in the editor saves the file"
         ]
@@ -4755,14 +4768,15 @@
       "id": "platform.android-saf-refusals",
       "area": "Packaging/platforms",
       "status": "verified",
-      "notes": "Every local action the granted-folder bridge does not implement fails closed with a message that names the limitation, and the page stops offering those actions for granted folders. chmod is routed through LocalFs.set_permissions_mode, so the bridge owns its POSIX-permissions message instead of the user getting a raw I/O error, and symlink creation is refused before it touches the bridge. The page asks the shared bundle (safLimitationReason, next to hostCapabilities) before prompting for permissions or drawing the properties rights editor, and shows the reason instead. (The other pane of a local tab keeps its older behaviour for joined paths, which never resolved there as a leaf, on plain and granted panes alike.) Editing, saving, reading properties, local copies and moves, session transfers, synchronization and keep-up-to-date route through LocalFs or staged temporary files instead — see platform.android-saf-editing, platform.android-saf-local-copy-move, platform.android-saf-session-transfers and platform.android-saf-synchronization. A packaged Android emulator test creates a shared-storage directory without a grant and confirms that registering its URI, listing it and saving a document are refused; the external marker stays unchanged and the tree does not appear as a granted root. This tests the ungranted-provider boundary, not operations in an authorized tree.",
+      "notes": "Every local action the granted-folder bridge does not implement fails closed with a message that names the limitation, and the page stops offering those actions for granted folders. chmod is routed through LocalFs.set_permissions_mode, so the bridge owns its POSIX-permissions message instead of the user getting a raw I/O error, and symlink creation is refused before it touches the bridge. The page asks the shared bundle (safLimitationReason, next to hostCapabilities) before prompting for permissions or drawing the properties rights editor, and shows the reason instead. (The other pane of a local tab keeps its older behaviour for joined paths, which never resolved there as a leaf, on plain and granted panes alike.) Editing, saving, reading properties, local copies and moves, session transfers, synchronization and keep-up-to-date route through LocalFs or staged temporary files instead — see platform.android-saf-editing, platform.android-saf-local-copy-move, platform.android-saf-session-transfers and platform.android-saf-synchronization. A packaged Android emulator test creates a shared-storage directory without a grant and confirms that registering its URI, listing it and saving a document are refused; the external marker stays unchanged and the tree does not appear as a granted root. This tests the ungranted-provider boundary, not operations in an authorized tree. The URI parser is what holds the boundary once a folder is granted: it refuses a URI carrying a raw '?', '#', NUL or control character anywhere, a non-tree provider URI, an empty or dot-traversal segment whether literal or percent-encoded, and it treats a document id as one escaped segment, so a provider id that spells a path, a query or a percent escape addresses exactly its own document and a display name that spells a traversal is refused before it reaches the provider. Every one of those refusals is asserted to change nothing: no read, no write, no new document.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/platform/capabilities.ts",
         "source/gui/web/index.html",
         "crates/linscp-tauri/android/LinSCPAndroidPlugin.kt",
         "tools/android_emulator_smoke.mjs",
-        "tools/android_emulator_smoke.sh"
+        "tools/android_emulator_smoke.sh",
+        "crates/linscp-platform/src/lib.rs"
       ],
       "checks": {
         "service": [
@@ -4778,23 +4792,32 @@
         ],
         "android-emulator": [
           "verifyAndroidUngrantedSafRefusals"
+        ],
+        "platform-saf": [
+          "saf_document_uris_reject_non_tree_and_traversal_forms",
+          "saf_uri_parser_allows_double_dots_in_names_and_rejects_traversal_and_raw_providers",
+          "an_id_that_spells_a_path_a_query_or_a_percent_is_still_one_document",
+          "a_uri_carrying_a_raw_character_the_parser_refuses_changes_nothing"
         ]
       },
       "verified_on": {
         "linux": [
           "service",
           "ui-transport",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "windows": [
           "service",
           "ui-transport",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "android": [
           "ui-transport",
           "gui",
-          "android-emulator"
+          "android-emulator",
+          "platform-saf"
         ]
       }
     },
@@ -4802,7 +4825,7 @@
       "id": "platform.android-saf-editing",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Opening, saving and reading properties in a granted Android folder go through LocalFs to the SAF bridge instead of the refusal: the editor reads the document bytes, saves create-or-replace the document, and properties rows carry the bridge's stat, on the main pane and on a granted other pane alike. The stale-save guard compares at the bridge's seconds precision, the same granularity remote saves use. A save whose stat fails proceeds to the bridge write, because a missing document and an unreadable one are indistinguishable there and the write creates what is missing; a genuinely broken write still surfaces its own error. The page offers the editor for granted folders again; chmod and other unsupported operations retain named refusals (see platform.android-saf-refusals); transfers, copy/move and polling are tracked separately. Android whole-document and chunked reads resolve documents inside the I/O error handler, so provider resolution errors are reported through the bridge rather than escaping the worker setup. A packaged Android emulator test obtains a real shared-storage folder grant through DocumentsUI, lists and reads an existing file, refuses a stale editor save, edits and creates files, checks file properties and the edited bytes outside the app, and reopens the granted folder after a process restart. Structured SAF editor URIs must name an immediate child of the active pane; host tests cover both panes and the emulator tests a sibling read/write refusal. The Android bridge resolves document IDs against each parent listing rather than querying arbitrary descendant IDs directly, and retains structured parent paths across staged writes. A packaged emulator checks that a direct child ID works and a flattened descendant ID is refused, as well as nested files named document. This relies on the provider reporting truthful child listings. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations.",
+      "notes": "Opening, saving and reading properties in a granted Android folder go through LocalFs to the SAF bridge instead of the refusal: the editor reads the document bytes, saves create-or-replace the document, and properties rows carry the bridge's stat, on the main pane and on a granted other pane alike. The stale-save guard compares at the bridge's seconds precision, the same granularity remote saves use. A save whose stat fails proceeds to the bridge write, because a missing document and an unreadable one are indistinguishable there and the write creates what is missing; a genuinely broken write still surfaces its own error. The page offers the editor for granted folders again; chmod and other unsupported operations retain named refusals (see platform.android-saf-refusals); transfers, copy/move and polling are tracked separately. Android whole-document and chunked reads resolve documents inside the I/O error handler, so provider resolution errors are reported through the bridge rather than escaping the worker setup. A packaged Android emulator test obtains a real shared-storage folder grant through DocumentsUI, lists and reads an existing file, refuses a stale editor save, edits and creates files, checks file properties and the edited bytes outside the app, and reopens the granted folder after a process restart. Structured SAF editor URIs must name an immediate child of the active pane; host tests cover both panes and the emulator tests a sibling read/write refusal. The Android bridge resolves document IDs against each parent listing rather than querying arbitrary descendant IDs directly, and retains structured parent paths across staged writes. A packaged emulator checks that a direct child ID works and a flattened descendant ID is refused, as well as nested files named document. This relies on the provider reporting truthful child listings. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. Host fixtures now model a provider that is not shared storage - opaque document ids unrelated to names, two grants, a grant withdrawn mid-operation, a document that is listed and then refused when it is opened, a size that disagrees with the bytes it hands over, two children sharing one display name and a concurrent creator that takes the requested name - so the paths only such a provider reaches are exercised on the Linux and Windows hosts and in the Android job. The fixture is a model of the contract the Kotlin adapter documents, not a third-party provider. A create reports the name that was asked for, because the adapter returns the application's own parent-relative URI rather than the provider's flattened document id: a save whose name another writer took between the lookup and the create is stored under a name nobody asked for while the caller is told it succeeded, and on the streamed path every chunk append resolves that name afresh, so the bytes go into the other writer's document and the one created for this publication stays empty. Two children may share one display name, and then the name addresses only the first of them while the second is reachable by nothing a listing reports. Metadata the provider does not report stays absent - no size, an mtime of 0, no permissions, owner, group or date - instead of being invented for a properties row.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "crates/linscp-service/src/ops.rs",
@@ -4811,7 +4834,9 @@
         "crates/linscp-tauri/android/LinSCPAndroidPlugin.kt",
         "tools/android_emulator_smoke.mjs",
         "tools/android_emulator_smoke.sh",
-        "tools/android_select_saf_folder.py"
+        "tools/android_select_saf_folder.py",
+        "crates/linscp-platform/src/lib.rs",
+        "crates/linscp-platform/src/android.rs"
       ],
       "checks": {
         "service": [
@@ -4825,32 +4850,41 @@
         "android-emulator": [
           "verifyAndroidGrantedSafEditing",
           "verifyAndroidSafEditorBoundary"
+        ],
+        "platform-saf": [
+          "an_opaque_provider_resolves_names_and_ids_and_never_leaks_its_ids_into_messages",
+          "duplicate_display_names_resolve_to_the_first_document_and_the_second_is_unreachable_by_name",
+          "a_concurrent_creator_takes_the_name_and_the_requested_uri_then_reads_the_other_writers_document",
+          "metadata_a_provider_does_not_report_is_absent_rather_than_invented"
         ]
       },
       "verified_on": {
         "linux": [
           "service",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "windows": [
           "service",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "android": [
           "gui",
-          "android-emulator"
+          "android-emulator",
+          "platform-saf"
         ]
       },
-      "gap": "The emulator exercises the Android external-storage DocumentsProvider for a single granted folder, including stale-save refusal and grant persistence. The descendant-ID refusal is exercised with the Android external-storage DocumentsProvider; opaque-ID providers, directory properties, revoked access races, large documents and physical-device behavior remain unverified.",
+      "gap": "The emulator exercises the Android external-storage DocumentsProvider for a single granted folder, including stale-save refusal, grant persistence and the descendant-ID refusal. Opaque ids, duplicate display names, a contested create, a withdrawn grant and absent metadata are exercised against a host fixture that models the adapter's documented provider contract rather than against a third-party provider, so no provider's own behavior is confirmed. Directory properties, large documents and physical-device behavior remain unverified.",
       "acceptance": [
-        "Validate provider-aware containment and properties with opaque-ID providers, and test revoked permissions and large files on different DocumentsProviders and physical Android devices."
+        "Validate provider-aware containment and properties against real third-party DocumentsProviders and physical Android devices, including revoked permissions, duplicate display names and large documents, and compare what each provider reports with what the host fixture models."
       ]
     },
     {
       "id": "platform.android-saf-local-copy-move",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Local copies and moves with a granted end run on LocalFs in the queue worker: bytes cross the bridge between plain and granted panes and between two granted trees, with the same conflict policies as plain pairs. Every granted move is a copy that deletes its source (queue jobs always carry the same leaf on both sides, so a provider-side rename could only retarget a name onto itself); same-directory renames stay on the rename endpoint, which renames directly. Files over the 64 MiB document cap refuse at enqueue time and in the worker naming the file; symbolic links refuse by name; a plain target keeps the source's seconds while a granted target gets fresh stamps, and directory copies walk nested files through the bridge. The page offers transfers and moves on local tabs and still gates session transfers and moves on remote tabs. Chunked 1 MiB SAF streaming (readUriChunk/beginWriteUri/appendUriChunk and LocalFs::copy_streamed) avoids whole-file Base64/JSON heap spikes. A packaged Android emulator exercises a real external-storage provider for a nested copy from a granted folder into app storage, a move from app storage into a grant, and an existing-destination move refusal that preserves both files. The emulator also refuses a provider file one byte above the 64 MiB cap when copying it into app storage, preserving the source and leaving no destination. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations.",
+      "notes": "Local copies and moves with a granted end run on LocalFs in the queue worker: bytes cross the bridge between plain and granted panes and between two granted trees, with the same conflict policies as plain pairs. Every granted move is a copy that deletes its source (queue jobs always carry the same leaf on both sides, so a provider-side rename could only retarget a name onto itself); same-directory renames stay on the rename endpoint, which renames directly. Files over the 64 MiB document cap refuse at enqueue time and in the worker naming the file; symbolic links refuse by name; a plain target keeps the source's seconds while a granted target gets fresh stamps, and directory copies walk nested files through the bridge. The page offers transfers and moves on local tabs and still gates session transfers and moves on remote tabs. Chunked 1 MiB SAF streaming (readUriChunk/beginWriteUri/appendUriChunk and LocalFs::copy_streamed) avoids whole-file Base64/JSON heap spikes. A packaged Android emulator exercises a real external-storage provider for a nested copy from a granted folder into app storage, a move from app storage into a grant, and an existing-destination move refusal that preserves both files. The emulator also refuses a provider file one byte above the 64 MiB cap when copying it into app storage, preserving the source and leaving no destination. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. Host fixtures now model a provider that is not shared storage - opaque document ids unrelated to names, two grants, a grant withdrawn mid-operation, a document that is listed and then refused when it is opened, a size that disagrees with the bytes it hands over, two children sharing one display name and a concurrent creator that takes the requested name - so the paths only such a provider reaches are exercised on the Linux and Windows hosts and in the Android job. The fixture is a model of the contract the Kotlin adapter documents, not a third-party provider. A granted copy reads its source, and a staged download opens its stage, before the destination document is opened, because opening a granted document for writing truncates it: a source that was deleted, whose grant was withdrawn or whose provider refuses the read now fails while the destination still holds the bytes it held, instead of leaving an empty document where the copy was meant to land. An over-cap refusal names the display name the provider reported and falls back to the decoded URI leaf, so it quotes neither an opaque id nor a percent-escaped segment a reader cannot find in the folder they are looking at.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "crates/linscp-service/src/queue.rs",
@@ -4858,7 +4892,8 @@
         "source/gui/web/index.html",
         "crates/linscp-platform/src/android.rs",
         "crates/linscp-tauri/android/LinSCPAndroidPlugin.kt",
-        "tools/android_emulator_smoke.mjs"
+        "tools/android_emulator_smoke.mjs",
+        "crates/linscp-platform/src/lib.rs"
       ],
       "checks": {
         "service": [
@@ -4872,32 +4907,39 @@
         "android-emulator": [
           "verifyAndroidGrantedSafLocalCopyMove",
           "verifyAndroidGrantedSafDocumentCap"
+        ],
+        "platform-saf": [
+          "a_copy_whose_source_cannot_be_read_leaves_the_destination_it_was_going_to_replace",
+          "a_revoked_grant_fails_closed_on_every_operation_instead_of_reporting_an_empty_folder"
         ]
       },
       "verified_on": {
         "linux": [
           "service",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "windows": [
           "service",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "android": [
           "gui",
-          "android-emulator"
+          "android-emulator",
+          "platform-saf"
         ]
       },
-      "gap": "The emulator covers the external-storage DocumentsProvider in one granted tree, including nested copy, over-cap copy refusal and a move conflict. Two separate granted trees, other providers, large-document memory pressure, concurrent-creator races and physical devices remain unverified.",
+      "gap": "The emulator covers the external-storage DocumentsProvider in one granted tree, including nested copy, over-cap copy refusal and a move conflict. The copy ordering, the withdrawn grant and the naming of an over-cap refusal on an opaque-id provider are covered by a host fixture modelling that provider contract, not by a third-party provider. Two granted trees on a device, large-document memory pressure, concurrent-creator races on a device and physical devices remain unverified.",
       "acceptance": [
-        "Exercise copy and move between two separately granted trees, including name conflicts, document-cap refusals and concurrent-creator races; repeat representative cases with other providers and physical devices."
+        "Extend the existing emulator transfer and cap-refusal coverage to other document providers and physical devices, and check on a device what the host fixture models: that a failed copy leaves the destination's bytes, that a withdrawn grant is reported as a loss, and that a refusal names the document rather than its id."
       ]
     },
     {
       "id": "platform.android-saf-session-transfers",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Session transfers with a granted local side stage through private temporary files in the queue worker: uploads stage the granted source (keeping its seconds, so the remote keeps its stamps) and run the guarded upload unchanged from the stage; downloads land in a stage and publish across the bridge file by file. Trees stage and publish in both directions; merges check for existing files and refuse observed conflicts. The provider check and write are not atomic, so a concurrent writer can still have a document overwritten. Files over the 64 MiB document cap refuse at enqueue time naming the file; verified resume refuses for granted folders, since the bridge has no appends or partial files; WebDAV moves delete the remote source by ETag after the staged download publishes. The page offers transfers for granted folders on both tab kinds and selected move directions. Moving from a granted folder to a remote session is refused because the provider bridge cannot conditionally delete an unchanged source; copy and verify before manually deleting. Staging and publication stream in 1 MiB chunks via LocalFs::stage_to_file and LocalFs::publish_from_file. A packaged Android emulator test uses a DocumentsUI grant and a WebDAV fixture to upload, download, move, protect an existing destination, refuse verified resume, and transfer nested trees in both directions after explicit WebDAV directory-copy risk confirmation. The emulator refuses upload of a provider file one byte above the cap and preserves it. It also refuses download and move of an over-cap WebDAV file before queueing, leaving no provider document and preserving the remote source. A WebDAV-to-provider tree merge requires confirmation, adds a new file, and refuses an overlapping merge without replacing the existing provider file. The emulator also exercises provider-to-WebDAV merge confirmation, addition and refusal to overwrite an existing remote file. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations.",
+      "notes": "Session transfers with a granted local side stage through private temporary files in the queue worker: uploads stage the granted source (keeping its seconds, so the remote keeps its stamps) and run the guarded upload unchanged from the stage; downloads land in a stage and publish across the bridge file by file. Trees stage and publish in both directions; merges check for existing files and refuse observed conflicts. The provider check and write are not atomic, so a concurrent writer can still have a document overwritten. Files over the 64 MiB document cap refuse at enqueue time naming the file; verified resume refuses for granted folders, since the bridge has no appends or partial files; WebDAV moves delete the remote source by ETag after the staged download publishes. The page offers transfers for granted folders on both tab kinds and selected move directions. Moving from a granted folder to a remote session is refused because the provider bridge cannot conditionally delete an unchanged source; copy and verify before manually deleting. Staging and publication stream in 1 MiB chunks via LocalFs::stage_to_file and LocalFs::publish_from_file. A packaged Android emulator test uses a DocumentsUI grant and a WebDAV fixture to upload, download, move, protect an existing destination, refuse verified resume, and transfer nested trees in both directions after explicit WebDAV directory-copy risk confirmation. The emulator refuses upload of a provider file one byte above the cap and preserves it. It also refuses download and move of an over-cap WebDAV file before queueing, leaving no provider document and preserving the remote source. A WebDAV-to-provider tree merge requires confirmation, adds a new file, and refuses an overlapping merge without replacing the existing provider file. The emulator also exercises provider-to-WebDAV merge confirmation, addition and refusal to overwrite an existing remote file. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. Host fixtures now model a provider that is not shared storage - opaque document ids unrelated to names, two grants, a grant withdrawn mid-operation, a document that is listed and then refused when it is opened, a size that disagrees with the bytes it hands over, two children sharing one display name and a concurrent creator that takes the requested name - so the paths only such a provider reaches are exercised on the Linux and Windows hosts and in the Android job. The fixture is a model of the contract the Kotlin adapter documents, not a third-party provider. Publication cannot be made atomic and is now pinned as not being so: once the destination document is opened for writing it is truncated and there is no rollback, so a provider that refuses its own stream part way through leaves a document holding neither the bytes it had nor the bytes it was being given, and the folder afterwards lists an empty file with the old file's name. A document that is listed and then refused when it is opened fails the whole read and creates no destination, in that grant or in another one.",
       "source": [
         "crates/linscp-engine/src/transfer.rs",
         "crates/linscp-service/src/lib.rs",
@@ -4908,7 +4950,8 @@
         "crates/linscp-tauri/android/LinSCPAndroidPlugin.kt",
         "tools/android_emulator_smoke.mjs",
         "tools/android_emulator_smoke.sh",
-        "tools/android_select_saf_folder.py"
+        "tools/android_select_saf_folder.py",
+        "crates/linscp-platform/src/lib.rs"
       ],
       "checks": {
         "service": [
@@ -4924,25 +4967,32 @@
           "verifyAndroidGrantedSafTransfers",
           "verifyAndroidGrantedSafTreeTransfers",
           "verifyAndroidGrantedSafDocumentCap"
+        ],
+        "platform-saf": [
+          "a_write_that_fails_after_the_destination_is_opened_leaves_it_holding_neither_version",
+          "a_document_that_is_listed_and_then_refused_fails_the_whole_read"
         ]
       },
       "verified_on": {
         "linux": [
           "service",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "windows": [
           "service",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "android": [
           "gui",
-          "android-emulator"
+          "android-emulator",
+          "platform-saf"
         ]
       },
-      "gap": "Single-file transfers, move, nested tree upload/download, tree merges in both directions and over-cap upload, download and move refusals are exercised on an Android emulator with the external-storage DocumentsProvider and a WebDAV fixture; other providers, large-document memory pressure, concurrent writers and physical devices remain unverified.",
+      "gap": "Single-file transfers, move, nested tree upload/download, tree merges in both directions and over-cap upload, download and move refusals are exercised on an Android emulator with the external-storage DocumentsProvider and a WebDAV fixture. The truncated-on-open publication and the listed-then-refused document are covered by a host fixture modelling a provider that is not shared storage, which confirms the ordering and its limits but no provider's own behavior. Concurrent writers on a device, large-document memory pressure, other providers and physical devices remain unverified.",
       "acceptance": [
-        "Extend the existing emulator transfer and cap-refusal coverage to other document providers, large-document memory pressure, concurrent writers and physical devices; keep granted-folder resume refused until safely supported."
+        "Extend the existing emulator transfer and cap-refusal coverage to other document providers, large-document memory pressure, concurrent writers and physical devices; keep granted-folder resume refused until safely supported, and keep publication documented as not atomic because a provider truncates a document when it opens it for writing."
       ]
     },
     {
@@ -5684,7 +5734,7 @@
       "id": "platform.android-saf-synchronization",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Synchronization with a granted local side plans and applies through LocalFs: the planner walks the tree through the bridge, checksum criteria stat each document fresh and refuse an over-cap file naming it before its bytes are read, downloads land in a private stage and publish across the bridge replacing like the plain path, and uploads stage the granted source and run the guarded upload unchanged from the stage. Granted-side deletions stay lenient; keep-up-to-date cannot watch a content:// tree, so it polls it on the interval instead. The page offers both dialogues for granted folders. A packaged Android emulator exercises a real DocumentsUI grant with WebDAV: preview, upload, download, checksum comparison, local obsolete-file deletion and nested synchronization in both directions. A two-pass keep-up-to-date run uploads a file created after the first pass started, exercising interval polling with the external-storage provider. A checksum preview against WebDAV refuses a real provider file one byte over the cap and preserves both files. A separate long-interval polling task is cancelled after its first upload; cancellation finishes promptly and a subsequently created file remains local. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations.",
+      "notes": "Synchronization with a granted local side plans and applies through LocalFs: the planner walks the tree through the bridge, checksum criteria stat each document fresh and refuse an over-cap file naming it before its bytes are read, downloads land in a private stage and publish across the bridge replacing like the plain path, and uploads stage the granted source and run the guarded upload unchanged from the stage. Granted-side deletions stay lenient; keep-up-to-date cannot watch a content:// tree, so it polls it on the interval instead. The page offers both dialogues for granted folders. A packaged Android emulator exercises a real DocumentsUI grant with WebDAV: preview, upload, download, checksum comparison, local obsolete-file deletion and nested synchronization in both directions. A two-pass keep-up-to-date run uploads a file created after the first pass started, exercising interval polling with the external-storage provider. A checksum preview against WebDAV refuses a real provider file one byte over the cap and preserves both files. A separate long-interval polling task is cancelled after its first upload; cancellation finishes promptly and a subsequently created file remains local. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. Host fixtures now model a provider that is not shared storage - opaque document ids unrelated to names, two grants, a grant withdrawn mid-operation, a document that is listed and then refused when it is opened, a size that disagrees with the bytes it hands over, two children sharing one display name and a concurrent creator that takes the requested name - so the paths only such a provider reaches are exercised on the Linux and Windows hosts and in the Android job. The fixture is a model of the contract the Kotlin adapter documents, not a third-party provider. A withdrawn grant fails closed on every call instead of answering with an empty listing or a zero size, either of which would read to a mirror run as a folder the user cleared out and make it delete the other side to match; the grant also leaves the roots the app offers, and a preview over it refuses naming the loss and plans nothing. An unreported timestamp is not the epoch: the bidirectional planner applies the time criterion only when both sides report one, so an undated granted folder is not downloaded over and an undated host is not re-uploaded to on every run that has no baseline to settle against. What that costs is pinned as well - a change nobody can date is invisible to a time-only bidirectional plan even when the sizes plainly differ, and the size or checksum criterion is what sees it, reported as a conflict when there is no previous synchronization to attribute it to either side.",
       "source": [
         "crates/linscp-engine/src/sync_planner.rs",
         "crates/linscp-engine/src/keepuptodate.rs",
@@ -5694,7 +5744,8 @@
         "source/gui/web/index.html",
         "tools/android_emulator_smoke.mjs",
         "tools/android_emulator_smoke.sh",
-        "tools/android_select_saf_folder.py"
+        "tools/android_select_saf_folder.py",
+        "crates/linscp-platform/src/lib.rs"
       ],
       "checks": {
         "service": [
@@ -5702,7 +5753,9 @@
           "saf_sync_checksum_criteria_reads_through_the_bridge",
           "saf_keep_up_to_date_polls_a_granted_folder",
           "saf_keep_up_to_date_rechecks_after_poll_interval",
-          "saf_keep_up_to_date_cancels_during_poll_wait"
+          "saf_keep_up_to_date_cancels_during_poll_wait",
+          "saf_opaque_ids_and_a_revoked_grant_name_the_document_and_never_empty_the_peer",
+          "saf_bidirectional_preview_leaves_a_peer_it_cannot_date_alone"
         ],
         "gui": [
           "a granted folder is offered synchronization",
@@ -5712,25 +5765,113 @@
           "verifyAndroidGrantedSafSync",
           "verifyAndroidGrantedSafNestedSync",
           "verifyAndroidGrantedSafDocumentCap"
+        ],
+        "platform-saf": [
+          "a_revoked_grant_fails_closed_on_every_operation_instead_of_reporting_an_empty_folder"
+        ],
+        "engine-sync": [
+          "an_unreported_timestamp_is_not_the_epoch_in_a_bidirectional_plan"
         ]
       },
       "verified_on": {
         "linux": [
           "service",
-          "gui"
+          "gui",
+          "platform-saf",
+          "engine-sync"
         ],
         "windows": [
           "service",
-          "gui"
+          "gui",
+          "platform-saf",
+          "engine-sync"
         ],
         "android": [
           "gui",
-          "android-emulator"
+          "android-emulator",
+          "platform-saf",
+          "engine-sync",
+          "service"
         ]
       },
-      "gap": "The emulator exercises nested synchronization, repeated polling, cancellation and checksum preview over-cap refusal with the external-storage DocumentsProvider and a WebDAV fixture. Other over-cap paths, other providers and physical devices remain unverified; mtime fidelity and concurrent provider behavior also need validation.",
+      "gap": "The emulator exercises nested synchronization, repeated polling, cancellation and checksum preview over-cap refusal with the external-storage DocumentsProvider and a WebDAV fixture. The withdrawn grant, the undated-peer decision and the naming of a cap refusal on an opaque-id provider are covered by host fixtures - a model of that provider contract and the planner's own cases - rather than by another provider on a device, so timestamp fidelity has a rule and a host case but no provider checked against it. Other over-cap paths, other providers, physical devices and concurrent provider changes remain unverified.",
       "acceptance": [
-        "Extend the existing nested-sync, polling, cancellation and checksum cap tests to other providers, physical devices, other over-cap paths, timestamp fidelity and concurrent provider changes."
+        "Extend the existing nested-sync, polling, cancellation and checksum cap tests to other providers, physical devices and other over-cap paths, and check on a device what the host fixtures model: that a withdrawn grant is reported as a loss and never as an empty folder, and what each provider reports for LAST_MODIFIED against the planner's undated-peer rule."
+      ]
+    },
+    {
+      "id": "platform.android-share",
+      "area": "Packaging/platforms",
+      "status": "partial",
+      "notes": "LinSCP-specific: upstream has no share sheet, so this row is about what the Android hand-off does and does not promise. Incoming: the adapter stages only ACTION_SEND and ACTION_SEND_MULTIPLE clipData items and EXTRA_STREAM URIs, refuses anything that is not a content URI, caps one share at 100 items and 512 MiB, gives each document its own UUID-named private batch under cacheDir/incoming-shares, names the file inside it from the provider's display name with every character outside [A-Za-z0-9._ -] replaced, cut to 100 characters and defaulted to 'shared-file', makes that file owner-only, counts the whole share against one 512 MiB budget, and deletes every batch it created if any part of the call fails. A sweep at the start of the next share removes batches older than three days that no pending record names, which is what a share staged but never acknowledged leaves behind - not what a failed one does. Staging runs on a background thread and is best-effort: a failure logs and toasts 'Cannot import shared files', so the Rust side never learns of it. The shell intercepts GET /api/shell/pending, publishes each staged path into a manifest with ops::record_android_share_manifest and acknowledges that path only after its publication succeeded (publish_pending_shares), so a blocked publication answers 500 and the next poll retries the same paths instead of forgetting them. Outgoing: linscp_share_files takes 1 to 32 leaf names, validates each with ops::validate_leaf_name, refuses duplicates and an unusable side, prepares a private batch, fills it from app storage or from the selected remote tab, then hands the batch's FileProvider URIs to Intent.createChooser - ACTION_SEND for one file, ACTION_SEND_MULTIPLE for several - and discards the batch only when a step failed. The adapter checks again what the Rust side checked (1 to 32 distinct leaf names, none empty, '.', '..', or holding a slash, a backslash, a colon or a control character) and refuses a batch path that is not one of its own active batches inside the export root, so a batch the WebView names is not thereby a batch it can reach. A batch is kept after the chooser returns because a receiver reads asynchronously, and inactive batches older than the export lifetime are removed opportunistically. That lifecycle is share_export::ExportBatch, which every host compiles: the batch is discarded on drop unless open succeeded, so a cancelled or refused stage - a remote download the user stopped halfway - leaves no private cache behind that nobody was offered, and open answers that the chooser opened rather than that anything was received. A remote share is bounded twice: stage_remote_share refuses a declared total over share_export::MAX_EXPORT_BYTES before it starts and writes through LimitedWriter, which enforces the same cap on the bytes actually written because server metadata is not a trustworthy limit. The page asks for consent before staging, keeps the selected tab and directory, refuses directories before invoking the host, and reports a provider refusal.",
+      "source": [
+        "crates/linscp-tauri/android/LinSCPAndroidPlugin.kt",
+        "crates/linscp-tauri/src/lib.rs",
+        "crates/linscp-tauri/src/android.rs",
+        "crates/linscp-platform/src/android.rs",
+        "crates/linscp-service/src/lib.rs",
+        "crates/linscp-service/src/share_export.rs",
+        "crates/linscp-service/src/ops.rs",
+        "ui/src/transport/tauri.ts",
+        "source/gui/web/index.html",
+        "tools/android_emulator_smoke.mjs"
+      ],
+      "checks": {
+        "gui": [
+          "Android share sends the selected local file and directory",
+          "Android share asks for consent before staging",
+          "Android share keeps the selected remote tab and directory",
+          "Android share reports provider errors",
+          "Android share rejects directories before invoking the host",
+          "Android remote share opens progress modal and displays staged byte status",
+          "cancelling Android share posts /api/android/share/cancel",
+          "pending share publication errors reach the user log"
+        ],
+        "ui-transport": [
+          "Android outgoing share passes the selected source and preserves native errors",
+          "all native targets expose the shared feature contract and report only installed host integrations"
+        ],
+        "service": [
+          "remote_share_stages_the_selected_tab_and_rejects_unsafe_sources"
+        ],
+        "service-share": [
+          "writer_rejects_excess_without_writing_it",
+          "writer_allows_empty_and_exact_limit",
+          "an_opened_share_batch_is_left_for_the_receiver_to_read",
+          "a_refused_chooser_discards_the_batch_nobody_was_offered",
+          "a_share_that_fails_while_it_is_staged_leaves_no_batch_behind",
+          "a_batch_that_cannot_be_allocated_is_refused_before_anything_is_staged"
+        ],
+        "shell-bridge": [
+          "shared_paths_are_acknowledged_only_after_publication",
+          "tauri_bridge_android_share_and_foreground_noop_on_desktop"
+        ]
+      },
+      "verified_on": {
+        "linux": [
+          "gui",
+          "ui-transport",
+          "service",
+          "service-share",
+          "shell-bridge"
+        ],
+        "windows": [
+          "gui",
+          "ui-transport",
+          "service",
+          "service-share",
+          "shell-bridge"
+        ],
+        "android": [
+          "gui",
+          "ui-transport",
+          "service-share"
+        ]
+      },
+      "gap": "Nothing reports that a share was received. open_export returns when the chooser opened and the receiver reads the batch's content URIs afterwards at its own pace, so a share is a grant rather than a delivery: an ACTION_SEND_MULTIPLE a receiver abandons after two files cannot be told from one it completed, and the batch a chooser succeeded with is deliberately retained for that receiver to read. No fixture models the FileProvider itself: ExportBatch is tested against a bridge that records what was asked of it, so what is pinned is when a batch is discarded and when it is left for the receiver, not what a real provider does with the grants it was handed. ACTION_SEND_MULTIPLE and the share-sheet resolver are never exercised: the emulator smoke sends one explicit SEND intent, and its two share phases are inline blocks rather than named verify cases, so the ledger cannot cite them. An incoming staging failure is invisible to Rust by design - the adapter logs and toasts, and its own batches are rolled back - so a share that never lands is never reported anywhere; what the three-day sweep removes is a batch that was staged and never acknowledged because the process died first.",
+      "acceptance": [
+        "Give the emulator smoke named verify cases for the SEND intent and the blocked-manifest retry, and drive one ACTION_SEND_MULTIPLE share through them, so intake is citable evidence on Android.",
+        "Show on a device that a receiver which reads only part of an ACTION_SEND_MULTIPLE batch leaves the rest in the export directory until the opportunistic cleanup, and that the page says the chooser opened rather than implying the files arrived."
       ]
     }
   ],

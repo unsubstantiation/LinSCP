@@ -52,10 +52,10 @@ class TranslationTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             directory = pathlib.Path(tmp)
-            (directory / 'en.json').write_text(json.dumps({'Hello {name}': 'Hello {name}'}))
+            (directory / 'en.json').write_text(json.dumps({'Hello {name}': 'Hello {name}'}), encoding='utf-8')
             for text in invalid:
                 with self.subTest(text=text):
-                    (directory / 'es.json').write_text(text)
+                    (directory / 'es.json').write_text(text, encoding='utf-8')
                     with self.assertRaises(ValueError):
                         generate(directory)
 
@@ -227,7 +227,7 @@ class TranslationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = pathlib.Path(tmp)
             text = 'Quote " and newline\n and backslash \\'
-            (directory / 'en.json').write_text(json.dumps({text: text}))
+            (directory / 'en.json').write_text(json.dumps({text: text}), encoding='utf-8')
             self.assertIn(json.dumps(text), generate(directory))
 
 

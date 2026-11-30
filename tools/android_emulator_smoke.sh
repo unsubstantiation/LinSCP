@@ -2,12 +2,15 @@
 set -euo pipefail
 log=$(mktemp)
 ssh_log=$(mktemp)
+smoke_log=$(mktemp)
 ssh_root=$(mktemp -d)
 ssh_key_dir=$(mktemp -d)
 ssh_server=''
+import_pid=''
 cleanup() {
-  kill "$server" ${ssh_server:+"$ssh_server"} 2>/dev/null || true
-  rm -f "${oversize_download_fixture:-}" "$log" "$ssh_log" "${app_root_file:-}" "${key_file:-}" "${sessions_file:-}" "${tampered:-}" "${observed:-}" "${portable_file:-}" "${source_key:-}" "${source_ssh_key:-}"
+  [[ -z "$import_pid" ]] || pkill -P "$import_pid" 2>/dev/null || true
+  kill "$server" ${ssh_server:+"$ssh_server"} ${import_pid:+"$import_pid"} 2>/dev/null || true
+  rm -f "${oversize_download_fixture:-}" "$log" "$ssh_log" "$smoke_log" "$smoke_log.import" "${app_root_file:-}" "${key_file:-}" "${sessions_file:-}" "${tampered:-}" "${observed:-}" "${portable_file:-}" "${source_key:-}" "${source_ssh_key:-}"
   rm -rf -- "$ssh_root" "$ssh_key_dir"
 }
 LSCP_TEST_PORT=0 LSCP_TEST_DROP_DELETE=/android-partial/b.txt python3 source/linux/tests/TestDavServer.py >"$log" 2>&1 &
@@ -62,6 +65,12 @@ for _ in $(seq 1 90); do
 done
 if [[ -z "${pid:-}" ]]; then adb logcat -d -t 500; exit 1; fi
 adb forward tcp:9222 "localabstract:webview_devtools_remote_${pid}"
+# The desktop app listens on exactly one authenticated loopback port. This app has
+# no such socket - its IPC is the in-process bridge - so it must listen on
+# nothing at all: a listener on a phone is a listener on every network it joins.
+# The reversed fixture port is passed as the control: adbd owns it, so the check
+# fails if it cannot see a listener that has to be there.
+python3 tools/check_android_listeners.py "$application" --foreign-listener "$port"
 app_root_file=$(mktemp)
 # Restart actually destroys the app process and its in-memory vault key.
 restart_and_run() {
@@ -75,10 +84,13 @@ restart_and_run() {
   done
   if [[ -z "${pid:-}" ]]; then adb logcat -d -t 500; exit 1; fi
   adb forward tcp:9222 "localabstract:webview_devtools_remote_${pid}"
-  if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" "$phase" "${portable_file:-}"; then
+  if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" "$phase" "${portable_file:-}" >"$smoke_log" 2>&1; then
     adb logcat -d --pid="$pid" -t 200 || true
+    echo "Android smoke phase $phase failed:" >&2
+    cat "$smoke_log" >&2
     exit 1
   fi
+  cat "$smoke_log"
 }
 exercise_biometrics() {
   python3 tools/android_enroll_emulator_fingerprint.py
@@ -103,16 +115,94 @@ exercise_biometrics() {
   python3 tools/android_enroll_emulator_fingerprint.py --additional
   restart_and_run bio-invalidated
 }
+# Run the backup path independently of the broader UI/provider smoke. The
+# app and SSH server are disposable; this still uses the packaged APK, a real
+# process restart, Android Keystore and loopback public-key authentication.
+if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
+  node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" backup-setup
+  restart_and_run backup-restore
+  portable_file=$(mktemp)
+  restart_and_run portable-export
+  adb shell am force-stop "$application"
+  [[ $(adb shell pm clear "$application" | tr -d '\r') == Success ]]
+  adb shell pm grant "$application" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+  restart_and_run portable-setup
+  restart_and_run portable-import
+  restart_and_run portable-reopen
+  # Start a substantial selective merge, observe its actual durable journal,
+  # then force-stop the APK while it is active. This tests process interruption,
+  # not power-loss guarantees. The fixture is never printed to CI logs.
+  restart_and_run interruption-export
+  sessions_file=$(mktemp)
+  key_file=$(mktemp)
+  observed=$(mktemp)
+  interrupt_and_recover() {
+    local phase=$1
+    adb shell am force-stop "$application"
+    [[ $(adb shell pm clear "$application" | tr -d '\r') == Success ]]
+    adb shell pm grant "$application" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    restart_and_run backup-setup
+    adb exec-out run-as "$application" cat config/sessions.ini > "$sessions_file"
+    adb exec-out run-as "$application" cat config/sessions.key > "$key_file"
+    restart_and_run "$phase" >"$smoke_log.import" 2>&1 &
+    import_pid=$!
+    # The watcher polls and pauses from inside the device, where the app's own
+    # UID can stop it; its output says whether the window opened, closed, or
+    # never appeared, and that reason is reported rather than swallowed.
+    watch_result=$(adb shell run-as "$application" sh -s -- "$application" \
+      < tools/android_pause_during_restore.sh 2>&1 | tr -d '\r') || true
+    echo "$watch_result"
+    # A run's annotations survive without its log, which is where this line
+    # would otherwise only be visible.
+    echo "::notice title=Android interruption watcher::$phase ${watch_result//$'\n'/ }"
+    if [[ "$watch_result" != *WATCHER_PAUSED* ]]; then
+      wait "$import_pid" || true
+      echo "Did not pause an active $phase after journal and key publication:" \
+        "${watch_result:-the watcher reported nothing}" >&2
+      cat "$smoke_log.import" >&2
+      exit 1
+    fi
+    adb shell am force-stop "$application"
+    pkill -P "$import_pid" 2>/dev/null || true
+    kill "$import_pid" 2>/dev/null || true
+    wait "$import_pid" 2>/dev/null || true
+    import_pid=''
+    rm -f "$smoke_log.import"
+    restart_and_run interruption-recover
+    if adb shell run-as "$application" test -e config/.full-restore-journal; then
+      echo "Interrupted $phase left a recovery journal" >&2; exit 1
+    fi
+    adb exec-out run-as "$application" cat config/sessions.ini > "$observed"
+    cmp "$sessions_file" "$observed" || { echo "Interrupted $phase changed original sessions" >&2; exit 1; }
+    adb exec-out run-as "$application" cat config/sessions.key > "$observed"
+    cmp "$key_file" "$observed" || { echo "Interrupted $phase changed the vault key" >&2; exit 1; }
+    if [[ "$phase" == full-interruption-import ]] && adb shell run-as "$application" test -d config/keys; then
+      if adb exec-out run-as "$application" find config/keys -type f | tr -d '\r' | grep -q .; then
+        echo "Interrupted full restore left newly created keys" >&2; exit 1
+      fi
+    fi
+    restart_and_run reopen-vault
+  }
+  interrupt_and_recover interruption-import
+  interrupt_and_recover full-interruption-import
+  exit 0
+fi
 # A focused disposable-emulator run avoids unrelated provider/UI fixtures.
 if [[ ${LINSCP_BIOMETRIC_ONLY:-0} == 1 ]]; then
   node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" bio-setup
   exercise_biometrics
   exit 0
 fi
-if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file"; then
+if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" >"$smoke_log" 2>&1; then
   adb logcat -d --pid="$pid" -t 200 || true
+  echo "Android initial smoke failed:" >&2
+  cat "$smoke_log" >&2
   exit 1
 fi
+cat "$smoke_log"
+# Again after the transfers, tabs and vault work: an idle app that opened a
+# listener while it worked would have left it open.
+python3 tools/check_android_listeners.py "$application" --foreign-listener "$port"
 if [[ $(adb shell cat /sdcard/Documents/LinSCP-Ungranted-Smoke/marker.txt | tr -d '\r') != saf-original ]]; then
   echo "Ungranted SAF write changed the shared-storage marker" >&2; exit 1
 fi

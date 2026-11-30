@@ -38,8 +38,8 @@ use crate::sync_planner::{
 };
 use crate::text_mode::{EolStyle, parse_transfer_mode, transfer_mode_name};
 use crate::transfer::{
-    TransferFlags, download_directory_recursive, download_single_file, upload_directory_recursive,
-    upload_single_file,
+    TransferFlags, download_directory_recursive, download_single_file, safe_tree_name,
+    upload_directory_recursive, upload_single_file,
 };
 use crate::url_and_raw::{
     DefaultOsVault, ParsedSiteSpec, apply_env_credential_fallbacks, apply_raw_settings,
@@ -4406,6 +4406,22 @@ impl ScriptInterpreter {
                         flags.apply_preset(mp);
                     }
                 }
+            }
+            // A matched listing name is the server's own text. When it decides the
+            // local destination it must be a single file name, or `../escape` and
+            // absolute names would place the download outside the target directory.
+            let to_stdout = matches!(&explicit_local_target, Some(p) if p == Path::new("-"));
+            let name_decides_destination = !to_stdout
+                && (target_must_be_dir || explicit_local_target.is_none());
+            if name_decides_destination {
+                safe_tree_name(&rentry.name)
+                    .map_err(|_| {
+                        format!(
+                            "The server listed '{}', which is not a single file name, so it cannot decide a local destination.",
+                            rentry.name
+                        )
+                    })
+                    .map_err(|reason| self.transfer_failed(&rpath, &reason))?;
             }
             let local_dest = match &explicit_local_target {
                 Some(p) if p == Path::new("-") => PathBuf::from("-"),

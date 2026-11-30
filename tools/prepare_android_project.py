@@ -23,7 +23,7 @@ REQUIRED_ACTIVITY_CONFIG_CHANGES = (
 
 root = Path(__file__).resolve().parents[1]
 manifest = root / 'crates/linscp-tauri/gen/android/app/src/main/AndroidManifest.xml'
-text = manifest.read_text()
+text = manifest.read_text(encoding='utf-8')
 if text.count('<application') != 1:
     raise SystemExit('Unexpected Tauri Android manifest; review backup policy')
 if 'android:allowBackup=' in text:
@@ -136,7 +136,7 @@ if len(providers) != 1 or providers[0].get(android + 'exported') != 'false' or \
                 m.get(android + 'resource') == '@xml/linscp_outgoing_files'
                 for m in providers[0].findall('meta-data')):
     raise SystemExit('Invalid outgoing share provider configuration')
-manifest.write_text(text)
+manifest.write_text(text, encoding='utf-8')
 share_paths = root / 'crates/linscp-tauri/gen/android/app/src/main/res/xml/linscp_outgoing_files.xml'
 share_paths.parent.mkdir(parents=True, exist_ok=True)
 share_paths.write_text('<?xml version="1.0" encoding="utf-8"?>\n'
@@ -155,11 +155,11 @@ application = application_id()
 plugin_source = root / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt'
 plugin_target = root / 'crates/linscp-tauri/gen/android/app/src/main/java' / Path(*application.split('.')) / plugin_source.name
 plugin_target.parent.mkdir(parents=True, exist_ok=True)
-plugin_target.write_text(plugin_source.read_text())
+plugin_target.write_text(plugin_source.read_text(encoding='utf-8'), encoding='utf-8')
 gradle = root / 'crates/linscp-tauri/gen/android/app/build.gradle.kts'
 if not gradle.is_file():
     raise SystemExit(f'The generated Gradle module is missing: {gradle}')
-gradle_text = gradle.read_text()
+gradle_text = gradle.read_text(encoding='utf-8')
 if f'applicationId = "{application}"' not in gradle_text and \
         f'applicationId "{application}"' not in gradle_text:
     raise SystemExit(
@@ -181,7 +181,7 @@ activity = activities[0]
 if application.replace('.', '/') not in str(activity).replace('\\', '/'):
     raise SystemExit(
         f'The generated MainActivity does not live under the package {application}')
-text = activity.read_text()
+text = activity.read_text(encoding='utf-8')
 needle = 'super.onCreate(savedInstanceState)'
 if text.count(needle) != 1:
     raise SystemExit('Unexpected Tauri activity; review debug WebView inspection')
@@ -210,4 +210,4 @@ if 'class MainActivity' in text and 'override fun onResume()' not in text:
         '}'
     )
     text = text[:closing] + lifecycle_hooks + text[closing + 1:]
-activity.write_text(text)
+activity.write_text(text, encoding='utf-8')

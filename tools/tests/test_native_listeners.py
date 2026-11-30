@@ -22,7 +22,7 @@ class NativeListenerCheckTests(unittest.TestCase):
             listener.listen(4)
             port = listener.getsockname()[1]
             endpoint = Path(tmp) / '.instance-ipc'
-            endpoint.write_text(f'127.0.0.1:{port} ' + 'a' * 64 + '\n')
+            endpoint.write_text(f'127.0.0.1:{port} ' + 'a' * 64 + '\n', encoding='utf-8')
             endpoint.chmod(0o600)
             received = []
             def serve():

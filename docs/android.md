@@ -214,20 +214,70 @@ releases are managed by hand. It then builds an x86-64 debug APK, exercises
 the WebView, Rust IPC and WebDAV transfers on an emulator through the debug
 build's DevTools endpoint, and finally installs the release APK itself with
 `tools/android_release_launch_check.sh`, which proves it starts, keeps running,
-is not debuggable and installs under the configured application ID. It does not
-create an AAB.
+is not debuggable and installs under the configured application ID - and that
+the running release exposes no `webview_devtools_remote` inspection socket and
+owns no listening TCP socket, loopback or routable, while it is idle. It does
+not create an AAB.
+
+### What a granted folder is not
+
+A Storage Access Framework tree is not a directory, and the difference is not
+cosmetic. `crates/linscp-platform/src/android.rs` states the contract the Kotlin
+adapter implements, and every caller has to hold it because none of it can be
+repaired in Rust:
+
+* **Document ids belong to the provider.** Shared storage happens to use the
+  path as the id (`primary:Download/report.pdf`), so a URI leaf looks like a file
+  name. Drive and most third-party providers hand out an opaque token instead.
+  The adapter resolves a name against the provider's own child listing before it
+  builds a URI - parent by parent, so a descendant's id cannot be used to jump
+  the pane boundary - and what a create returns is the application's own
+  parent-relative URI, so a caller must never compare it with the provider's.
+  Messages name the document with `saf_display_name`, which prefers the name the
+  provider reported and falls back to the decoded URI leaf, so a refusal quotes
+  neither an opaque id nor a percent-escaped segment.
+* **A display name is not a key.** Two children may share one, and then the name
+  addresses only the first while the second is reachable by nothing a listing
+  reports; `createDocument` may also store the bytes under a different name when
+  the requested one was taken concurrently, and still report the name it was
+  asked for. Nothing here is exactly once, and on the streamed path every chunk
+  append resolves that name afresh, so the bytes can land in the other writer's
+  document.
+* **Publication is not atomic.** Opening a granted document for writing
+  truncates it, so there is no point at which a reader sees either the old
+  document or the new one and nothing in between. Callers that can choose the
+  order read the source first; that narrows the window to the write itself and
+  cannot close it.
+* **Access can be withdrawn at any moment.** A revoked grant has to fail every
+  call. Answering with an empty listing or a zero size instead would tell a
+  mirror synchronization that the user emptied the folder, and it would delete
+  the other side to match.
+* **Metadata is optional.** No size, an mtime of `0`, and no permissions, owner,
+  group or date string are all answers a provider may give, and they stay absent
+  rather than being invented for a properties row or a comparison.
+
+Two in-memory providers carry this into the host suites: one in
+`crates/linscp-platform` with opaque ids, two grants, revocation, a document
+that is listed and then refused, a size that disagrees with its bytes, duplicate
+display names and a concurrent creator, and one in `crates/linscp-service` that
+resolves a name against its listing the way the adapter does. They are a model
+of the contract above, not a provider - no third-party `DocumentsProvider` and
+no physical device has been run against either.
 
 ### A granted folder, on a real device
 
 The emulator run above proves the app reaches its own private storage through
-Rust. It says nothing about a folder the user granted, because a Storage Access
-Framework tree is handed over by a system picker that no harness can click - so
-every `platform.android-saf-*` capability is evidenced only against an
-in-memory mock in `crates/linscp-service`.
+Rust, and it grants a folder on the emulator's external-storage provider through
+DocumentsUI (`tools/android_select_saf_folder.py`) to drive the
+`platform.android-saf-*` scenarios. What it cannot say is whether another
+provider behaves the same way, and the emulator's provider is the one case where
+a document id happens to spell the path - the shapes a third-party provider
+takes are covered by the two host fixtures above and by nothing else.
 
-`tools/android_saf_smoke.sh` closes that gap by starting from a grant that
-already exists. It runs on any device or emulator with the app installed and a
-folder already granted, which makes the provider real and the run reproducible:
+`tools/android_saf_smoke.sh` closes that gap on hardware you own by starting
+from a grant that already exists. It runs on any device or emulator with the app
+installed and a folder already granted, which makes the provider real - whatever
+provider that device's picker handed over - and the run reproducible:
 the same device and the same permission produce the same result every time.
 
 ```sh
@@ -256,3 +306,58 @@ not choose.
 checks that every route the harness calls is a real service route, that no write
 escapes the run folder, and that the ledger rows it claims to evidence still
 carry the provider gap - so upgrading a row without updating the suite fails.
+
+## What a share is not
+
+Sharing is the other Android hand-off, and it is weaker than the granted folder
+in one way that matters: an outgoing share hands another app read-only
+`content://` grants to a private batch and returns when the chooser opened. That
+is the whole of the promise.
+
+* **A share is a grant, not a delivery.** `open_export` returns once the chooser
+  is on screen; the receiving app reads the batch's URIs afterwards, at its own
+  pace, in its own process. Nothing in LinSCP learns whether it read anything,
+  so a multi-file share (`ACTION_SEND_MULTIPLE`) that a receiver abandoned after
+  two files cannot be told from one it completed. The page can say the chooser
+  opened. It cannot say the files arrived, and no test can make it able to.
+* **The batch outlives the call on purpose.** Deleting it when the chooser
+  closes would take the bytes away from a receiver that has not read them yet,
+  so a successful share retains the batch and cleans it up best-effort at a
+  later launch or share. A batch is discarded immediately only when a step
+  failed - the private directory is created before anything is staged, so a
+  refusal leaves nothing behind that a receiver could half-read. That rule is
+  `share_export::ExportBatch`, which every host compiles and the host suites
+  test: the batch is discarded on drop unless opening succeeded, so an early
+  return between the two - a remote download the user cancelled - cannot leak
+  it, and the Android-only command no longer has to order its statements
+  correctly to keep that promise. A batch path is also never taken from the
+  WebView: the adapter refuses one that is not among its own active batches
+  inside the export root.
+* **Staging an incoming share is best-effort.** The adapter copies shared
+  documents on a background thread; a failure logs and toasts "Cannot import
+  shared files" and never reaches the Rust side at all, so the app cannot report
+  a share it did not receive. It also does not leave that share behind: a failed
+  staging call deletes every batch it created. What the sweep - which removes
+  batches older than three days that no pending record names - cleans up is a
+  share that was staged and never acknowledged, because the process died before
+  publication.
+* **Acknowledgement follows publication.** `GET /api/shell/pending` publishes
+  each staged path into a manifest and acknowledges that path only after the
+  publication succeeded, so a blocked manifest answers 500 and the next poll
+  retries the same paths instead of forgetting them. The reverse order would
+  drop a shared file the user was never offered.
+* **Two caps, and only one of them trusts the server.** A remote share refuses a
+  declared total over 512 MiB before it starts, and then writes through
+  `share_export::LimitedWriter`, which enforces the same limit on the bytes
+  actually written - server metadata is not a trustworthy limit, and a lying or
+  changing server must not fill the device while a share is prepared.
+
+What no test covers: the command that drives a batch is
+`#[cfg(target_os = "android")]`, so no host compiles the sequence it runs -
+`ExportBatch` is host-compiled and its lifetime rule is tested, but the one
+caller that holds a batch is not - and no fixture models the `FileProvider`
+contract, so what a provider does with the grants it was handed is untested;
+`ACTION_SEND_MULTIPLE` and the share-sheet resolver are never exercised, because
+the emulator smoke sends one explicit `SEND` intent; and no physical device with
+a third-party receiving app has been run. The `platform.android-share` row
+records the same gap.

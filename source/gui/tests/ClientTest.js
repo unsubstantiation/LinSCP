@@ -113,7 +113,7 @@ const responses = {
       local_dir: '/tmp/slowlocal', last_used: 1791876426 }]
   },
   '/api/remote/edit': { success: true, path: '/tmp/slowremote/keep.txt',
-    content: 'keep\n', info: { size: 5, mtime: 1791875271, temp: '/tmp/x', path: '/tmp/slowremote/keep.txt' } },
+    content: 'keep\n', info: { size: 5, mtime: 1791875271, etag: '"editor-v1"', temp: '/tmp/x', path: '/tmp/slowremote/keep.txt' } },
   '/api/local/edit': { success: true, path: '/tmp/slowlocal/a.txt',
     content: 'local text\n', info: { size: 11, mtime: 1791875271, mtime_ns: 1791875271000000000 } },
   '/api/local/save': { success: true,
@@ -894,8 +894,8 @@ function options(id) {
   const save = calls.filter(call => call.path === '/api/remote/save').pop();
   check('save posted the new content',
     save && JSON.parse(save.options.body).content === 'keep\nmore\n');
-  check('save sent the base modification time',
-    save && JSON.parse(save.options.body).base_mtime === 1791875271);
+  check('remote save sent the opened strong validator',
+    save && JSON.parse(save.options.body).base_etag === '"editor-v1"');
 
   // The in-page editor polls for external changes: a clean buffer reloads,
   // a dirty buffer warns instead of losing the edits.
@@ -912,7 +912,7 @@ function options(id) {
     content: 'keep\n', info: { size: 5, mtime: 1791875273, mtime_ns: '1791875273' } };
   await window.pollEditorFile();
   check('a dirty editor warns instead of reloading',
-    text('editorStatus').indexOf('changed on disk') >= 0,
+    text('editorStatus').indexOf('reload before saving') >= 0,
     text('editorStatus'));
   responses['/api/remote/edit'] = originalRemoteEdit;
   window.closeEditor();
@@ -3041,8 +3041,46 @@ function options(id) {
       safeQueue.querySelector('.progress-bar').style.width === '0%', safeQueue.innerHTML);
   check('queue progress is clamped to the range zero to one hundred',
     safeQueue.querySelectorAll('.progress-bar')[1].style.width === '100%');
+  responses['/api/transfers'] = { paused: false, transfers: [
+    { id: 21, status: 'Completed', type: 'Upload', cleanup_error: 'cleanup <img src=x> failed', retryable: false },
+    { id: 22, status: 'Cancelled', type: 'Upload', error: 'cancelled', cleanup_error: 'partial cleanup', retryable: false },
+    { id: 23, status: 'Failed', type: 'Upload', error: 'network failure', retryable: true }
+  ] };
+  await window.refreshQueue();
+  const cleanupRows = doc.querySelectorAll('#queueList tr');
+  check('completed transfer remains completed and visibly reports inert cleanup error',
+    cleanupRows[0].textContent.includes('Completed') && cleanupRows[0].textContent.includes('cleanup <img src=x> failed') &&
+    !cleanupRows[0].querySelector('img') && !cleanupRows[0].textContent.includes('Retry'));
+  check('partially cleaned cancellation cannot retry, but failed transfer can',
+    !cleanupRows[1].textContent.includes('Retry') && cleanupRows[1].textContent.includes('cancelled') &&
+    cleanupRows[2].textContent.includes('network failure') && cleanupRows[2].textContent.includes('Retry'));
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
+
+  // A remote listing is untrusted server output: the name, symlink target, date
+  // and permission strings all come from the peer, so none of them may become
+  // markup or an event handler in the pane.
+  REMOTE_DIRS['/tmp/hostile-remote'] = [
+    { name: '<img src=x onerror=alert(1)>.txt', size: 10, is_dir: false,
+      date: '<svg/onload=alert(1)>', permissions: '-rw-" onmouseover="window.__remotePwned=1' },
+    { name: 'link\'" onfocus=window.__remotePwned=1', size: 0, is_dir: false, is_symlink: true,
+      date: 'Oct 13 07:07', permissions: 'lrwxrwxrwx',
+      link_target: '"><script>window.__remotePwned=1</script>' },
+    { name: 'normal.txt', size: 5, is_dir: false, date: 'Oct 13 07:09', permissions: '-rw-r--r--' }
+  ];
+  await window.loadRemote('/tmp/hostile-remote');
+  const hostileRemote = doc.getElementById('remoteFileList');
+  check('a hostile server listing renders as inert pane text',
+    hostileRemote.children.length === 3 &&
+      !hostileRemote.querySelector('img,svg,script,[onmouseover],[onfocus],[onerror]') &&
+      hostileRemote.textContent.includes('<img src=x onerror=alert(1)>.txt') &&
+      hostileRemote.textContent.includes('<script>window.__remotePwned=1</script>') &&
+      !window.__remotePwned, hostileRemote.innerHTML);
+  check('selection still addresses the entry by the name the server sent',
+    hostileRemote.children[0].dataset.name === '<img src=x onerror=alert(1)>.txt',
+    hostileRemote.children[0].dataset.name);
+  delete REMOTE_DIRS['/tmp/hostile-remote'];
+  await window.loadRemote('/tmp/slowremote');
 
   const savedLogs = responses['/api/logs'];
   // The panel holds the page's own entries too, so the backend's answer is
@@ -5613,6 +5651,45 @@ function options(id) {
     delete responses['/api/desktop/recommendations'];
     delete responses['/api/desktop/ticket'];
 
+    // A launch answer is service output, but it is still data: the page must not
+    // turn a URL field into a navigation or a new window, which in the packaged
+    // app would put remote content in the window that holds the vault and IPC.
+    const savedLaunch = responses['/api/desktop/launch'];
+    const openedWindows = [];
+    const savedWindowOpen = window.open;
+    window.open = (...args) => { openedWindows.push(args); return null; };
+    const locationBefore = doc.location.href;
+    responses['/api/desktop/launch'] = {
+      success: true, kind: 'rdp', url: 'https://evil.example.test/gateway.html'
+    };
+    window.openRemoteDesktop(1);
+    await wait(40);
+    doc.getElementById('remoteDesktopKind').value = 'rdp';
+    window.remoteDesktopKindChanged();
+    await window.launchRemoteDesktop();
+    await wait(20);
+    check('a launch answer URL is shown as text and never opened or navigated to',
+      openedWindows.length === 0 &&
+      doc.location.href === locationBefore &&
+      !doc.body.innerHTML.includes('<iframe') &&
+      text('toast').includes('https://evil.example.test/gateway.html'),
+      JSON.stringify({ openedWindows, href: doc.location.href, toast: text('toast') }));
+    responses['/api/desktop/launch'] = {
+      success: true, kind: 'rdp', gateway: 'rdp://127.0.0.1:45900 (no viewer on this host)',
+      url: 'https://evil.example.test/gateway.html'
+    };
+    await window.launchRemoteDesktop();
+    await wait(20);
+    check('a gateway hint takes precedence over a URL field and stays text',
+      openedWindows.length === 0 && doc.location.href === locationBefore &&
+      text('toast').includes('no viewer on this host') &&
+      !text('toast').includes('evil.example.test'),
+      JSON.stringify({ openedWindows, toast: text('toast') }));
+    window.open = savedWindowOpen;
+    window.closeModal('remoteDesktopModal');
+    if (savedLaunch === undefined) delete responses['/api/desktop/launch'];
+    else responses['/api/desktop/launch'] = savedLaunch;
+
     // 5. Commander Mark menu: select/unselect by mask & compareDirectories.
     window.eval(`
       state.focusPane = 'local';
@@ -6509,6 +6586,25 @@ function options(id) {
       localSaveCalls[2].path === '/tmp/slowlocal/copied_note.txt' &&
       localSaveCalls[2].create_only === true &&
       wfState.editor.path === '/tmp/slowlocal/copied_note.txt');
+    window.closeModal('editorModal');
+    const remoteSaveCalls = [];
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path === '/api/remote/save') {
+        const b = typeof args.envelope.body === 'string' ? JSON.parse(args.envelope.body) : args.envelope.body;
+        remoteSaveCalls.push(b);
+        if (b.create_only) return { status: 409, payload: { success: false, exists: true, conflict_etag: '"target-v1"' } };
+        return { status: 409, payload: { success: false, error: 'Destination changed.' } };
+      }
+      return origInvokeEdit(cmd, args);
+    };
+    await window.openEditor('/tmp/slowremote/keep.txt', 'remote', false);
+    window.setEditorValue('unsaved buffer');
+    window.prompt = () => '/tmp/slowremote/existing.txt';
+    await window.saveEditorFileAs();
+    check('remote Save As binds confirmed overwrite to destination version and preserves failed edit',
+      remoteSaveCalls.length === 2 && remoteSaveCalls[0].create_only === true &&
+      remoteSaveCalls[1].base_etag === '"target-v1"' &&
+      window.getEditorValue() === 'unsaved buffer' && wfState.editor.path === '/tmp/slowremote/keep.txt');
     window.closeModal('editorModal');
     window.prompt = origPromptEdit;
     window.confirm = origConfirmEdit;

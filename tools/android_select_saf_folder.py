@@ -50,12 +50,16 @@ def main():
         history.append([(n.get('text') or n.get('content-desc'), n.get('bounds')) for n in nodes if n.get('text') or n.get('content-desc')])
         def matching(*labels):
             return next((n for n in nodes if n.get('text') in labels or n.get('content-desc') in labels), None)
-        # Slow CI emulators may show the system ANR dialog over DocumentsUI.
-        # Wait rather than killing a process, but keep the overall retry bound so
-        # a permanently unresponsive system still fails the smoke test.
+        # Slow CI emulators may show the system ANR dialog over DocumentsUI, and
+        # it can reappear after each dismissal while the system catches up.
+        # Waiting is the only answer that preserves the state under test -
+        # killing a process would destroy it - so keep answering it for as long
+        # as the overall retry bound allows. The bound is what still fails a
+        # permanently unresponsive emulator, and the count says how much of the
+        # window the dialog consumed.
         if matching("Process system isn't responding") is not None:
             wait = matching('Wait', 'WAIT')
-            if wait is not None and system_waits < 3:
+            if wait is not None:
                 click(wait)
                 system_waits += 1
                 continue
@@ -88,7 +92,8 @@ def main():
         if menu is not None:
             click(menu)
             continue
-    print('Could not select test SAF folder; recent screens:', history[-8:], file=sys.stderr)
+    print(f'Could not select test SAF folder after {system_waits} system-ANR waits;'
+          ' recent screens:', history[-8:], file=sys.stderr)
     raise SystemExit(1)
 
 

@@ -9,6 +9,7 @@ contract, the Gradle patch and the properties file, and they pin the workflow
 and the docs to the environment the secrets actually live in.
 """
 import base64
+import os
 import pathlib
 import shutil
 import subprocess
@@ -193,17 +194,30 @@ class PropertiesTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = pathlib.Path(self.tmp.name)
 
-    def test_the_properties_file_round_trips_and_stays_private(self):
+    def test_the_properties_file_round_trips(self):
         keystore = self.root / 'release.jks'
         path = self.root / 'keystore.properties'
         body = signing.signing_properties(keystore, 'release', r'pa\ss:word', 'key')
         signing.write_private(path, body)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         properties = signing.read_signing_properties(path)
         self.assertEqual(properties[signing.STOREFILE], str(keystore))
         self.assertEqual(properties[signing.STOREPASSWORD], r'pa\ss:word')
         self.assertEqual(properties[signing.KEYALIAS], 'release')
         self.assertEqual(properties[signing.KEYPASSWORD], 'key')
+
+    # 0o600 is a POSIX mode bit. On Windows `chmod` only toggles the read-only
+    # flag, so `st_mode` there reports 0o666 for a file nobody but the owner can
+    # open, and asserting it would be a claim about Python rather than about this
+    # tool. The Windows guarantee is the owner-only DACL that
+    # crates/linscp-platform/src/windows.rs applies and the platform-windows-acl
+    # suite reads back; the signing tool itself runs in the Android job, on
+    # Ubuntu.
+    @unittest.skipUnless(os.name == 'posix', 'a Windows file has no 0o600 to read back')
+    def test_the_properties_file_is_written_private(self):
+        path = self.root / 'keystore.properties'
+        signing.write_private(path, signing.signing_properties(
+            self.root / 'release.jks', 'release', 'store-secret', 'key'))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_a_missing_properties_file_reads_as_none(self):
         self.assertIsNone(signing.read_signing_properties(self.root / 'absent.properties'))
@@ -347,6 +361,40 @@ class RepositoryConfigurationTests(unittest.TestCase):
             self.assertIn(expected, docs)
 
 
+class ReleaseLaunchCheckTests(unittest.TestCase):
+    """What the artifact that ships has to prove on a device.
+
+    The emulator smoke test drives the WebView through a DevTools socket, which
+    only the debuggable build has, so every runtime assertion it makes is about
+    an artifact nobody installs. The release launch check is the one place the
+    signed APK is examined while it runs; these are the assertions it has to
+    keep making, checked statically because the script needs a device.
+    """
+
+    def check(self):
+        return (ROOT / 'tools/android_release_launch_check.sh').read_text(encoding='utf-8')
+
+    def test_the_release_build_exposes_no_webview_inspection_socket(self):
+        script = self.check()
+        # `run-as` answers whether the package is debuggable, and the DevTools
+        # socket answers whether the running WebView can be scripted.
+        self.assertIn('run-as "$application" pwd', script)
+        self.assertIn('/proc/net/unix', script)
+        self.assertIn('webview_devtools_remote_${pid}', script)
+        # A process id is a prefix of another one; without the boundary another
+        # app's inspection socket would stand in for this build's.
+        self.assertIn('webview_devtools_remote_${pid}\\b', script)
+
+    def test_the_release_build_listens_on_nothing_while_idle(self):
+        script = self.check()
+        self.assertIn('tools/check_android_listeners.py "$application"', script)
+        # Without a control row an empty result proves nothing, so the check has
+        # to be handed a listener that belongs to somebody else.
+        self.assertIn('adb reverse "tcp:$control_port" "tcp:$control_port"', script)
+        self.assertIn('--foreign-listener "$control_port"', script)
+        self.assertIn('adb reverse --remove "tcp:$control_port"', script)
+
+
 @unittest.skipUnless(shutil.which('keytool'), 'needs a JDK to create a keystore')
 class KeytoolIntegrationTests(unittest.TestCase):
     """The real keytool on a real keystore, because the parser above reads it.
@@ -395,21 +443,33 @@ class KeytoolIntegrationTests(unittest.TestCase):
         self.assertEqual(configured['digest'],
                          signing.certificate_digest(self.keystore, self.PASSWORD, 'linscp'))
         self.assertEqual(len(configured['digest']), 64)
-        self.assertEqual(configured['keystore'].stat().st_mode & 0o777, 0o600)
-        self.assertEqual(configured['properties'].stat().st_mode & 0o777, 0o600)
-        self.assertIn(signing.RELEASE_SIGNING, configured['gradle'].read_text())
+        self.assertIn(signing.RELEASE_SIGNING, configured['gradle'].read_text(encoding='utf-8'))
         properties = signing.read_signing_properties(configured['properties'])
         self.assertEqual(properties[signing.STOREPASSWORD], self.PASSWORD)
         self.assertEqual(pathlib.Path(properties[signing.STOREFILE]).read_bytes(),
                          self.keystore.read_bytes())
 
+    # 0o600 is a POSIX mode bit. On Windows `chmod` only toggles the read-only
+    # flag, so `st_mode` there reports 0o666 for a file nobody but the owner can
+    # open, and asserting it would be a claim about Python rather than about this
+    # tool. The Windows guarantee is the owner-only DACL that
+    # crates/linscp-platform/src/windows.rs applies and the platform-windows-acl
+    # suite reads back; the signing tool itself runs in the Android job, on
+    # Ubuntu.
+    @unittest.skipUnless(os.name == 'posix', 'a Windows file has no 0o600 to read back')
+    def test_the_configured_keystore_and_properties_are_private(self):
+        self.make_keystore('linscp')
+        configured = signing.configure(self.generated, self.environment())
+        self.assertEqual(configured['keystore'].stat().st_mode & 0o777, 0o600)
+        self.assertEqual(configured['properties'].stat().st_mode & 0o777, 0o600)
+
     def test_running_it_twice_changes_nothing(self):
         self.make_keystore('linscp')
         first = signing.configure(self.generated, self.environment())
-        patched = first['gradle'].read_text()
+        patched = first['gradle'].read_text(encoding='utf-8')
         second = signing.configure(self.generated, self.environment())
         self.assertEqual(second['digest'], first['digest'])
-        self.assertEqual(second['gradle'].read_text(), patched)
+        self.assertEqual(second['gradle'].read_text(encoding='utf-8'), patched)
 
     def test_a_wrong_password_fails_and_leaves_the_project_unsigned(self):
         self.make_keystore('linscp')

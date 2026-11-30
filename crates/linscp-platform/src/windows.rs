@@ -142,6 +142,14 @@ pub fn set_mode(path: &Path, mode: u32) -> Result<(), PlatformError> {
 /// directory's — a directory-only ACE would leave `sessions.ini` readable.
 const OWNER_ONLY_DACL_SDDL: &str = "D:P(A;OICI;FA;;;OW)";
 
+/// SDDL for a private *file*: protected (`P`, nothing inherited) with one ACE
+/// allowing full access to the owner. Files written atomically do not always land
+/// in a directory LinSCP locked down itself — an exported key, a desktop ticket,
+/// the single-instance activation record — so each one carries its own DACL
+/// instead of depending on whatever its parent happens to grant. This is the same
+/// descriptor the vault container file is created with.
+const OWNER_ONLY_FILE_DACL_SDDL: &str = "D:P(A;;FA;;;OW)";
+
 // Small integer constants from the Windows SDK (`accctrl.h`, `WinNT.h`,
 // `sddl.h`), kept as literals so the DACL this module applies can be verified
 // by reading, without depending on constant paths in the bindings crate.
@@ -245,7 +253,7 @@ pub(crate) fn create_container_private_file(path: &Path) -> Result<File, Platfor
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE};
 
     let name = to_wide_null(&to_extended_length_path(path));
-    let sddl = str_to_wide_null("D:P(A;;FA;;;OW)");
+    let sddl = str_to_wide_null(OWNER_ONLY_FILE_DACL_SDDL);
     // SAFETY: all pointers passed to Windows are valid for the duration of the
     // calls; the security descriptor is released exactly once after CreateFileW.
     unsafe {
@@ -268,13 +276,62 @@ pub(crate) fn create_container_private_file(path: &Path) -> Result<File, Platfor
     }
 }
 
+/// Creates (or truncates) the staging file an atomic write publishes, with the
+/// protected owner-only DACL applied *at creation*, before any data is written.
+/// `MoveFileExW` keeps that descriptor, so the published file never depends on
+/// inheritance from a directory LinSCP does not own.
 pub fn open_private_temp_file(path: &Path) -> Result<File, PlatformError> {
-    let file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(to_extended_length_path(path))?;
-    Ok(file)
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    let name = to_wide_null(&to_extended_length_path(path));
+    let sddl = str_to_wide_null(OWNER_ONLY_FILE_DACL_SDDL);
+    // SAFETY: every pointer passed to Windows is valid for the duration of the
+    // calls; the security descriptor is released exactly once after CreateFileW,
+    // and the returned handle is owned by the `File` from this point on.
+    // `FILE_FLAG_OPEN_REPARSE_POINT` keeps a hostile symlink or junction at the
+    // final component from redirecting the write elsewhere.
+    unsafe {
+        let mut descriptor: *mut std::ffi::c_void = std::ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        ) == 0
+        {
+            return Err(PlatformError::Io(std::io::Error::last_os_error()));
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let handle = CreateFileW(
+            name.as_ptr(),
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &attributes,
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        );
+        let create_error = if handle == INVALID_HANDLE_VALUE {
+            Some(std::io::Error::last_os_error())
+        } else {
+            None
+        };
+        LocalFree(descriptor as HLOCAL);
+        if let Some(err) = create_error {
+            return Err(PlatformError::Io(err));
+        }
+        Ok(File::from_raw_handle(handle))
+    }
 }
 
 pub fn create_exclusive_private_file(path: &Path, content: &[u8]) -> Result<(), PlatformError> {
@@ -1016,6 +1073,43 @@ mod tests {
             assert_eq!(container_acl_details(&dir).0, parent_before, "parent DACL must not change");
         }
         drop(container);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `write_private_file_atomic` and `write_owner_only_file_atomic` are the only
+    /// writers of the single-instance activation record (which holds the IPC
+    /// token), exported public keys and desktop ticket files. Their output must
+    /// carry its own protected owner-only DACL rather than inheriting whatever the
+    /// destination directory grants, and no staging file may survive publication.
+    #[test]
+    fn atomically_written_private_files_carry_their_own_owner_only_dacl() {
+        let dir = std::env::temp_dir().join(format!(
+            "linscp-atomic-acl-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        for (name, write) in [
+            ("plain.tmp", crate::write_private_file_atomic as fn(&Path, &[u8]) -> Result<(), PlatformError>),
+            ("owner-only.tmp", crate::write_owner_only_file_atomic),
+        ] {
+            let target = dir.join(name);
+            write(&target, b"activation token material").unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"activation token material");
+            let (count, kind, flags, mask) = dacl_summary(&target).unwrap();
+            assert_eq!(count, 1, "{name}: no inherited or additional ACEs");
+            assert_eq!(kind, ACCESS_ALLOWED_ACE_TYPE, "{name}: an allow ACE");
+            assert_eq!(flags, 0, "{name}: the file ACE is not inherited");
+            assert_eq!(mask, FILE_ALL_ACCESS, "{name}: the owner keeps full access");
+            let (_, protected, owner_rights) = container_acl_details(&target);
+            assert!(protected, "{name}: the DACL must not depend on inheritance");
+            assert!(owner_rights, "{name}: the sole ACE must be the owner-rights SID");
+        }
+        let survivors: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(survivors.len(), 2, "staging files survived publication: {survivors:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

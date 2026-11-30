@@ -50,7 +50,7 @@ class ConversionCheckTests(unittest.TestCase):
                      'crates/linscp-platform/src/android.rs',
                      'crates/linscp-tauri/src/windows.rs'):
             path = self.write(name, 'int f() { return CreateFile(); }')
-            self.assertEqual(check.find_windows_constructs(path, path.read_text(), self.root), [])
+            self.assertEqual(check.find_windows_constructs(path, path.read_text(encoding='utf-8'), self.root), [])
 
     def test_a_stale_upstream_product_reference_is_found(self):
         stale = 'Win' + 'SCP-style interface'
@@ -67,35 +67,35 @@ class ConversionCheckTests(unittest.TestCase):
         path = self.write('source/linux/Platform.cpp',
                           'int f() { return (int)GetTempPath(MAX_PATH, buf); }\n')
         findings = check.find_windows_constructs(
-            path, check.strip_comments(path, path.read_text()), self.root)
+            path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
         self.assertIn('win32-api', self.names(findings))
 
     def test_a_windows_header_is_found(self):
         path = self.write('source/linux/Platform.cpp',
                           '#include <windows.h>\n')
         findings = check.find_windows_constructs(
-            path, check.strip_comments(path, path.read_text()), self.root)
+            path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
         self.assertIn('win32-headers', self.names(findings))
 
     def test_a_windows_only_branch_is_found(self):
         path = self.write('source/linux/Platform.cpp',
                           '#ifdef _WIN32\nint f() { return 1; }\n#endif\n')
         findings = check.find_windows_constructs(
-            path, check.strip_comments(path, path.read_text()), self.root)
+            path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
         self.assertIn('win32-macros', self.names(findings))
 
     def test_a_windows_environment_variable_is_found(self):
         path = self.write('source/gui/linscp_gui.py',
                           'root = os.environ["APPDATA"]\n')
         findings = check.find_windows_constructs(
-            path, check.strip_comments(path, path.read_text()), self.root)
+            path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
         self.assertIn('win32-env', self.names(findings))
 
     def test_a_windows_drive_letter_is_found(self):
         path = self.write('source/linux/PathUtil.cpp',
                           'const char * p = "C:\\\\Users";\n')
         findings = check.find_windows_constructs(
-            path, check.strip_comments(path, path.read_text()), self.root)
+            path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
         self.assertIn('win32-drive-letter', self.names(findings))
 
     def test_a_comment_naming_a_windows_path_is_not_a_finding(self):
@@ -103,14 +103,14 @@ class ConversionCheckTests(unittest.TestCase):
                           '// a path like "C:\\\\Users" keeps its backslashes\n'
                           '/* and so does "D:\\\\Data" */\n')
         findings = check.find_windows_constructs(
-            path, check.strip_comments(path, path.read_text()), self.root)
+            path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
         self.assertEqual(findings, [])
 
     def test_a_test_fixture_may_hold_a_windows_path(self):
         path = self.write('source/linux/tests/UnitTest.cpp',
                           'const char * p = "C:\\\\Users";\n')
         findings = check.find_windows_constructs(
-            path, check.strip_comments(path, path.read_text()), self.root)
+            path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
         self.assertEqual(findings, [])
 
     def test_a_windows_file_in_the_tree_is_found(self):

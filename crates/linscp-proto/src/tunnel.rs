@@ -709,4 +709,65 @@ mod tests {
             "stopped relay must close its loopback listener"
         );
     }
+
+    /// The external desktop viewer forward has no authentication of its own: any
+    /// local process that can reach loopback can connect for the length of the
+    /// lease. What that process must *not* be able to do is choose a destination.
+    /// The relay never reads a target out of the client's bytes, so a SOCKS or
+    /// HTTP request sent to it is forwarded verbatim to the one configured
+    /// endpoint instead of turning the authenticated jump host into an open proxy.
+    #[tokio::test]
+    async fn local_forward_relay_is_not_an_open_proxy() {
+        let destination = TcpListener::bind("127.0.0.1:0").await.expect("bind destination");
+        let destination_addr = destination.local_addr().unwrap();
+        let served = tokio::spawn(async move {
+            let (mut socket, peer) = destination.accept().await.expect("accept destination");
+            let mut buffer = [0u8; 128];
+            let read = socket.read(&mut buffer).await.expect("read destination");
+            (peer, buffer[..read].to_vec())
+        });
+
+        let dialed = Arc::new(std::sync::Mutex::new(Vec::<std::net::SocketAddr>::new()));
+        let recorded = Arc::clone(&dialed);
+        let relay = start_local_forward_relay_with_connector(
+            std::time::Duration::from_secs(30),
+            move || {
+                let recorded = Arc::clone(&recorded);
+                async move {
+                    recorded.lock().expect("m").push(destination_addr);
+                    let stream = tokio::net::TcpStream::connect(destination_addr)
+                        .await
+                        .map_err(|e| ProtoError::Transport(e.to_string()))?;
+                    let boxed: Box<dyn linscp_platform::AsyncStream> = Box::new(stream);
+                    Ok(boxed)
+                }
+            },
+        )
+        .await
+        .expect("start local forward relay");
+
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", relay.local_port()))
+            .await
+            .expect("connect to relay");
+        // A SOCKS5 greeting followed by CONNECT to a host the session never named.
+        client.write_all(&[0x05, 0x01, 0x00]).await.unwrap();
+        client.write_all(&[0x05, 0x01, 0x00, 0x03, 0x11]).await.unwrap();
+        client.write_all(b"evil.example.test").await.unwrap();
+        client.write_all(&[0x00, 0x50]).await.unwrap();
+        client.shutdown().await.unwrap();
+
+        let (peer, forwarded) = served.await.expect("destination task");
+        assert_eq!(peer.ip(), std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+        assert_eq!(
+            forwarded,
+            [&[0x05, 0x01, 0x00][..], &[0x05, 0x01, 0x00, 0x03, 0x11][..], b"evil.example.test", &[0x00, 0x50][..]].concat(),
+            "the request must reach the configured endpoint as opaque bytes"
+        );
+        assert_eq!(
+            dialed.lock().expect("m").clone(),
+            vec![destination_addr],
+            "the relay dialed something other than the configured destination"
+        );
+        relay.shutdown().await;
+    }
 }

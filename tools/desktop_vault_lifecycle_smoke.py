@@ -16,6 +16,7 @@ env = dict(os.environ, LINSCP_CONFIG_DIR=str(config), WEBKIT_DISABLE_COMPOSITING
 wm=subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 log=open(root / 'gui.log', 'w+')
 app=subprocess.Popen([str(appdir / 'linscp-gui')], env=env, cwd=str(home), stdout=log, stderr=log)
+second = None
 try:
     for _ in range(90):
         p=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(app.pid),'--name','^LinSCP'],capture_output=True,text=True)
@@ -63,6 +64,34 @@ try:
         if not obj.queryComponent().grabFocus(): raise RuntimeError('cannot focus '+name)
         subprocess.run(['xdotool', 'key', 'ctrl+a'], check=True)
         subprocess.run(['xdotool', 'type', '--clearmodifiers', value], check=True)
+    # A second process with a different config root bypasses single-instance
+    # activation but still must not acquire the same executable-relative vault.
+    second_config = root / 'second-config'; second_config.mkdir()
+    second_env = dict(env, LINSCP_CONFIG_DIR=str(second_config))
+    stable = (appdir / 'linscp.dat').read_bytes()
+    second = subprocess.Popen([str(appdir / 'linscp-gui')], env=second_env, cwd=str(home), stdout=log, stderr=log)
+    for _ in range(90):
+        p2=subprocess.run(['xdotool','search','--onlyvisible','--pid',str(second.pid),'--name','^LinSCP'],capture_output=True,text=True)
+        if p2.returncode == 0: break
+        if second.poll() is not None: raise RuntimeError('second process exited unexpectedly')
+        time.sleep(1)
+    else: raise RuntimeError('second process window not found')
+    subprocess.run(['xdotool','windowactivate','--sync',p2.stdout.splitlines()[0]],check=True); time.sleep(8)
+    subprocess.run(['xdotool','type','correct vault password'],check=True)
+    subprocess.run(['xdotool','key','Return'],check=True)
+    def lock_error():
+        for obj in nodes(desktop):
+            try:
+                if 'Cannot acquire container lock' in (obj.name or ''): return True
+                if 'Cannot acquire container lock' in obj.queryText().getText(0,-1): return True
+            except Exception: pass
+        return False
+    wait_for(lock_error, 'second instance vault lock refusal', 90)
+    if (appdir / 'linscp.dat').read_bytes() != stable: raise RuntimeError('second process changed locked vault')
+    second.terminate(); second.wait(timeout=20); second = None
+    subprocess.run(['xdotool','windowactivate','--sync',win],check=True)
+    print('::notice title=Concurrent native vault::Different configuration roots cannot unlock the same active vault', flush=True)
+
     click('Site Manager'); time.sleep(2)
     settext('Site name:', 'smoke-site')
     settext('Host name:', 'smoke.example.test')
@@ -185,6 +214,8 @@ except Exception as exc:
     print("::error title=Native automation::" + traceback.format_exc().replace("\n", "%0A"), flush=True)
     raise
 finally:
+    if second is not None and second.poll() is None:
+        second.terminate(); second.wait(timeout=20)
     if app.poll() is None: app.terminate()
     if wm.poll() is None: wm.terminate()
     app.wait(); wm.wait(); log.close()

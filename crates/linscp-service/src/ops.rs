@@ -160,6 +160,15 @@ async fn download_bounded_counted(session: &dyn RemoteSession, path: &str, limit
     }
 }
 
+/// Bounded conditional editor read; do not fall back to an unguarded GET.
+pub async fn download_bounded_if_match(session: &dyn RemoteSession, path: &str, etag: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let mut sink = BoundedDownload { bytes: Vec::new(), limit, exceeded: false };
+    let result = session.download_if_match(path, etag, TransferRequest::default(), &mut sink, None).await;
+    if sink.exceeded { return Err(format!("Remote file exceeds the {limit}-byte download limit.")); }
+    result.map_err(|error| error.to_string())?;
+    Ok(sink.bytes)
+}
+
 pub async fn download_bounded(session: &dyn RemoteSession, path: &str, limit: usize) -> Result<Vec<u8>, String> {
     download_bounded_counted(session, path, limit).await.0
 }
@@ -482,7 +491,8 @@ pub async fn read_remote_text_file(
     Ok((content, info))
 }
 
-/// Saves edited UTF-8 text back to `remote_path`, optionally checking `base_mtime` for conflicts.
+/// Legacy helper: only exclusive creation is safe without an ETag-bound read.
+/// Existing remote files must use the conditional editor service instead.
 pub async fn write_remote_text_file(
     session: &dyn RemoteSession,
     remote_path: &str,
@@ -494,13 +504,8 @@ pub async fn write_remote_text_file(
         return Err("Edited content is too large for the built-in editor.".to_string());
     }
     let existing = session.stat(remote_path).await.map_err(|e| e.to_string())?;
-    if let (Some(ref entry), Some(exp_mtime)) = (&existing, base_mtime) {
-        if exp_mtime > 0 && entry.mtime > 0 && entry.mtime != exp_mtime {
-            return Err(
-                "The remote file changed while it was open in the editor; reload before saving."
-                    .to_string(),
-            );
-        }
+    if existing.is_some() || base_mtime.is_some() {
+        return Err("Existing remote files require an ETag-bound editor save; reload in the editor or save to a new name.".to_string());
     }
 
     let edit_tmp = config_root.join("edit-tmp");
@@ -516,6 +521,7 @@ pub async fn write_remote_text_file(
     let mut logger = SessionLogger::open(None, 0, false, None, None, false, "").unwrap();
     let mut flags = TransferFlags::default();
     flags.preserve_time = false;
+    flags.no_clobber = true;
     let upload_res = upload_single_file(session, &stage, remote_path, &flags, &mut logger, None).await;
     let _ = std::fs::remove_file(&stage);
     upload_res?;

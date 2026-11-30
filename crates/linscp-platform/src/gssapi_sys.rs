@@ -886,4 +886,31 @@ mod tests {
             assert!(super::try_create_system_gssapi_context("ssh.example.test", false).is_some());
         }
     }
+
+    /// Real Kerberos authentication needs a reachable KDC and a production realm,
+    /// which CI does not have. What CI can prove is the fail-closed contract of
+    /// the Windows SSPI provider: it must never report a completed, mutually
+    /// authenticated context (and therefore never emit an RFC 4462 MIC) for a
+    /// service in a realm that does not exist, and truncated or hostile input
+    /// tokens must not advance the exchange into that state either.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn sspi_never_completes_without_a_reachable_kdc() {
+        let mut context = super::try_create_system_gssapi_context("linscp-nonexistent-realm.invalid", true)
+            .expect("Windows System32 SSPI provider must resolve");
+        for input in [
+            None,
+            Some(&b""[..]),
+            Some(&[0x60, 0x82, 0x00, 0x01, 0x06, 0x09, 0x2a][..]),
+            Some(&b"not-a-gssapi-token"[..]),
+        ] {
+            match context.step(input, b"linscp mic binding") {
+                Err(message) => assert!(!message.is_empty()),
+                Ok(super::PlatformGssStep::Continue(_)) => {}
+                Ok(super::PlatformGssStep::Complete { .. }) => {
+                    panic!("SSPI completed a context without a reachable KDC");
+                }
+            }
+        }
+    }
 }

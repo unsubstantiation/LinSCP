@@ -16,7 +16,8 @@ impl CommanderService {
             return Err("Finish or cancel all queued transfers and synchronization jobs before restoring.".into());
         }
         let state = self.state.lock().map_err(|_| "Configuration state is unavailable.".to_string())?;
-        if state.tabs.values().any(|tab| tab.connected && !tab.is_local)
+        if state.external_edits.values().any(|edit| edit.is_remote)
+            || state.tabs.values().any(|tab| tab.connected && !tab.is_local)
             || !state.pending_connections.is_empty()
             || !state.challenges.is_empty()
             || !state.auto_inflight.is_empty()
@@ -500,15 +501,23 @@ impl CommanderService {
             // the backup and selected for import.
             let existing = SessionStore::load_from_dir(&cfg, self.secret_vault.as_ref())
                 .map_err(|error| api_error(500, &error))?;
-            let (count, skipped, ignored) = import_offlineotp_entries(
-                &cfg,
-                existing,
-                imported,
-                self.secret_vault.as_ref(),
-                selection.as_ref(),
-                replace,
-            )
-            .map_err(|error| api_error(400, &error))?;
+            let result = if self.secret_vault.supports_session_material_transactions() {
+                import_offlineotp_entries(&cfg, existing, imported, self.secret_vault.as_ref(), selection.as_ref(), replace)
+            } else {
+                // Journal snapshots must not race background activity which can
+                // otherwise mutate a store between snapshot and rollback.
+                self.ensure_full_restore_quiescent().map_err(|error| api_error(409, error))?;
+                let guard = self.config_lock.lock().expect("config lock mutex");
+                let lock = guard.as_ref().map_err(|error| api_error(503, error))?;
+                import_legacy_key_sessions_transactional(&cfg, existing, imported, self.secret_vault.as_ref(), selection.as_ref(), replace, lock)
+            };
+            let (count, skipped, ignored) = result.map_err(|error| {
+                if !matches!(linscp_engine::backup::restore_recovery_required(&cfg), Ok(false)) {
+                    self.recovery_gate.store(true, std::sync::atomic::Ordering::Release);
+                    let _ = self.secret_vault.lock();
+                    api_error(503, error)
+                } else { api_error(400, error) }
+            })?;
             Ok(ApiReply {
                 status: 200,
                 payload: json!({
@@ -526,4 +535,31 @@ impl CommanderService {
         }
     }
 
+}
+
+/// Protect multi-file store publication. Newly staged key files can remain
+/// orphaned after interruption; the journal never deletes unknown key files.
+pub(super) fn import_legacy_key_sessions_transactional(
+    root: &Path,
+    existing: SessionStore,
+    imported: offlineotp_vault::ImportedCredentialVault,
+    vault: &dyn linscp_platform::ServiceSecretVault,
+    selection: Option<&std::collections::HashSet<String>>,
+    replace: bool,
+    lock: &linscp_platform::ConfigDirectoryLock,
+) -> Result<(usize, usize, usize), String> {
+    linscp_engine::backup::prepare_selective_merge(root, vault, lock)?;
+    let result = import_offlineotp_entries(root, existing, imported, vault, selection, replace);
+    let failure = match result {
+        Ok(counts) => match linscp_engine::backup::commit_selective_merge(root, vault, lock) {
+            Ok(()) => return Ok(counts),
+            Err(error) => format!("Cannot confirm key/session import: {error}"),
+        },
+        Err(error) => error,
+    };
+    match linscp_engine::backup::recover_interrupted_restore(root, vault, lock) {
+        Ok(true) => Err(format!("{failure}. Saved configuration was rolled back; inspect staged keys before retrying.")),
+        Ok(false) => Err(format!("{failure}. Publication could not be confirmed; reopen and inspect configuration and keys before retrying.")),
+        Err(error) => Err(format!("{failure}. Recovery is required before configuration can be used: {error}")),
+    }
 }

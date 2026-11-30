@@ -21,6 +21,27 @@ downloads use temporary staging with best-effort cleanup; cleanup can fail.
 Staging and publication require a trusted destination directory and ancestors;
 pathname races and same-account access remain possible.
 
+Queued remote drops use private per-drop staging batches under the configuration
+root. A failed upload keeps its staging for retry until the user clears it.
+Completed and cancelled uploads attempt cleanup; cleanup diagnostics are shown
+separately from the transfer outcome. Failed uploads may have changed the remote
+destination, so inspect it and any remote temporary files before retrying. Clearing finished tasks retries cleanup and
+keeps any row whose cleanup still fails. Once cleanup starts, retry is refused:
+a partially deleted source is not a safe transfer source. A non-empty shared
+batch is left alone for its other tasks. Lock and successful restore also attempt
+to clear finished tasks; cleanup failures remain in the in-memory queue, without
+changing the result of an already completed lock or restore. Cleanup-only rows
+release their remote session; queue entries and paths remain in memory until
+cleared or the process exits. Inspect the stated
+path and remote destination before manually removing retained staging or retrying
+an upload. Staged copies may contain sensitive plaintext. Queue state and cleanup
+diagnostics are not durable: crashes or restart can leave orphan batches.
+Before enqueue, a failed drop reports any batch cleanup error and suppresses
+automatic conflict approval retries; it may still leave plaintext behind. A
+partially filtered batch is refused rather than leaving unowned files. Do not
+automatically remove unknown batches or assume cleanup is atomic. The configuration root and its
+ancestors must be trusted; same-account pathname replacement is not prevented.
+
 ## Directories and moves
 
 SFTP and WebDAV directory downloads can stage a new tree before publication;
@@ -44,9 +65,25 @@ are unsupported. Local moves require a new destination on the same filesystem.
 
 The provider bridge checks for an existing destination before writing, but the
 check and write are **not atomic**. A document created or replaced concurrently
-can be overwritten even when a no-overwrite operation was requested. Provider
-writes can also leave partial documents on interruption. Avoid concurrent
-writers and do not rely on no-clobber guarantees in granted folders. Remote
+can be overwritten even when a no-overwrite operation was requested, and a
+provider that stores the bytes under a different name because the requested one
+was taken still reports the name it was asked for. Avoid concurrent
+writers and do not rely on no-clobber guarantees in granted folders.
+
+Opening a granted document for writing truncates it, so the order of the two
+halves of a copy decides whether a failure is recoverable: a granted copy reads
+its source, and a staged download opens its stage, before the destination
+document is opened. A source that was deleted, whose grant was withdrawn or
+whose provider refuses the read then fails while the destination still holds the
+bytes it held, instead of leaving an empty document where the copy was meant to
+land. Once the destination *is* open that window cannot be closed - there is no
+rollback - so a provider that refuses its own stream part way through leaves a
+document holding neither the bytes it had nor the bytes it was being given, and
+the folder afterwards lists an empty file with the old file's name. A refusal
+names the document the provider reported, falling back to the decoded URI leaf,
+so it quotes neither an opaque document id nor a percent-escaped segment: on a
+provider whose ids are opaque, neither is anything the reader could find in the
+folder they are looking at. Remote
 session downloads and moves, S3 version downloads, local-pane copies and moves,
 desktop drops, synchronization runs and local-to-local keep-up-to-date jobs
 require explicit per-request acknowledgement when they can publish into a granted

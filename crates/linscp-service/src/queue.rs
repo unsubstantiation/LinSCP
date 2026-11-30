@@ -63,6 +63,8 @@ pub struct LocalConflictError {
 
 #[derive(Clone)]
 pub enum QueueJob {
+    // Only a cleanup diagnostic remains; no remote session or credentials.
+    CleanupOnly { path: PathBuf },
     RemoteDownload {
         session: Arc<dyn RemoteSession>,
         remote_path: String,
@@ -523,6 +525,12 @@ pub struct QueuedTransferTask {
     pub bytes_total: u64,
     pub speed_bps: u64,
     pub error: Option<String>,
+    // Once cleanup has started, even a surviving path may be partially removed.
+    // Never retry the transfer from it; cleanup can be retried separately.
+    pub cleanup_started: bool,
+    pub cleanup_stage_removed: bool,
+    pub cleanup_done: bool,
+    pub cleanup_error: Option<String>,
     pub cancel_flag: Arc<AtomicBool>,
     pub job: QueueJob,
 }
@@ -569,27 +577,51 @@ impl QueuedTransferTask {
             "progress": progress,
             "speed_bps": self.speed_bps,
             "error": self.error,
+            "cleanup_error": self.cleanup_error,
+            "retryable": !self.cleanup_started,
         })
     }
 
-    pub fn cleanup_staging(&self) {
-        if let QueueJob::RemoteUpload {
-            cleanup_path: Some(ref p),
-            ..
-        } = self.job
-        {
-            let _ = remove_path_any(p);
-            if let Some(parent) = p.parent() {
-                if parent
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("drop-"))
-                {
-                    let _ = std::fs::remove_dir(parent);
-                }
-            }
+    fn cleanup_staging(&mut self) {
+        let path = match &self.job {
+            QueueJob::RemoteUpload { cleanup_path: Some(path), .. } | QueueJob::CleanupOnly { path } => path.clone(),
+            _ => return,
+        };
+        if self.cleanup_done { return; }
+        self.cleanup_started = true;
+        // Release the remote session when a failed/completed operation becomes
+        // cleanup-only, especially before vault lock or configuration restore.
+        self.job = QueueJob::CleanupOnly { path: path.clone() };
+        self.cleanup_error = cleanup_staging_path(&path, &mut self.cleanup_stage_removed).err();
+        self.cleanup_done = self.cleanup_error.is_none();
+    }
+}
+
+fn cleanup_staging_path(path: &Path, stage_removed: &mut bool) -> Result<(), String> {
+    cleanup_staging_path_with(path, stage_removed, remove_path_any, |parent| std::fs::remove_dir(parent))
+}
+
+// A drop directory can be shared by queued tasks. Only remove it if empty;
+// never recursively remove a sibling task's staging data.
+fn cleanup_staging_path_with(
+    path: &Path,
+    stage_removed: &mut bool,
+    remove_stage: impl FnOnce(&Path) -> Result<(), String>,
+    remove_dir: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    if !*stage_removed {
+        remove_stage(path).map_err(|e| format!("Cannot remove temporary upload staging '{}': {e}. Inspect the file before removing it manually.", path.display()))?;
+        *stage_removed = true;
+    }
+    if let Some(parent) = path.parent().filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("drop-"))) {
+        match remove_dir(parent) {
+            Ok(()) => {},
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty) => {},
+            Err(e) => return Err(format!("Cannot remove temporary upload staging directory '{}': {e}. Inspect it before removing it manually.", parent.display())),
         }
     }
+    Ok(())
+
 }
 
 struct QueueState {
@@ -713,6 +745,10 @@ impl QueueManager {
                 bytes_total,
                 speed_bps: 0,
                 error: None,
+                cleanup_started: false,
+                cleanup_stage_removed: false,
+                cleanup_done: false,
+                cleanup_error: None,
                 cancel_flag: Arc::new(AtomicBool::new(false)),
                 job,
             };
@@ -752,7 +788,6 @@ impl QueueManager {
 
     pub fn cancel(&self, id: u64) -> bool {
         let mut changed = false;
-        let mut to_clean: Option<QueuedTransferTask> = None;
         {
             let mut g = self.inner.lock().expect("queue mutex");
             if let Some(t) = g.tasks.iter_mut().find(|t| t.id == id) {
@@ -760,7 +795,8 @@ impl QueueManager {
                     t.cancel_flag.store(true, Ordering::SeqCst);
                     t.status = "cancelled".to_string();
                     t.error = Some("Cancelled by user.".to_string());
-                    to_clean = Some(t.clone());
+                    // Serialize cleanup with retry, clear, and quiescence checks.
+                    t.cleanup_staging();
                     changed = true;
                 } else if t.status == "running" && task_supports_cancellation(&t.job) {
                     t.cancel_flag.store(true, Ordering::SeqCst);
@@ -768,18 +804,11 @@ impl QueueManager {
                 }
             }
         }
-        if let Some(task) = to_clean {
-            task.cleanup_staging();
-        }
-        if changed {
-            self.broadcast_snapshot();
-            self.notify.notify_waiters();
-        }
+        if changed { self.broadcast_snapshot(); self.notify.notify_waiters(); }
         changed
     }
 
     pub fn cancel_for_tab(&self, tab_id: u64) {
-        let mut clean_list = Vec::new();
         {
             let mut g = self.inner.lock().expect("queue mutex");
             for t in &mut g.tasks {
@@ -788,13 +817,10 @@ impl QueueManager {
                     if t.status == "queued" {
                         t.status = "cancelled".to_string();
                         t.error = Some("Tab closed.".to_string());
-                        clean_list.push(t.clone());
+                        t.cleanup_staging();
                     }
                 }
             }
-        }
-        for t in clean_list {
-            t.cleanup_staging();
         }
         self.broadcast_snapshot();
         self.notify.notify_waiters();
@@ -805,7 +831,7 @@ impl QueueManager {
         {
             let mut g = self.inner.lock().expect("queue mutex");
             if let Some(t) = g.tasks.iter_mut().find(|t| t.id == id) {
-                if t.status == "failed" || t.status == "cancelled" {
+                if (t.status == "failed" || t.status == "cancelled") && !t.cleanup_started {
                     if let QueueJob::RemoteUpload {
                         cleanup_path: Some(ref p),
                         ..
@@ -837,7 +863,7 @@ impl QueueManager {
         {
             let mut g = self.inner.lock().expect("queue mutex");
             for t in &mut g.tasks {
-                if t.status == "failed" || t.status == "cancelled" {
+                if (t.status == "failed" || t.status == "cancelled") && !t.cleanup_started {
                     if let QueueJob::RemoteUpload {
                         cleanup_path: Some(ref p),
                         ..
@@ -916,23 +942,23 @@ impl QueueManager {
         true
     }
 
-    pub fn clear_finished(&self) {
-        let removed: Vec<QueuedTransferTask> = {
+    /// Retry staging cleanup, keeping failed rows and their diagnostics visible.
+    /// Do not race a retry or worker cleanup while inspecting/removing staging.
+    pub fn clear_finished(&self) -> Vec<String> {
+        let mut failures = Vec::new();
+        {
             let mut g = self.inner.lock().expect("queue mutex");
-            let mut rem = Vec::new();
-            g.tasks.retain(|t| {
-                let done = matches!(t.status.as_str(), "completed" | "failed" | "cancelled");
-                if done {
-                    rem.push(t.clone());
-                }
-                !done
+            g.tasks.retain_mut(|t| {
+                if !matches!(t.status.as_str(), "completed" | "failed" | "cancelled") { return true; }
+                t.cleanup_staging();
+                if let Some(error) = &t.cleanup_error {
+                    failures.push(format!("Task {}: {error}", t.id));
+                    true
+                } else { false }
             });
-            rem
-        };
-        for t in removed {
-            t.cleanup_staging();
         }
         self.broadcast_snapshot();
+        failures
     }
 
     fn broadcast_snapshot(&self) {
@@ -972,7 +998,7 @@ impl QueueManager {
             let result = self.execute_task(&task).await;
             let cancelled = task.cancel_flag.load(Ordering::SeqCst);
 
-            let should_cleanup = {
+            {
                 let mut g = self.inner.lock().expect("queue mutex");
                 let mut clean = false;
                 if let Some(t) = g.tasks.iter_mut().find(|t| t.id == task.id) {
@@ -992,19 +1018,17 @@ impl QueueManager {
                             }
                             Err(err) => {
                                 t.status = "failed".to_string();
-                                t.error = Some(err);
+                                t.error = Some(if matches!(task.job, QueueJob::RemoteUpload { .. }) {
+                                    format!("{err} The remote upload may have partly or fully succeeded; inspect the destination and any temporary files before retrying.")
+                                } else { err });
                             }
                         }
                     }
                     t.speed_bps = 0;
+                    if clean { t.cleanup_staging(); }
                 }
-                clean
-            };
-
-            if should_cleanup {
-                task.cleanup_staging();
+                g.worker_active = false;
             }
-            if let Ok(mut state) = self.inner.lock() { state.worker_active = false; }
             self.broadcast_snapshot();
         }
     }
@@ -1092,6 +1116,7 @@ impl QueueManager {
         let mut logger = self.open_task_logger();
 
         match &task.job {
+            QueueJob::CleanupOnly { .. } => Err("Cleanup-only queue entries cannot be executed.".into()),
             QueueJob::RemoteDownload {
                 session,
                 remote_path,
@@ -1642,8 +1667,24 @@ fn unique_local_target(target: &Path) -> PathBuf {
 }
 
 pub fn remove_path_any(path: &Path) -> Result<(), String> {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return Ok(());
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Windows reports ERROR_PATH_NOT_FOUND both for an absent path and
+            // for a non-directory ancestor. Only the former is safe to treat
+            // as already removed. Walk up until an existing directory is found.
+            let mut ancestor = path.parent();
+            while let Some(parent) = ancestor.filter(|p| !p.as_os_str().is_empty()) {
+                match std::fs::metadata(parent) {
+                    Ok(meta) if meta.is_dir() => return Ok(()),
+                    Ok(_) => return Err(format!("Cannot remove '{}': an ancestor is not a directory", path.display())),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => ancestor = parent.parent(),
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            return Ok(());
+        },
+        Err(e) => return Err(e.to_string()),
     };
     if meta.file_type().is_symlink() || !meta.is_dir() {
         std::fs::remove_file(path).map_err(|e| e.to_string())
@@ -2205,8 +2246,11 @@ fn local_copy_recursive_fs(
     // always cross the bridge whole: the cap is checked on the stat, before
     // the read spends the memory.
     if meta.size > MAX_SAF_DOCUMENT_BYTES {
-        let name = source.rsplit('/').next().unwrap_or(source);
-        return Err(saf_document_too_large(name, meta.size));
+        // The refusal names the document, not the URI's last segment: on a
+        // provider with opaque ids that segment is a token the user cannot find
+        // in the folder they are looking at.
+        let name = linscp_platform::saf_display_name(&meta.name, source);
+        return Err(saf_document_too_large(&name, meta.size));
     }
     if cancel.load(Ordering::SeqCst) {
         return Err("Cancelled by user.".to_string());
@@ -2407,6 +2451,58 @@ async fn delete_remote_tree(
 #[cfg(test)]
 mod transfer_safety_tests {
     use super::*;
+
+    #[test]
+    fn staging_cleanup_reports_both_file_and_directory_failures() {
+        let path = Path::new("drop-fixture/item");
+        let mut removed = false;
+        let error = cleanup_staging_path_with(path, &mut removed,
+            |_| Err("simulated file failure".into()),
+            |_| panic!("must not remove parent after stage failure")).unwrap_err();
+        assert!(error.contains("drop-fixture/item") && error.contains("simulated file failure"), "{error}");
+        assert!(!removed);
+        let error = cleanup_staging_path_with(path, &mut removed,
+            |_| Ok(()), |_| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "simulated parent failure"))).unwrap_err();
+        assert!(removed);
+        assert!(error.contains("drop-fixture") && error.contains("simulated parent failure"), "{error}");
+        // A directory cleanup retry must not delete a different file that
+        // appeared at the former staging pathname after the first attempt.
+        cleanup_staging_path_with(path, &mut removed,
+            |_| panic!("stage was already removed"), |_| Ok(())).unwrap();
+        let mut removed = false;
+        cleanup_staging_path_with(path, &mut removed, |_| Ok(()),
+            |_| Err(std::io::Error::from(std::io::ErrorKind::DirectoryNotEmpty))).unwrap();
+        assert!(removed);
+    }
+
+    #[test]
+    fn staging_cleanup_distinguishes_missing_from_inaccessible_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-directory");
+        std::fs::write(&blocker, b"keep").unwrap();
+        assert!(remove_path_any(&blocker.join("stage")).is_err());
+        assert!(remove_path_any(&dir.path().join("absent")).is_ok());
+        assert_eq!(std::fs::read(blocker).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn staging_cleanup_keeps_shared_batches_and_does_not_redelete_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        let batch = dir.path().join("drop-shared");
+        std::fs::create_dir(&batch).unwrap();
+        let first = batch.join("first");
+        let second = batch.join("second");
+        std::fs::write(&first, b"one").unwrap();
+        std::fs::write(&second, b"two").unwrap();
+        let mut removed = false;
+        cleanup_staging_path(&first, &mut removed).unwrap();
+        assert!(!first.exists());
+        assert_eq!(std::fs::read(&second).unwrap(), b"two");
+        std::fs::write(&first, b"new owner").unwrap();
+        cleanup_staging_path(&first, &mut removed).unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"new owner");
+        assert_eq!(std::fs::read(&second).unwrap(), b"two");
+    }
 
     #[test]
     fn move_source_change_detection_rejects_modified_and_replaced_files() {
