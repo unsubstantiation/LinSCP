@@ -55,7 +55,7 @@ jobs:
       # skip here by design and say why at the skip.
       - name: Run the Python harness suite
         shell: bash
-        run: python3 -m unittest discover -s tools/tests -p 'test_*.py'
+        run: python tools/run_cargo_ci.py python -m unittest discover -s tools/tests -p 'test_*.py'
 
       - name: Build the portable Tauri application
         shell: bash
