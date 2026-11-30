@@ -223,6 +223,24 @@ fn sanitize_rdp_field(val: &str) -> String {
     val.chars().filter(|&c| !c.is_control()).collect()
 }
 
+/// Whether an endpoint may be placed in an external viewer's argument vector.
+///
+/// Session data reaches a launch ticket from an imported configuration, a
+/// restored backup or a `linscp://` URL, so the endpoint is untrusted. A leading
+/// dash would be read as a viewer flag (`vncviewer -listen`), and whitespace,
+/// shell, control or URI characters would let the value escape the single
+/// argument it is meant to occupy. Tickets for such endpoints carry neither a
+/// viewer nor an argv: the sanitized document is still offered, but nothing is
+/// spawned with a command line this build did not construct.
+pub fn safe_launch_endpoint(endpoint: &str) -> bool {
+    !endpoint.is_empty()
+        && endpoint.len() <= 261
+        && !endpoint.starts_with('-')
+        && endpoint.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']')
+        })
+}
+
 impl RemoteDesktopConnectConfig {
     pub fn target(&self) -> String {
         format_host_port(&self.host, self.port)
@@ -410,6 +428,10 @@ pub fn ticket_from_config(
     } else {
         target.to_string()
     };
+    // RDP, VNC and SPICE all embed the endpoint in argv or in a viewer URI.
+    // X11 passes its host after `--`, so it is governed by its own filtering.
+    let endpoint_is_launchable =
+        safe_launch_endpoint(&local_endpoint) && safe_launch_endpoint(cfg.host.trim());
     let viewer = match kind {
         RemoteDesktopKind::Rdp => match desktop_viewer_plan() {
             DesktopViewerPlan::WindowsMstsc => "mstsc",
@@ -424,6 +446,15 @@ pub fn ticket_from_config(
         RemoteDesktopKind::X11 => "waypipe",
     }
     .to_string();
+    // X11 passes its host after `--` and X2Go offers no viewer at all, so only
+    // the endpoint-embedding viewers lose their command line here.
+    let viewer = if endpoint_is_launchable
+        || matches!(kind, RemoteDesktopKind::X11 | RemoteDesktopKind::X2Go)
+    {
+        viewer
+    } else {
+        String::new()
+    };
 
     // Temporary session view for argv builders that expect `&RemoteDesktopSession`
     let tmp = RemoteDesktopSession {
@@ -442,11 +473,23 @@ pub fn ticket_from_config(
             // host that cannot show a viewer (the browser transport) offers it as a
             // download. Only the argv differs by plan.
             let (argv, content) = build_rdp_argv(&viewer, &tmp, tunneled, &local_endpoint);
-            (argv, content, Some(".rdp".to_string()))
+            (
+                endpoint_is_launchable.then_some(argv).unwrap_or_default(),
+                content,
+                Some(".rdp".to_string()),
+            )
         }
-        RemoteDesktopKind::Vnc => (build_vnc_argv(&viewer, &tmp, tunneled, &local_endpoint), None, None),
+        RemoteDesktopKind::Vnc => (
+            endpoint_is_launchable
+                .then(|| build_vnc_argv(&viewer, &tmp, tunneled, &local_endpoint))
+                .unwrap_or_default(),
+            None,
+            None,
+        ),
         RemoteDesktopKind::Spice => (
-            build_spice_argv(&viewer, &tmp, tunneled, &local_endpoint),
+            endpoint_is_launchable
+                .then(|| build_spice_argv(&viewer, &tmp, tunneled, &local_endpoint))
+                .unwrap_or_default(),
             Some(spice_vv_file_body(&tmp, tunneled, &local_endpoint)),
             Some(".vv".to_string()),
         ),
@@ -1082,6 +1125,67 @@ mod tests {
         // the browser transport downloads, and it never contains the password.
         assert_eq!(ticket.file_extension.as_deref(), Some(".rdp"));
         assert!(ticket.file_content.is_some());
+    }
+
+    /// Untrusted session data (an imported configuration, a restored backup, a
+    /// `linscp://` URL) must not become a viewer flag or escape its argument.
+    #[test]
+    fn hostile_desktop_endpoints_never_become_viewer_arguments() {
+        assert!(safe_launch_endpoint("win.example.com:3389"));
+        assert!(safe_launch_endpoint("[2001:db8::10]:3389"));
+        assert!(safe_launch_endpoint("127.0.0.1:43123"));
+        let overlong = format!("{}:1", "a".repeat(300));
+        for endpoint in [
+            "", "-listen", "-v:evil", "host name:3389", "host$(id):3389", "host;rm -rf /",
+            "host:3389?tls-port=1", "host:3389#frag", "host\n/v:evil", "host:3389 extra",
+            overlong.as_str(),
+        ] {
+            assert!(!safe_launch_endpoint(endpoint), "{endpoint}");
+        }
+
+        let cfg = RemoteDesktopConnectConfig {
+            scheme: ProtocolScheme::Vnc, kind: RemoteDesktopKind::Vnc,
+            host: "-listen".into(), port: 5900, username: None, password: None,
+            domain: None, desktop_opts: DesktopOptions::default(),
+            tls: crate::tls::TlsSettings::default(), proxy: None,
+            timeout: std::time::Duration::from_secs(5),
+        };
+        for (kind, target, tunneled, socks) in [
+            (RemoteDesktopKind::Vnc, "-listen:5900", false, None),
+            (RemoteDesktopKind::Rdp, "-listen:5900", false, None),
+            (RemoteDesktopKind::Spice, "host name:5900", false, None),
+            (RemoteDesktopKind::Vnc, "private.example:5900", true, Some("-listen:1".to_string())),
+            (RemoteDesktopKind::Spice, "private.example:5900", true, Some("evil?tls-port=1".to_string())),
+        ] {
+            let mut hostile = cfg.clone();
+            hostile.kind = kind;
+            if !tunneled {
+                hostile.host = target.rsplit_once(':').map(|(h, _)| h.to_string()).unwrap_or_else(|| target.to_string());
+            } else {
+                hostile.host = "private.example".into();
+            }
+            let ticket = ticket_from_config(&hostile, kind, target, tunneled, socks.clone());
+            assert!(ticket.argv.is_empty(), "{kind} {target} {socks:?}: {:?}", ticket.argv);
+            assert!(ticket.viewer.is_empty(), "{kind} still names a viewer for {target}");
+        }
+
+        // A hostile RDP or SPICE endpoint still offers its sanitized document; only
+        // the command line is withheld.
+        let mut spice = cfg.clone();
+        spice.kind = RemoteDesktopKind::Spice;
+        spice.host = "host name".into();
+        let ticket = ticket_from_config(&spice, RemoteDesktopKind::Spice, "host name:5900", false, None);
+        assert!(ticket.argv.is_empty());
+        let body = ticket.file_content.expect(".vv document");
+        assert!(body.starts_with("[virt-viewer]\ntype=spice\nhost=host name\nport=5900\n"), "{body}");
+        assert!(!body.contains('\r'), "{body}");
+
+        // Ordinary endpoints keep their viewers and arguments.
+        let mut benign = cfg.clone();
+        benign.host = "vnc.example.test".into();
+        let ticket = ticket_from_config(&benign, RemoteDesktopKind::Vnc, "vnc.example.test:5900", false, None);
+        assert_eq!(ticket.viewer, "vncviewer");
+        assert_eq!(ticket.argv[1], "vnc.example.test:5900");
     }
 
     #[test]

@@ -234,6 +234,26 @@ pub fn resolve_viewer_binary(ticket: &DesktopTicket) -> Option<PathBuf> {
     }
 }
 
+/// The command line a resolved viewer is started with.
+///
+/// `ticket.argv[0]` is the generic viewer name and is replaced by the resolved
+/// binary. A ticket that carries no argv at all — because its endpoint failed
+/// validation in `remote_desktop::ticket_from_config`, or because it was
+/// constructed by hand — is refused: starting a viewer with a command line this
+/// build did not construct would let untrusted session data decide what runs.
+pub fn spawn_command_for(ticket: &DesktopTicket, viewer_bin: &Path) -> Result<Vec<String>, String> {
+    if ticket.argv.is_empty() {
+        return Err(format!(
+            "The {} ticket carries no viewer command for '{}', so no viewer is started; \
+             its endpoint must be a plain host:port value.",
+            ticket.kind, ticket.local_endpoint
+        ));
+    }
+    let mut argv = ticket.argv.clone();
+    argv[0] = viewer_bin.to_string_lossy().into_owned();
+    Ok(argv)
+}
+
 /// Result of `launch_remote_desktop` — either a spawned PID or a file ticket for HTTP mode.
 #[derive(Debug)]
 pub enum DesktopLaunchResult {
@@ -376,12 +396,7 @@ pub fn launch_remote_desktop(
     })?;
 
     // Build argv: ticket.argv[0] is the generic viewer name, replace with resolved bin.
-    let mut argv = ticket.argv.clone();
-    if !argv.is_empty() {
-        argv[0] = bin.to_string_lossy().into_owned();
-    } else {
-        argv.push(bin.to_string_lossy().into_owned());
-    }
+    let mut argv = spawn_command_for(ticket, &bin)?;
 
     // `open` must not be handed the FreeRDP flag list. A ticket built on macOS
     // already carries `open rdp://…`; this only repairs a ticket that came from
@@ -468,6 +483,38 @@ mod tests {
                 assert!(error.contains("ticket launcher"), "{error}");
             }
         }
+    }
+
+    /// A ticket whose endpoint failed validation carries no argv. The launcher
+    /// must refuse it rather than start the resolved viewer with arguments this
+    /// build did not construct.
+    #[test]
+    fn a_ticket_without_a_command_never_starts_a_viewer() {
+        let mut ticket = rdp_ticket(Some("full address:s:host\r\n"));
+        ticket.viewer = String::new();
+        ticket.argv = Vec::new();
+        ticket.local_endpoint = "-listen:5900".to_string();
+        let error = spawn_command_for(&ticket, Path::new("/usr/bin/xfreerdp")).unwrap_err();
+        assert!(error.contains("carries no viewer command"), "{error}");
+        assert!(error.contains("-listen:5900"), "{error}");
+
+        let spice = DesktopTicket {
+            kind: "spice".to_string(),
+            target: "host name:5900".to_string(),
+            viewer: String::new(),
+            argv: Vec::new(),
+            file_content: Some("[virt-viewer]\ntype=spice\n".to_string()),
+            file_extension: Some(".vv".to_string()),
+            tunneled: false,
+            local_endpoint: "host name:5900".to_string(),
+        };
+        assert!(spawn_command_for(&spice, Path::new("/usr/bin/remote-viewer")).is_err());
+
+        // An ordinary ticket keeps its arguments and only swaps in the resolved path.
+        let benign = rdp_ticket(None);
+        let argv = spawn_command_for(&benign, Path::new("/usr/bin/mstsc")).unwrap();
+        assert_eq!(argv[0], "/usr/bin/mstsc");
+        assert_eq!(argv[1], "/v:win.example.com:3389");
     }
 
     fn rdp_ticket(file_content: Option<&str>) -> DesktopTicket {
