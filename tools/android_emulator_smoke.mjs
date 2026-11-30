@@ -421,7 +421,7 @@ const expression = `
     if (edit.content !== 'café\\r\\n' || edit.info.encoding !== 'windows-1252') throw new Error('Remote legacy text decoded incorrectly');
     const search = await invoke('POST', '/api/remote/search', {tab, path: '/android-encoding', pattern: '*.txt', search_contents: true, content_query: 'café', encoding: 'windows-1252'});
     if (search.matches?.length !== 1 || search.matches[0].name !== 'legacy.txt') throw new Error('Remote legacy text search failed: ' + JSON.stringify(search));
-    await invoke('POST', '/api/remote/save', {tab, path: '/android-encoding/legacy.txt', content: 'naïve\\n', encoding: 'windows-1252', eol: 'crlf', base_mtime: edit.info.mtime});
+    await invoke('POST', '/api/remote/save', {tab, path: '/android-encoding/legacy.txt', content: 'naïve\\n', encoding: 'windows-1252', eol: 'crlf', base_etag: edit.info.etag});
     const saved = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/android-encoding/legacy.txt') + '&encoding=windows-1252');
     if (saved.content !== 'naïve\\r\\n') throw new Error('Remote legacy text save failed');
     await invoke('POST', '/api/remote/mkdir', {tab, remote_dir: '/', name: 'android-partial'});
@@ -896,7 +896,8 @@ const expression = `
     await invoke('POST', '/api/queue/pause');
     await invoke('POST', '/api/transfer/download', {tab, local_dir: root + '/smoke-changed', remote_dir: '/', names: ['smoke-upload.txt'], resume: true});
     // Change the remote bytes after the task pins the ETag but before it runs.
-    const changed = await invoke('POST', '/api/remote/save', {tab, path: '/smoke-upload.txt', content: 'Android Xust-backed transfer'});
+    const original = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent('/smoke-upload.txt'));
+    const changed = await invoke('POST', '/api/remote/save', {tab, path: '/smoke-upload.txt', content: 'Android Xust-backed transfer', base_etag: original.info.etag});
     if (!changed.success) throw new Error('Cannot change the remote fixture: ' + JSON.stringify(changed));
     await invoke('POST', '/api/queue/resume');
     const changedTask = await waitFailed(4);
