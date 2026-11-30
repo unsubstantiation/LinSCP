@@ -56,7 +56,15 @@ Each chunk is independently reviewable. Implement code where needed, add regress
 
 **Done when:** Reproducible packaged tests cover relevant rendering and IPC entry points, proxy failure cannot silently bypass configured policy, and identified issues have tests or explicit mitigations. Independent review and production identity-provider tests remain open until actually performed.
 
-**Progress:** Malformed proxy localhost settings and explicit proxy ports now fail closed instead of silently selecting defaults. Linux and Windows loopback tests exercise ordinary and guarded WebDAV clients against a failing proxy and verify no direct target connection ([run 46345170515](https://github.com/unsubstantiation/LinSCP/actions/runs/46345170515)). This is not coverage of all protocols or packaged IPC; the remaining work and trust assumptions are tracked in [IPC security](authentication-ipc-security.md).
+**Progress:**
+
+- Proxy policy fails closed: malformed explicit localhost settings and malformed, zero or out-of-range proxy ports are rejected instead of silently selecting a default, and Linux/Windows loopback tests exercise the ordinary and guarded WebDAV clients against a failing proxy and verify no direct target connection ([run 46345170515](https://github.com/unsubstantiation/LinSCP/actions/runs/46345170515)).
+- The packaged Windows GUI now has the IPC entry-point check the Linux package already had: owner-only activation record, a single loopback listener, no routable listener anywhere in the process tree, no reply to unauthenticated HTTP or a wrong-token `ACTIVATE`, no usable endpoint after a forced exit, a fresh token after restart, and a second launch that hands off instead of opening another port ([run 46349575233](https://github.com/unsubstantiation/LinSCP/actions/runs/46349575233)).
+- Atomically written private files on Windows carry their own protected owner-only DACL instead of inheriting their parent's, and shell-integration definitions no longer rewrite the permissions of directories owned by Explorer, Dolphin, Files or Nemo.
+- Untrusted peer output is refused where it decides local state: listing names that are not a single file name cannot steer a recursive download or a script `get`, and RDP/VNC/SPICE tickets built from an endpoint that is not a plain `host:port` carry no viewer command, which the launcher also refuses to improvise. The external viewer forward is tested never to take a destination from the client's bytes.
+- Windows SSPI is tested to fail closed with no reachable KDC, and a hostile listing renders as inert text in the built page. Linux and Windows runs of the engine, protocol and platform suites passed ([run 46351035648](https://github.com/unsubstantiation/LinSCP/actions/runs/46351035648)).
+
+Still open: production KDC/Active Directory and identity-provider testing, physical Android devices, packaged desktop tests that drive hostile navigation through the WebView itself, and independent review of delegated credential handling. Evidence and trust assumptions are recorded in [IPC security](authentication-ipc-security.md).
 
 ### Chunk 6 — Android providers and sharing
 
