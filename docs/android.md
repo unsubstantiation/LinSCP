@@ -352,9 +352,12 @@ is the whole of the promise.
   actually written - server metadata is not a trustworthy limit, and a lying or
   changing server must not fill the device while a share is prepared.
 
-What no test covers: the outgoing batch lifecycle is
-`#[cfg(target_os = "android")]`, so no host compiles it and no fixture models
-the `FileProvider` contract; `ACTION_SEND_MULTIPLE` and the share-sheet resolver
-are never exercised, because the emulator smoke sends one explicit `SEND`
-intent; and no physical device with a third-party receiving app has been run.
-The `platform.android-share` row records the same gap.
+What no test covers: the command that drives a batch is
+`#[cfg(target_os = "android")]`, so no host compiles the sequence it runs -
+`ExportBatch` is host-compiled and its lifetime rule is tested, but the one
+caller that holds a batch is not - and no fixture models the `FileProvider`
+contract, so what a provider does with the grants it was handed is untested;
+`ACTION_SEND_MULTIPLE` and the share-sheet resolver are never exercised, because
+the emulator smoke sends one explicit `SEND` intent; and no physical device with
+a third-party receiving app has been run. The `platform.android-share` row
+records the same gap.
