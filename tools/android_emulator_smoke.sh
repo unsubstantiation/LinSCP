@@ -127,40 +127,54 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
   # then force-stop the APK while it is active. This tests process interruption,
   # not power-loss guarantees. The fixture is never printed to CI logs.
   restart_and_run interruption-export
-  adb shell am force-stop "$application"
-  [[ $(adb shell pm clear "$application" | tr -d '\r') == Success ]]
-  adb shell pm grant "$application" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
-  restart_and_run backup-setup
   sessions_file=$(mktemp)
+  key_file=$(mktemp)
   observed=$(mktemp)
-  adb exec-out run-as "$application" cat config/sessions.ini > "$sessions_file"
-  restart_and_run interruption-import >"$smoke_log.import" 2>&1 &
-  import_pid=$!
-  found=0
-  for _ in $(seq 1 300); do
-    if adb shell run-as "$application" test -f config/.full-restore-journal; then found=1; break; fi
-    if ! kill -0 "$import_pid" 2>/dev/null; then break; fi
-    sleep 0.1
-  done
-  if [[ "$found" != 1 ]]; then
-    wait "$import_pid" || true
-    echo "Did not observe an active selective-import journal" >&2
-    cat "$smoke_log.import" >&2
-    exit 1
-  fi
-  adb shell am force-stop "$application"
-  pkill -P "$import_pid" 2>/dev/null || true
-  kill "$import_pid" 2>/dev/null || true
-  wait "$import_pid" 2>/dev/null || true
-  import_pid=''
-  rm -f "$smoke_log.import"
-  restart_and_run interruption-recover
-  if adb shell run-as "$application" test -e config/.full-restore-journal; then
-    echo "Interrupted import left a recovery journal" >&2; exit 1
-  fi
-  adb exec-out run-as "$application" cat config/sessions.ini > "$observed"
-  cmp "$sessions_file" "$observed" || { echo "Interrupted import changed original sessions" >&2; exit 1; }
-  restart_and_run reopen-vault
+  interrupt_and_recover() {
+    local phase=$1
+    adb shell am force-stop "$application"
+    [[ $(adb shell pm clear "$application" | tr -d '\r') == Success ]]
+    adb shell pm grant "$application" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    restart_and_run backup-setup
+    adb exec-out run-as "$application" cat config/sessions.ini > "$sessions_file"
+    adb exec-out run-as "$application" cat config/sessions.key > "$key_file"
+    restart_and_run "$phase" >"$smoke_log.import" 2>&1 &
+    import_pid=$!
+    local found=0
+    for _ in $(seq 1 300); do
+      if adb shell run-as "$application" test -f config/.full-restore-journal; then found=1; break; fi
+      if ! kill -0 "$import_pid" 2>/dev/null; then break; fi
+      sleep 0.1
+    done
+    if [[ "$found" != 1 ]]; then
+      wait "$import_pid" || true
+      echo "Did not observe an active $phase journal" >&2
+      cat "$smoke_log.import" >&2
+      exit 1
+    fi
+    adb shell am force-stop "$application"
+    pkill -P "$import_pid" 2>/dev/null || true
+    kill "$import_pid" 2>/dev/null || true
+    wait "$import_pid" 2>/dev/null || true
+    import_pid=''
+    rm -f "$smoke_log.import"
+    restart_and_run interruption-recover
+    if adb shell run-as "$application" test -e config/.full-restore-journal; then
+      echo "Interrupted $phase left a recovery journal" >&2; exit 1
+    fi
+    adb exec-out run-as "$application" cat config/sessions.ini > "$observed"
+    cmp "$sessions_file" "$observed" || { echo "Interrupted $phase changed original sessions" >&2; exit 1; }
+    adb exec-out run-as "$application" cat config/sessions.key > "$observed"
+    cmp "$key_file" "$observed" || { echo "Interrupted $phase changed the vault key" >&2; exit 1; }
+    if [[ "$phase" == full-interruption-import ]] && adb shell run-as "$application" test -d config/keys; then
+      if adb exec-out run-as "$application" find config/keys -type f | tr -d '\r' | grep -q .; then
+        echo "Interrupted full restore left newly created keys" >&2; exit 1
+      fi
+    fi
+    restart_and_run reopen-vault
+  }
+  interrupt_and_recover interruption-import
+  interrupt_and_recover full-interruption-import
   exit 0
 fi
 # A focused disposable-emulator run avoids unrelated provider/UI fixtures.

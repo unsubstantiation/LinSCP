@@ -19049,6 +19049,12 @@ mod tests {
         let bytes = BASE64_STD.decode(exported.payload["data_base64"].as_str().unwrap()).unwrap();
         assert!(!bytes.windows(private.len()).any(|part| part == private.as_bytes()));
         std::fs::write(output.join("interchange.bin"), bytes).unwrap();
+        let full = service.dispatch(request("/api/backup/export", json!({"password":"disposable backup password"})));
+        assert_eq!(full.status, 200, "{}", full.payload);
+        let bytes = BASE64_STD.decode(full.payload["data_base64"].as_str().unwrap()).unwrap();
+        assert!(linscp_engine::backup::is_container_backup(&bytes));
+        assert!(!bytes.windows(private.len()).any(|part| part == private.as_bytes()));
+        std::fs::write(output.join("full-backup.bin"), bytes).unwrap();
     }
 
     #[cfg(any(target_os = "linux", windows))]
@@ -19074,47 +19080,50 @@ mod tests {
         let mut line = String::new();
         BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
         let port: u16 = line.trim().strip_prefix("READY ").expect("SFTP server failed to start").parse().unwrap();
-        let cfg = tempfile::tempdir().unwrap();
-        let app = tempfile::tempdir().unwrap();
-        let make = || CommanderService::desktop_application(cfg.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
-        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
-        let service = make();
-        let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"destination vault password"})));
-        assert_eq!(unlock.status, 200, "{}", unlock.payload);
-        let encrypted = std::fs::read(input.join("interchange.bin")).unwrap();
-        let container = app.path().join("linscp.dat");
-        let original = std::fs::read(&container).unwrap();
-        let import = |password: &str, bytes: &[u8]| request("POST", "/api/vault/import", json!({"password":password, "data_base64":BASE64_STD.encode(bytes)}));
-        assert_ne!(service.dispatch(import("wrong password", &encrypted)).status, 200);
-        let mut damaged = encrypted.clone();
-        let last = damaged.len() - 1;
-        damaged[last] ^= 1;
-        assert_ne!(service.dispatch(import("disposable backup password", &damaged)).status, 200);
-        assert_eq!(std::fs::read(&container).unwrap(), original);
-        let imported = service.dispatch(import("disposable backup password", &encrypted));
-        assert_eq!(imported.status, 200, "{}", imported.payload);
-        // The disposable fixture server gets an ephemeral port on each runner.
-        // Update only that device-local endpoint, retaining the restored key.
-        let mut store = SessionStore::load_from_dir(cfg.path(), service.secret_vault.as_ref()).unwrap();
-        let mut site = store.find("portable-cross-os").unwrap().clone();
-        assert!(site.private_key.as_deref().is_some_and(|r| r.starts_with("vaultkey://")));
-        site.port = port;
-        store.upsert(site);
-        store.save_to_dir(cfg.path(), service.secret_vault.as_ref()).unwrap();
-        drop(service);
-        let service = make();
-        let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"destination vault password"})));
-        assert_eq!(unlock.status, 200, "{}", unlock.payload);
-        let opened = service.dispatch_async(request("POST", "/api/tabs/open", json!({"site_name":"portable-cross-os"}))).await;
-        assert_eq!(opened.status, 409, "{}", opened.payload);
-        let challenge = &opened.payload["challenge"];
-        let connected = service.dispatch_async(request("POST", "/api/tabs/verify", json!({"tab":challenge["tab"], "role":"destination", "fingerprint":challenge["fingerprint"], "remember":false}))).await;
-        assert_eq!(connected.status, 200, "{}", connected.payload);
-        assert_eq!(connected.payload["tab"]["connected"], true);
-        let id = connected.payload["tab"]["id"].as_u64().unwrap();
-        let listing = service.dispatch_async(request("GET", &format!("/api/remote/list?tab={id}&path=%2F"), json!({}))).await;
-        assert_eq!(listing.status, 200, "{}", listing.payload);
-        service.dispatch(request("POST", "/api/tabs/close", json!({"tab":id})));
+        for full in [false, true] {
+            let cfg = tempfile::tempdir().unwrap();
+            let app = tempfile::tempdir().unwrap();
+            let make = || CommanderService::desktop_application(cfg.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+            let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+            let service = make();
+            let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"destination vault password"})));
+            assert_eq!(unlock.status, 200, "{}", unlock.payload);
+            let encrypted = std::fs::read(input.join(if full { "full-backup.bin" } else { "interchange.bin" })).unwrap();
+            let container = app.path().join("linscp.dat");
+            let original = std::fs::read(&container).unwrap();
+            let import = |password: &str, bytes: &[u8]| request("POST", if full { "/api/backup/import" } else { "/api/vault/import" },
+                json!({"password":password, "data_base64":BASE64_STD.encode(bytes), "confirm_replace":true}));
+            assert_ne!(service.dispatch(import("wrong password", &encrypted)).status, 200);
+            let mut damaged = encrypted.clone();
+            let last = damaged.len() - 1;
+            damaged[last] ^= 1;
+            assert_ne!(service.dispatch(import("disposable backup password", &damaged)).status, 200);
+            assert_eq!(std::fs::read(&container).unwrap(), original);
+            let imported = service.dispatch(import("disposable backup password", &encrypted));
+            assert_eq!(imported.status, 200, "full={full}: {}", imported.payload);
+            // The disposable fixture server gets an ephemeral port on each runner.
+            // Update only that device-local endpoint, retaining the restored key.
+            let mut store = SessionStore::load_from_dir(cfg.path(), service.secret_vault.as_ref()).unwrap();
+            let mut site = store.find("portable-cross-os").unwrap().clone();
+            assert!(site.private_key.as_deref().is_some_and(|r| r.starts_with("vaultkey://")));
+            site.port = port;
+            store.upsert(site);
+            store.save_to_dir(cfg.path(), service.secret_vault.as_ref()).unwrap();
+            drop(service);
+            let service = make();
+            let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"destination vault password"})));
+            assert_eq!(unlock.status, 200, "{}", unlock.payload);
+            let opened = service.dispatch_async(request("POST", "/api/tabs/open", json!({"site_name":"portable-cross-os"}))).await;
+            assert_eq!(opened.status, 409, "{}", opened.payload);
+            let challenge = &opened.payload["challenge"];
+            let connected = service.dispatch_async(request("POST", "/api/tabs/verify", json!({"tab":challenge["tab"], "role":"destination", "fingerprint":challenge["fingerprint"], "remember":false}))).await;
+            assert_eq!(connected.status, 200, "full={full}: {}", connected.payload);
+            assert_eq!(connected.payload["tab"]["connected"], true);
+            let id = connected.payload["tab"]["id"].as_u64().unwrap();
+            let listing = service.dispatch_async(request("GET", &format!("/api/remote/list?tab={id}&path=%2F"), json!({}))).await;
+            assert_eq!(listing.status, 200, "{}", listing.payload);
+            service.dispatch(request("POST", "/api/tabs/close", json!({"tab":id})));
+        }
     }
 
     /// Real loopback public-key authentication after interchange in both
