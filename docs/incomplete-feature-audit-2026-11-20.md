@@ -1,5 +1,23 @@
 # Incomplete feature audit — 2026-11-20
 
+**Historical audit:** The priorities and limitations below describe the tree at
+base commit `942381eec6f49bc9307f02d255a7785874d3c113`, before PR #168 merged
+feature-development chunks 1 to 6. Its counts are stale (the ledger now reports
+118 capabilities, 72 verified, 42 partial and 4 missing), and several of its
+statements no longer hold: remote editor saves on WebDAV and S3 use strong
+server-enforced validators rather than modification-time comparison, and the
+protocols without conditional replacement are restricted to exclusive creation;
+granted-folder opaque ids, a withdrawn grant, two granted trees, duplicate
+display names, a contested create, absent metadata and an interrupted
+publication now have host fixtures; packaged desktop IPC has entry-point checks
+on Windows as well as Linux, WebView navigation is confined to the application's
+own document, and the packaged Android app is measured to own no listening
+socket while idle; and the legacy selective-merge stores have a recovery
+journal. What this document still describes accurately is everything that needs
+a device, a third-party provider or server, a real desktop, a KDC or an
+independent reviewer. For the current audit and the remaining sequence, see
+[feature-development chunks](feature-development-chunks.md).
+
 ## Scope and method
 
 This is a prioritization of incomplete functionality and validation in the
