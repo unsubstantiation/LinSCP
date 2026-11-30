@@ -60,6 +60,11 @@ a forcibly exited instance leaves no usable endpoint, that a restart publishes a
 fresh token, and that a second launch hands off to the primary and exits instead
 of opening another listener
 ([run 46349575233](https://github.com/unsubstantiation/LinSCP/actions/runs/46349575233)).
+That Windows harness reads back every field it types through UI Automation before
+it asserts on the result, so a focus race reports the field it did fill instead of
+turning into a timeout on a later vault assertion - which is what an unmodified
+run of this same smoke reported once
+([run 46357101089](https://github.com/unsubstantiation/LinSCP/actions/runs/46357101089)).
 These are entry-point smoke checks: they do not isolate the IPC from another
 process running as the same user, and they do not place hostile content in the
 WebView.
@@ -83,6 +88,40 @@ arguments this build did not construct. A hostile listing (name, symlink target,
 date, permissions) renders as inert text in the built page
 (`source/gui/tests/ClientTest.js`) and in the packaged Android WebView.
 
+**Packaged WebView navigation.** A LinSCP window may show exactly one document:
+the application's own. `crates/linscp-tauri/src/navigation.rs` decides that from
+a parsed URL rather than from a prefix - the bundled origin (`tauri://localhost`
+on Linux and macOS, `https://tauri.localhost` on Windows and Android), a `blob:`
+URL whose embedded origin is that same origin, which is how the page hands an
+encrypted backup or a desktop ticket to the download manager, and, in a debug
+build only, a loopback development server. Remote origins, same-scheme lookalikes
+(`https://tauri.localhost.evil.example.test`), `javascript:`, `data:`, `file:`
+and a bare `blob:` are refused. The predicate is registered as a plugin and not
+as a builder hook because Tauri creates the window declared in
+`tauri.conf.json` before `setup` runs: a builder-level `on_navigation` would have
+covered every window this repository builds and missed the main one, while a
+plugin is consulted for every webview the shell creates. On the page side, a
+desktop launch answer that carries a `url` or `gateway` field is reported as text
+instead of `window.open`, so a service answer cannot become a navigation.
+
+Three layers back the guard, because no single one of them reaches an engine
+callback: the predicate's unit tests need no WebView toolkit installed;
+`tools/tests/test_native_ipc_policy.py` asserts that the guard is a plugin, that
+no configured window enables `onNewWindow` (Tauri denies new windows by default,
+and an allowance would put remote content in a LinSCP-labelled window that
+capability globs such as `main*` already cover), and that the shipped pages hold
+no `window.open`, `location.href =`, `location.assign(` or `location.replace(`
+sink; and `source/gui/tests/ClientTest.js` drives a launch answer carrying both
+fields through the built page and requires text, no opened window and an unmoved
+document. The packaged Android smoke then drives a real `location.href`
+assignment and a real `window.open` through the installed APK's WebView and
+requires the document, its Tauri transport and the single page target to be
+unchanged afterwards
+([run 46357101089](https://github.com/unsubstantiation/LinSCP/actions/runs/46357101089)),
+and the packaged Linux and Windows smokes ran the same build again with the guard
+registered
+([run 46358255208](https://github.com/unsubstantiation/LinSCP/actions/runs/46358255208)).
+
 **Proxy policy.** Malformed explicit localhost policy and malformed, zero or
 out-of-range proxy ports are rejected rather than silently becoming "bypass
 localhost" or port 1080, and a failing proxy is tested not to fall back to a
@@ -92,9 +131,19 @@ Local-command proxy templates still execute a shell by design; the destination
 substituted into them rejects shell metacharacters.
 
 **Limits.** No production KDC or identity provider, no Windows Active Directory
-join, no physical Android device, no independent review of delegated credential
-handling, and no packaged desktop test that drives hostile navigation through the
-WebView itself: the packaged desktop smokes interact through the accessibility
-tree and window system, so DOM-level rendering assertions run against the built
-page in jsdom and in the packaged Android WebView. Local-attacker isolation
+join, no physical Android device, and no independent review of delegated
+credential handling. Hostile navigation is driven through a real packaged WebView
+on Android only. Neither desktop engine offers a channel into a packaged release
+build, and both were probed rather than assumed: WebKitGTK published no
+inspectable page for `WEBKIT_INSPECTOR_SERVER`, and WebView2 never opened
+`--remote-debugging-port`, because wry passes its own browser arguments and those
+override `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`
+([probe run 46356111870](https://github.com/unsubstantiation/LinSCP/actions/runs/46356111870)).
+Opening either channel would mean shipping an inspectable, devtools-enabled
+WebView - trading the product's own boundary for a test - so on Linux and Windows
+the guard rests on the layers above, plus packaged smokes showing that the bundled
+document and its `blob:` downloads still work with the plugin registered. For the
+same reason DOM-level rendering assertions run against the built page in jsdom and
+in the packaged Android WebView, while the packaged desktop smokes interact
+through the accessibility tree and the window system. Local-attacker isolation
 (another process with the same user's rights) is out of scope of everything above.
