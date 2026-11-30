@@ -67,6 +67,26 @@ CASE_SOURCES = {
     # their behaviour is asserted by node against the built bundle instead of
     # through a page that would only reach the parts jsdom can run.
     "ui-transport": "ui/tests/TransportAndPlatform.test.mjs",
+    # The same bundle's other suites, in the same `node --test tests/*.test.mjs`
+    # step every job runs: the remote-desktop viewer's frames, wire encoding,
+    # input translation and session, the terminal's renderer and input, the
+    # shared server monitor, the lazy-loaded editor bundle and the packaged
+    # page's embedded key-session dialog. Until these were registered no row
+    # could cite 129 cases that run in all three jobs.
+    "ui-desktop-frame": "ui/tests/DesktopFrameRenderer.test.mjs",
+    "ui-desktop-input": "ui/tests/DesktopInput.test.mjs",
+    "ui-editor": "ui/tests/Editor.test.mjs",
+    "ui-kdrive-events": "ui/tests/KDriveEvents.test.mjs",
+    "ui-kdrive-frames": "ui/tests/KDriveFramePipeline.test.mjs",
+    "ui-kdrive-decoder": "ui/tests/KDriveImageDecoder.test.mjs",
+    "ui-kdrive-input": "ui/tests/KDriveInput.test.mjs",
+    "ui-kdrive-queue": "ui/tests/KDriveInputQueue.test.mjs",
+    "ui-kdrive-message": "ui/tests/KDriveViewerMessage.test.mjs",
+    "ui-kdrive-session": "ui/tests/KDriveViewerSession.test.mjs",
+    "ui-key-session": "ui/tests/KeySessionBuild.test.mjs",
+    "ui-server-monitor": "ui/tests/ServerMonitor.test.mjs",
+    "ui-terminal-input": "ui/tests/TerminalInput.test.mjs",
+    "ui-terminal-renderer": "ui/tests/TerminalRenderer.test.mjs",
     "android-emulator": "tools/android_emulator_smoke.mjs",
     # The service's own Rust tests drive the same dispatch the three hosts call,
     # so a handler they share (the drop endpoints, remote delete) is evidenced
@@ -445,8 +465,8 @@ def check_capabilities(inventory, errors, root=ROOT):
                 if suite in ("gui", "gui-localization"):
                     # The JS harness calls check('description', condition).
                     expression = r"check\(\s*['\"]" + re.escape(case) + r"['\"]"
-                elif suite == "ui-transport":
-                    # The bundle's own suite is node:test, so a case is a test().
+                elif suite.startswith("ui-"):
+                    # The bundle's own suites are node:test, so a case is a test().
                     expression = r"\btest\(\s*['\"]" + re.escape(case) + r"['\"]"
                 elif suite == "android-emulator":
                     expression = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
@@ -530,7 +550,7 @@ def case_links(row):
         for case in cases:
             if suite in ('gui', 'gui-localization'):
                 pattern = r"check\(\s*['\"]" + re.escape(case) + r"['\"]"
-            elif suite == 'ui-transport':
+            elif suite.startswith('ui-'):
                 pattern = r"\btest\(\s*['\"]" + re.escape(case) + r"['\"]"
             elif suite == 'android-emulator':
                 pattern = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
