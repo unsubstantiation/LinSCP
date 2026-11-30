@@ -2681,7 +2681,7 @@
       "id": "transfer.desktop-queue",
       "area": "Transfers",
       "status": "verified",
-      "notes": "GUI task queue supports pause, SIGINT cancel, retry and queue reordering (/api/queue/priority) with private staging for browser uploads. the retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "GUI task queue supports pause, SIGINT cancel, retry and queue reordering (/api/queue/priority) with private staging for browser uploads. The retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry). Pausing, resuming and a cleanup that failed are also driven by service on Linux and Windows, where a stage that could not be cleaned stays visible and cannot be retried into a partial state. The reorder endpoint the page posts to (/api/queue/priority) has no case of its own behind the route table and the page's post: driving it against a real queue is what would close that, and until then the reordering half of this row rests on the page alone. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -2689,14 +2689,20 @@
       "checks": {
         "gui": [
           "prioritizeTask posts to /api/queue/priority"
+        ],
+        "service": [
+          "queue_cancel_cleanup_failure_remains_visible_and_cannot_retry_partial_stage",
+          "drop_batch_isolation_saf_source_uri_and_external_editor_close_and_teardown"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -2907,7 +2913,7 @@
       "id": "sync.conflict-ui",
       "area": "Synchronization",
       "status": "verified",
-      "notes": "Both-direction sync exposes -conflict=skip|local|remote|newer in the CLI and interactive conflict-policy resolution controls in the GUI synchronize preview. the retired GUI harness, live-sftp, and unit were cited here before the B-suite triage but are not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Both-direction sync exposes -conflict=skip|local|remote|newer in the CLI and interactive conflict-policy resolution controls in the GUI synchronize preview. The retired GUI harness, live-sftp and unit were cited here before the B-suite triage but are not runnable (see the suite registry). The policy is also planned and run without the page: engine-sftp drives a bidirectional synchronize through each conflict policy on all three platforms, engine-sync decides what an unreported server timestamp means in a bidirectional plan, and service refuses a preview whose listing contains an entry that would escape its directory (Linux and Windows). The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-engine/src/sync_planner.rs",
         "crates/linscp-engine/src/script.rs",
@@ -2917,17 +2923,34 @@
       "checks": {
         "gui": [
           "conflict resolution updates sync preview payload"
+        ],
+        "engine-sftp": [
+          "test_synchronize_conflict_policy_and_keepuptodate"
+        ],
+        "engine-sync": [
+          "an_unreported_timestamp_is_not_the_epoch_in_a_bidirectional_plan"
+        ],
+        "service": [
+          "search_and_sync_refuse_unsafe_server_entries_and_bound_remote_reads"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "engine-sftp",
+          "engine-sync",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "engine-sftp",
+          "engine-sync",
+          "service"
         ],
         "android": [
-          "gui"
+          "gui",
+          "engine-sftp",
+          "engine-sync"
         ]
       }
     },
@@ -3154,7 +3177,7 @@
       "id": "sessions.folder-tree",
       "area": "Sessions/configuration",
       "status": "verified",
-      "notes": "Slash-delimited session names form a folder hierarchy supporting 'sessions folders', 'sessions <folder>/', 'rmsession -folder' and folder grouping/deletion in the GUI site manager. script and unit were cited here before the B-suite triage but are not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Slash-delimited session names form a folder hierarchy supporting 'sessions folders', 'sessions <folder>/', 'rmsession -folder' and folder grouping/deletion in the GUI site manager. Script and unit were cited here before the B-suite triage but are not runnable (see the suite registry). The deletion the page posts is also driven against the real store by service on Linux and Windows: a `folder` that is not a boolean is refused, a folder that does not exist is refused, and deleting a folder keeps the same-named site and every other folder. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-engine/src/session_store.rs",
         "crates/linscp-engine/src/script.rs",
@@ -3165,14 +3188,19 @@
         "gui": [
           "site manager renders folder header for slash-delimited site",
           "deleting a site folder posts folder:true"
+        ],
+        "service": [
+          "session_folder_deletion_keeps_same_named_site_and_other_folders"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -3422,7 +3450,7 @@
       "id": "security.ssh-jump-hosts",
       "area": "Security/authentication",
       "status": "verified",
-      "notes": "Scoped native SSH jump-host support: Tunnel=1 plus TunnelHostName/PortNumber/UserName/Password/PublicKeyFile/Passphrase/HostKey creates an authenticated direct-tcpip channel for an SFTP/SCP/SSH destination. An in-memory channel joins the independent transports by default. When a local port is explicitly requested, the temporary loopback listener checks the pre-reserved client source endpoint. The jump resolves the destination, inherits the proxy and has its own credentials/key check; destination keys retain their original host/port identity. Passwords/passphrases are encrypted at rest when explicitly saved, masked in logs, absent from GUI process arguments/status and isolated per child environment. The GUI offers separate key challenges and credential-saving controls; queued operations and -shell retain the tunnel. Tests exercise exact bytes, refusals, interrupted staging and cleanup. This does not claim GSSAPI or non-SSH tunnel support. Changed keys have an explicit warning; per-hop Remember choices persist independently, without saving transient credentials or globally caching a tab-only pin. Slow/backpressured I/O, forwarding timeout and process cancellation are covered too. TunnelPasswordPlain/TunnelPassphrasePlain aliases are accepted, encrypted at rest and censored in logs; this is not encrypted upstream password import. Exec/shell callbacks retain output and exit status through coalesced channel/transport closure, but only publish a status after authenticated EOF/close; repeated direct/tunneled stdout/stderr/exit-7 and deliberately truncated-status fixtures cover this boundary. the retired GUI harness, live-tunnel, script, and unit were cited here before the B-suite triage but are not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Scoped native SSH jump-host support: Tunnel=1 plus TunnelHostName/PortNumber/UserName/Password/PublicKeyFile/Passphrase/HostKey creates an authenticated direct-tcpip channel for an SFTP/SCP/SSH destination. An in-memory channel joins the independent transports by default. When a local port is explicitly requested, the temporary loopback listener checks the pre-reserved client source endpoint. The jump resolves the destination, inherits the proxy and has its own credentials/key check; destination keys retain their original host/port identity. Passwords/passphrases are encrypted at rest when explicitly saved, masked in logs, absent from GUI process arguments/status and isolated per child environment. The GUI offers separate key challenges and credential-saving controls; queued operations and -shell retain the tunnel. Tests exercise exact bytes, refusals, interrupted staging and cleanup. This does not claim GSSAPI or non-SSH tunnel support. Changed keys have an explicit warning; per-hop Remember choices persist independently, without saving transient credentials or globally caching a tab-only pin. Slow/backpressured I/O, forwarding timeout and process cancellation are covered too. TunnelPasswordPlain/TunnelPassphrasePlain aliases are accepted, encrypted at rest and censored in logs; this is not encrypted upstream password import. Exec/shell callbacks retain output and exit status through coalesced channel/transport closure, but only publish a status after authenticated EOF/close; repeated direct/tunneled stdout/stderr/exit-7 and deliberately truncated-status fixtures cover this boundary. The retired GUI harness, live-tunnel, script and unit were cited here before the B-suite triage but are not runnable (see the suite registry). The forwarding this row describes is also driven without the page: proto-tunnel's relay cases run in every job and pin that a requested local port streams both directions, shuts down when its handle is dropped and is not an open proxy, and that a tunnel specification's ports and bracketed IPv6 hosts are parsed strictly rather than guessed. Service adds, on Linux and Windows, that copying a site keeps its tunnel credentials and that a private key a stored tunnel still names cannot be deleted out from under it.",
       "source": [
         "crates/linscp-proto/src/tunnel.rs",
         "crates/linscp-engine/src/session_store.rs",
@@ -3438,17 +3466,30 @@
           "host-key confirmation carries the tunnel role",
           "a new site resets and disables SSH tunnel fields",
           "changed tunnel keys carry a prominent warning and do not default to remember"
+        ],
+        "proto-tunnel": [
+          "local_forward_relay_streams_both_directions_and_shuts_down_on_drop",
+          "local_forward_relay_is_not_an_open_proxy",
+          "tunnel_spec_parser_enforces_strict_ports_and_ipv6_brackets"
+        ],
+        "service": [
+          "copied_session_preserves_secrets_and_blocks_tunnel_key_deletion"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "proto-tunnel",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "proto-tunnel",
+          "service"
         ],
         "android": [
-          "gui"
+          "gui",
+          "proto-tunnel"
         ]
       }
     },
@@ -3561,7 +3602,7 @@
       "id": "gui.commander-panes-tabs",
       "area": "GUI",
       "status": "verified",
-      "notes": "The browser renders local/remote panes and session tabs and routes Commander function keys.",
+      "notes": "The browser renders local/remote panes and session tabs and routes Commander function keys. The documents the panes and tabs are rendered from are also driven by service on Linux and Windows: the local roots, the stored sessions with their folders, and the tab list an opened workspace adopts with its active tab, where an action the host cannot perform fails closed rather than half-applying. The function-key routing itself is the page's, and the Android job does not run the service suite.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -3571,14 +3612,20 @@
           "boot listed the local pane",
           "boot listed the remote pane",
           "function-key strip exposes all ten Commander actions"
+        ],
+        "service": [
+          "service_dispatches_status_roots_sessions_and_importers",
+          "workspace_round_trip_and_unavailable_actions_fail_closed"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -3623,7 +3670,7 @@
       "id": "gui.sync-preview",
       "area": "GUI",
       "status": "verified",
-      "notes": "The preview renders planned actions in the catalogs' own words, posts the chosen comparison on run, and offers a mirror that is one-way and says it deletes.",
+      "notes": "The preview renders planned actions in the catalogs' own words, posts the chosen comparison on run, and offers a mirror that is one-way and says it deletes. The plan the page renders is the engine planner's, whose unsafe-entry and unreported-timestamp decisions are cases on all three platforms, and the conflict policy a comparison chooses is driven end to end by engine-sftp there too. The preview route itself is driven by service on Linux and Windows: a server entry that would escape its directory is refused before anything is deleted, and with no connected tab the preview and the run both refuse instead of reporting success.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -3634,17 +3681,36 @@
           "the chosen comparison is posted with the plan",
           "a mirror is one-way",
           "the mirror choice reaches the backend"
+        ],
+        "service": [
+          "search_and_sync_refuse_unsafe_server_entries_and_bound_remote_reads",
+          "unsupported_operations_never_report_success_or_write_files"
+        ],
+        "engine-sync": [
+          "unsafe_sync_entry_names_are_refused",
+          "an_unreported_timestamp_is_not_the_epoch_in_a_bidirectional_plan"
+        ],
+        "engine-sftp": [
+          "test_synchronize_conflict_policy_and_keepuptodate"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service",
+          "engine-sync",
+          "engine-sftp"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service",
+          "engine-sync",
+          "engine-sftp"
         ],
         "android": [
-          "gui"
+          "gui",
+          "engine-sync",
+          "engine-sftp"
         ]
       }
     },
@@ -3678,7 +3744,7 @@
       "id": "gui.pane-drag",
       "area": "GUI",
       "status": "verified",
-      "notes": "Dragging a selected item (a file or a folder) between panes queues exactly those names; same-pane drops do nothing. The gesture is pointer-driven because the packaged window consumes HTML5 drag-and-drop; an operating-system drop onto the window keeps the native path entry below.",
+      "notes": "Dragging a selected item (a file or a folder) between panes queues exactly those names; same-pane drops do nothing. The gesture is pointer-driven because the packaged window consumes HTML5 drag-and-drop; an operating-system drop onto the window keeps the native path entry below. What the gesture queues is also driven by service on Linux and Windows: a local copy is queued with the names the page sent, and a destination that is taken answers with a conflict instead of overwriting. The Android job does not run the service suite, so the gesture's own evidence there is the page.",
       "source": [
         "ui/src/index.ts",
         "source/gui/web/index.html"
@@ -3690,14 +3756,19 @@
           "the pointer drag carries the dragged name and both panes",
           "Escape cancels the drag and queues nothing",
           "a same-pane drop does not queue anything"
+        ],
+        "service": [
+          "local_file_copy_is_queued_and_conflicts_are_not_overwritten"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -3708,7 +3779,7 @@
       "id": "gui.desktop-file-drop",
       "area": "GUI",
       "status": "verified",
-      "notes": "A desktop File is staged under an authenticated request with exact bytes and a remote destination. the retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "A desktop File is staged under an authenticated request with exact bytes and a remote destination. The retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry). The staging the page posts into is also driven by service on Linux and Windows: a drop is staged through the same endpoint whichever host asks for it, and a protocol that cannot take the upload says so without orphaning the rest of the batch. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -3716,14 +3787,20 @@
       "checks": {
         "gui": [
           "desktop file bytes are queued for remote upload"
+        ],
+        "service": [
+          "desktop_drops_are_saved_by_the_same_endpoint_in_every_app",
+          "drop_staging_preserves_protocol_refusals_without_orphaning_batch"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -3784,7 +3861,7 @@
       "id": "gui.desktop-folder-drop",
       "area": "GUI",
       "status": "verified",
-      "notes": "Entry/handle recursion queues nested files and empty directories; parent creation is idempotent, paths validated. the retired GUI harness and live-dav were cited here before the B-suite triage but are not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Entry/handle recursion queues nested files and empty directories; parent creation is idempotent, paths validated. The retired GUI harness and live-dav were cited here before the B-suite triage but are not runnable (see the suite registry). A folder drop is also driven by service on Linux and Windows: the drop-dir endpoint saves a directory into the active local directory, one batch's entries are isolated from the next, and an entry whose destination is taken is reported in the answer's conflicts instead of being overwritten. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts",
@@ -3794,14 +3871,20 @@
         "gui": [
           "desktop folders and empty subfolders are queued in order",
           "file system handles retain the directory of their file"
+        ],
+        "service": [
+          "desktop_drops_are_saved_by_the_same_endpoint_in_every_app",
+          "drop_batch_isolation_saf_source_uri_and_external_editor_close_and_teardown"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -3812,7 +3895,7 @@
       "id": "gui.desktop-drop-compatibility",
       "area": "GUI",
       "status": "verified",
-      "notes": "FileSystemEntry, FileSystemHandle and plain File drops preserve nested paths and empty folders across both remote and local panes with path-traversal rejection. the retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "FileSystemEntry, FileSystemHandle and plain File drops preserve nested paths and empty folders across both remote and local panes with path-traversal rejection. The retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry). Both panes' endpoints are also driven by service on Linux and Windows, where the same drop is saved by the same endpoint whichever host asks, batches are isolated from one another, and a conflicting entry is reported rather than overwritten. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -3822,14 +3905,20 @@
           "desktop folders and empty subfolders are queued in order",
           "file system handles retain the directory of their file",
           "dropping a folder on the local pane calls /api/local/drop-dir and /api/local/drop"
+        ],
+        "service": [
+          "desktop_drops_are_saved_by_the_same_endpoint_in_every_app",
+          "drop_batch_isolation_saf_source_uri_and_external_editor_close_and_teardown"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -3840,7 +3929,7 @@
       "id": "gui.desktop-local-drop",
       "area": "GUI",
       "status": "verified",
-      "notes": "Dropping files or folders from the desktop onto the local pane saves them into the active local directory via /api/local/drop and /api/local/drop-dir with path confinement. the retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Dropping files or folders from the desktop onto the local pane saves them into the active local directory via /api/local/drop and /api/local/drop-dir with path confinement. The retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry). The local pane's two endpoints are also driven by service on Linux and Windows: a native window's drop names paths the backend then reads for itself, a folder is saved through the drop-dir endpoint, and a destination that is taken or a path that is not confined is refused with the conflict named in the answer. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -3848,14 +3937,20 @@
       "checks": {
         "gui": [
           "dropping a folder on the local pane calls /api/local/drop-dir and /api/local/drop"
+        ],
+        "service": [
+          "desktop_drops_are_saved_by_the_same_endpoint_in_every_app",
+          "a_native_window_drop_names_paths_and_the_backend_reads_them"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -3919,7 +4014,7 @@
       "id": "editing.remote-editor",
       "area": "Editing/search",
       "status": "verified",
-      "notes": "The in-page CodeMirror editor uses conditional reads and overwrites for WebDAV and S3, relying on strong ETags and server enforcement. Existing-file replacement is refused on protocols without conditional writes; creating a new remote file requires exclusive creation. Save As binds approval to the destination validator. Local and provider editing have separate guarantees. Loopback server tests do not certify all servers; see synchronization-editing.md.",
+      "notes": "The in-page CodeMirror editor uses conditional reads and overwrites for WebDAV and S3, relying on strong ETags and server enforcement. Existing-file replacement is refused on protocols without conditional writes; creating a new remote file requires exclusive creation. Save As binds approval to the destination validator. Local and provider editing have separate guarantees. Loopback server tests do not certify all servers; see synchronization-editing.md. The conditional save is also driven without the page: service refuses a stale, recreated, weak or unsupported validator and a create-only save whose destination was taken or whose original was deleted (Linux and Windows), and engine-editor refuses a save that would overwrite a file changed on the server while the editor was open (Linux and Android, where its cases are #[cfg(unix)]).",
       "source": [
         "crates/linscp-engine/src/editor.rs",
         "crates/linscp-engine/src/script.rs",
@@ -3931,17 +4026,28 @@
           "remote save sent the opened strong validator",
           "the editor mounts with line numbers and a code surface",
           "Ctrl+S in the editor saves the file"
+        ],
+        "service": [
+          "editor_conditional_versions_refuse_stale_recreated_weak_and_unsupported_replacements",
+          "editor_create_only_refuses_racing_destination_and_deleted_original"
+        ],
+        "engine-editor": [
+          "edit_monitor_refuses_to_overwrite_a_file_that_changed_on_the_server"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service",
+          "engine-editor"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
-          "gui"
+          "gui",
+          "engine-editor"
         ]
       }
     },
@@ -3949,7 +4055,7 @@
       "id": "editing.local-editor",
       "area": "Editing/search",
       "status": "verified",
-      "notes": "The in-page editor is a CodeMirror 6 view bundled into the page the same way; the dialog and the save rules are unchanged. GUI reads text and saves locally with a conflict check and atomic replace; symlinks are refused. Opening and saving through the browser editor are exercised by gui on all three platforms. Line-ending normalisation on upload belongs to the CLI edit path, not to the browser editor this row describes.",
+      "notes": "The in-page editor is a CodeMirror 6 view bundled into the page the same way; the dialog and the save rules are unchanged. GUI reads text and saves locally with a conflict check and atomic replace; symlinks are refused. Opening and saving through the browser editor are exercised by gui on all three platforms, and by service on Linux and Windows: the conflict stamp, the atomic replace, a rename and the backup save directory are driven against real files, and the same read, save, stale-refusal and create-only contract is driven through the provider storage bridge. The Android job does not run the service suite, so its citation there stays the page. Line-ending normalisation on upload belongs to the CLI edit path, not to the browser editor this row describes.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/editor.ts"
@@ -3960,14 +4066,20 @@
           "local save posts the content and conflict timestamp",
           "the editor mounts with line numbers and a code surface",
           "Ctrl+S in the editor saves the file"
+        ],
+        "service": [
+          "local_and_dual_local_navigation_editor_conflict_rename_overwrite_and_backup_save_dir",
+          "saf_editor_reads_and_saves_through_the_bridge"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -3978,7 +4090,7 @@
       "id": "editing.filename-and-content-search",
       "area": "Editing/search",
       "status": "verified",
-      "notes": "Filename search and bounded literal UTF-8 content search skip binary/oversized files and cap the scan. Both modes and their scanned/skipped reporting are exercised by gui on all three platforms; the binary and oversized-file skips are decided by the service and surfaced in the counts this suite checks.",
+      "notes": "Filename search and bounded literal UTF-8 content search skip binary/oversized files and cap the scan. Both modes and their scanned/skipped reporting are exercised by gui on all three platforms; the binary and oversized-file skips are decided by the service, which service also drives directly on Linux and Windows: a name-only scan lists one match, a content scan reports what it skipped, a failed or oversized read is charged to the total budget instead of being dropped, a subtree the mask excludes is not scanned, and a listing entry that would escape its directory is refused. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs"
       ],
@@ -3988,14 +4100,21 @@
           "filename search stays in name-only mode",
           "content search posts its literal query",
           "content search reports scanned and skipped files"
+        ],
+        "service": [
+          "search_and_sync_refuse_unsafe_server_entries_and_bound_remote_reads",
+          "remote_search_charges_failed_oversized_reads_to_total_budget",
+          "local_and_saf_search_prune_excluded_subtrees_and_dav_rename_logs_mv_xml"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -4274,7 +4393,7 @@
       "id": "desktop.file-manager-drops",
       "area": "Desktop integration",
       "status": "verified",
-      "notes": "Desktop file and folder drops work on both the remote pane (queued upload) and the local pane (atomic local save) with traversal rejection. the retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Desktop file and folder drops work on both the remote pane (queued upload) and the local pane (atomic local save) with traversal rejection. The retired GUI harness was cited here before the B-suite triage but is not runnable (see the suite registry). Both panes are also driven by service on Linux and Windows: the same endpoint saves a file manager's drop in every host, the backend reads the named paths itself rather than trusting bytes from the page, and a path that is not confined or a destination that is taken is refused with the conflict named. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -4282,14 +4401,20 @@
       "checks": {
         "gui": [
           "dropping a folder on the local pane calls /api/local/drop-dir and /api/local/drop"
+        ],
+        "service": [
+          "desktop_drops_are_saved_by_the_same_endpoint_in_every_app",
+          "a_native_window_drop_names_paths_and_the_backend_reads_them"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -5276,7 +5401,7 @@
       "id": "sessions.workspaces",
       "area": "Sessions/configuration",
       "status": "verified",
-      "notes": "Named workspaces are stored in workspaces.json beside sessions.ini (0600, fsynced and atomically replaced) and restore the tabs in order with the saved active tab and both pane paths. An entry is either a local tab with its two directories or a remote tab; a tab that came from a stored site records only the site name and is resolved from sessions.ini on every open, so the site's password encryption, pinned host key and tunnel policy stay authoritative. An ad-hoc tab is saved as a snapshot with password, tunnel password, tunnel passphrase and site name removed. Each tab opens independently: a deleted or renamed site, a missing local directory or a host-key challenge is reported in 'failed' without stopping the others, and a challenge is parked in the normal host-key table for the user to verify. A local site can be saved directly, since the console client has no local transport. The dialog and the API are exercised by gui on Linux, Windows and Android. Reopening a workspace whose site was renamed, or whose local directory has gone, is covered by the service test workspace_round_trip_and_unavailable_actions_fail_closed, which runs on Linux and in the Windows workspace run; no real Android device is exercised.",
+      "notes": "Named workspaces are stored in workspaces.json beside sessions.ini (0600, fsynced and atomically replaced) and restore the tabs in order with the saved active tab and both pane paths. An entry is either a local tab with its two directories or a remote tab; a tab that came from a stored site records only the site name and is resolved from sessions.ini on every open, so the site's password encryption, pinned host key and tunnel policy stay authoritative. An ad-hoc tab is saved as a snapshot with password, tunnel password, tunnel passphrase and site name removed. Each tab opens independently: a deleted or renamed site, a missing local directory or a host-key challenge is reported in 'failed' without stopping the others, and a challenge is parked in the normal host-key table for the user to verify. A local site can be saved directly, since the console client has no local transport. The dialog and the API are exercised by gui on Linux, Windows and Android. Reopening a workspace whose site was renamed, or whose local directory has gone, is covered by the service test workspace_round_trip_and_unavailable_actions_fail_closed, which runs on Linux and in the Windows workspace run, as are the save, the rename, the open that adopts the stored active tab, an action the host cannot perform failing closed rather than half-applying, and a corrupt store that is not overwritten; no real Android device is exercised, and the Android job does not run the service suite.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -5287,14 +5412,21 @@
           "saving a workspace posts its name",
           "opening a workspace posts its name and adopts its active tab",
           "deleting a workspace posts its name"
+        ],
+        "service": [
+          "workspace_round_trip_and_unavailable_actions_fail_closed",
+          "touch_local_copy_session_rename_workspaces_sync_perms_and_cleanup_work",
+          "corrupt_bookmarks_and_workspaces_are_not_overwritten"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -5305,7 +5437,7 @@
       "id": "gui.bookmarks",
       "area": "GUI",
       "status": "verified",
-      "notes": "A bookmark names a directory of one panel and nothing else: no session, password, host key or command. Both panels have a bookmark menu and dialog in the Commander; the lists are stored per user in bookmarks.json beside sessions.ini (0600, fsynced, atomically replaced), with duplicate names updating the directory instead of adding a row. A local bookmark is resolved through the same home-directory jail as every other local path, and a bookmark record with a control character, an empty field or a duplicate name is ignored when the file is read rather than hiding the good entries. Adding, jumping to and deleting a bookmark are exercised through the HTTP API and the browser dialog. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "A bookmark names a directory of one panel and nothing else: no session, password, host key or command. Both panels have a bookmark menu and dialog in the Commander; the lists are stored per user in bookmarks.json beside sessions.ini (0600, fsynced, atomically replaced), with duplicate names updating the directory instead of adding a row. A local bookmark is resolved through the same home-directory jail as every other local path, and a bookmark record with a control character, an empty field or a duplicate name is ignored when the file is read rather than hiding the good entries. Adding, jumping to and deleting a bookmark are exercised through the HTTP API and the browser dialog. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry). The store behind the dialog is also driven by service on Linux and Windows: both panels in one save, a create-only save that refuses a racing destination, a corrupt file that is not overwritten, the reorder the dialog posts, and bookmarks that are encrypted at rest and unreadable while the container is locked. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -5319,14 +5451,22 @@
           "bookmark names are inserted as text, not markup",
           "bookmarkSearchInput filters visible bookmark rows without mutating total count",
           "reorderBookmark posts side, name, and direction to /api/bookmarks/reorder and updates order"
+        ],
+        "service": [
+          "desktop_container_bookmarks_are_encrypted_and_locked",
+          "hostkeys_session_url_paired_bookmarks_and_create_only_save_work",
+          "corrupt_bookmarks_and_workspaces_are_not_overwritten",
+          "drop_staging_bounds_search_filters_custom_prompts_and_bookmark_reorder"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -5373,7 +5513,7 @@
       "id": "sessions.import",
       "area": "Sessions/configuration",
       "status": "verified",
-      "notes": "Upstream imports sites from other clients; the Linux build reads the two clients that exist here: an OpenSSH client configuration (~/.ssh/config or a named file) and FileZilla's sitemanager.xml. The scan lists names, hosts, ports and users without any password; a Host line with a wildcard, a Match block or an Include is reported as skipped instead of importing a site nobody configured. A FileZilla password is decoded from its base64 and encrypted with sessions.key exactly as savesession stores one, the key file is created 0600 when absent, and DOCTYPE/entity declarations, malformed XML, control characters and an unknown FileZilla protocol are refused with the reason, and its explicit-TLS (3) and implicit-TLS (4) protocols become the ftpes:// and ftps:// sites the site form now represents. Imported sections merge into sessions.ini without rewriting unrelated comments or sites; an existing name is kept unless the caller asks to overwrite. The HTTP API, the dialog and the parser are covered by named cases. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Upstream imports sites from other clients; the Linux build reads the two clients that exist here: an OpenSSH client configuration (~/.ssh/config or a named file) and FileZilla's sitemanager.xml. The scan lists names, hosts, ports and users without any password; a Host line with a wildcard, a Match block or an Include is reported as skipped instead of importing a site nobody configured. A FileZilla password is decoded from its base64 and encrypted with sessions.key exactly as savesession stores one, the key file is created 0600 when absent, and DOCTYPE/entity declarations, malformed XML, control characters and an unknown FileZilla protocol are refused with the reason, and its explicit-TLS (3) and implicit-TLS (4) protocols become the ftpes:// and ftps:// sites the site form now represents. Imported sections merge into sessions.ini without rewriting unrelated comments or sites; an existing name is kept unless the caller asks to overwrite. The HTTP API, the dialog and the parser are covered by named cases. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry). The scan and the import are also driven against the real store by service on Linux and Windows: a scan lists names, hosts, ports and users and no password, an unsupported OpenSSH pattern is skipped with its reason while a selected private key is still protected, uploaded content is scanned the way a file on disk is, and only the ticked entries are saved. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -5385,14 +5525,21 @@
           "the import scan never lists a password",
           "importing posts only the ticked sites and the overwrite choice",
           "a finished import reloads the stored site list"
+        ],
+        "service": [
+          "session_import_scans_without_secrets_checks_source_and_saves_selected_entries",
+          "session_import_uploaded_content_scans_imports_and_omits_external_host_keys",
+          "openssh_import_skips_unsupported_patterns_and_protects_selected_private_key"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -5403,7 +5550,7 @@
       "id": "sessions.tls-schemes",
       "area": "Sessions/configuration",
       "status": "verified",
-      "notes": "The Commander keeps upstream's two TLS spellings apart: 'ftpes://' is FTP with explicit TLS (stored as protocol=ftp plus ftps=3, port 21) and 'ftps://' is implicit TLS (ftps=1, port 990). A stored site is shown and connected with the scheme its mode means, the site form offers both and moves the port to the scheme's default while the port is still a default, a save writes the console client's own shape back through 'savesession -protocol/-rawsettings' (a TLS site gains no tunnel setting it never had), and a FileZilla import maps its TLS protocols 3 and 4 to explicit and implicit TLS. A mode the client does not recognise leaves the site on plain FTP rather than inventing a scheme, and the generated session URL uses the same scheme. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "The Commander keeps upstream's two TLS spellings apart: 'ftpes://' is FTP with explicit TLS (stored as protocol=ftp plus ftps=3, port 21) and 'ftps://' is implicit TLS (ftps=1, port 990). A stored site is shown and connected with the scheme its mode means, the site form offers both and moves the port to the scheme's default while the port is still a default, a save writes the console client's own shape back through 'savesession -protocol/-rawsettings' (a TLS site gains no tunnel setting it never had), and a FileZilla import maps its TLS protocols 3 and 4 to explicit and implicit TLS. A mode the client does not recognise leaves the site on plain FTP rather than inventing a scheme, and the generated session URL uses the same scheme. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry). The scheme a spelling means is decided without the page as well: engine-url-raw pins 'ftps://' to port 990 and 'ftpes://' to port 21 with raw ftps=3, and service-tabs pins the translation the form's choice depends on - 'explicit' to raw ftps=3 and 'implicit' to ftps=1, with the TLS version bounds, the certificate files and a pinned public key beside them, and a mode it does not recognise refused rather than translated; both suites run in every job. Service adds the session document a parsed URL produces and the preservation of a stored implicit-TLS site through export and import on Linux and Windows, which the Android job does not run.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts",
@@ -5413,17 +5560,36 @@
         "gui": [
           "the site form offers both TLS schemes",
           "a stored explicit-TLS site opens on FTP port 21"
+        ],
+        "engine-url-raw": [
+          "url_parser_enforces_schemes_ipv6_brackets_and_percent_encoding"
+        ],
+        "service": [
+          "hostkeys_session_url_paired_bookmarks_and_create_only_save_work",
+          "key_session_export_import_preserves_all_stored_session_aspects"
+        ],
+        "service-tabs": [
+          "gui_ftps_and_tls_fields_are_translated_and_fail_closed",
+          "gui_s3_ftp_and_tls_extended_fields_round_trip_and_validate"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "engine-url-raw",
+          "service",
+          "service-tabs"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "engine-url-raw",
+          "service",
+          "service-tabs"
         ],
         "android": [
-          "gui"
+          "gui",
+          "engine-url-raw",
+          "service-tabs"
         ]
       }
     },
@@ -5431,7 +5597,7 @@
       "id": "gui.preferences",
       "area": "GUI",
       "status": "verified",
-      "notes": "Upstream's Preferences dialog, as far as this client has settings to hold: the defaults a transfer starts from (mode, file mask, speed limit, resume, timestamps, newer-only, append, no-permissions, queue priority) and the two confirmations (overwrite, delete). The backend stores them in preferences.json under the configuration directory, 0600 and atomically written, so every browser on the account starts from the same values instead of its own localStorage; the transfer dialog and the F5/F6/queue paths read the same document. A save is a whole document with unknown keys and wrong types refused (a boolean is not a number, a speed is bounded, text has no control characters), while a hand-edited file that no longer validates falls back to the default per key rather than stopping the client. Restoring the defaults is an explicit action. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Upstream's Preferences dialog, as far as this client has settings to hold: the defaults a transfer starts from (mode, file mask, speed limit, resume, timestamps, newer-only, append, no-permissions, queue priority) and the two confirmations (overwrite, delete). The backend stores them in preferences.json under the configuration directory, 0600 and atomically written, so every browser on the account starts from the same values instead of its own localStorage; the transfer dialog and the F5/F6/queue paths read the same document. A save is a whole document with unknown keys and wrong types refused (a boolean is not a number, a speed is bounded, text has no control characters), while a hand-edited file that no longer validates falls back to the default per key rather than stopping the client. Restoring the defaults is an explicit action. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry). The document the dialog reads and posts is also driven by service on Linux and Windows: the whole document round-trips with the per-key defaults it carries, a locked container refuses the save and leaves the stored bytes untouched, and a document written by an older client without the newer fields still reads. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -5442,14 +5608,20 @@
           "saving preferences posts the whole document",
           "a saved preference is the default the transfer dialog shows",
           "restoring the defaults asks the backend to reset them"
+        ],
+        "service": [
+          "desktop_container_preferences_are_locked_and_survive_restart",
+          "preferences_keep_the_permission_mode_and_the_directory_timestamps"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -5460,7 +5632,7 @@
       "id": "gui.cleanup",
       "area": "GUI",
       "status": "verified",
-      "notes": "Upstream's Cleanup dialog: the data this client stores, listed one named location at a time - stored sessions, the encrypted-password key, the cached SSH host keys, workspaces, bookmarks, custom commands, preferences, pending file-manager uploads and the temporary copies of edited files - with the path each one has and whether it exists. The page names ids, never paths: the backend turns an id into a path from its own table, so a request cannot ask for a file of its choosing, the configuration directory itself is not a location, and an unknown id is refused. Only the ticked locations are removed, after an explicit confirmation that the endpoint also requires; a location that is already gone is not an error, and everything not ticked is left alone. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Upstream's Cleanup dialog: the data this client stores, listed one named location at a time - stored sessions, the encrypted-password key, the cached SSH host keys, workspaces, bookmarks, custom commands, preferences, pending file-manager uploads and the temporary copies of edited files - with the path each one has and whether it exists. The page names ids, never paths: the backend turns an id into a path from its own table, so a request cannot ask for a file of its choosing, the configuration directory itself is not a location, and an unknown id is refused. Only the ticked locations are removed, after an explicit confirmation that the endpoint also requires; a location that is already gone is not an error, and everything not ticked is left alone. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry). The location table, the removal of only the ticked ids and the confirmation the endpoint requires are also driven by service on Linux and Windows, against stored data that is encrypted, survives a restart and is untouched while the container is locked. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts"
@@ -5472,14 +5644,20 @@
           "check all clears the ticked locations first",
           "removing stored data posts the ticked ids and a confirmation",
           "a removed location stays listed but can no longer be ticked"
+        ],
+        "service": [
+          "desktop_container_cleanup_is_atomic_and_survives_restart",
+          "touch_local_copy_session_rename_workspaces_sync_perms_and_cleanup_work"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -5490,7 +5668,7 @@
       "id": "gui.remote-transfer",
       "area": "GUI",
       "status": "verified",
-      "notes": "Upstream's transfer between two servers: the remote selection is copied to another session, chosen from the other open remote tabs and the stored sites, into a directory and through an optional file mask (patterns separated by '|'). Copying inside the current session is the one case one server can do alone, so it is queued as 'cp' commands and the bytes never travel; any other target is a second connection, so the job downloads each file into a private temporary directory and uploads it from there, deleting the directory whatever happens and leaving no partial destination file. The target is resolved by id, the destination directory has to be absolute and free of control characters, the mask has to select at least one entry, and an entry name is validated before anything is queued. Progress, cancellation and retry are the queue's. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Upstream's transfer between two servers: the remote selection is copied to another session, chosen from the other open remote tabs and the stored sites, into a directory and through an optional file mask (patterns separated by '|'). Copying inside the current session is the one case one server can do alone, so it is queued as 'cp' commands and the bytes never travel; any other target is a second connection, so the job downloads each file into a private temporary directory and uploads it from there, deleting the directory whatever happens and leaving no partial destination file. The target is resolved by id, the destination directory has to be absolute and free of control characters, the mask has to select at least one entry, and an entry name is validated before anything is queued. Progress, cancellation and retry are the queue's. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry). The copy the dialog posts is also driven by service on Linux and Windows: a relative destination copies beside its source, an existing directory takes the source's leaf, an existing destination file and a directory that is not there are both refused without clobbering, and with no connected tab the copy route refuses instead of reporting success. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts",
@@ -5503,14 +5681,21 @@
           "a copy inside the current session is done by the server",
           "another session is copied through a temporary directory",
           "the copy posts the target, the directory and the mask"
+        ],
+        "service": [
+          "remote_copy_link_checksum_xml_and_save_permission_preservation",
+          "local_and_dual_local_checksum_multi_chmod_properties_and_copy",
+          "unsupported_operations_never_report_success_or_write_files"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
@@ -5521,7 +5706,7 @@
       "id": "gui.properties-and-rights",
       "area": "GUI",
       "status": "verified",
-      "notes": "Upstream's Properties dialog, for one entry or the whole selection: name, path, type, size, permissions, octal mode, owner, group and modification time, read from one 'stat'/'attr' round trip per entry rather than one dialog at a time (a local pane entry is read with the same shape). The dialog ends with the rights editor: a mode in octal or chmod's symbolic grammar applied to every selected entry, refused unless the mode validates, with the per-entry result reported. A recursive change is applied to a local directory tree by walking it; on the server it is refused rather than sent as an operand the client would read as a file name. Paths stay inside the pane they belong to. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry), so only gui is cited.",
+      "notes": "Upstream's Properties dialog, for one entry or the whole selection: name, path, type, size, permissions, octal mode, owner, group and modification time, read from one 'stat'/'attr' round trip per entry rather than one dialog at a time (a local pane entry is read with the same shape). The dialog ends with the rights editor: a mode in octal or chmod's symbolic grammar applied to every selected entry, refused unless the mode validates, with the per-entry result reported. A recursive change is applied to a local directory tree by walking it; on the server it is refused rather than sent as an operand the client would read as a file name. Paths stay inside the pane they belong to. gui-local was cited here before the B-suite triage but is not runnable (see the suite registry). The properties read and the rights change are also driven by service on Linux and Windows: one entry and a whole selection, a mode applied recursively over a directory tree, the same shape read back from a local pane entry, and with no connected tab a refusal that never reports success. The Android job does not run the service suite, so its citation there stays the page.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/index.ts",
@@ -5532,14 +5717,21 @@
           "the properties dialog names every selected entry",
           "the properties dialog offers a rights editor",
           "changing the rights posts the mode for the entry"
+        ],
+        "service": [
+          "local_and_dual_local_checksum_multi_chmod_properties_and_copy",
+          "recursive_chmod_dir_size_selective_sync_and_keepuptodate_options_work",
+          "unsupported_operations_never_report_success_or_write_files"
         ]
       },
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "service"
         ],
         "windows": [
-          "gui"
+          "gui",
+          "service"
         ],
         "android": [
           "gui"
