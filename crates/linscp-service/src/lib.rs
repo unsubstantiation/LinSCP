@@ -13127,10 +13127,7 @@ fn stage_offlineotp_tls_blob(
                 return Ok(format!("{LOCAL_VAULT_TLS_PREFIX}{id}"));
             }
             Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue,
-            Err(error) => {
-                let _ = std::fs::remove_file(&path);
-                return Err(error.to_string());
-            }
+            Err(error) => return Err(error.to_string()),
         }
     }
     Err(format!("Cannot allocate a unique encrypted {label} file."))
@@ -21897,6 +21894,10 @@ mod tests {
         }
     }
 
+    // This fixture renames the staging directory while its source file is
+    // open. Windows denies that rename; other cleanup-failure tests exercise
+    // Windows without relying on Unix directory rename semantics.
+    #[cfg(not(windows))]
     #[tokio::test]
     async fn queue_completed_upload_cleanup_failure_is_not_transfer_failure_or_retryable() {
         let tmp = tempfile::tempdir().unwrap();

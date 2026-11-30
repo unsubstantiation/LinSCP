@@ -1669,7 +1669,21 @@ fn unique_local_target(target: &Path) -> PathBuf {
 pub fn remove_path_any(path: &Path) -> Result<(), String> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Windows reports ERROR_PATH_NOT_FOUND both for an absent path and
+            // for a non-directory ancestor. Only the former is safe to treat
+            // as already removed. Walk up until an existing directory is found.
+            let mut ancestor = path.parent();
+            while let Some(parent) = ancestor.filter(|p| !p.as_os_str().is_empty()) {
+                match std::fs::metadata(parent) {
+                    Ok(meta) if meta.is_dir() => return Ok(()),
+                    Ok(_) => return Err(format!("Cannot remove '{}': an ancestor is not a directory", path.display())),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => ancestor = parent.parent(),
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            return Ok(());
+        },
         Err(e) => return Err(e.to_string()),
     };
     if meta.file_type().is_symlink() || !meta.is_dir() {
