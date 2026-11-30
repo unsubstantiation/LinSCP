@@ -1,9 +1,9 @@
-name: Chunk 5 untrusted listing validation
+name: Chunk 5 boundary validation
 on:
   push:
     branches: [arena/c286edb7-linscp]
 jobs:
-  listings:
+  boundaries:
     strategy:
       fail-fast: false
       matrix:
@@ -18,9 +18,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
-      - name: Engine library tests
+      - name: Proxy policy and untrusted listing tests
         shell: bash
         run: python3 tools/run_cargo_ci.py cargo test -p linscp-engine --lib
       - name: Script engine cases
         shell: bash
         run: python3 tools/run_cargo_ci.py cargo test -p linscp-engine --test script_engine_cases
+      - name: Relay, viewer and protocol boundary tests
+        shell: bash
+        run: python3 tools/run_cargo_ci.py cargo test -p linscp-proto --lib
+      - name: Permission, DACL and shell integration tests
+        shell: bash
+        run: python3 tools/run_cargo_ci.py cargo test -p linscp-platform --lib
