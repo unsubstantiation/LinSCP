@@ -1,1 +1,10 @@
 source/gui/web/vendor/* linguist-vendored
+
+# The shell scripts are executed by bash: in the Debian job, on an Android
+# emulator host, and by anyone who checks this out on Windows and runs them from
+# Git bash. A CRLF checkout kills them before their first command with
+# `$'\r': command not found`, and with it five harness cases that drive
+# tools/android_pause_during_restore.sh fail. They are stored and checked out
+# with LF whatever core.autocrlf says, so the Windows harness step and a Git bash
+# user both get a script bash can read.
+*.sh text eol=lf
