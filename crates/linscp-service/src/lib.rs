@@ -19032,6 +19032,7 @@ mod tests {
         assert!(generated.success(), "Cannot generate disposable SSH fixture key");
         let public = std::fs::read(scratch.path().join("fixture-key.pub")).unwrap();
         std::fs::write(output.join("authorized_keys"), public).unwrap();
+        std::fs::write(output.join("source-os.txt"), std::env::consts::OS).unwrap();
         let private = zeroize::Zeroizing::new(std::fs::read_to_string(&key_path).unwrap());
         let cfg = tempfile::tempdir().unwrap();
         let app = tempfile::tempdir().unwrap();
@@ -19059,6 +19060,8 @@ mod tests {
         struct Server(std::process::Child);
         impl Drop for Server { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
         let input = PathBuf::from(input);
+        let source_os = std::fs::read_to_string(input.join("source-os.txt")).unwrap();
+        assert_ne!(source_os, std::env::consts::OS, "fixture must originate on the other OS");
         let temp = tempfile::tempdir().unwrap();
         let remote = temp.path().join("remote");
         std::fs::create_dir_all(remote.join(".ssh")).unwrap();
