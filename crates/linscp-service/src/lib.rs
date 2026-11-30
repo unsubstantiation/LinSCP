@@ -19020,6 +19020,71 @@ mod tests {
         }
     }
 
+    /// Real loopback public-key authentication after interchange in both
+    /// directions between the desktop container and legacy file backend.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn live_sftp_restored_interchange_authenticates_across_backends() {
+        if std::env::var_os("LSCP_LIVE_SFTP_BACKUP").is_none() { return; }
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        struct Server(std::process::Child);
+        impl Drop for Server { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+        let temp = tempfile::tempdir().unwrap();
+        let remote = temp.path().join("remote");
+        std::fs::create_dir_all(remote.join(".ssh")).unwrap();
+        let key_path = temp.path().join("key");
+        assert!(Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&key_path).status().unwrap().success());
+        std::fs::copy(temp.path().join("key.pub"), remote.join(".ssh/authorized_keys")).unwrap();
+        let private = std::fs::read_to_string(&key_path).unwrap();
+        let server_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/linux/tests/TestSftpServer.py");
+        let child = Command::new("/usr/bin/python3").arg(server_path).env("LSCP_TEST_PORT", "0").env("LSCP_TEST_ROOT", &remote)
+            .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut server = Server(child);
+        let mut line = String::new();
+        BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().strip_prefix("READY ").expect("SFTP server failed to start").parse().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        for desktop_source in [true, false] {
+            let source_cfg = tempfile::tempdir().unwrap();
+            let source_app = tempfile::tempdir().unwrap();
+            let target_cfg = tempfile::tempdir().unwrap();
+            let target_app = tempfile::tempdir().unwrap();
+            let make = |cfg: &Path, app: &Path, desktop: bool| {
+                if desktop { CommanderService::desktop_application(cfg.into(), Arc::new(NativeLocalFs::new()), Ok(app.into())) }
+                else { CommanderService::new(cfg.into(), Arc::new(NativeLocalFs::new())) }
+            };
+            let source = make(source_cfg.path(), source_app.path(), desktop_source);
+            let target = make(target_cfg.path(), target_app.path(), !desktop_source);
+            for service in [&source, &target] {
+                let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local vault password"})));
+                assert_eq!(unlock.status, 200, "{}", unlock.payload);
+            }
+            let key = source.dispatch(request("POST", "/api/vault/keys/import", json!({"name":"test", "private_key":private})));
+            assert_eq!(key.status, 200, "{}", key.payload);
+            let saved = source.dispatch(request("POST", "/api/sessions/save", json!({"name":"portable", "session":{"protocol":"sftp", "host":"127.0.0.1", "port":port, "username":"testuser", "keyfile":key.payload["reference"]}})));
+            assert_eq!(saved.status, 200, "{}", saved.payload);
+            let backup = source.dispatch(request("POST", "/api/vault/export", json!({"password":"backup password"})));
+            assert_eq!(backup.status, 200, "{}", backup.payload);
+            let imported = target.dispatch(request("POST", "/api/vault/import", json!({"password":"backup password", "data_base64":backup.payload["data_base64"]})));
+            assert_eq!(imported.status, 200, "{}", imported.payload);
+            drop(target);
+            let target = make(target_cfg.path(), target_app.path(), !desktop_source);
+            let unlock = target.dispatch(request("POST", "/api/vault/unlock", json!({"password":"local vault password"})));
+            assert_eq!(unlock.status, 200, "{}", unlock.payload);
+            let opened = target.dispatch_async(request("POST", "/api/tabs/open", json!({"site_name":"portable"}))).await;
+            assert_eq!(opened.status, 409, "{}", opened.payload);
+            let challenge = &opened.payload["challenge"];
+            let connected = target.dispatch_async(request("POST", "/api/tabs/verify", json!({"tab":challenge["tab"], "role":"destination", "fingerprint":challenge["fingerprint"], "remember":false}))).await;
+            assert_eq!(connected.status, 200, "{}", connected.payload);
+            assert_eq!(connected.payload["tab"]["connected"], true);
+            let id = connected.payload["tab"]["id"].as_u64().unwrap();
+            let list = target.dispatch_async(request("GET", &format!("/api/remote/list?tab={id}&path=%2F"), json!({}))).await;
+            assert_eq!(list.status, 200, "{}", list.payload);
+            target.dispatch(request("POST", "/api/tabs/close", json!({"tab":id})));
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn live_sftp_connection_hostkey_upload_download() {

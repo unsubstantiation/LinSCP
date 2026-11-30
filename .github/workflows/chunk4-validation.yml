@@ -18,7 +18,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config python3-paramiko openssh-client
       - name: Service tests
         shell: bash
         run: python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib -- --test-threads=2
@@ -28,3 +28,9 @@ jobs:
       - name: Platform publication tests
         shell: bash
         run: python3 tools/run_cargo_ci.py cargo test -p linscp-platform --lib container_file -- --test-threads=2
+      - name: Live restored-key authentication
+        if: runner.os == 'Linux'
+        env:
+          LSCP_LIVE_SFTP_BACKUP: '1'
+        shell: bash
+        run: python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib live_sftp_restored_interchange_authenticates_across_backends -- --nocapture
