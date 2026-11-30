@@ -1,6 +1,6 @@
 # Feature-development triage
 
-This is an audit of the 45 non-verified capability rows in [upstream-parity.json](upstream-parity.json), not new runtime evidence or a parity certification. Statuses and platform citations remain in the ledger. “Evidence” means implementation exists but the stated acceptance still needs proof; it does not guarantee no bugs. “Development + evidence” identifies a plausible implementation or policy gap that still needs inspection. Optional and scope-decision items are not commitments to add features.
+This is an audit of the 46 non-verified capability rows in [upstream-parity.json](upstream-parity.json), not new runtime evidence or a parity certification. Statuses and platform citations remain in the ledger. “Evidence” means implementation exists but the stated acceptance still needs proof; it does not guarantee no bugs. “Development + evidence” identifies a plausible implementation or policy gap that still needs inspection. Optional and scope-decision items are not commitments to add features.
 
 Historical CLI-dependent suites and generic all-platform criteria in the generated plan may not apply to this GUI-only product. Use supported GUI/service harnesses and platform-specific acceptance instead; keep historical comparisons visible. FTP/SFTP resume without an atomic source snapshot remains refused by default, with explicit best-effort consent where offered. See [transfer resume safety](transfer-resume-safety.md) for protocol limitations and the trusted-directory requirement.
 
@@ -53,6 +53,7 @@ Historical CLI-dependent suites and generic all-platform criteria in the generat
 | [`backup.full-export-import`](remaining-parity-plan.md#backupfull-export-import) | Evidence | Test portability and restored SSH authentication across real platforms, plus Android interrupted recovery. |
 | [`desktop.remote`](remaining-parity-plan.md#desktopremote) | Development + evidence | Validate existing experimental X2Go and external viewers against servers; resolve advertised fallback and security review. |
 | [`platform.android-saf-synchronization`](remaining-parity-plan.md#platformandroid-saf-synchronization) | Evidence | Extend existing sync/poll/cancel coverage to other providers, over-cap paths and physical devices. |
+| [`platform.android-share`](remaining-parity-plan.md#platformandroid-share) | Development + evidence | Lift the outgoing batch lifecycle out of the `#[cfg(target_os = "android")]` command so a host fixture can pin discard-on-failure and retain-on-chooser; name the emulator smoke’s two share phases as verify cases and drive one `ACTION_SEND_MULTIPLE`; show on a device that a partial delivery is reported as a chooser that opened, never as files that arrived. |
 
 ## Audit notes
 

@@ -306,3 +306,46 @@ not choose.
 checks that every route the harness calls is a real service route, that no write
 escapes the run folder, and that the ledger rows it claims to evidence still
 carry the provider gap - so upgrading a row without updating the suite fails.
+
+## What a share is not
+
+Sharing is the other Android hand-off, and it is weaker than the granted folder
+in one way that matters: an outgoing share hands another app read-only
+`content://` grants to a private batch and returns when the chooser opened. That
+is the whole of the promise.
+
+* **A share is a grant, not a delivery.** `open_export` returns once the chooser
+  is on screen; the receiving app reads the batch's URIs afterwards, at its own
+  pace, in its own process. Nothing in LinSCP learns whether it read anything,
+  so a multi-file share (`ACTION_SEND_MULTIPLE`) that a receiver abandoned after
+  two files cannot be told from one it completed. The page can say the chooser
+  opened. It cannot say the files arrived, and no test can make it able to.
+* **The batch outlives the call on purpose.** Deleting it when the chooser
+  closes would take the bytes away from a receiver that has not read them yet,
+  so a successful share retains the batch and cleans it up best-effort at a
+  later launch or share. A batch is discarded immediately only when a step
+  failed - the private directory is created before anything is staged, so a
+  refusal leaves nothing behind that a receiver could half-read.
+* **Staging an incoming share is best-effort.** The adapter copies shared
+  documents on a background thread; a failure logs and toasts "Cannot import
+  shared files" and never reaches the Rust side at all. The app therefore cannot
+  report a share it did not receive, and the half-staged batch stays in cache
+  until the sweep that removes batches older than three days which no pending
+  record names.
+* **Acknowledgement follows publication.** `GET /api/shell/pending` publishes
+  each staged path into a manifest and acknowledges that path only after the
+  publication succeeded, so a blocked manifest answers 500 and the next poll
+  retries the same paths instead of forgetting them. The reverse order would
+  drop a shared file the user was never offered.
+* **Two caps, and only one of them trusts the server.** A remote share refuses a
+  declared total over 512 MiB before it starts, and then writes through
+  `share_export::LimitedWriter`, which enforces the same limit on the bytes
+  actually written - server metadata is not a trustworthy limit, and a lying or
+  changing server must not fill the device while a share is prepared.
+
+What no test covers: the outgoing batch lifecycle is
+`#[cfg(target_os = "android")]`, so no host compiles it and no fixture models
+the `FileProvider` contract; `ACTION_SEND_MULTIPLE` and the share-sheet resolver
+are never exercised, because the emulator smoke sends one explicit `SEND`
+intent; and no physical device with a third-party receiving app has been run.
+The `platform.android-share` row records the same gap.

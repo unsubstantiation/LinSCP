@@ -4,7 +4,7 @@
 
 Generated from [upstream-parity.json](upstream-parity.json); do not edit separately. It is a comparison with upstream, **not a completed parity claim**; the current product is GUI-only.
 
-45 tracked capability gaps. Some require development, others require evidence or a scope decision; recording a plan does not satisfy its tests. See [feature development triage](feature-development-triage.md).
+46 tracked capability gaps. Some require development, others require evidence or a scope decision; recording a plan does not satisfy its tests. See [feature development triage](feature-development-triage.md).
 
 Regenerate with `python3 tools/check_upstream_parity.py --write-report`.
 
@@ -585,6 +585,20 @@ Synchronization with a granted local side plans and applies through LocalFs: the
 **Acceptance criteria:**
 
 - [ ] Extend the existing nested-sync, polling, cancellation and checksum cap tests to other providers, physical devices and other over-cap paths, and check on a device what the host fixtures model: that a withdrawn grant is reported as a loss and never as an empty folder, and what each provider reports for LAST_MODIFIED against the planner's undated-peer rule.
+
+## platform.android-share
+
+**Area:** Packaging/platforms · **Status:** partial
+
+LinSCP-specific: upstream has no share sheet, so this row is about what the Android hand-off does and does not promise. Incoming: the adapter stages only ACTION_SEND and ACTION_SEND_MULTIPLE clipData items and EXTRA_STREAM URIs, refuses anything that is not a content URI, caps one share at 100 items and 512 MiB, copies each document into its own private batch under cacheDir/incoming-shares named from the provider's display name (else 'shared-file'), records the batch in SharedPreferences and sweeps batches older than three days that no pending record names. Staging runs on a background thread and is best-effort: a failure logs and toasts 'Cannot import shared files', so the Rust side never learns of it. The shell intercepts GET /api/shell/pending, publishes each staged path into a manifest with ops::record_android_share_manifest and acknowledges that path only after its publication succeeded (publish_pending_shares), so a blocked publication answers 500 and the next poll retries the same paths instead of forgetting them. Outgoing: linscp_share_files takes 1 to 32 leaf names, validates each with ops::validate_leaf_name, refuses duplicates and an unusable side, prepares a private batch, fills it from app storage or from the selected remote tab, then hands the batch's FileProvider URIs to Intent.createChooser - ACTION_SEND for one file, ACTION_SEND_MULTIPLE for several - and discards the batch only when a step failed. A remote share is bounded twice: stage_remote_share refuses a declared total over share_export::MAX_EXPORT_BYTES before it starts and writes through LimitedWriter, which enforces the same cap on the bytes actually written because server metadata is not a trustworthy limit. The page asks for consent before staging, keeps the selected tab and directory, refuses directories before invoking the host, and reports a provider refusal.
+
+**Next:** Nothing reports that a share was received. open_export returns when the chooser opened and the receiver reads the batch's content URIs afterwards at its own pace, so a share is a grant rather than a delivery: an ACTION_SEND_MULTIPLE a receiver abandons after two files cannot be told from one it completed, and the batch a chooser succeeded with is deliberately retained for that receiver to read. The outgoing batch lifecycle is #[cfg(target_os = "android")], so no host compiles it and no fixture models the FileProvider contract - that a failed stage or a refused chooser discards the batch while an opened one retains it rests on reading that one command. ACTION_SEND_MULTIPLE and the share-sheet resolver are never exercised: the emulator smoke sends one explicit SEND intent, and its two share phases are inline blocks rather than named verify cases, so the ledger cannot cite them. An incoming staging failure is invisible to Rust by design, and the orphaned batch it leaves occupies app cache for up to three days.
+
+**Acceptance criteria:**
+
+- [ ] Lift the outgoing batch lifecycle out of the #[cfg(target_os = "android")] command into a host-compiled function the way publish_pending_shares already is for the incoming side, so a fixture can pin that a failed stage or a refused chooser discards the batch, an opened chooser retains it, and no early return leaks it.
+- [ ] Give the emulator smoke named verify cases for the SEND intent and the blocked-manifest retry, and drive one ACTION_SEND_MULTIPLE share through them, so intake is citable evidence on Android.
+- [ ] Show on a device that a receiver which reads only part of an ACTION_SEND_MULTIPLE batch leaves the rest in app cache until the sweep, and that the page says the chooser opened rather than implying the files arrived.
 
 ## Cross-cutting release gate
 

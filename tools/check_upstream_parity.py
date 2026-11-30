@@ -160,13 +160,26 @@ CASE_SOURCES = {
     # these cases run on the Unix hosts only.
     "engine-editor": "crates/linscp-engine/src/editor.rs",
     # The password-only vault: setup/unlock/lock and the retired prefixes.
-    # Android runs no Rust tests, so Android rows cite other suites instead.
+    # android-build.yml runs `cargo test -p linscp-platform`, so these cases
+    # execute in the Android job too - on its Linux host, which proves the code
+    # the APK carries rather than the Android runtime's own Keystore.
     "vault-password": "crates/linscp-platform/src/password_vault.rs",
     # The GUI session parser: the site manager's settings must reach the
     # engine's raw fields instead of being dropped, and explicit Kerberos
     # settings must fail closed naming Linux where no runtime exists.
-    # Android runs no Rust tests, so Android rows cite other suites instead.
+    # android-build.yml runs `cargo test -p linscp-service`, so these cases
+    # execute in the Android job on its Linux host as well.
     "service-tabs": "crates/linscp-service/src/tabs.rs",
+    # The bounded sink a remote share is written through: server metadata is
+    # not a trustworthy size limit, so the 512 MiB export cap is enforced on
+    # the bytes actually written. Part of linscp-service, so the Android job
+    # runs it on its Linux host.
+    "service-share": "crates/linscp-service/src/share_export.rs",
+    # The shell's own IPC bridge: what the WebView's envelope reaches, the
+    # incoming-share hand-off order, and the desktop no-ops. The Android job
+    # tests linscp-platform, -proto, -engine and -service only, so these cases
+    # run on the desktop hosts and the emulator smoke drives the installed app.
+    "shell-bridge": "crates/linscp-tauri/src/lib.rs",
 }
 
 
@@ -424,7 +437,8 @@ def check_capabilities(inventory, errors, root=ROOT):
                                "platform-windows-acl", "platform-linux", "platform-saf", "platform-signals", "proto-ssh", "proto-ftp",
                                "proto-dav-s3", "proto-webdav", "proto-hostkey", "proto-scp",
                                "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
-                               "engine-sync", "vault-password", "service-tabs"):
+                               "engine-sync", "vault-password", "service-tabs",
+                               "service-share", "shell-bridge"):
                     # A cited case must be a #[test]/#[tokio::test] function,
                     # not merely a function of that name. A helper taking
                     # arguments is not a case: `exercise_remote_delete` was
