@@ -555,7 +555,7 @@ impl CommanderService {
             return false;
         }
         match req.path.split('?').next() {
-            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/change-password" | "/api/vault/retry-lock" | "/api/cleanup") => true,
+            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/lock" | "/api/vault/change-password" | "/api/vault/retry-lock" | "/api/tabs/close" | "/api/editor/external/close" | "/api/cleanup") => true,
             Some("/api/command/exec") => req
                 .body
                 .get("command")
@@ -8393,6 +8393,10 @@ impl CommanderService {
                     if closed_flag.load(std::sync::atomic::Ordering::Acquire) {
                         break;
                     }
+                    let _activity = match svc.begin_config_activity() {
+                        Ok(guard) => guard,
+                        Err(_) => continue,
+                    };
                     if let Err(error) = svc.sync_external_editor_by_id(&eid, false).await {
                         if let Ok(mut state) = svc.state.lock() {
                             if let Some(edit) = state.external_edits.get_mut(&eid) { edit.last_error = Some(error); }
