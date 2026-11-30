@@ -555,7 +555,7 @@ impl CommanderService {
             return false;
         }
         match req.path.split('?').next() {
-            Some("/api/backup/import" | "/api/vault/unlock" | "/api/vault/lock" | "/api/vault/change-password" | "/api/vault/retry-lock" | "/api/tabs/close" | "/api/editor/external/close" | "/api/cleanup") => true,
+            Some("/api/backup/import" | "/api/vault/import" | "/api/vault/unlock" | "/api/vault/lock" | "/api/vault/change-password" | "/api/vault/retry-lock" | "/api/tabs/close" | "/api/editor/external/close" | "/api/cleanup") => true,
             Some("/api/command/exec") => req
                 .body
                 .get("command")
@@ -12783,14 +12783,13 @@ fn import_offlineotp_entries(
                 .map_err(|error| format!("Cannot save imported transfer presets: {error}"))?;
         }
         if !transactional && !replaced_existing_names.is_empty() {
-            if let Ok(mut intentions) = auto_reconnect::load(config_root, secret_vault) {
-                let before = intentions.len();
-                for replaced in &replaced_existing_names {
-                    intentions.remove(replaced);
-                }
-                if intentions.len() != before {
-                    let _ = auto_reconnect::save(config_root, secret_vault, &intentions);
-                }
+            let mut intentions = auto_reconnect::load(config_root, secret_vault)
+                .map_err(|error| format!("Cannot load reconnect intentions: {error}"))?;
+            let before = intentions.len();
+            for replaced in &replaced_existing_names { intentions.remove(replaced); }
+            if intentions.len() != before {
+                auto_reconnect::save(config_root, secret_vault, &intentions)
+                    .map_err(|error| format!("Cannot save reconnect intentions: {error}"))?;
             }
         }
         Ok((staged_site_names.len(), skipped, ignored))
@@ -13151,13 +13150,19 @@ fn stage_offlineotp_key(
     };
     if !key.private_key.is_empty() {
         if let Some(existing_id) = find_existing_vault_key_id(&dir, key.private_key.as_bytes(), secret_vault) {
-            backfill_vault_key_metadata(
-                &dir,
-                &existing_id,
-                Some(key.label.as_str()),
-                &effective_public,
-                false,
-            );
+            // These files may belong to an existing key, but newly created
+            // metadata is still part of this import and must be rolled back
+            // if validation fails before session publication.
+            let label = sanitize_vault_key_label(&key.label);
+            for (suffix, value) in [("pub", effective_public.as_str()), ("label", label.as_str())] {
+                if value.is_empty() { continue; }
+                let path = dir.join(format!("{existing_id}.{suffix}"));
+                match write_exclusive_private_file(&path, value.as_bytes()) {
+                    Ok(()) => created.push(path),
+                    Err(linscp_platform::PlatformError::AlreadyExists(_)) => {},
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
             let public_ref = std::fs::symlink_metadata(dir.join(format!("{existing_id}.pub")))
                 .is_ok_and(|meta| meta.file_type().is_file())
                 .then(|| format!("vaultpub://{existing_id}"));
@@ -13184,7 +13189,6 @@ fn stage_offlineotp_key(
                 }
                 Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue 'attempt,
                 Err(error) => {
-                    let _ = std::fs::remove_file(&path);
                     return Err(error.to_string());
                 }
             }
@@ -13203,7 +13207,6 @@ fn stage_offlineotp_key(
                     continue 'attempt;
                 }
                 Err(error) => {
-                    let _ = std::fs::remove_file(&label_path);
                     if let Some(private) = private_file_path.as_ref() {
                         let _ = std::fs::remove_file(private);
                         created.retain(|created_path| created_path != private);
@@ -13231,7 +13234,6 @@ fn stage_offlineotp_key(
                     continue 'attempt;
                 }
                 Err(error) => {
-                    let _ = std::fs::remove_file(&path);
                     if let Some(label_file) = label_file_path.as_ref() {
                         let _ = std::fs::remove_file(label_file);
                         created.retain(|created_path| created_path != label_file);
@@ -14895,6 +14897,109 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_merge_hostkey_publication_failure_rolls_back_sessions_and_restart() {
+        use linscp_platform::PlatformError;
+        struct FailingHostKeyVault<'a>(&'a linscp_platform::password_vault::PasswordSecretVault);
+        impl SecretVault for FailingHostKeyVault<'_> {
+            fn load_master_key(&self, dir: &Path) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>, PlatformError> { self.0.load_master_key(dir) }
+            fn load_or_create_master_key(&self, dir: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>, PlatformError> { self.0.load_or_create_master_key(dir) }
+            fn protects_session_store(&self) -> bool { true }
+            fn seal_session_store(&self, bytes: &[u8]) -> Result<Vec<u8>, PlatformError> {
+                if bytes.starts_with(b"LinSCP protected file: ssh-host-keys\n") {
+                    return Err(PlatformError::SecretVault("injected host key write failure".into()));
+                }
+                self.0.seal_session_store(bytes)
+            }
+            fn open_session_store(&self, bytes: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, PlatformError> { self.0.open_session_store(bytes) }
+        }
+        impl linscp_platform::ServiceSecretVault for FailingHostKeyVault<'_> {
+            fn status(&self, dir: &Path) -> Result<&'static str, PlatformError> { self.0.status(dir) }
+            fn unlock_or_setup(&self, dir: &Path, password: &str, legacy: &dyn SecretVault) -> Result<(), PlatformError> { self.0.unlock_or_setup(dir, password, legacy) }
+            fn lock(&self) -> Result<(), PlatformError> { self.0.lock() }
+        }
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let src = linscp_platform::password_vault::PasswordSecretVault::new();
+        let dst = linscp_platform::password_vault::PasswordSecretVault::new();
+        src.unlock_or_setup(source.path(), "source vault password", &NativeSecretVault::new()).unwrap();
+        dst.unlock_or_setup(target.path(), "target vault password", &NativeSecretVault::new()).unwrap();
+        let mut sites = SessionStore::new();
+        sites.upsert(StoredSite::new("new", ProtocolScheme::Sftp, "example.test"));
+        let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
+        hostkeys.upsert("example.test", 22, "ssh-ed25519", "SHA256:new").unwrap();
+        hostkeys.save_protected(&source.path().join("sshhostkeys"), &src).unwrap();
+        let entries = offlineotp_entries_from_sessions(&sites, source.path(), &src, None, false).unwrap();
+        let mut original = SessionStore::new();
+        original.upsert(StoredSite::new("old", ProtocolScheme::Sftp, "old.test"));
+        original.save_to_dir(target.path(), &dst).unwrap();
+        let before = std::fs::read(target.path().join("sessions.ini")).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(target.path()).unwrap();
+        let imported = offlineotp_vault::ImportedCredentialVault { entries, ignored_entries: 0 };
+        let error = backup::import_legacy_key_sessions_transactional(target.path(), original, imported, &FailingHostKeyVault(&dst), None, false, &lock).unwrap_err();
+        assert!(error.contains("injected host key write failure"), "{error}");
+        assert!(error.contains("rolled back"), "{error}");
+        assert_eq!(std::fs::read(target.path().join("sessions.ini")).unwrap(), before);
+        assert!(!linscp_engine::backup::restore_recovery_required(target.path()).unwrap());
+        drop(lock);
+        drop(dst);
+        let reopened = linscp_platform::password_vault::PasswordSecretVault::new();
+        reopened.unlock_or_setup(target.path(), "target vault password", &NativeSecretVault::new()).unwrap();
+        let reopened_store = SessionStore::load_from_dir(target.path(), &reopened).unwrap();
+        assert!(reopened_store.find("old").is_some());
+        assert!(reopened_store.find("new").is_none());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn interrupted_legacy_merge_recovers_original_store_after_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "target vault password", &NativeSecretVault::new()).unwrap();
+        let mut original = SessionStore::new();
+        original.upsert(StoredSite::new("old", ProtocolScheme::Sftp, "old.test"));
+        original.save_to_dir(root.path(), &vault).unwrap();
+        let before = std::fs::read(root.path().join("sessions.ini")).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+        linscp_engine::backup::prepare_selective_merge(root.path(), &vault, &lock).unwrap();
+        let mut changed = SessionStore::new();
+        changed.upsert(StoredSite::new("new", ProtocolScheme::Sftp, "new.test"));
+        changed.save_to_dir(root.path(), &vault).unwrap();
+        drop(lock);
+        drop(vault);
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "target vault password", &NativeSecretVault::new()).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+        assert!(linscp_engine::backup::restore_recovery_required(root.path()).unwrap());
+        assert!(linscp_engine::backup::recover_interrupted_restore(root.path(), &vault, &lock).unwrap());
+        assert_eq!(std::fs::read(root.path().join("sessions.ini")).unwrap(), before);
+        let store = SessionStore::load_from_dir(root.path(), &vault).unwrap();
+        assert!(store.find("old").is_some());
+        assert!(store.find("new").is_none());
+    }
+
+    #[test]
+    fn legacy_staged_existing_key_metadata_is_tracked_for_rollback() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+        let dir = root.path().join("keys");
+        std::fs::create_dir(&dir).unwrap();
+        let id = "1234567890abcdef1234567890abcdef";
+        let private = dir.join(format!("{id}.key.vault"));
+        let encrypted = vault.seal_local_blob(b"private fixture").unwrap();
+        std::fs::write(&private, &encrypted).unwrap();
+        let key = SshKeyRecord { label: "imported".into(), public_key: "ssh-ed25519 public".into(), private_key: "private fixture".into(), host: String::new(), port: 0, username: String::new(), password: String::new() };
+        let mut created = Vec::new();
+        stage_offlineotp_key(root.path(), &key, &vault, &mut created).unwrap();
+        assert_eq!(created.len(), 2);
+        for path in created { std::fs::remove_file(path).unwrap(); }
+        assert_eq!(std::fs::read(private).unwrap(), encrypted);
+        assert!(!dir.join(format!("{id}.label")).exists());
+        assert!(!dir.join(format!("{id}.pub")).exists());
     }
 
     #[test]

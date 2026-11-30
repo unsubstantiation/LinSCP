@@ -699,6 +699,33 @@ pub fn recover_interrupted_restore(
     crate::restore_journal::recover(config_dir, vault)
 }
 
+/// Start undo protection for a selective legacy merge. The caller must hold
+/// both the matching process lock and exclusive in-process configuration
+/// access until commit/recovery. Material created during staging is never
+/// overwritten or removed by the journal and can remain orphaned on a crash.
+pub fn prepare_selective_merge(
+    config_dir: &Path,
+    vault: &dyn SecretVault,
+    lock: &linscp_platform::ConfigDirectoryLock,
+) -> Result<(), String> {
+    if !vault.supports_legacy_full_backup() { return Err("Legacy merge recovery is not supported by this vault.".into()); }
+    if !lock.covers_directory(config_dir) { return Err("Configuration lock does not match the merge directory.".into()); }
+    crate::restore_journal::prepare(config_dir, vault, &[])
+}
+
+/// Finish a protected legacy merge after all changes are written. Failure
+/// after journal removal is publication-uncertain and requires inspection.
+pub fn commit_selective_merge(
+    config_dir: &Path,
+    vault: &dyn SecretVault,
+    lock: &linscp_platform::ConfigDirectoryLock,
+) -> Result<(), String> {
+    if !vault.supports_legacy_full_backup() || !lock.covers_directory(config_dir) {
+        return Err("Configuration lock or vault does not match the merge directory.".into());
+    }
+    crate::restore_journal::commit(config_dir, vault)
+}
+
 struct PreparedRestore {
     restored_keys: Vec<(PathBuf, Vec<u8>)>,
     key_names: Vec<String>,
