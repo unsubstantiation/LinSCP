@@ -142,13 +142,19 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
     import_pid=$!
     local found=0
     for _ in $(seq 1 300); do
-      if adb shell run-as "$application" test -f config/.full-restore-journal; then found=1; break; fi
+      # Wait for both the undo journal and at least one newly staged key.
+      # This proves interruption happened after a target mutation, not merely
+      # after journal creation. Recovery must still gate access on restart.
+      if adb shell run-as "$application" test -f config/.full-restore-journal \
+        && adb exec-out run-as "$application" find config/keys -type f -name '*.key.vault' 2>/dev/null | grep -q .; then
+        found=1; break
+      fi
       if ! kill -0 "$import_pid" 2>/dev/null; then break; fi
       sleep 0.1
     done
     if [[ "$found" != 1 ]]; then
       wait "$import_pid" || true
-      echo "Did not observe an active $phase journal" >&2
+      echo "Did not observe an active $phase journal and staged key" >&2
       cat "$smoke_log.import" >&2
       exit 1
     fi
