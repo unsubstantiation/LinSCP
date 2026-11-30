@@ -665,14 +665,13 @@ fn publish_restored_keys(files: Vec<(PathBuf, Vec<u8>)>, config_dir: &Path) -> R
     let dir = config_dir.join("keys");
     linscp_platform::create_private_dir(&dir).map_err(|e| e.to_string())?;
     for (path, bytes) in files {
-        use rand::RngCore;
-        let mut random = [0u8; 16];
-        rand::rngs::OsRng.fill_bytes(&mut random);
-        let temp = dir.join(format!(".backup-restore-{}", random.iter().map(|b| format!("{b:02x}")).collect::<String>()));
-        linscp_platform::write_exclusive_private_file(&temp, &bytes).map_err(|e| e.to_string())?;
-        let result = linscp_platform::publish_no_replace(&temp, &path).map_err(|e| format!("Cannot restore vault key {}: {e}", path.display()));
-        if result.is_err() { let _ = std::fs::remove_file(&temp); }
-        result?;
+        // The journal already records this absent target before this function
+        // runs, and configuration access is gated until recovery. Creating the
+        // final name exclusively avoids an unjournaled temporary file surviving
+        // process death. An interrupted partial write is removed by recovery;
+        // no cooperating reader may observe it before commit or recovery.
+        linscp_platform::write_exclusive_private_file(&path, &bytes)
+            .map_err(|e| format!("Cannot restore vault key {}: {e}", path.display()))?;
     }
     linscp_platform::sync_directory(&dir).map_err(|e| e.to_string())?;
     linscp_platform::sync_directory(config_dir).map_err(|e| e.to_string())?;
@@ -1125,6 +1124,16 @@ mod tests {
         assert_eq!(result.len(), super::KEY_COUNT_LIMIT);
         std::fs::write(dir.join(format!("{:032x}.pub", super::KEY_COUNT_LIMIT + 1)), b"extra").unwrap();
         assert!(super::collect_public_only_keys(temp.path(), &private).is_err());
+    }
+
+    #[test]
+    fn restored_key_publication_is_exclusive_and_has_no_unjournaled_staging_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("keys/0123456789abcdef0123456789abcdef.key.vault");
+        super::publish_restored_keys(vec![(path.clone(), b"first".to_vec())], temp.path()).unwrap();
+        assert!(super::publish_restored_keys(vec![(path.clone(), b"replacement".to_vec())], temp.path()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 
     use super::*;
