@@ -520,11 +520,11 @@ impl CommanderService {
             return Err(error.clone());
         }
         if self.recovery_gate.load(std::sync::atomic::Ordering::Acquire) {
-            return Err("Unlock the vault to recover an interrupted full backup restore.".into());
+            return Err("Unlock the vault to recover an interrupted backup restore or key/session import.".into());
         }
         match linscp_engine::backup::restore_recovery_required(&self.config_root()) {
             Ok(false) => Ok(()),
-            Ok(true) => Err("Unlock the vault to recover an interrupted full backup restore.".into()),
+            Ok(true) => Err("Unlock the vault to recover an interrupted backup restore or key/session import.".into()),
             Err(error) => Err(format!("Cannot inspect restore recovery state: {error}")),
         }
     }
@@ -581,7 +581,7 @@ impl CommanderService {
         match linscp_engine::backup::restore_recovery_required(&self.config_root()) {
             Ok(pending) if pending || self.recovery_gate.load(std::sync::atomic::Ordering::Acquire) => {
                 if allowed_during_recovery { None } else {
-                    Some(api_error(503, "Unlock the vault to recover an interrupted full backup restore."))
+                    Some(api_error(503, "Unlock the vault to recover an interrupted backup restore or key/session import."))
                 }
             }
             Ok(_) => None,
@@ -12741,7 +12741,7 @@ fn import_offlineotp_entries(
         if staged_site_names.is_empty() {
             if transactional && !materials.imports().is_empty() {
                 store.save_with_materials(config_root, secret_vault, &materials.imports())
-                    .map_err(|error| format!("Cannot save imported SSH keys: {error}"))?;
+                    .map_err(|error| format!("Cannot confirm imported SSH keys: {error}. Publication may have occurred; reopen and inspect before retrying."))?;
             }
             return Ok((0, skipped, ignored));
         }
@@ -12773,7 +12773,9 @@ fn import_offlineotp_entries(
             store.save_with_materials_and_protected(config_root, secret_vault, &imports, &protected)
         } else {
             store.save_to_dir(config_root, secret_vault)
-        }.map_err(|error| format!("Cannot save imported sessions: {error}"))?;
+        }.map_err(|error| if transactional {
+            format!("Cannot confirm imported sessions: {error}. Publication may have occurred; reopen and inspect before retrying.")
+        } else { format!("Cannot save imported sessions: {error}") })?;
         if hostkeys_changed && !transactional {
             hostkey_cache.save_protected(&config_root.join("sshhostkeys"), secret_vault)
                 .map_err(|error| format!("Cannot save imported SSH host keys: {error}"))?;
@@ -14979,6 +14981,75 @@ mod tests {
         let store = SessionStore::load_from_dir(root.path(), &vault).unwrap();
         assert!(store.find("old").is_some());
         assert!(store.find("new").is_none());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn selective_merge_journal_blocks_service_until_recovery_unlock() {
+        let root = tempfile::tempdir().unwrap();
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = CommanderService::new(root.path().into(), Arc::new(NativeLocalFs::new()));
+        assert_eq!(service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"vault password"}))).status, 200);
+        assert_eq!(service.dispatch(request("POST", "/api/sessions/save", json!({"name":"old", "session":{"protocol":"sftp", "host":"old.test"}}))).status, 200);
+        {
+            let guard = service.config_lock.lock().unwrap();
+            let lock = guard.as_ref().unwrap();
+            linscp_engine::backup::prepare_selective_merge(root.path(), service.secret_vault.as_ref(), lock).unwrap();
+            let mut changed = SessionStore::new();
+            changed.upsert(StoredSite::new("new", ProtocolScheme::Sftp, "new.test"));
+            changed.save_to_dir(root.path(), service.secret_vault.as_ref()).unwrap();
+        }
+        drop(service);
+        let reopened = CommanderService::new(root.path().into(), Arc::new(NativeLocalFs::new()));
+        assert_eq!(reopened.dispatch(request("GET", "/api/sessions", json!({}))).status, 503);
+        assert_ne!(reopened.dispatch(request("POST", "/api/vault/unlock", json!({"password":"wrong password"}))).status, 200);
+        assert_eq!(reopened.dispatch(request("GET", "/api/sessions", json!({}))).status, 503);
+        let unlock = reopened.dispatch(request("POST", "/api/vault/unlock", json!({"password":"vault password"})));
+        assert_eq!(unlock.status, 200, "{}", unlock.payload);
+        let store = SessionStore::load_from_dir(root.path(), reopened.secret_vault.as_ref()).unwrap();
+        assert!(store.find("old").is_some());
+        assert!(store.find("new").is_none());
+        assert!(!linscp_engine::backup::restore_recovery_required(root.path()).unwrap());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_merge_conflict_removes_backfilled_existing_key_metadata() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let src = linscp_platform::password_vault::PasswordSecretVault::new();
+        let dst = linscp_platform::password_vault::PasswordSecretVault::new();
+        src.unlock_or_setup(source.path(), "source password", &NativeSecretVault::new()).unwrap();
+        dst.unlock_or_setup(target.path(), "target password", &NativeSecretVault::new()).unwrap();
+        let key_file = source.path().join("fixture-key");
+        std::fs::write(&key_file, b"private fixture").unwrap();
+        std::fs::write(source.path().join("fixture-key.pub"), b"ssh-ed25519 public").unwrap();
+        let mut site = StoredSite::new("new", ProtocolScheme::Sftp, "example.test");
+        site.private_key = Some(key_file.to_string_lossy().into_owned());
+        let mut source_store = SessionStore::new();
+        source_store.upsert(site);
+        let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
+        hostkeys.upsert("example.test", 22, "ssh-ed25519", "SHA256:source").unwrap();
+        hostkeys.save_protected(&source.path().join("sshhostkeys"), &src).unwrap();
+        let entries = offlineotp_entries_from_sessions(&source_store, source.path(), &src, None, false).unwrap();
+        let dir = target.path().join("keys");
+        std::fs::create_dir(&dir).unwrap();
+        let id = "1234567890abcdef1234567890abcdef";
+        let key_path = dir.join(format!("{id}.key.vault"));
+        let original_key = dst.seal_local_blob(b"private fixture").unwrap();
+        std::fs::write(&key_path, &original_key).unwrap();
+        let mut conflicting = linscp_engine::hostkeys::HostKeyCache::new();
+        conflicting.upsert("example.test", 22, "ssh-ed25519", "SHA256:other").unwrap();
+        conflicting.save_protected(&target.path().join("sshhostkeys"), &dst).unwrap();
+        let old_hostkeys = std::fs::read(target.path().join("sshhostkeys")).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(target.path()).unwrap();
+        let error = backup::import_legacy_key_sessions_transactional(target.path(), SessionStore::new(), offlineotp_vault::ImportedCredentialVault { entries, ignored_entries: 0 }, &dst, None, false, &lock).unwrap_err();
+        assert!(error.contains("host key"), "{error}");
+        assert_eq!(std::fs::read(key_path).unwrap(), original_key);
+        assert_eq!(std::fs::read(target.path().join("sshhostkeys")).unwrap(), old_hostkeys);
+        assert!(!dir.join(format!("{id}.label")).exists());
+        assert!(!dir.join(format!("{id}.pub")).exists());
+        assert!(!linscp_engine::backup::restore_recovery_required(target.path()).unwrap());
     }
 
     #[test]

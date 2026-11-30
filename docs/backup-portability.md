@@ -56,7 +56,7 @@ keys after a failure or restart. This is not a single-file atomic transaction.
 Desktop and legacy automated tests use fixtures to exercise validation,
 conflicts and recovery; fixtures alone do not demonstrate SSH authentication.
 The Android emulator smoke script includes full restore and real SFTP public-key
-authentication after key/session import and restart when run. Neither fixtures
+authentication after full restore and restart when run. Neither fixtures
 nor emulator scripts establish physical-device or inter-OS interoperability;
 no new physical-device or cross-OS authentication run is claimed here. Server,
 filesystem and power-loss behavior may differ from injected failures.

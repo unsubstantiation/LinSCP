@@ -170,9 +170,13 @@ impl UnlockedContainer {
     /// Authenticate the old envelope before atomic replacement. The original
     /// salt stays fixed for this session; each replacement gets a fresh nonce.
     pub fn save(&mut self, value: &[u8]) -> Result<(), PlatformError> {
+        self.save_with(value, |file, bytes| file.publish(bytes, true))
+    }
+
+    fn save_with(&mut self, value: &[u8], publish: impl FnOnce(&ContainerFile, &[u8]) -> Result<(), PlatformError>) -> Result<(), PlatformError> {
         let _old = self.open()?;
         let encrypted = self.key.seal(value)?;
-        self.file.publish(&encrypted, true)
+        publish(&self.file, &encrypted)
     }
 
     /// Verify the current password, then publish a fresh salt/key atomically.
@@ -215,6 +219,32 @@ mod tests {
         let missing = publication_failure(invalid("publish"), stage,
             Err(std::io::Error::from(std::io::ErrorKind::NotFound))).to_string();
         assert!(!missing.contains("could not be removed"), "{missing}");
+    }
+
+    #[test]
+    fn interrupted_publication_reopens_complete_old_or_new_container() {
+        let dir = std::env::temp_dir().join(format!("linscp-publish-fault-{}-{}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("linscp.dat");
+        let file = ContainerFile::try_acquire(&path).unwrap();
+        file.create("test password", b"old complete snapshot").unwrap();
+        let (mut session, _) = file.unlock("test password").ok().unwrap();
+        assert!(session.save_with(b"new complete snapshot", |_, _| {
+            Err(PlatformError::Io(std::io::Error::other("injected before publication")))
+        }).is_err());
+        drop(session);
+        let file = ContainerFile::try_acquire(&path).unwrap();
+        let (mut session, old) = file.unlock("test password").ok().unwrap();
+        assert_eq!(old.as_slice(), b"old complete snapshot");
+        assert!(session.save_with(b"new complete snapshot", |file, bytes| {
+            file.publish(bytes, true)?;
+            Err(PlatformError::Io(std::io::Error::other("injected after publication")))
+        }).is_err());
+        drop(session);
+        let file = ContainerFile::try_acquire(&path).unwrap();
+        assert_eq!(file.open("test password").unwrap().as_slice(), b"new complete snapshot");
+        drop(file);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

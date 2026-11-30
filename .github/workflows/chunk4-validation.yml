@@ -25,3 +25,6 @@ jobs:
       - name: Engine tests
         shell: bash
         run: python3 tools/run_cargo_ci.py cargo test -p linscp-engine --lib -- --test-threads=2
+      - name: Platform publication tests
+        shell: bash
+        run: python3 tools/run_cargo_ci.py cargo test -p linscp-platform --lib container_file -- --test-threads=2
