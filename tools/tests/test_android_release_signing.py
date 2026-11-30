@@ -431,7 +431,7 @@ class KeytoolIntegrationTests(unittest.TestCase):
         self.assertEqual(len(configured['digest']), 64)
         self.assertEqual(configured['keystore'].stat().st_mode & 0o777, 0o600)
         self.assertEqual(configured['properties'].stat().st_mode & 0o777, 0o600)
-        self.assertIn(signing.RELEASE_SIGNING, configured['gradle'].read_text())
+        self.assertIn(signing.RELEASE_SIGNING, configured['gradle'].read_text(encoding='utf-8'))
         properties = signing.read_signing_properties(configured['properties'])
         self.assertEqual(properties[signing.STOREPASSWORD], self.PASSWORD)
         self.assertEqual(pathlib.Path(properties[signing.STOREFILE]).read_bytes(),
@@ -440,10 +440,10 @@ class KeytoolIntegrationTests(unittest.TestCase):
     def test_running_it_twice_changes_nothing(self):
         self.make_keystore('linscp')
         first = signing.configure(self.generated, self.environment())
-        patched = first['gradle'].read_text()
+        patched = first['gradle'].read_text(encoding='utf-8')
         second = signing.configure(self.generated, self.environment())
         self.assertEqual(second['digest'], first['digest'])
-        self.assertEqual(second['gradle'].read_text(), patched)
+        self.assertEqual(second['gradle'].read_text(encoding='utf-8'), patched)
 
     def test_a_wrong_password_fails_and_leaves_the_project_unsigned(self):
         self.make_keystore('linscp')

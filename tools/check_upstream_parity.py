@@ -419,7 +419,7 @@ def check_capabilities(inventory, errors, root=ROOT):
             if not isinstance(cases, list) or not cases:
                 errors.append(f"{label}: {suite} names no test case")
                 continue
-            text = (root / file).read_text()
+            text = (root / file).read_text(encoding='utf-8')
             for case in cases:
                 if not isinstance(case, str) or not case.strip():
                     errors.append(f"{label}: empty test case in {suite}")
@@ -507,7 +507,7 @@ def case_links(row):
     links = []
     for suite, cases in sorted(row.get('checks', {}).items()):
         path = CASE_SOURCES[suite]
-        text = (ROOT / path).read_text()
+        text = (ROOT / path).read_text(encoding='utf-8')
         for case in cases:
             if suite in ('gui', 'gui-localization'):
                 pattern = r"check\(\s*['\"]" + re.escape(case) + r"['\"]"
@@ -645,7 +645,7 @@ def main():
     parser.add_argument("--list-gaps", action="store_true",
                         help="show unverified Linux capabilities")
     args = parser.parse_args()
-    inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text())
+    inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
     commands = inventory["commands"]
     entries = (list(commands.values()) + inventory["features"] +
                inventory.get("linscp_additions", []))
@@ -659,7 +659,7 @@ def main():
     src_path = None
     for cand in src_candidates:
         if cand.is_file():
-            source = cand.read_text()
+            source = cand.read_text(encoding='utf-8')
             src_path = cand
             break
     if source is None:
@@ -696,7 +696,7 @@ def main():
     if bool(args.upstream_script) != bool(args.upstream_header):
         errors.append("Supply both --upstream-script and --upstream-header")
     elif args.upstream_script:
-        actual = upstream_commands(args.upstream_script.read_text(), args.upstream_header.read_text())
+        actual = upstream_commands(args.upstream_script.read_text(encoding='utf-8'), args.upstream_header.read_text(encoding='utf-8'))
         for command in sorted(actual - commands.keys()):
             errors.append(f"Untracked upstream command: {command}")
         for command in sorted(commands.keys() - actual):
@@ -732,9 +732,9 @@ def main():
         reports = {REPORT: matrix_report(inventory), PLAN_REPORT: plan_report(inventory)}
         for path, text in reports.items():
             if args.write_report:
-                path.write_text(text)
+                path.write_text(text, encoding='utf-8')
                 print("Updated " + str(path.relative_to(ROOT)))
-            elif not path.is_file() or path.read_text() != text:
+            elif not path.is_file() or path.read_text(encoding='utf-8') != text:
                 errors.append(str(path.relative_to(ROOT)) + " is missing or out of date: "
                               "run python3 tools/check_upstream_parity.py --write-report")
     for error in errors:

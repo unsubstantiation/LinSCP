@@ -24,7 +24,7 @@ class XmlSchemaTests(unittest.TestCase):
                 self.schema.validate(ROOT / 'fixtures/xml' / name)
 
     def test_rejects_invalid_result(self):
-        data = (ROOT / 'fixtures/xml/action-log-success.xml').read_text()
+        data = (ROOT / 'fixtures/xml/action-log-success.xml').read_text(encoding='utf-8')
         self.assertIn('success="true"', data)
         with self.assertRaises(xmlschema.XMLSchemaValidationError):
             self.schema.validate(data.replace('success="true"', 'success="not-a-boolean"', 1))

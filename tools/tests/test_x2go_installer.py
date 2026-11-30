@@ -25,7 +25,7 @@ class X2GoInstallerTests(unittest.TestCase):
             bin_dir = base / 'bin'
             bin_dir.mkdir()
             release = base / 'os-release'
-            release.write_text('ID=debian\n')
+            release.write_text('ID=debian\n', encoding='utf-8')
             script = script.replace('/etc/os-release', str(release))
             marker = base / 'VERSION.x2goserver-x2gokdrive'
             script = script.replace('/usr/share/x2go/versions/VERSION.x2goserver-x2gokdrive', str(marker))
@@ -33,11 +33,11 @@ class X2GoInstallerTests(unittest.TestCase):
             script = script.replace('/usr/bin/x2gostartagent', str(base / 'system-agent'))
             script = script.replace('/usr/bin/x2gokdrive', str(base / 'system-kdrive'))
             if kdrive:
-                marker.write_text('test version\n')
+                marker.write_text('test version\n', encoding='utf-8')
             log = base / 'calls'
             def command(name, content):
                 path = bin_dir / name
-                path.write_text('#!/bin/sh\n' + content + '\n')
+                path.write_text('#!/bin/sh\n' + content + '\n', encoding='utf-8')
                 path.chmod(0o755)
             command('id', 'echo 1000')
             command('sudo', 'exec "$@"')
@@ -49,7 +49,7 @@ class X2GoInstallerTests(unittest.TestCase):
                        FAIL_UPDATE='1' if fail_update else '0')
             result = subprocess.run(['bash', '-c', script], env=env, text=True,
                                     capture_output=True, timeout=10)
-            calls = log.read_text().splitlines() if log.exists() else []
+            calls = log.read_text(encoding='utf-8').splitlines() if log.exists() else []
             return script, result, calls
 
     def test_debian_installs_only_x2go_from_existing_repositories(self):
@@ -88,7 +88,7 @@ class X2GoInstallerTests(unittest.TestCase):
                      .replace('/usr/bin/x2gokdrive', str(base / 'system-kdrive')))
             def binary(name):
                 path = bindir / name
-                path.write_text('#!/bin/sh\nexit 0\n')
+                path.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
                 path.chmod(0o755)
             def check():
                 return subprocess.run(['/bin/sh', '-c', probe], env={'PATH': str(bindir)}, timeout=10).returncode
@@ -96,7 +96,7 @@ class X2GoInstallerTests(unittest.TestCase):
             self.assertNotEqual(check(), 0)  # An NX-only installation is insufficient.
             binary('x2gokdrive')
             self.assertNotEqual(check(), 0)  # Missing the X2Go integration wrapper.
-            marker.write_text('test version\n')
+            marker.write_text('test version\n', encoding='utf-8')
             self.assertEqual(check(), 0)
             (bindir / 'x2gostartagent').unlink()
             self.assertNotEqual(check(), 0)
@@ -112,7 +112,7 @@ class X2GoInstallerTests(unittest.TestCase):
                 for entry in bin_dir.iterdir(): entry.unlink()
                 for name in binaries:
                     path = bin_dir / name
-                    path.write_text('#!/bin/sh\nexit 0\n')
+                    path.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
                     path.chmod(0o755)
                 result = subprocess.run(['/bin/sh', '-c', match.group(1)],
                                         env={'PATH': str(bin_dir)}, text=True,

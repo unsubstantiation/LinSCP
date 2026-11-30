@@ -39,7 +39,7 @@ class WaylandCheckTests(unittest.TestCase):
         """What the per-line rules say about one file's text."""
         path = self.write(relative, text)
         return check.find_constructs(
-            path, check.strip_comments(path, path.read_text()), self.root)
+            path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
 
     def display_findings_in(self, text, relative=TERMINAL_TABLE):
         """What the display-server decision rules say about one file."""
@@ -52,7 +52,7 @@ class WaylandCheckTests(unittest.TestCase):
         self.assertEqual(check.collect(), [])
 
     def test_the_real_desktop_entry_is_one_a_launcher_can_use(self):
-        text = (check.ROOT / check.DESKTOP_ENTRY).read_text()
+        text = (check.ROOT / check.DESKTOP_ENTRY).read_text(encoding='utf-8')
         self.assertIn('StartupNotify=false', text)
         self.assertIn('TryExec=linscp-gui', text)
         # The desktop entry runs the native GUI directly, not a browser server.
@@ -61,7 +61,7 @@ class WaylandCheckTests(unittest.TestCase):
 
     def test_the_real_detection_reads_both_display_servers(self):
         for relative in check.SESSION_DETECTORS:
-            text = (check.ROOT / relative).read_text()
+            text = (check.ROOT / relative).read_text(encoding='utf-8')
             for variable in check.SESSION_VARIABLES:
                 # Pure-Rust detectors in crates/ only need WAYLAND_DISPLAY/DISPLAY;
                 # XDG_RUNTIME_DIR and wayland-0 are legacy source/ requirements.
@@ -72,7 +72,7 @@ class WaylandCheckTests(unittest.TestCase):
                 self.assertIn(check.DEFAULT_WAYLAND_SOCKET, text, relative)
 
     def test_the_real_terminal_table_classifies_every_program(self):
-        text = (check.ROOT / TERMINAL_TABLE).read_text()
+        text = (check.ROOT / TERMINAL_TABLE).read_text(encoding='utf-8')
         rows = terminal_rows(text)
         self.assertTrue(len(rows) >= 13)
         for name, _leading, backend in rows:

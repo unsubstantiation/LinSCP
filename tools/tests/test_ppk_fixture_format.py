@@ -14,7 +14,7 @@ class PuttyFixtureTests(unittest.TestCase):
     def test_unencrypted_v2_and_v3_mac_and_headers(self):
         for version in (2, 3):
             with self.subTest(version=version):
-                lines = iter((FIXTURES / f'v{version}-none.ppk').read_text().splitlines())
+                lines = iter((FIXTURES / f'v{version}-none.ppk').read_text(encoding='utf-8').splitlines())
                 self.assertEqual(next(lines), f'PuTTY-User-Key-File-{version}: ssh-ed25519')
                 self.assertEqual(next(lines), 'Encryption: none')
                 comment = next(lines).removeprefix('Comment: ').encode()

@@ -27,7 +27,7 @@ def listening_tcp_sockets(pid):
         table = proc / 'net' / filename
         if not table.exists():
             continue
-        for line in table.read_text().splitlines()[1:]:
+        for line in table.read_text(encoding='utf-8').splitlines()[1:]:
             fields = line.split()
             if fields[3] != '0A' or fields[9] not in inodes:
                 continue
@@ -57,7 +57,7 @@ def check(pid, config_dir):
     mode = stat.S_IMODE(endpoint.stat().st_mode)
     if mode & 0o077:
         raise AssertionError(f'activation record has non-private permissions: {mode:o}')
-    address, token = endpoint.read_text().split()
+    address, token = endpoint.read_text(encoding='utf-8').split()
     if not address.startswith('127.0.0.1:') or len(token) != 64:
         raise AssertionError('unexpected activation record')
     port = int(address.rsplit(':', 1)[1])

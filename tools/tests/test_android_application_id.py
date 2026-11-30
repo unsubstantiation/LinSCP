@@ -44,7 +44,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
         for name in readers:
             text = (ROOT / name).read_text(encoding='utf-8')
             self.assertNotIn(EXPECTED, text, f'{name} repeats the application ID')
-        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text())
+        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         self.assertEqual(config['identifier'], EXPECTED)
 
     def test_the_android_harness_passes_the_identifier_to_the_smoke_test(self):
@@ -96,7 +96,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
         # `applicationIdSuffix` would install under a different name than the
         # one asserted here. Neither is configured, so the folder keeps the
         # application ID's name in both debug and release builds.
-        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text())
+        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         self.assertNotIn('appDirectoriesOverride', config.get('app', {}))
         android = config.get('bundle', {}).get('android', {})
         self.assertNotIn('debugApplicationIdSuffix', android)
@@ -176,11 +176,11 @@ class AndroidApplicationIdTests(unittest.TestCase):
     <application>
         <activity android:name=".MainActivity"></activity>
     </application>
-</manifest>''')
-            (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n')
+</manifest>''', encoding='utf-8')
+            (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n', encoding='utf-8')
             activity = app / 'src/main/java' / pathlib.Path(*EXPECTED.split('.')) / 'MainActivity.kt'
             activity.parent.mkdir(parents=True, exist_ok=True)
-            activity.write_text('super.onCreate(savedInstanceState)\n')
+            activity.write_text('super.onCreate(savedInstanceState)\n', encoding='utf-8')
             command = [sys.executable, str(root / 'tools/prepare_android_project.py')]
             for _ in range(2):
                 subprocess.run(command, check=True, capture_output=True, text=True)
@@ -209,7 +209,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
             paths = ET.parse(app / 'src/main/res/xml/linscp_outgoing_files.xml').getroot()
             self.assertEqual([(item.tag, item.get('path')) for item in paths], [('cache-path', 'outgoing-shares/')])
             # A pre-existing provider that weakens the policy must fail closed.
-            manifest.write_text(manifest.read_text().replace('android:exported="false"\n            android:grantUriPermissions', 'android:exported="true"\n            android:grantUriPermissions'))
+            manifest.write_text(manifest.read_text(encoding='utf-8').replace('android:exported="false"\n            android:grantUriPermissions', 'android:exported="true"\n            android:grantUriPermissions'), encoding='utf-8')
             rejected = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
             self.assertIn('Invalid outgoing share provider', rejected.stderr)
@@ -340,8 +340,8 @@ for (const phase of ['initial', 'portable-import', 'portable-reopen']) {
     <application>
         <activity android:name=".MainActivity"></activity>
     </application>
-</manifest>''')
-            (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n')
+</manifest>''', encoding='utf-8')
+            (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n', encoding='utf-8')
             activity = app / 'src/main/java' / pathlib.Path(*EXPECTED.split('.')) / 'MainActivity.kt'
             activity.parent.mkdir(parents=True, exist_ok=True)
             activity.write_text(
@@ -354,7 +354,7 @@ for (const phase of ['initial', 'portable-import', 'portable-reopen']) {
                 '    super.onCreate(savedInstanceState)\n'
                 '  }\n'
                 '}\n'
-            )
+            , encoding='utf-8')
             command = [sys.executable, str(root / 'tools/prepare_android_project.py')]
             subprocess.run(command, check=True, capture_output=True, text=True)
             first_pass = activity.read_text(encoding='utf-8')

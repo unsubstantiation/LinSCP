@@ -40,7 +40,7 @@ class BiometricTests(unittest.TestCase):
         self.assertNotIn(('shell', 'locksettings', 'set-pin', '1234'), calls)
 
     def test_android_biometrics_use_per_operation_keystore_crypto_and_no_backup(self):
-        kotlin = (ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt').read_text()
+        kotlin = (ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt').read_text(encoding='utf-8')
         for fragment in ['setUserAuthenticationRequired(true)', 'AUTH_BIOMETRIC_STRONG',
                          'setInvalidatedByBiometricEnrollment(true)', 'BiometricPrompt.CryptoObject(cipher)',
                          'activity.noBackupFilesDir', 'AtomicFile(biometricFile)']:
@@ -48,7 +48,7 @@ class BiometricTests(unittest.TestCase):
         biometric = kotlin[kotlin.index('private fun biometricPrompt'):kotlin.index('private val keystoreLock')]
         self.assertGreater(biometric.index('authenticated.updateAAD(biometricAad)'),
                            biometric.index('onAuthenticationSucceeded'))
-        host = (ROOT / 'crates/linscp-tauri/src/lib.rs').read_text()
+        host = (ROOT / 'crates/linscp-tauri/src/lib.rs').read_text(encoding='utf-8')
         unlock = host[host.index('pub async fn linscp_biometric_unlock'):host.index('pub async fn linscp_biometric_disable')]
         self.assertIn('"/api/vault/unlock"', unlock)
         self.assertIn('"vault"] != "locked"', unlock)
