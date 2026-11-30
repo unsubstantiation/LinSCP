@@ -2100,6 +2100,12 @@ mod tests {
         /// Names a concurrent writer took after the caller's listing, so the
         /// adapter's lookup misses and the provider's create renames.
         contested: std::sync::Mutex<std::collections::HashSet<String>>,
+        /// Whole-document reads served: the call whose peak resident set is the
+        /// size of the document, which a streamed path must never fall back to.
+        whole_reads: std::sync::atomic::AtomicUsize,
+        /// The largest chunk any caller asked for, which is the bound on what a
+        /// streamed transfer holds at one time.
+        largest_chunk: std::sync::atomic::AtomicUsize,
     }
 
     impl ProviderSaf {
@@ -2174,6 +2180,16 @@ mod tests {
                 .values()
                 .find(|doc| doc.display_name == display_name)
                 .and_then(|doc| doc.bytes.clone())
+        }
+
+        /// How many whole-document reads were served.
+        fn whole_reads(&self) -> usize {
+            self.whole_reads.load(std::sync::atomic::Ordering::Relaxed)
+        }
+
+        /// The largest chunk length any caller asked for.
+        fn largest_chunk(&self) -> usize {
+            self.largest_chunk.load(std::sync::atomic::Ordering::Relaxed)
         }
 
         fn child_count(&self, parent: &str) -> usize {
@@ -2392,6 +2408,7 @@ mod tests {
             self.entry_for(&self.resolve(uri)?)
         }
         fn read_uri_bytes(&self, uri: &str) -> Result<Vec<u8>, PlatformError> {
+            self.whole_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let id = self.resolve(uri)?;
             if self.unreadable.lock().unwrap().contains(&id) {
                 return Err(PlatformError::Unsupported(format!(
@@ -2413,6 +2430,7 @@ mod tests {
             if length == 0 {
                 return Ok(Vec::new());
             }
+            self.largest_chunk.fetch_max(length, std::sync::atomic::Ordering::Relaxed);
             let id = self.resolve(uri)?;
             if self.unreadable.lock().unwrap().contains(&id) {
                 return Err(PlatformError::Unsupported(format!(
@@ -2799,6 +2817,52 @@ mod tests {
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(listed[0].name, "target.bin");
         assert_eq!(listed[0].size, 0);
+        let _ = std::fs::remove_file(&stage);
+    }
+
+    /// What bounds the heap for a granted-folder transfer is not a measurement
+    /// of the process but the size of the requests it makes: a streamed path
+    /// asks the provider for one chunk at a time and never for the whole
+    /// document. Both halves matter. The default `read_uri_chunk` buffers the
+    /// entire document in order to slice it, so a bridge that does not override
+    /// it turns every streamed copy into a whole-file read, and a caller that
+    /// reaches for `read_uri_bytes` instead does the same directly - which is
+    /// what a fixture delegating its own chunk override to `read_uri_bytes`
+    /// did here until the delegation was removed.
+    #[test]
+    fn a_streamed_transfer_asks_for_one_chunk_at_a_time_and_never_for_the_whole_document() {
+        let bridge = std::sync::Arc::new(ProviderSaf::new());
+        let fs = NativeLocalFs::with_saf(bridge.clone());
+        let payload: Vec<u8> =
+            (0..android::SAF_CHUNK_BYTES * 3 + 17).map(|index| (index % 251) as u8).collect();
+        let source = bridge.seed_file(OPAQUE_TREE_A, "large.bin", &payload);
+        let stage = std::env::temp_dir().join(format!(
+            "linscp-chunk-bound-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_file(&stage);
+
+        // The three streamed paths: a granted copy across two grants, staging a
+        // granted source in a private file, and publishing that file back.
+        let across = ProviderSaf::name_uri(OPAQUE_TREE_B, "large.bin");
+        assert_eq!(fs.copy_streamed(&source, &across).unwrap(), payload.len() as u64);
+        assert_eq!(fs.stage_to_file(&source, &stage).unwrap(), payload.len() as u64);
+        let published = ProviderSaf::name_uri(OPAQUE_TREE_B, "published.bin");
+        assert_eq!(fs.publish_from_file(&stage, &published).unwrap(), payload.len() as u64);
+
+        assert_eq!(
+            bridge.whole_reads(),
+            0,
+            "a streamed path must not read the whole document to move it"
+        );
+        assert_eq!(
+            bridge.largest_chunk(),
+            android::SAF_CHUNK_BYTES,
+            "one chunk is the most any caller asked the provider for"
+        );
+        assert_eq!(bridge.bytes_of(&across).unwrap(), payload);
+        assert_eq!(bridge.bytes_of(&published).unwrap(), payload);
         let _ = std::fs::remove_file(&stage);
     }
 
