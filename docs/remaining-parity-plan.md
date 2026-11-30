@@ -452,12 +452,12 @@ The synchronization watcher uses filesystem events and retains interval polling 
 
 LinSCP ships Linux, Windows and Android hosts. The legacy Linux conversion guard checks selected repository text and Linux packaging for retired constructs and installer-list drift; platform-specific host code and fixtures are intentionally excluded. It reports selected text that cannot be read as UTF-8 rather than silently passing an incomplete scan. It runs in 'make -C source/linux check', as the CTest case 'platform-conversion-check', and in Linux CI. This repository-state check does not certify Windows or Android runtime behavior or conversion of every file.
 
-**Next:** Runnable evidence exists on Linux only (platform-conversion); Windows and Android have none (see the suite registry).
+**Next:** The guard reads repository text and Linux packaging, so it runs where that text is checked out: Linux and, since the Windows harness step, Windows. The Android job runs only the modules that assert Android behaviour, and a repository-state guard on a Linux host is not evidence about the Android target, so this row cannot collect Android evidence and stays partial for that structural reason rather than for want of a test. What no run covers is the guard's own scope: it checks selected repository text and Linux packaging for retired constructs and installer-list drift, and platform-specific host code and fixtures are excluded by design, so it is not whole-repository certification.
 
 **Acceptance criteria:**
 
-- [ ] A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.
-- [ ] Extend the runnable residue (platform-conversion) to Windows and Android, or cite additional runnable suites there.
+- [ ] Keep the guard running in the Linux and Windows harness steps, and name in the row which directories and file kinds it deliberately excludes, so a clean run is not read as whole-repository certification.
+- [ ] Record that the Android target has no conversion surface of its own, so this row is verified on the two platforms where the repository text is checked out and stays partial only because the ledger's verified rule asks for a third citation that would be meaningless.
 
 ## platform.android-saf-editing
 

@@ -113,6 +113,16 @@ CASE_SOURCES = {
     # The SSH/SFTP/SCP/tunnel protocol behaviour against the mock server.
     # Android runs no Rust tests, so Android rows cite other suites instead.
     "proto-ssh": "crates/linscp-proto/tests/ssh_sftp_scp_tunnel.rs",
+    # The dialers themselves, not the transcript that drives them: proxy.rs owns
+    # the SOCKS5 handshake and the rule that a failed proxy never falls back to a
+    # direct connection, tunnel.rs owns the port-forward relay and the spec
+    # parser, and url_and_raw.rs owns what a URL and a raw setting are allowed to
+    # mean - including the proxy policy built from them. Their cases run in every
+    # `cargo test` of those crates, so a proxy or raw-setting claim can cite them
+    # on all three platforms instead of the retired live fixtures.
+    "proto-proxy": "crates/linscp-proto/src/proxy.rs",
+    "proto-tunnel": "crates/linscp-proto/src/tunnel.rs",
+    "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs",
     # The FTP/FTPS behaviour against the mock server: the native engine's
     # passive and active data connections, the MLSD/MLST and LIST dialects,
     # the resume and append transfers and the TLS policy.
@@ -432,7 +442,8 @@ def check_capabilities(inventory, errors, root=ROOT):
                     expression = r"\btest\(\s*['\"]" + re.escape(case) + r"['\"]"
                 elif suite == "android-emulator":
                     expression = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
-                elif suite in ("service", "service-commands", "gui-cli",
+                elif suite in ("proto-proxy", "proto-tunnel", "engine-url-raw",
+                           "service", "service-commands", "gui-cli",
                                "gui-shell-definitions", "gui-shell-actions",
                                "platform-windows-acl", "platform-linux", "platform-saf", "platform-signals", "proto-ssh", "proto-ftp",
                                "proto-dav-s3", "proto-webdav", "proto-hostkey", "proto-scp",

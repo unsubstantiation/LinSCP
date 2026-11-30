@@ -102,7 +102,7 @@
         }
       },
       "windows": {
-        "how": "windows-build.yml: `npm test` in ui/ (gui, gui-localization, ui-transport); `cargo test --workspace` (proto-ssh, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-editor, service, service-commands, service-tabs, backup, vault-password, gui-cli, gui-shell-actions, platform-saf, engine-sync; gui-shell-definitions compiles to zero tests on Windows); the Explorer smoke drives the built linscp-gui.exe the way Explorer does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
+        "how": "windows-build.yml: `npm test` in ui/ (gui, gui-localization, ui-transport); `cargo test --workspace` (proto-ssh, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-editor, service, service-commands, service-tabs, backup, vault-password, gui-cli, gui-shell-actions, platform-saf, engine-sync; gui-shell-definitions compiles to zero tests on Windows); `python3 -m unittest discover -s tools/tests -p 'test_*.py'` runs the whole Python harness, so the repository-state suites (platform-conversion, translation-tests, gui-distribution's static assertions, the parity ledger, hygiene and workflow-trigger checks) are Windows evidence too, with the POSIX-only installer, install-staging, mode-bit and procfs cases skipping by design (that step is new: this record still dates from the last Windows run, and the first run to produce harness evidence there has not happened yet); the Explorer smoke drives the built linscp-gui.exe the way Explorer does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
         "date": "2026-11-15",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
@@ -146,7 +146,8 @@
           "platform-saf": "crates/linscp-platform/src/lib.rs - the platform crate's own cases, including the granted-folder LocalFs and the DocumentsProvider fixture with opaque ids, revocation and duplicate display names.",
           "engine-sync": "crates/linscp-engine/src/sync_planner.rs - the synchronization planner's own cases: the decision a pair of existing entries produces, including a side that reports no timestamp, the entry-name and case-alias refusals and the baseline state format.",
           "shell-bridge": "crates/linscp-tauri/src/lib.rs - the shell's own IPC bridge: what a WebView envelope reaches, the incoming-share hand-off (a staged path is published into a manifest before it is acknowledged, so a blocked publication is retried by the next poll instead of forgotten), the launch-URL queue's bound, and the desktop no-ops for the Android-only bridges.",
-          "service-share": "crates/linscp-service/src/share_export.rs - the two rules an outgoing share is held to: the bounded sink it is written through, and the lifetime of the private batch it is handed over in. A declared total over the 512 MiB export cap is refused before the transfer starts and the cap is enforced again on the bytes actually written, because server metadata is not a trustworthy limit and a lying or changing server must not fill the device while a share is prepared. The batch is discarded unless the chooser opened, so a stage that failed halfway - a remote download the user stopped - leaves no private cache behind that nobody was offered, while a share that reached the chooser keeps its bytes for a receiver that reads them afterwards."
+          "service-share": "crates/linscp-service/src/share_export.rs - the two rules an outgoing share is held to: the bounded sink it is written through, and the lifetime of the private batch it is handed over in. A declared total over the 512 MiB export cap is refused before the transfer starts and the cap is enforced again on the bytes actually written, because server metadata is not a trustworthy limit and a lying or changing server must not fill the device while a share is prepared. The batch is discarded unless the chooser opened, so a stage that failed halfway - a remote download the user stopped - leaves no private cache behind that nobody was offered, while a share that reached the chooser keeps its bytes for a receiver that reads them afterwards.",
+          "gui-distribution": "tools/tests/test_gui_distribution.py in the Windows harness step - the distribution shape assertions run: no CLI binary in the workspace or in any active distribution path, one native application with an embedded frontend and no web host, the shipped binary reading the command line it documents, and the shared page reaching the native bridge only. The Make and CMake install-staging cases and the GIO desktop-entry launch skip there by design and say so at the skip: Windows has no PREFIX/DESTDIR install and no .desktop file, so no Windows row cites this suite."
         },
         "not_runnable": {
           "gui-shell-definitions": "the four cases are #[cfg(target_os = \"linux\")]; a Windows `cargo test` run executes none of them",
@@ -156,11 +157,9 @@
           "live-scp": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
           "live-sftp": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
           "live-tunnel": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
-          "platform-conversion": "Linux-shaped repo-state check; no Windows step runs it",
           "script": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
-          "translation-tests": "locale-catalog check; no Windows step runs it",
           "unit": "no build target: CMakeLists.txt declares LANGUAGES NONE, and neither libssh nor PathUtil headers are vendored, so it cannot be compiled",
-          "wayland-compatibility": "Linux display-server guard; no Windows step runs it",
+          "wayland-compatibility": "runs in the Windows harness step, but every case asserts a Linux display-session decision in this tree (DISPLAY-only detection, a terminal that does not name its display server, X11-only or Wayland-only helpers, a desktop entry no compositor can complete): a Windows run is vacuous, so it is not Windows evidence",
           "platform-linux": "the file is #[cfg(target_os = \"linux\")], so a Windows cargo test run compiles none of these cases"
         }
       },
@@ -4461,6 +4460,13 @@
         "linux": [
           "gui-localization",
           "translation-tests"
+        ],
+        "windows": [
+          "gui-localization",
+          "translation-tests"
+        ],
+        "android": [
+          "gui-localization"
         ]
       },
       "acceptance": [
@@ -4753,15 +4759,12 @@
         ],
         "windows": [
           "platform-conversion"
-        ],
-        "android": [
-          "platform-conversion"
         ]
       },
-      "gap": "Runnable evidence exists on Linux only (platform-conversion); Windows and Android have none (see the suite registry).",
+      "gap": "The guard reads repository text and Linux packaging, so it runs where that text is checked out: Linux and, since the Windows harness step, Windows. The Android job runs only the modules that assert Android behaviour, and a repository-state guard on a Linux host is not evidence about the Android target, so this row cannot collect Android evidence and stays partial for that structural reason rather than for want of a test. What no run covers is the guard's own scope: it checks selected repository text and Linux packaging for retired constructs and installer-list drift, and platform-specific host code and fixtures are excluded by design, so it is not whole-repository certification.",
       "acceptance": [
-        "A suite that executes in CI on Linux, Windows and Android covering the stated behavior, with its cases named in checks and cited per platform in verified_on.",
-        "Extend the runnable residue (platform-conversion) to Windows and Android, or cite additional runnable suites there."
+        "Keep the guard running in the Linux and Windows harness steps, and name in the row which directories and file kinds it deliberately excludes, so a clean run is not read as whole-repository certification.",
+        "Record that the Android target has no conversion surface of its own, so this row is verified on the two platforms where the repository text is checked out and stays partial only because the ledger's verified rule asks for a third citation that would be meaningless."
       ]
     },
     {

@@ -46,6 +46,17 @@ jobs:
         shell: bash
         run: python tools/run_cargo_ci.py cargo test --workspace
 
+      # The harness asserts the distribution shape, the locale catalogs, the
+      # parity ledger and the platform scope of every other suite, so it has to
+      # hold on Windows too - three of its suites are cited as Windows evidence
+      # in docs/upstream-parity.json and were flagged "no Windows step runs it"
+      # before this one existed. The cases that describe a POSIX platform (the
+      # Debian installer scripts, Make/CMake install staging, mode bits, procfs)
+      # skip here by design and say why at the skip.
+      - name: Run the Python harness suite
+        shell: bash
+        run: python3 -m unittest discover -s tools/tests -p 'test_*.py'
+
       - name: Build the portable Tauri application
         shell: bash
         run: python tools/run_cargo_ci.py cargo build --release -p linscp-tauri --features native-shell
