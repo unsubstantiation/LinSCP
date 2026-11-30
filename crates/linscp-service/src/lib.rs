@@ -21588,6 +21588,8 @@ mod tests {
         *session.editor_etag_override.lock().unwrap() = Some("\"s3\"".into());
         assert_eq!(svc.dispatch_async(read()).await.payload["info"]["etag"], "\"s3\"");
         assert_eq!(svc.dispatch_async(save("\"s3\"")).await.status, 200);
+        assert!(ops::write_remote_text_file(session.as_ref(), "/edit.txt", "legacy overwrite", None, tmp.path()).await.is_err());
+        assert_eq!(session.bytes_of("/edit.txt").as_deref(), Some(b"editor".as_slice()));
     }
 
     #[tokio::test]
