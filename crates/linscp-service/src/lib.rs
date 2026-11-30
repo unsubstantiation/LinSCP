@@ -20982,6 +20982,16 @@ mod tests {
         mtime: i64,
         listing_injection: Mutex<Option<String>>,
         reported_sizes: Mutex<HashMap<String, u64>>,
+        /// Display names a provider reports that are not the URI's leaf, which
+        /// is every provider whose document ids are opaque. Without this the
+        /// fixture could only ever be the external-storage shape, where the id
+        /// happens to spell the path.
+        reported_names: Mutex<HashMap<String, String>>,
+        /// The user withdrew the grant from system settings while the app was
+        /// running. Every call then fails, because that is what the provider
+        /// does; the dangerous alternative is an empty listing, which reads to a
+        /// mirror synchronization as a folder the user cleared out.
+        revoked: std::sync::atomic::AtomicBool,
     }
 
     /// A second granted tree, so cross-tree copies and moves have somewhere
@@ -20990,7 +21000,7 @@ mod tests {
 
     impl MockBridge {
         fn with_file(name: &str, content: &[u8]) -> Self {
-            let bridge = MockBridge { docs: Mutex::new(HashMap::new()), mtime: 1_791_875_271, listing_injection: Mutex::new(None), reported_sizes: Mutex::new(HashMap::new()) };
+            let bridge = MockBridge { docs: Mutex::new(HashMap::new()), mtime: 1_791_875_271, listing_injection: Mutex::new(None), reported_sizes: Mutex::new(HashMap::new()), reported_names: Mutex::new(HashMap::new()), revoked: std::sync::atomic::AtomicBool::new(false) };
             bridge.add_file(&Self::doc_uri(name), content);
             bridge
         }
@@ -21002,8 +21012,41 @@ mod tests {
             )
         }
 
+        /// Stores a document under an opaque id, the way every provider except
+        /// external storage does, and reports `name` for it. Nothing in the URI
+        /// then spells the name, so a caller that builds a message or a child
+        /// URI out of a URI segment is wrong in exactly the way a real
+        /// third-party provider exposes.
+        fn add_opaque_file(&self, id: &str, name: &str, content: &[u8]) -> String {
+            let uri = format!(
+                "{SAF_GRANTED_DIR}/document/{}",
+                linscp_platform::encode_saf_segment(id)
+            );
+            self.add_file(&uri, content);
+            self.reported_names.lock().expect("m").insert(uri.clone(), name.to_string());
+            uri
+        }
+
         fn add_file(&self, uri: &str, content: &[u8]) {
             self.docs.lock().expect("m").insert(uri.to_string(), MockDoc { bytes: Some(content.to_vec()) });
+        }
+
+        /// Withdraws the grant, as the user revoking it from system settings
+        /// does while a transfer, a listing or a synchronization is in flight.
+        fn revoke(&self) {
+            self.revoked.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        /// The refusal a revoked grant produces. It is an error and never an
+        /// empty listing or a zero size: either of those would tell a mirror
+        /// synchronization that the user emptied the folder, and it would delete
+        /// the other side to match.
+        fn revoked(&self, uri: &str) -> Option<PlatformError> {
+            self.revoked.load(std::sync::atomic::Ordering::SeqCst).then(|| {
+                PlatformError::Unsupported(format!(
+                    "The permission for '{uri}' was taken away; grant the folder again."
+                ))
+            })
         }
 
         fn add_dir(&self, uri: &str) {
@@ -21020,10 +21063,42 @@ mod tests {
             uri.rsplit_once("/document/").map(|(parent, _)| parent.to_string()).unwrap_or_default()
         }
 
+        /// The name the provider reports for a stored URI, falling back to the
+        /// URI's own leaf - which is the external-storage case, where the
+        /// document id happens to spell the path.
+        fn reported_name(&self, uri: &str) -> String {
+            self.reported_names.lock().expect("m").get(uri).cloned()
+                .unwrap_or_else(|| Self::leaf_of(uri))
+        }
+
+        /// Resolves a URI to the stored document the way the Kotlin adapter's
+        /// `resolveDocument` does: an exact id match wins, and otherwise the
+        /// leaf is taken as a display name and matched against the siblings the
+        /// provider lists. This is what makes an opaque id usable at all, and
+        /// what makes two siblings sharing a display name indistinguishable.
+        fn resolve_uri(&self, uri: &str) -> Option<String> {
+            {
+                let docs = self.docs.lock().expect("m");
+                if docs.contains_key(uri) {
+                    return Some(uri.to_string());
+                }
+            }
+            let wanted = Self::leaf_of(uri);
+            let parent = Self::parent_of(uri);
+            if parent.is_empty() {
+                return None;
+            }
+            let docs = self.docs.lock().expect("m");
+            docs.keys()
+                .filter(|key| Self::parent_of(key) == parent)
+                .find(|key| self.reported_name(key) == wanted)
+                .cloned()
+        }
+
         fn entry_for_uri(&self, uri: &str, doc: &MockDoc) -> FileEntry {
             let size = self.reported_sizes.lock().expect("m").get(uri).copied()
                 .unwrap_or_else(|| doc.bytes.as_ref().map(|bytes| bytes.len() as u64).unwrap_or(0));
-            FileEntry { name: Self::leaf_of(uri), size, is_dir: doc.bytes.is_none(), is_symlink: false, broken_link: false, date: String::new(), mtime: self.mtime, permissions: String::new(), owner: None, group: None }
+            FileEntry { name: self.reported_name(uri), size, is_dir: doc.bytes.is_none(), is_symlink: false, broken_link: false, date: String::new(), mtime: self.mtime, permissions: String::new(), owner: None, group: None }
         }
 
         fn bytes_of(&self, name: &str) -> Option<Vec<u8>> {
@@ -21037,12 +21112,19 @@ mod tests {
 
     impl linscp_platform::android::SafBridge for MockBridge {
         fn request_tree(&self) -> Result<Option<String>, PlatformError> { Ok(None) }
-        fn granted_trees(&self) -> Result<Vec<LocalRootEntry>, PlatformError> { Ok(Vec::new()) }
+        fn granted_trees(&self) -> Result<Vec<LocalRootEntry>, PlatformError> {
+            // A revoked grant disappears from the roots the app offers. That is
+            // not an error: the app has to render the loss, not fail to list.
+            Ok(Vec::new())
+        }
         fn list_tree(&self, tree_uri: &str) -> Result<Vec<FileEntry>, PlatformError> {
+            if let Some(error) = self.revoked(tree_uri) { return Err(error); }
             let docs = self.docs.lock().expect("m");
-            let mut uris: Vec<String> = docs.keys().filter(|uri| Self::parent_of(uri) == tree_uri).cloned().collect();
-            uris.sort();
+            let uris: Vec<String> = docs.keys().filter(|uri| Self::parent_of(uri) == tree_uri).cloned().collect();
             let mut entries: Vec<FileEntry> = uris.iter().map(|uri| self.entry_for_uri(uri, &docs[uri])).collect();
+            // The adapter sorts the listing by display name, which is not the
+            // order opaque ids happen to be stored in.
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
             if let Some(name) = self.listing_injection.lock().expect("m").as_ref() {
                 let mut injected = self.entry_for_uri(tree_uri, &MockDoc { bytes: Some(Vec::new()) });
                 injected.name = name.clone();
@@ -21051,33 +21133,49 @@ mod tests {
             Ok(entries)
         }
         fn stat_uri(&self, uri: &str) -> Result<FileEntry, PlatformError> {
-            let docs = self.docs.lock().expect("m");
-            match docs.get(uri) {
-                Some(doc) => Ok(self.entry_for_uri(uri, doc)),
-                // A tree root (no `/document/` segment) always stats as a
-                // directory, like the plugin's tree-to-document conversion.
-                None if !uri.contains("/document/") => Ok(self.entry_for_uri(uri, &MockDoc { bytes: None })),
-                None => Err(PlatformError::Unsupported(format!("Unknown document: {uri}"))),
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            if let Some(stored) = self.resolve_uri(uri) {
+                let docs = self.docs.lock().expect("m");
+                if let Some(doc) = docs.get(&stored) {
+                    return Ok(self.entry_for_uri(&stored, doc));
+                }
             }
+            // A tree root (no `/document/` segment) always stats as a
+            // directory, like the plugin's tree-to-document conversion.
+            if !uri.contains("/document/") {
+                return Ok(self.entry_for_uri(uri, &MockDoc { bytes: None }));
+            }
+            Err(PlatformError::Unsupported(format!("Unknown document: {uri}")))
         }
         fn read_uri_bytes(&self, uri: &str) -> Result<Vec<u8>, PlatformError> {
-            self.bytes_of_uri(uri).ok_or_else(|| PlatformError::Unsupported(format!("Unknown document: {uri}")))
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            self.resolve_uri(uri)
+                .and_then(|stored| self.bytes_of_uri(&stored))
+                .ok_or_else(|| PlatformError::Unsupported(format!("Unknown document: {uri}")))
         }
         fn write_uri_bytes(&self, parent_uri: &str, name: &str, data: &[u8]) -> Result<String, PlatformError> {
             let uri = format!(
                 "{parent_uri}/document/{}",
                 linscp_platform::encode_saf_segment(name)
             );
+            if let Some(error) = self.revoked(parent_uri) { return Err(error); }
+            // The adapter looks the name up among the parent's own children and
+            // replaces the document it finds, whatever id the provider gave it,
+            // and only creates when there is none.
+            let target = self.resolve_uri(&uri).unwrap_or_else(|| uri.clone());
             let mut docs = self.docs.lock().expect("m");
-            if docs.get(&uri).is_some_and(|doc| doc.bytes.is_none()) {
-                return Err(PlatformError::Unsupported(format!("Cannot replace the directory: {uri}")));
+            if docs.get(&target).is_some_and(|doc| doc.bytes.is_none()) {
+                return Err(PlatformError::Unsupported(format!("Cannot replace the directory: {target}")));
             }
-            docs.insert(uri.clone(), MockDoc { bytes: Some(data.to_vec()) });
+            docs.insert(target.clone(), MockDoc { bytes: Some(data.to_vec()) });
             Ok(uri)
         }
         fn append_uri_chunk(&self, uri: &str, data: &[u8]) -> Result<(), PlatformError> {
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            let stored = self.resolve_uri(uri)
+                .ok_or_else(|| PlatformError::Unsupported(format!("Unknown document: {uri}")))?;
             let mut docs = self.docs.lock().expect("m");
-            let Some(doc) = docs.get_mut(uri) else {
+            let Some(doc) = docs.get_mut(&stored) else {
                 return Err(PlatformError::Unsupported(format!("Unknown document: {uri}")));
             };
             let Some(bytes) = doc.bytes.as_mut() else {
@@ -21090,34 +21188,41 @@ mod tests {
             true
         }
         fn mkdir_uri(&self, parent_uri: &str, name: &str) -> Result<String, PlatformError> {
+            if let Some(error) = self.revoked(parent_uri) { return Err(error); }
             let uri = format!(
                 "{parent_uri}/document/{}",
                 linscp_platform::encode_saf_segment(name)
             );
+            let target = self.resolve_uri(&uri).unwrap_or_else(|| uri.clone());
             let mut docs = self.docs.lock().expect("m");
-            if docs.get(&uri).is_some_and(|doc| doc.bytes.is_some()) {
-                return Err(PlatformError::Unsupported(format!("Cannot make a directory over the file: {uri}")));
+            if docs.get(&target).is_some_and(|doc| doc.bytes.is_some()) {
+                return Err(PlatformError::Unsupported(format!("Cannot make a directory over the file: {target}")));
             }
-            docs.insert(uri.clone(), MockDoc { bytes: None });
+            docs.insert(target, MockDoc { bytes: None });
             Ok(uri)
         }
         fn delete_uri(&self, uri: &str) -> Result<(), PlatformError> {
-            let prefix = format!("{uri}/document/");
-            self.docs.lock().expect("m").retain(|key, _| key.as_str() != uri && !key.as_str().starts_with(prefix.as_str()));
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            let target = self.resolve_uri(uri).unwrap_or_else(|| uri.to_string());
+            let prefix = format!("{target}/document/");
+            self.docs.lock().expect("m").retain(|key, _| key.as_str() != target && !key.as_str().starts_with(prefix.as_str()));
+            self.reported_names.lock().expect("m").remove(&target);
             Ok(())
         }
         fn rename_uri(&self, uri: &str, new_name: &str) -> Result<String, PlatformError> {
+            if let Some(error) = self.revoked(uri) { return Err(error); }
+            let target = self.resolve_uri(uri).unwrap_or_else(|| uri.to_string());
             let new_uri = format!(
                 "{}/document/{}",
-                Self::parent_of(uri),
+                Self::parent_of(&target),
                 linscp_platform::encode_saf_segment(new_name)
             );
-            let old_prefix = format!("{uri}/document/");
+            let old_prefix = format!("{target}/document/");
             let new_prefix = format!("{new_uri}/document/");
             let mut docs = self.docs.lock().expect("m");
             let mut moved: HashMap<String, MockDoc> = HashMap::new();
             docs.retain(|key, doc| {
-                if key.as_str() == uri {
+                if key.as_str() == target {
                     moved.insert(new_uri.clone(), MockDoc { bytes: doc.bytes.clone() });
                     false
                 } else if let Some(tail) = key.as_str().strip_prefix(old_prefix.as_str()) {
@@ -21128,6 +21233,9 @@ mod tests {
                 }
             });
             docs.extend(moved);
+            // The renamed document reports its new name from its own leaf, so an
+            // opaque id it was stored under no longer applies.
+            self.reported_names.lock().expect("m").remove(&target);
             Ok(new_uri)
         }
     }
@@ -22669,6 +22777,74 @@ mod tests {
         let refused = svc.dispatch_async(preview(json!({"tab": id, "local_dir": SAF_GRANTED_DIR, "remote_dir": "/", "mode": "remote", "criteria": "checksum"}))).await;
         assert_eq!(refused.status, 400, "{}", refused.payload);
         assert!(refused.payload["error"].as_str().unwrap_or("").contains("larger than a granted folder can carry"), "{}", refused.payload);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// A provider whose document ids are opaque and whose grant can be
+    /// withdrawn. The emulator's external-storage provider is neither: there a
+    /// document id spells the path, so a URI segment reads like a file name, and
+    /// a grant lasts as long as the app does. Both of these are what a
+    /// third-party provider does, and both change what a refusal may say and
+    /// what a synchronization may conclude.
+    #[tokio::test]
+    async fn saf_opaque_ids_and_a_revoked_grant_name_the_document_and_never_empty_the_peer() {
+        let tmp = std::env::temp_dir().join(format!("linscp-saf-opaque-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let bridge = Arc::new(MockBridge::with_file("small.txt", b"small"));
+        // Stored under an id that spells nothing and reported under a name with
+        // a space and a '#', so the URI segment and the display name differ in
+        // both shape and escaping.
+        let opaque = bridge.add_opaque_file("1a2B3c4D5e6F", "budget #1.xlsx", b"spreadsheet bytes");
+        let fs: Arc<dyn LocalFs> = Arc::new(NativeLocalFs::with_saf(bridge.clone()));
+        let svc = CommanderService::new(tmp.join("config"), fs.clone());
+        let session = Arc::new(MockSession::new());
+        session.add_file("/small.txt", b"small");
+        session.add_file("/budget #1.xlsx", b"different bytes");
+        let id = insert_remote_tab(&svc, session.clone(), SAF_GRANTED_DIR);
+        let preview = |body: Value| ApiEnvelope { method: "POST".into(), path: "/api/sync/preview".into(), body };
+        let request = |criteria: &str, delete: bool| json!({"tab": id, "local_dir": SAF_GRANTED_DIR, "remote_dir": "/", "mode": "remote", "criteria": criteria, "delete": delete});
+
+        // The document is reachable through the name-based URI the application
+        // builds, which is the only handle it ever has: the provider's id
+        // appears in no listing, so nothing above the bridge can spell it.
+        let by_name = format!(
+            "{SAF_GRANTED_DIR}/document/{}",
+            linscp_platform::encode_saf_segment("budget #1.xlsx")
+        );
+        assert_ne!(by_name, opaque, "the application's URI is not the provider's");
+        let listed: Vec<String> = fs.list_dir(SAF_GRANTED_DIR).unwrap().iter().map(|entry| entry.name.clone()).collect();
+        assert_eq!(listed, vec!["budget #1.xlsx".to_string(), "small.txt".to_string()], "{listed:?}");
+        assert_eq!(fs.read_bytes(&by_name).unwrap(), b"spreadsheet bytes");
+
+        // An over-cap document refuses the plan naming the document the provider
+        // reported: neither the id it is stored under nor the escaped form of
+        // the name is anything the user can find in their own folder.
+        bridge.reported_sizes.lock().expect("m").insert(opaque.clone(), linscp_platform::MAX_SAF_DOCUMENT_BYTES + 1);
+        let refused = svc.dispatch_async(preview(request("checksum", false))).await;
+        assert_eq!(refused.status, 400, "{}", refused.payload);
+        let message = refused.payload["error"].as_str().unwrap_or("");
+        assert!(message.contains("larger than a granted folder can carry"), "{message}");
+        assert!(message.contains("budget #1.xlsx"), "{message}");
+        assert!(!message.contains("1a2B3c4D5e6F"), "a refusal must not quote a provider id: {message}");
+        assert!(!message.contains("%23"), "a refusal must not quote an escaped URI segment: {message}");
+
+        // A withdrawn grant fails every call, and the failure reaches the user
+        // as the loss it is. What must not happen is a plan: with deletions
+        // enabled, an empty granted folder reads as a folder the user cleared
+        // out, and a mirror run would empty the peer to match.
+        bridge.revoke();
+        assert!(fs.list_dir(SAF_GRANTED_DIR).is_err(), "a revoked grant must not list as an empty folder");
+        let revoked = svc.dispatch_async(preview(request("time;size", true))).await;
+        assert_ne!(revoked.status, 200, "{}", revoked.payload);
+        assert!(
+            revoked.payload["error"].as_str().unwrap_or("").contains("taken away"),
+            "{}",
+            revoked.payload
+        );
+        let items = revoked.payload["plan"]["items"].as_array();
+        assert!(items.map(Vec::is_empty).unwrap_or(true), "a revoked grant must plan nothing: {}", revoked.payload);
+        assert_eq!(session.bytes_of("/small.txt").as_deref(), Some(b"small".as_slice()));
+        assert_eq!(session.bytes_of("/budget #1.xlsx").as_deref(), Some(b"different bytes".as_slice()));
         let _ = std::fs::remove_dir_all(tmp);
     }
 

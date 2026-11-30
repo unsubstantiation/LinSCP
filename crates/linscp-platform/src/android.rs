@@ -24,6 +24,40 @@ pub const SAF_CHUNK_BYTES: usize = 1024 * 1024;
 /// Bridge implemented by the Tauri Android plugin to enumerate and operate on
 /// user-granted Storage Access Framework (`content://`) document trees without
 /// leaking JNI types into shared Rust crates.
+///
+/// The contract below is what a `DocumentsProvider` actually offers, which is
+/// considerably less than a filesystem offers. Every caller has to hold these
+/// limits, because none of them can be repaired in Rust:
+///
+/// * **Document ids belong to the provider.** Shared storage happens to use the
+///   path as the id (`primary:Download/report.pdf`), so a URI leaf looks like a
+///   file name. Drive and most third-party providers hand out an opaque token
+///   instead. The adapter therefore resolves a name against the provider's own
+///   child listing before it builds a URI, and the URI a create returns is the
+///   provider's: its shape says nothing about the name that was requested, so
+///   callers must not compare the two, and user-facing messages have to name
+///   the document with [`crate::saf_display_name`] rather than with a URI leaf.
+/// * **A display name is not a key.** `createDocument` is free to store the
+///   bytes under a different name when the requested one is taken, which is
+///   what happens when a second writer creates the same name concurrently, and
+///   a folder may list two entries that share one display name. Neither can be
+///   addressed entry-by-entry through a name, so nothing here is exactly once
+///   and no write can be reported as having landed where it was asked to.
+/// * **Publication is not atomic.** `begin_write_uri` opens the destination
+///   with truncation the way the provider's `"wt"` stream does, so there is no
+///   point in the sequence at which a reader sees either the old document or
+///   the new one and nothing in between. Callers that can choose the order read
+///   the source first, so a source that fails leaves the destination alone.
+/// * **Access can be withdrawn at any moment.** The user can revoke a grant
+///   while an operation is in flight, and the provider can refuse a document it
+///   listed a moment earlier. Every method must then return its error: an
+///   implementation that answered a revoked tree with an empty listing or a
+///   zero size would tell the synchronizer that the user emptied the folder,
+///   and a mirror run would delete the other side to match.
+/// * **Metadata is optional.** A provider may report no size, an mtime of `0`
+///   for a document it has not dated, and no permissions, owner or date string,
+///   because `DocumentsContract` guarantees none of them. POSIX-only attributes
+///   are refused outright rather than emulated.
 pub trait SafBridge: Send + Sync {
     /// Opens the system document picker and waits for the user's answer.
     ///
@@ -32,17 +66,32 @@ pub trait SafBridge: Send + Sync {
     fn request_tree(&self) -> Result<Option<String>, PlatformError>;
     /// Every tree whose permission the app still holds, including trees granted
     /// in an earlier run, so a persisted root is still listed after a restart.
+    ///
+    /// A revoked tree drops out of this list. That is the only signal a caller
+    /// gets: a tab opened over it keeps its URI, and the operations below are
+    /// what report the withdrawal.
     fn granted_trees(&self) -> Result<Vec<LocalRootEntry>, PlatformError>;
     fn list_tree(&self, tree_uri: &str) -> Result<Vec<FileEntry>, PlatformError>;
     fn stat_uri(&self, uri: &str) -> Result<FileEntry, PlatformError>;
     fn read_uri_bytes(&self, uri: &str) -> Result<Vec<u8>, PlatformError>;
+    /// Creates or replaces the document `name` under `parent_uri` and returns
+    /// the URI the provider gave it, which is not necessarily `parent_uri` plus
+    /// `name` - see the trait documentation on document ids and display names.
     fn write_uri_bytes(&self, parent_uri: &str, name: &str, data: &[u8]) -> Result<String, PlatformError>;
+    /// Creates the folder `name` under `parent_uri`, or accepts the one that is
+    /// already there, and returns the URI the provider gave it.
     fn mkdir_uri(&self, parent_uri: &str, name: &str) -> Result<String, PlatformError>;
     fn delete_uri(&self, uri: &str) -> Result<(), PlatformError>;
     fn rename_uri(&self, uri: &str, new_name: &str) -> Result<String, PlatformError>;
 
     /// Reads up to `length` bytes starting at `offset` from a `content://` URI.
     /// Returning fewer than `length` bytes (or empty) signals EOF.
+    ///
+    /// The default implementation buffers the **whole document** and slices it,
+    /// which is what a bridge that only has `read_uri_bytes` can do. Anything
+    /// that serves documents near the cap has to override this and stream, or
+    /// the peak resident set for one copy is the size of the largest document
+    /// times the number of concurrent transfers.
     fn read_uri_chunk(&self, uri: &str, offset: u64, length: usize) -> Result<Vec<u8>, PlatformError> {
         if length == 0 {
             return Ok(Vec::new());
@@ -58,6 +107,10 @@ pub trait SafBridge: Send + Sync {
 
     /// Creates or truncates a document under `parent_uri` and returns its URI
     /// for subsequent `append_uri_chunk` calls.
+    ///
+    /// The truncation is the provider's, not a choice this crate makes: opening
+    /// a granted document for writing hands back an empty one. A caller that
+    /// still has to find out whether its source is readable must do that first.
     fn begin_write_uri(&self, parent_uri: &str, name: &str) -> Result<String, PlatformError> {
         self.write_uri_bytes(parent_uri, name, &[])
     }

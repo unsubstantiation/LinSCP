@@ -2246,8 +2246,11 @@ fn local_copy_recursive_fs(
     // always cross the bridge whole: the cap is checked on the stat, before
     // the read spends the memory.
     if meta.size > MAX_SAF_DOCUMENT_BYTES {
-        let name = source.rsplit('/').next().unwrap_or(source);
-        return Err(saf_document_too_large(name, meta.size));
+        // The refusal names the document, not the URI's last segment: on a
+        // provider with opaque ids that segment is a token the user cannot find
+        // in the folder they are looking at.
+        let name = linscp_platform::saf_display_name(&meta.name, source);
+        return Err(saf_document_too_large(&name, meta.size));
     }
     if cancel.load(Ordering::SeqCst) {
         return Err("Cancelled by user.".to_string());

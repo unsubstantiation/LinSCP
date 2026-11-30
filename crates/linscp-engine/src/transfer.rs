@@ -1537,9 +1537,14 @@ pub(crate) fn join_saf_child(dir_uri: &str, name: &str) -> String {
     )
 }
 
-/// The leaf of a granted URI, for messages that name a file.
-fn saf_leaf(uri: &str) -> &str {
-    uri.rsplit('/').next().unwrap_or(uri)
+/// The leaf of a granted URI, decoded, for messages that name a file.
+///
+/// A provider's own document id can be what ends up in that segment, so a
+/// caller holding a name the provider reported - a `FileEntry` from `stat` or a
+/// listing - passes it to `saf_display_name` instead and uses this only where
+/// the application chose the name itself.
+fn saf_leaf(uri: &str) -> String {
+    linscp_platform::saf_display_name("", uri)
 }
 
 /// A granted upload source staged onto a plain path. The guard deletes the
@@ -1568,7 +1573,10 @@ pub fn stage_saf_upload_source(
         stage_saf_tree(fs, uri, &root, cancel, 0)?;
     } else {
         if info.size > MAX_SAF_DOCUMENT_BYTES {
-            return Err(saf_document_too_large(saf_leaf(uri), info.size));
+            // The name the provider reported, so a refusal names a document the
+            // user can find instead of an opaque id from the URI.
+            let name = linscp_platform::saf_display_name(&info.name, uri);
+            return Err(saf_document_too_large(&name, info.size));
         }
         fs.stage_to_file(uri, &root).map_err(|e| format!("Cannot stage '{uri}' for upload: {e}"))?;
         let _ = set_local_file_times(&root, info.mtime, info.mtime);
@@ -1624,7 +1632,7 @@ pub fn publish_staged_file_to_saf(
         return Err(format!("Destination '{dest_uri}' already exists."));
     }
     if meta.len() > MAX_SAF_DOCUMENT_BYTES {
-        return Err(saf_document_too_large(saf_leaf(dest_uri), meta.len()));
+        return Err(saf_document_too_large(&saf_leaf(dest_uri), meta.len()));
     }
     if cancel.load(Ordering::SeqCst) { return Err("Transfer cancelled before publication.".to_string()); }
     fs.publish_from_file(staged, dest_uri).map_err(|e| e.to_string())

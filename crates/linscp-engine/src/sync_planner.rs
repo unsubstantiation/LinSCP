@@ -954,9 +954,13 @@ async fn one_way_differs(
         // the plan on its fresh stat, before the read spends the memory.
         let local_bytes = match local_saf {
             Some((fs, uri)) => {
-                let size = fs.stat(uri).map_err(|e| format!("Cannot inspect '{uri}' for checksum: {e}"))?.size;
-                if size > MAX_SAF_DOCUMENT_BYTES {
-                    return Err(saf_document_too_large(uri.rsplit('/').next().unwrap_or(uri), size));
+                let info = fs.stat(uri).map_err(|e| format!("Cannot inspect '{uri}' for checksum: {e}"))?;
+                if info.size > MAX_SAF_DOCUMENT_BYTES {
+                    // Named by what the provider reported: on a provider with
+                    // opaque ids the URI's last segment is a token that appears
+                    // nowhere in the folder the reader is being told about.
+                    let name = linscp_platform::saf_display_name(&info.name, uri);
+                    return Err(saf_document_too_large(&name, info.size));
                 }
                 fs.read_bytes(uri).map_err(|e| format!("Cannot read '{uri}' for checksum: {e}"))?
             }
@@ -1004,9 +1008,13 @@ async fn one_way_differs_upload(
         // the plan on its fresh stat, before the read spends the memory.
         let local_bytes = match local_saf {
             Some((fs, uri)) => {
-                let size = fs.stat(uri).map_err(|e| format!("Cannot inspect '{uri}' for checksum: {e}"))?.size;
-                if size > MAX_SAF_DOCUMENT_BYTES {
-                    return Err(saf_document_too_large(uri.rsplit('/').next().unwrap_or(uri), size));
+                let info = fs.stat(uri).map_err(|e| format!("Cannot inspect '{uri}' for checksum: {e}"))?;
+                if info.size > MAX_SAF_DOCUMENT_BYTES {
+                    // Named by what the provider reported: on a provider with
+                    // opaque ids the URI's last segment is a token that appears
+                    // nowhere in the folder the reader is being told about.
+                    let name = linscp_platform::saf_display_name(&info.name, uri);
+                    return Err(saf_document_too_large(&name, info.size));
                 }
                 fs.read_bytes(uri).map_err(|e| format!("Cannot read '{uri}' for checksum: {e}"))?
             }
