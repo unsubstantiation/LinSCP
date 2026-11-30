@@ -53,10 +53,14 @@ keys after a failure or restart. This is not a single-file atomic transaction.
 
 ## Evidence and limits
 
-Desktop and legacy automated tests use fixtures to exercise validation,
-conflicts and recovery; fixtures alone do not demonstrate SSH authentication.
-The Android emulator smoke script includes full restore and real SFTP public-key
-authentication after full restore and restart when run. Neither fixtures
-nor emulator scripts establish physical-device or inter-OS interoperability;
-no new physical-device or cross-OS authentication run is claimed here. Server,
-filesystem and power-loss behavior may differ from injected failures.
+* Linux host run [46334347784](https://github.com/unsubstantiation/LinSCP/actions/runs/46334347784) passed the service, engine and container-publication tests. Its disposable loopback SFTP server accepted a real generated private key after key/session export, import and restart in both directions between desktop container and legacy storage on Linux. This is cross-backend, **not cross-OS**, authentication.
+* Windows host run [46333569670](https://github.com/unsubstantiation/LinSCP/actions/runs/46333569670) passed service, engine and container-publication tests. It includes legacy rollback and restart fixtures and desktop snapshot validation, not live restored-key authentication. One unrelated upload-cleanup fixture is Unix-only because it renames a directory containing an open file; other Windows cleanup-failure tests run.
+* Packaged Android emulator job in [46334347784](https://github.com/unsubstantiation/LinSCP/actions/runs/46334347784) passed `LINSCP_BACKUP_ONLY=1 bash tools/android_emulator_smoke.sh`. It tests full restore and wrong-password/tamper refusal, exports into a fresh Keystore-backed vault, performs a selective merge, restarts and authenticates the restored SSH key to a disposable loopback SFTP server. It does not simulate a mid-transaction device power loss.
+* The full Android smoke before the editor fixture update failed on an obsolete unconditional WebDAV save; the fixture was updated to send its read ETag, but that broader smoke has not been rerun successfully here.
+
+The host journal tests inject a failure after session publication and simulate
+interruption followed by restart and recovery. The platform publication test
+injects errors before and after container replacement; the latter deliberately
+shows that an error can accompany a successfully published new snapshot. These
+are controlled failures, not proof for every filesystem or power-loss behavior.
+No physical Android device or inter-OS restored-key authentication was tested.
