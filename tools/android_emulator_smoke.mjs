@@ -55,6 +55,17 @@ const expression = `
     await invoke('POST', '/api/sessions/save', {name: 'interruption-only', session: {protocol: 'sftp', host: 'invalid.example', username: 'test'}});
     const exported = await invoke('POST', '/api/vault/export', {password: 'interruption backup password', include_vault_keys: true});
     if (!exported.success || !exported.data_base64) throw new Error('Cannot export interruption fixture');
+    // Staged after the selective export so that only the full bundle carries
+    // them. A full restore finishes its cryptography before its journal exists
+    // and then publishes one file per key, so the keys are what keep that journal
+    // open long enough for the on-device watcher to look inside it; each is a few
+    // bytes because the cost that matters is the file, not its contents. Import
+    // deduplicates against every key already stored, so this count is the largest
+    // whose staging stays cheap for the phase that has to create it.
+    for (let i = 0; i < 500; i++) {
+      const staged = await invoke('POST', '/api/vault/keys/import', {name: 'full-interrupt-fixture-' + i, private_key: 'test-only-full-' + i});
+      if (!staged.success || !staged.reference?.startsWith('vaultkey://')) throw new Error('Cannot stage full interruption key ' + i);
+    }
     const full = await invoke('POST', '/api/backup/export', {password: 'interruption backup password'});
     if (!full.success || !full.data_base64) throw new Error('Cannot export full interruption fixture');
     const root = (await invoke('GET', '/api/status')).local_dir;
@@ -70,7 +81,10 @@ const expression = `
     await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
     // Force-stop after the full-restore undo journal becomes visible.
     await invoke('POST', '/api/backup/import', {password: 'interruption backup password', data_base64: ${JSON.stringify(portableBackup)}.fullBackupBase64, confirm_replace: true});
-    throw new Error('Full interruption fixture finished before force-stop');
+    // The harness force-stops this WebView as soon as it reports, so this error is
+    // the only channel left. It says what the watcher could not: the restore ran
+    // to completion, so nothing was interrupted and nothing can be recovered.
+    throw new Error('The full import committed before the harness paused the app, so no interruption was observed');
   }
   if (${JSON.stringify(phase)} === 'interruption-recover') {
     let blocked = false;
