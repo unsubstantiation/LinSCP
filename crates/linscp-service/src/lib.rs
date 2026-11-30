@@ -19017,6 +19017,103 @@ mod tests {
         }
     }
 
+    // CI transfers only this encrypted backup and disposable public key to a
+    // runner on the other OS. No production keys or vaults are involved.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn cross_os_interchange_export_fixture() {
+        let Some(output) = std::env::var_os("LSCP_CROSS_EXPORT_DIR") else { return; };
+        let output = PathBuf::from(output);
+        std::fs::create_dir_all(&output).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let key_path = scratch.path().join("fixture-key");
+        let generated = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&key_path).status().unwrap();
+        assert!(generated.success(), "Cannot generate disposable SSH fixture key");
+        let public = std::fs::read(scratch.path().join("fixture-key.pub")).unwrap();
+        std::fs::write(output.join("authorized_keys"), public).unwrap();
+        let private = zeroize::Zeroizing::new(std::fs::read_to_string(&key_path).unwrap());
+        let cfg = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let service = CommanderService::desktop_application(cfg.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        let request = |path: &str, body: Value| ApiEnvelope { method: "POST".into(), path: path.into(), body };
+        let unlock = service.dispatch(request("/api/vault/unlock", json!({"password":"disposable local vault password"})));
+        assert_eq!(unlock.status, 200, "{}", unlock.payload);
+        let key = service.dispatch(request("/api/vault/keys/import", json!({"name":"cross-os fixture", "private_key":private.as_str()})));
+        assert_eq!(key.status, 200, "{}", key.payload);
+        let saved = service.dispatch(request("/api/sessions/save", json!({"name":"portable-cross-os", "session":{"protocol":"sftp", "host":"127.0.0.1", "port":22, "username":"testuser", "keyfile":key.payload["reference"]}})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let exported = service.dispatch(request("/api/vault/export", json!({"password":"disposable backup password"})));
+        assert_eq!(exported.status, 200, "{}", exported.payload);
+        let bytes = BASE64_STD.decode(exported.payload["data_base64"].as_str().unwrap()).unwrap();
+        assert!(!bytes.windows(private.len()).any(|part| part == private.as_bytes()));
+        std::fs::write(output.join("interchange.bin"), bytes).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[tokio::test]
+    async fn cross_os_interchange_import_authenticates_after_restart() {
+        let Some(input) = std::env::var_os("LSCP_CROSS_IMPORT_DIR") else { return; };
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        struct Server(std::process::Child);
+        impl Drop for Server { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+        let input = PathBuf::from(input);
+        let temp = tempfile::tempdir().unwrap();
+        let remote = temp.path().join("remote");
+        std::fs::create_dir_all(remote.join(".ssh")).unwrap();
+        std::fs::copy(input.join("authorized_keys"), remote.join(".ssh/authorized_keys")).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/linux/tests/TestSftpServer.py");
+        let python = std::env::var_os("LSCP_TEST_PYTHON").unwrap_or_else(|| "python3".into());
+        let child = Command::new(python).arg(script).env("LSCP_TEST_PORT", "0").env("LSCP_TEST_ROOT", &remote)
+            .stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+        let mut server = Server(child);
+        let mut line = String::new();
+        BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().strip_prefix("READY ").expect("SFTP server failed to start").parse().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let make = || CommanderService::desktop_application(cfg.path().into(), Arc::new(NativeLocalFs::new()), Ok(app.path().into()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let service = make();
+        let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"destination vault password"})));
+        assert_eq!(unlock.status, 200, "{}", unlock.payload);
+        let encrypted = std::fs::read(input.join("interchange.bin")).unwrap();
+        let container = app.path().join("linscp.dat");
+        let original = std::fs::read(&container).unwrap();
+        let import = |password: &str, bytes: &[u8]| request("POST", "/api/vault/import", json!({"password":password, "data_base64":BASE64_STD.encode(bytes)}));
+        assert_ne!(service.dispatch(import("wrong password", &encrypted)).status, 200);
+        let mut damaged = encrypted.clone();
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        assert_ne!(service.dispatch(import("disposable backup password", &damaged)).status, 200);
+        assert_eq!(std::fs::read(&container).unwrap(), original);
+        let imported = service.dispatch(import("disposable backup password", &encrypted));
+        assert_eq!(imported.status, 200, "{}", imported.payload);
+        // The disposable fixture server gets an ephemeral port on each runner.
+        // Update only that device-local endpoint, retaining the restored key.
+        let mut store = SessionStore::load_from_dir(cfg.path(), service.secret_vault.as_ref()).unwrap();
+        let mut site = store.find("portable-cross-os").unwrap().clone();
+        assert!(site.private_key.as_deref().is_some_and(|r| r.starts_with("vaultkey://")));
+        site.port = port;
+        store.upsert(site);
+        store.save_to_dir(cfg.path(), service.secret_vault.as_ref()).unwrap();
+        drop(service);
+        let service = make();
+        let unlock = service.dispatch(request("POST", "/api/vault/unlock", json!({"password":"destination vault password"})));
+        assert_eq!(unlock.status, 200, "{}", unlock.payload);
+        let opened = service.dispatch_async(request("POST", "/api/tabs/open", json!({"site_name":"portable-cross-os"}))).await;
+        assert_eq!(opened.status, 409, "{}", opened.payload);
+        let challenge = &opened.payload["challenge"];
+        let connected = service.dispatch_async(request("POST", "/api/tabs/verify", json!({"tab":challenge["tab"], "role":"destination", "fingerprint":challenge["fingerprint"], "remember":false}))).await;
+        assert_eq!(connected.status, 200, "{}", connected.payload);
+        assert_eq!(connected.payload["tab"]["connected"], true);
+        let id = connected.payload["tab"]["id"].as_u64().unwrap();
+        let listing = service.dispatch_async(request("GET", &format!("/api/remote/list?tab={id}&path=%2F"), json!({}))).await;
+        assert_eq!(listing.status, 200, "{}", listing.payload);
+        service.dispatch(request("POST", "/api/tabs/close", json!({"tab":id})));
+    }
+
     /// Real loopback public-key authentication after interchange in both
     /// directions between the desktop container and legacy file backend.
     #[cfg(target_os = "linux")]
