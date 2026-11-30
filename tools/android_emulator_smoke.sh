@@ -65,6 +65,12 @@ for _ in $(seq 1 90); do
 done
 if [[ -z "${pid:-}" ]]; then adb logcat -d -t 500; exit 1; fi
 adb forward tcp:9222 "localabstract:webview_devtools_remote_${pid}"
+# The desktop app listens on exactly one authenticated loopback port. This app has
+# no such socket - its IPC is the in-process bridge - so it must listen on
+# nothing at all: a listener on a phone is a listener on every network it joins.
+# The reversed fixture port is passed as the control: adbd owns it, so the check
+# fails if it cannot see a listener that has to be there.
+python3 tools/check_android_listeners.py "$application" --foreign-listener "$port"
 app_root_file=$(mktemp)
 # Restart actually destroys the app process and its in-memory vault key.
 restart_and_run() {
@@ -201,6 +207,9 @@ if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_fil
   exit 1
 fi
 cat "$smoke_log"
+# Again after the transfers, tabs and vault work: an idle app that opened a
+# listener while it worked would have left it open.
+python3 tools/check_android_listeners.py "$application" --foreign-listener "$port"
 if [[ $(adb shell cat /sdcard/Documents/LinSCP-Ungranted-Smoke/marker.txt | tr -d '\r') != saf-original ]]; then
   echo "Ungranted SAF write changed the shared-storage marker" >&2; exit 1
 fi
