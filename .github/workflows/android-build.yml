@@ -86,6 +86,7 @@ jobs:
           python3 -m unittest discover -s tools/tests -p test_android_biometrics.py
           python3 -m unittest discover -s tools/tests -p test_android_release_signing.py
           python3 -m unittest discover -s tools/tests -p test_android_saf_smoke.py
+          python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
           echo "applicationId: $(python3 tools/android_application_id.py)"
 
       - name: Cache Android SDK
@@ -210,6 +211,7 @@ jobs:
           python3 -m unittest discover -s tools/tests -p test_android_biometrics.py
           python3 -m unittest discover -s tools/tests -p test_android_release_signing.py
           python3 -m unittest discover -s tools/tests -p test_android_saf_smoke.py
+          python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
           echo "applicationId: $(python3 tools/android_application_id.py)"
 
       - name: Cache Android SDK

@@ -1,0 +1,157 @@
+"""Behavioral coverage for the on-device restore interruption watcher.
+
+The watcher runs on a phone under `run-as`, so CI never executes it there. What
+CI can do is run the same POSIX script against a directory standing in for the
+application's data directory and a process standing in for the application: the
+logic that decides when an interruption window is open then becomes a testable
+unit instead of a comment, and a poll budget that no longer covers the app
+restart it races against fails here rather than in an emulator run that reports
+a window which never opened.
+"""
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+WATCHER = ROOT / 'tools/android_pause_during_restore.sh'
+HARNESS = ROOT / 'tools/android_emulator_smoke.sh'
+PACKAGE = 'com.example.app'
+JOURNAL = pathlib.Path('config/.full-restore-journal')
+# A restored vault key is a 32 hex character id with one of these suffixes.
+KEY = pathlib.Path('config/keys/0123456789abcdef0123456789abcdef.key.vault')
+
+
+def process_state(pid):
+    """The kernel's own answer to whether a process is stopped."""
+    stat = pathlib.Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
+    return stat[stat.rindex(')') + 2:].split()[0]
+
+
+@unittest.skipUnless(sys.platform.startswith('linux'), 'needs procfs and SIGSTOP')
+class RestoreInterruptionWatcherTests(unittest.TestCase):
+    def setUp(self):
+        self.data = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.data, True)
+        # `pidof` on the device resolves the package; here it names the process
+        # standing in for the app, so the watcher stops something observable.
+        self.app = subprocess.Popen(['sleep', '120'])
+        self.addCleanup(self.release_app)
+        self.bindir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.bindir, True)
+        stub = self.bindir / 'pidof'
+        stub.write_text(f'#!/bin/sh\necho {self.app.pid}\n', encoding='utf-8')
+        stub.chmod(0o755)
+
+    def release_app(self):
+        if self.app.poll() is None:
+            try:
+                os.kill(self.app.pid, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+            self.app.kill()
+        self.app.wait(timeout=30)
+
+    def watch(self, polls):
+        started = time.monotonic()
+        result = subprocess.run(
+            ['sh', str(WATCHER), PACKAGE, str(polls)], cwd=self.data,
+            capture_output=True, text=True, timeout=180,
+            env=dict(os.environ, PATH=f'{self.bindir}:{os.environ["PATH"]}'))
+        return result, time.monotonic() - started
+
+    def write(self, relative, delay, contents=b'sealed'):
+        def publish():
+            time.sleep(delay)
+            path = self.data / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(contents)
+        thread = threading.Thread(target=publish, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 60)
+
+    def remove(self, relative, delay):
+        def unpublish():
+            time.sleep(delay)
+            (self.data / relative).unlink(missing_ok=True)
+        thread = threading.Thread(target=unpublish, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 60)
+
+    def test_pauses_the_app_once_the_journal_and_a_published_key_exist(self):
+        self.write(JOURNAL, 0.2)
+        self.write(KEY, 0.3)
+        result, elapsed = self.watch(600)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('WATCHER_PAUSED', result.stdout)
+        self.assertEqual(process_state(self.app.pid), 'T')
+        self.assertLess(elapsed, 60, 'the pause should not need the whole budget')
+
+    def test_a_journal_alone_is_not_an_interruption_window(self):
+        """The point is to interrupt a restore that has already published."""
+        self.write(JOURNAL, 0.2)
+        result, _ = self.watch(8)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('WATCHER_BUDGET', result.stdout)
+        self.assertNotEqual(process_state(self.app.pid), 'T')
+
+    def test_a_transaction_that_finished_says_so_without_spending_the_budget(self):
+        """A committed restore is a different failure from a slow app start."""
+        self.write(JOURNAL, 0.2)
+        self.remove(JOURNAL, 0.8)
+        result, elapsed = self.watch(3000)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('WATCHER_CLOSED', result.stdout)
+        # 3000 polls of 0.1 s is minutes; recognizing the closed window is not.
+        self.assertLess(elapsed, 30, result.stdout)
+        self.assertNotEqual(process_state(self.app.pid), 'T')
+
+    def test_nothing_to_interrupt_is_reported_as_such(self):
+        result, _ = self.watch(4)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('WATCHER_BUDGET', result.stdout)
+        self.assertNotEqual(process_state(self.app.pid), 'T')
+
+
+class RestoreInterruptionBudgetTests(unittest.TestCase):
+    """The budget is a race against work the watcher does not control."""
+
+    def watcher(self):
+        return WATCHER.read_text(encoding='utf-8')
+
+    def test_the_poll_budget_outlasts_the_app_restart_it_starts_before(self):
+        # The harness launches the import phase in the background and starts the
+        # watcher immediately, so the budget also pays for the force-stop, the
+        # cold app start, the wait for the WebView socket, the vault unlock and
+        # the backup's key derivation. Run 46358255208 lost that race.
+        polls = int(re.search(r'polls=\$\{2:-(\d+)\}', self.watcher()).group(1))
+        harness = HARNESS.read_text(encoding='utf-8')
+        restart = re.search(
+            r'restart_and_run\(\) \{.*?for _ in \$\(seq 1 (\d+)\); do(.*?)done',
+            harness, re.S)
+        self.assertIsNotNone(restart, 'the harness no longer waits for a restart')
+        waits = int(restart.group(1))
+        self.assertIn('sleep 1', restart.group(2))
+        self.assertGreaterEqual(polls * 0.1, waits * 3,
+                                'the watcher budget must outlast the app restart')
+
+    def test_the_harness_feeds_the_watcher_and_reports_its_reason(self):
+        harness = HARNESS.read_text(encoding='utf-8')
+        self.assertIn('< tools/android_pause_during_restore.sh', harness)
+        self.assertIn('run-as "$application" sh -s -- "$application"', harness)
+        # A missed window has three distinct causes; the message names the one
+        # that happened instead of leaving a single wording for all of them.
+        failure = harness[harness.index('Did not pause an active'):]
+        self.assertIn('${watch_result', failure.split('\n')[1])
+        self.assertIn('WATCHER_PAUSED', harness)
+
+
+if __name__ == '__main__':
+    unittest.main()

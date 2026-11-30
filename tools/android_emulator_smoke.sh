@@ -146,26 +146,16 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
     adb exec-out run-as "$application" cat config/sessions.key > "$key_file"
     restart_and_run "$phase" >"$smoke_log.import" 2>&1 &
     import_pid=$!
-    # Poll and pause from *inside* the device. Separate adb round trips can
-    # allow a fast restore to commit after observation but before force-stop.
-    # The debug run-as helper has the app UID and may stop its own process;
-    # no test hook or artificial delay is added to production code.
-    if ! adb shell run-as "$application" sh -s -- "$application" <<'WATCH'
-for i in $(seq 1 600); do
-  if test -f config/.full-restore-journal && find config/keys -type f -name '*.key.vault' 2>/dev/null | grep -q .; then
-    p=$(pidof "$1")
-    if [ -n "$p" ] && kill -STOP $p; then
-      echo "Paused app after journal and key publication"
-      exit 0
-    fi
-  fi
-  sleep 0.1
-done
-exit 1
-WATCH
-    then
+    # The watcher polls and pauses from inside the device, where the app's own
+    # UID can stop it; its output says whether the window opened, closed, or
+    # never appeared, and that reason is reported rather than swallowed.
+    watch_result=$(adb shell run-as "$application" sh -s -- "$application" \
+      < tools/android_pause_during_restore.sh 2>&1 | tr -d '\r') || true
+    echo "$watch_result"
+    if [[ "$watch_result" != *WATCHER_PAUSED* ]]; then
       wait "$import_pid" || true
-      echo "Did not pause an active $phase after journal and key publication" >&2
+      echo "Did not pause an active $phase after journal and key publication:" \
+        "${watch_result:-the watcher reported nothing}" >&2
       cat "$smoke_log.import" >&2
       exit 1
     fi

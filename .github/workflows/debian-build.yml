@@ -50,6 +50,7 @@ jobs:
           python3 -m unittest discover -s tools/tests -p test_gui_distribution.py
           python3 -m unittest discover -s tools/tests -p test_native_listeners.py
           python3 -m unittest discover -s tools/tests -p test_android_listeners.py
+          python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
           python3 -m unittest discover -s tools/tests -p test_native_ipc_policy.py
           python3 -m unittest discover -s tools/tests -p test_workflow_triggers.py
           python3 -m unittest discover -s tools/tests -p test_x2go_installer.py
