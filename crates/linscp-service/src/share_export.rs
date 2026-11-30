@@ -159,6 +159,19 @@ impl Drop for ExportBatch {
     }
 }
 
+/// The bridge is a trait object, so a `Debug` derive is not available and a
+/// panic message would not want it anyway: what identifies a batch is the
+/// private path it was given and whether a chooser was allowed to keep it.
+impl std::fmt::Debug for ExportBatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ExportBatch")
+            .field("path", &self.path)
+            .field("retained", &self.retained)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ExportBatch, LimitedWriter};
