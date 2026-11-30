@@ -1041,16 +1041,29 @@ fn decide_both_existing(
 ) -> Option<(SyncAction, String)> {
     let lt = loc.mtime.max(0) as u64;
     let rt = rem.mtime.max(0) as u64;
-    let same_time = !opts.criteria.time || lt == rt;
+    // A timestamp of 0 means "not reported", not "the epoch". A granted Android
+    // folder reports none when its provider leaves `LAST_MODIFIED` null, and one
+    // can never be given it either - setting a timestamp on a SAF document is
+    // refused - while a remote that answers no `MDTM` and lists no modification
+    // time reports none as well. Comparing 0 against a real timestamp would call
+    // that side older than everything, so a first bidirectional run would copy
+    // over it: the local edits in a granted folder that reports no timestamp
+    // would be replaced by the remote copy, and a remote that reports none would
+    // be re-uploaded on every run that has no baseline to settle against. An
+    // unreported timestamp therefore takes the time criterion out of the
+    // decision, which is what `one_way_differs` already does, and leaves the
+    // size or checksum criterion as the only evidence of a change.
+    let comparable_time = lt > 0 && rt > 0;
+    let same_time = !opts.criteria.time || !comparable_time || lt == rt;
     let same_size = !opts.criteria.size || loc.size == rem.size;
     if same_time && same_size {
         return None;
     }
 
     if let Some(base) = baseline {
-        let local_changed = (opts.criteria.time && lt != base.local_time)
+        let local_changed = (opts.criteria.time && comparable_time && lt != base.local_time)
             || (opts.criteria.size && loc.size != base.size);
-        let remote_changed = (opts.criteria.time && rt != base.remote_time)
+        let remote_changed = (opts.criteria.time && comparable_time && rt != base.remote_time)
             || (opts.criteria.size && rem.size != base.size);
         match (local_changed, remote_changed) {
             (true, false) => return Some((SyncAction::Upload, "modified locally".to_string())),
@@ -1063,7 +1076,7 @@ fn decide_both_existing(
     }
 
     // Without baseline state, if timestamps differ and `-criteria=time` is active without size conflict:
-    if opts.criteria.time && lt != rt && (!opts.criteria.size || loc.size != rem.size) {
+    if opts.criteria.time && comparable_time && lt != rt && (!opts.criteria.size || loc.size != rem.size) {
         if opts.conflict_policy == SyncConflictPolicy::Skip && opts.criteria.size && loc.size != rem.size {
             return Some(resolve_conflict(loc, rem, opts.conflict_policy));
         }
@@ -1777,6 +1790,63 @@ mod tests {
         for name in ["CON", "con.txt", "AUX.txt", "LPT1.txt", "COM9", "COM¹.txt", "LPT³", "trailing.", "trailing ", "a?b"] {
             assert!(!valid_sync_entry_name(name), "accepted {name:?}");
         }
+    }
+
+    /// A side that reports no timestamp is not older than the other one, it is
+    /// undated. Reading 0 as the epoch made a bidirectional run copy over
+    /// whichever side could not date its files - a granted Android folder whose
+    /// provider leaves `LAST_MODIFIED` null, or a remote that answers no
+    /// modification time - and made every run without a baseline re-transfer the
+    /// same pair again.
+    #[test]
+    fn an_unreported_timestamp_is_not_the_epoch_in_a_bidirectional_plan() {
+        let entry = |mtime: i64, size: u64| TreeEntry { is_dir: false, size, mtime, mode: 0o600 };
+        let mut opts = SyncOptions::default();
+        opts.mode = SyncMode::Both;
+        opts.criteria = SyncCriteria { time: true, size: false, checksum: false };
+
+        // Nothing to compare, so the pair is not a difference and the undated
+        // side keeps its bytes - whichever side it is.
+        assert_eq!(decide_both_existing(&entry(0, 11), &entry(1_791_875_271, 99), None, &opts), None);
+        assert_eq!(decide_both_existing(&entry(1_791_875_271, 99), &entry(0, 11), None, &opts), None);
+
+        // Two dated files still decide by their timestamps, in both directions.
+        assert_eq!(
+            decide_both_existing(&entry(1_791_875_272, 11), &entry(1_791_875_271, 11), None, &opts),
+            Some((SyncAction::Upload, "local is newer".to_string()))
+        );
+        assert_eq!(
+            decide_both_existing(&entry(1_791_875_271, 11), &entry(1_791_875_272, 11), None, &opts),
+            Some((SyncAction::Download, "remote is newer".to_string()))
+        );
+
+        // A size criterion is what still sees a change where a timestamp cannot.
+        // With no baseline there is no way to tell which side changed, so it is
+        // reported as the conflict it is instead of being resolved by an unknown.
+        opts.criteria = SyncCriteria { time: true, size: true, checksum: false };
+        assert_eq!(
+            decide_both_existing(&entry(0, 11), &entry(1_791_875_271, 99), None, &opts),
+            Some((SyncAction::Conflict, "modified on both sides (conflict)".to_string()))
+        );
+        assert_eq!(decide_both_existing(&entry(0, 11), &entry(1_791_875_271, 11), None, &opts), None);
+
+        // The baseline recorded by an earlier run dates the side that could be
+        // dated, and that is enough to attribute the change to it.
+        let baseline = SyncStateEntry { local_time: 0, remote_time: 1_791_875_271, size: 11 };
+        assert_eq!(
+            decide_both_existing(&entry(0, 11), &entry(1_791_875_271, 99), Some(baseline), &opts),
+            Some((SyncAction::Download, "modified on remote".to_string()))
+        );
+        assert_eq!(
+            decide_both_existing(&entry(0, 99), &entry(1_791_875_271, 11), Some(baseline), &opts),
+            Some((SyncAction::Upload, "modified locally".to_string()))
+        );
+        // Where neither side can be dated and the sizes agree, a baseline adds
+        // nothing: the pair is left alone rather than transferred again.
+        assert_eq!(
+            decide_both_existing(&entry(0, 99), &entry(1_791_875_271, 99), Some(baseline), &opts),
+            None
+        );
     }
 
     #[test]

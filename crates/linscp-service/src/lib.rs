@@ -22848,6 +22848,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(tmp);
     }
 
+    /// A host that reports no modification time is undated, not ancient - and a
+    /// granted folder is the undated side just as often, because
+    /// `DocumentsContract` guarantees no `LAST_MODIFIED` and a document in a
+    /// granted folder can never be given the remote's timestamp either (setting
+    /// one is refused). Every file this mock session serves reports `mtime` 0,
+    /// the way a host that answers no `MDTM` and lists no times does, so a
+    /// bidirectional preview used to date one side against nothing and plan a
+    /// transfer of every file the pair held - again on every run, since no write
+    /// it could perform would ever make the two timestamps agree.
+    #[tokio::test]
+    async fn saf_bidirectional_preview_leaves_a_peer_it_cannot_date_alone() {
+        let tmp = std::env::temp_dir().join(format!("linscp-saf-undated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let bridge = Arc::new(MockBridge::with_file("small.txt", b"small"));
+        let fs: Arc<dyn LocalFs> = Arc::new(NativeLocalFs::with_saf(bridge.clone()));
+        let svc = CommanderService::new(tmp.join("config"), fs.clone());
+        let session = Arc::new(MockSession::new());
+        session.add_file("/small.txt", b"small");
+        assert_eq!(session.mtime_of("/small.txt"), Some(0), "the host reports no modification time");
+        let id = insert_remote_tab(&svc, session.clone(), SAF_GRANTED_DIR);
+        let preview = |body: Value| ApiEnvelope { method: "POST".into(), path: "/api/sync/preview".into(), body };
+        let request = |criteria: &str| json!({
+            "tab": id, "local_dir": SAF_GRANTED_DIR, "remote_dir": "/", "mode": "both", "criteria": criteria
+        });
+        let small_of = |payload: &Value| -> Value {
+            let items = payload["plan"]["items"]
+                .as_array()
+                .unwrap_or_else(|| panic!("the plan carries no items: {payload}"));
+            items
+                .iter()
+                .find(|item| item["path"] == "small.txt")
+                .cloned()
+                .unwrap_or_else(|| panic!("small.txt is missing from {payload}"))
+        };
+
+        // The granted folder is the dated side here. With only the time
+        // criterion there is no comparison to make, so the pair is left alone
+        // instead of being uploaded over a host that cannot answer when its own
+        // copy changed.
+        let dated = svc.dispatch_async(preview(request("time"))).await;
+        assert_eq!(dated.status, 200, "{}", dated.payload);
+        assert_eq!(small_of(&dated.payload)["action"], "unchanged", "{}", dated.payload);
+        assert_eq!(small_of(&dated.payload)["reason"], "unchanged", "{}", dated.payload);
+
+        // The limitation that comes with it, and the reason a size or checksum
+        // criterion exists: a change nobody can date is not a change a time-only
+        // bidirectional plan can see, even when the sizes plainly differ.
+        session.add_file("/small.txt", b"a different length");
+        let blind = svc.dispatch_async(preview(request("time"))).await;
+        assert_eq!(blind.status, 200, "{}", blind.payload);
+        assert_eq!(small_of(&blind.payload)["action"], "unchanged", "{}", blind.payload);
+
+        // Adding the size criterion sees it, and with no previous
+        // synchronization to attribute the change to either side, the pair is
+        // reported as the conflict it is rather than resolved by an unknown.
+        let sized = svc.dispatch_async(preview(request("time;size"))).await;
+        assert_eq!(sized.status, 200, "{}", sized.payload);
+        assert_eq!(small_of(&sized.payload)["action"], "conflict", "{}", sized.payload);
+        assert_eq!(session.bytes_of("/small.txt").as_deref(), Some(b"a different length".as_slice()));
+        assert_eq!(bridge.bytes_of("small.txt").as_deref(), Some(b"small".as_slice()));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
     /// Keep-up-to-date polls a granted folder it cannot watch: one pass
     /// carries a granted-only file up and the task completes.
     #[tokio::test]
