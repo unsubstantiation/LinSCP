@@ -28,8 +28,14 @@ class NativeIpcPolicyTests(unittest.TestCase):
         window declared in `tauri.conf.json` too: no builder in this repository
         ever sees that window, so a builder-only guard would miss the main one."""
         shell = (ROOT / 'crates/linscp-tauri/src/lib.rs').read_text(encoding='utf-8')
-        self.assertIn('tauri::plugin::Builder::new("linscp-navigation")', shell)
-        self.assertIn('navigation::allow_webview_navigation(url.as_str())', shell)
+        name = shell.index('"linscp-navigation"')
+        registration = shell[shell.rindex('.plugin(', 0, name):name]
+        self.assertIn('tauri::plugin::Builder', registration,
+                      'the guard must be a plugin, not a builder hook: a builder hook never sees the configured window')
+        handler = registration + shell[name:shell.index('.build()', name)]
+        self.assertIn('.on_navigation(', handler)
+        self.assertIn('navigation::allow_webview_navigation(url.as_str())', handler,
+                      'the navigation handler must be the reviewed predicate')
         policy = (ROOT / 'crates/linscp-tauri/src/navigation.rs').read_text(encoding='utf-8')
         # The predicate decides from a parsed URL, never from a prefix or a
         # substring test, which is what lets lookalike hosts through.
