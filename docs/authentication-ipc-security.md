@@ -155,6 +155,8 @@ direct connection for either the ordinary or the guarded WebDAV client
 Local-command proxy templates still execute a shell by design; the destination
 substituted into them rejects shell metacharacters.
 
+**Reproducing it.** Every packaged surface described above ran together at one commit in [run 46373659761](https://github.com/unsubstantiation/LinSCP/actions/runs/46373659761): the portable Linux GUI with its listener check under X11 and the packaged-GUI smoke on a disposable directory, the packaged Windows GUI with its listener, DACL, activation-record and handoff checks, the Android emulator's full smoke plus two backup-only smokes - which is where the zero-listener contract, the navigation guard and both restore interruptions are exercised - and the navigation predicate, workspace and static IPC policy suites on Ubuntu and Windows. On `master` the same checks run from `.github/workflows/debian-build.yml` (the Linux GUI under X11 and under headless Weston, the installed package, and the tools' own tests), `windows-build.yml` (the packaged Windows smoke) and `android-build.yml` (both emulator smokes and the signed-release launch check).
+
 **Limits.** No production KDC or identity provider, no Windows Active Directory
 join, no physical Android device, and no independent review of delegated
 credential handling. Hostile navigation is driven through a real packaged WebView

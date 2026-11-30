@@ -152,6 +152,9 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
     watch_result=$(adb shell run-as "$application" sh -s -- "$application" \
       < tools/android_pause_during_restore.sh 2>&1 | tr -d '\r') || true
     echo "$watch_result"
+    # A run's annotations survive without its log, which is where this line
+    # would otherwise only be visible.
+    echo "::notice title=Android interruption watcher::$phase ${watch_result//$'\n'/ }"
     if [[ "$watch_result" != *WATCHER_PAUSED* ]]; then
       wait "$import_pid" || true
       echo "Did not pause an active $phase after journal and key publication:" \
