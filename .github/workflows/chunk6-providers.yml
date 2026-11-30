@@ -74,6 +74,7 @@ jobs:
         shell: bash
         env:
           LOG_DIR: ${{ runner.temp }}
+          PYTHONIOENCODING: utf-8
           JOB_OS: ${{ matrix.os }}
           OUTCOMES: platform=${{ steps.platform.outcome }} service=${{ steps.service.outcome }} workspace=${{ steps.workspace.outcome }} tools=${{ steps.tools.outcome }}
         run: |
@@ -81,11 +82,21 @@ jobs:
           import glob
           import os
           import re
+          import traceback
 
-          log_dir = os.environ["LOG_DIR"]
-          label = os.environ["JOB_OS"].split("-")[0]
-          per_log = 7000
-          digest = []
+          # This digest is the only channel out of a job whose logs cannot be
+          # fetched, so it may not be the thing that breaks: it escapes whatever
+          # the runner console cannot encode, and if it does break it says so in
+          # an annotation instead of leaving a red job with nothing to read.
+          def emit(title, body):
+              for index in range(0, min(len(body), 9 * 2500), 2500):
+                  message = body[index:index + 2500]
+                  message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  line = "::error title=%s %02d::%s" % (title, index // 2500 + 1, message)
+                  try:
+                      print(line)
+                  except UnicodeEncodeError:
+                      print(line.encode("ascii", "backslashreplace").decode("ascii"))
 
           def keep(line):
               # Drop the annotation commands run_cargo_ci.py already printed into
@@ -97,43 +108,69 @@ jobs:
                   return False
               return True
 
-          for path in sorted(glob.glob(os.path.join(log_dir, "*.log"))):
-              with open(path, errors="replace") as handle:
-                  lines = handle.read().splitlines()
-              picked = []
-              in_block = False
-              for line in lines:
-                  starts = bool(re.match(r"^(error|warning)(\[[A-Z0-9]+\])?:", line)) or bool(re.match(r"^(FAIL|ERROR): ", line)) or line.startswith("---- ") or line.startswith("failures:") or line.startswith("test result:") or line.startswith("AssertionError") or line.startswith("Ran ") or line.startswith("FAILED (") or "panicked at" in line
-                  if starts:
-                      in_block = True
-                  elif in_block and not line.strip():
-                      in_block = False
-                  if in_block and keep(line):
-                      picked.append(line)
-              if picked:
-                  body = "\n".join(picked)
-                  digest.append("[%s]\n%s" % (os.path.basename(path), body[:per_log]))
-          # Name every failed case before the excerpts: a log excerpt is capped,
-          # and a cap that hides the fourth failure is how a red job reads as one
-          # problem instead of four.
-          names = []
-          for path in sorted(glob.glob(os.path.join(log_dir, "*.log"))):
-              with open(path, errors="replace") as handle:
-                  for line in handle.read().splitlines():
-                      if re.match(r"^(FAIL|ERROR): ", line) or line.startswith("---- ") or \
-                              re.match(r"^test result: FAILED", line):
-                          names.append("[%s] %s" % (os.path.basename(path), line.strip()))
-          if names:
-              digest.insert(0, "[failed cases]\n" + "\n".join(names)[:4000])
+          def starts_a_block(line):
+              return (
+                  bool(re.match(r"^(error|warning)(\[[A-Z0-9]+\])?:", line))
+                  or bool(re.match(r"^(FAIL|ERROR): ", line))
+                  or line.startswith("---- ")
+                  or line.startswith("failures:")
+                  or line.startswith("test result:")
+                  or line.startswith("AssertionError")
+                  or line.startswith("Ran ")
+                  or line.startswith("FAILED (")
+                  or "panicked at" in line
+              )
 
-          text = "\n".join(digest)
-          if not text.strip():
-              text = "no failure line was found; logs were %s" % sorted(os.listdir(log_dir))
+          def names_a_case(line):
+              return (
+                  bool(re.match(r"^(FAIL|ERROR): ", line))
+                  or line.startswith("---- ")
+                  or line.startswith("test result: FAILED")
+              )
+
+          def digest_logs():
+              log_dir = os.environ["LOG_DIR"]
+              per_log = 7000
+              logs = sorted(glob.glob(os.path.join(log_dir, "*.log")))
+              # Name every failed case before the excerpts: an excerpt is capped,
+              # and a cap that hides the fourth failure is how a red job reads as
+              # one problem instead of four.
+              cases = []
+              for path in logs:
+                  with open(path, errors="replace") as handle:
+                      for line in handle.read().splitlines():
+                          if names_a_case(line):
+                              cases.append("[%s] %s" % (os.path.basename(path), line.strip()))
+              digest = []
+              if cases:
+                  digest.append("[failed cases]\n" + "\n".join(cases)[:4000])
+              for path in logs:
+                  with open(path, errors="replace") as handle:
+                      lines = handle.read().splitlines()
+                  picked = []
+                  in_block = False
+                  for line in lines:
+                      if starts_a_block(line):
+                          in_block = True
+                      elif in_block and not line.strip():
+                          in_block = False
+                      if in_block and keep(line):
+                          picked.append(line)
+                  if picked:
+                      body = "\n".join(picked)
+                      digest.append("[%s]\n%s" % (os.path.basename(path), body[:per_log]))
+              if not digest:
+                  return "no failure line was found; logs were %s" % sorted(os.listdir(log_dir))
+              return "\n".join(digest)
+
+          label = os.environ["JOB_OS"].split("-")[0]
           print("outcomes:", os.environ["OUTCOMES"])
-          for index in range(0, min(len(text), 9 * 2500), 2500):
-              chunk = text[index:index + 2500]
-              message = chunk.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-              print("::error title=%s failures %02d::%s" % (label, index // 2500 + 1, message))
+          try:
+              text = digest_logs()
+          except BaseException:
+              emit("%s digest crashed" % label, traceback.format_exc())
+              raise SystemExit(1)
+          emit("%s failures" % label, text)
           raise SystemExit(1)
           PY
       - if: cancelled()

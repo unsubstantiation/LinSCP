@@ -2202,12 +2202,26 @@ mod tests {
         /// the only handle anything above the bridge ever has.
         fn seed(&self, parent: &str, name: &str, bytes: Option<Vec<u8>>) -> String {
             let id = self.new_id();
+            self.seed_with_id(parent, &id, name, bytes)
+        }
+
+        /// Seed a document whose id the fixture did not choose. A provider is
+        /// free to hand out an id that spells a path, a query or a percent
+        /// escape, and each of those has to arrive as one escaped segment of a
+        /// URI and resolve to exactly that document.
+        fn seed_with_id(
+            &self,
+            parent: &str,
+            id: &str,
+            name: &str,
+            bytes: Option<Vec<u8>>,
+        ) -> String {
             self.docs.lock().unwrap().insert(
-                id.clone(),
+                id.to_string(),
                 ProviderDoc { display_name: name.to_string(), bytes, mtime: 0, reported_size: None },
             );
             let parent_key = self.parent_key(parent);
-            self.children.lock().unwrap().entry(parent_key).or_default().push(id.clone());
+            self.children.lock().unwrap().entry(parent_key).or_default().push(id.to_string());
             Self::name_uri(parent, name)
         }
 
@@ -3020,5 +3034,111 @@ mod tests {
             "three documents are visible and nothing above the bridge can say which one was written"
         );
         let _ = std::fs::remove_file(&stage);
+    }
+
+    /// A provider chooses its own document ids, and nothing says they have to
+    /// look like anything. An id that spells a path, a query or a percent escape
+    /// is legal, so what has to hold is that it stays *one* document: the adapter
+    /// escapes it into a single segment, it resolves to itself and to nothing
+    /// else, and one decode is exactly what it takes to get it back. A display
+    /// name is escaped the same way, which is what makes a name that spells a
+    /// traversal a refusal rather than an address above the grant.
+    #[test]
+    fn an_id_that_spells_a_path_a_query_or_a_percent_is_still_one_document() {
+        let bridge = std::sync::Arc::new(ProviderSaf::new());
+        let fs = NativeLocalFs::with_saf(bridge.clone());
+        let hostile = [
+            ("primary:Download/secret.txt", "spelled-path.pdf", &b"the path-shaped id"[..]),
+            ("doc?version=2#fragment", "spelled-query.pdf", &b"the query-shaped id"[..]),
+            ("100%25", "spelled-percent.pdf", &b"the percent-shaped id"[..]),
+        ];
+        for (id, name, bytes) in hostile {
+            bridge.seed_with_id(OPAQUE_TREE_A, id, name, Some(bytes.to_vec()));
+        }
+
+        // A listing reports display names. None of the ids is visible in it, and
+        // none of them leaked into a segment boundary: sorted by name.
+        assert_eq!(
+            names(&fs, OPAQUE_TREE_A),
+            vec![
+                "spelled-path.pdf".to_string(),
+                "spelled-percent.pdf".to_string(),
+                "spelled-query.pdf".to_string()
+            ]
+        );
+
+        for (id, name, bytes) in hostile {
+            let provider_uri = bridge.uri_for(OPAQUE_TREE_A, id);
+            let parsed = parse_saf_document_uri(&provider_uri)
+                .unwrap_or_else(|error| panic!("the provider's own URI for '{id}' is refused: {error}"));
+            assert_eq!(parsed.tree_uri(), OPAQUE_TREE_A, "id {id}");
+            assert_eq!(
+                parsed.documents.len(),
+                1,
+                "an id is one segment, not a chain: {provider_uri}"
+            );
+            assert_eq!(percent_decode_saf(parsed.documents[0]), id, "one decode returns the id");
+            assert_eq!(fs.read_bytes(&provider_uri).unwrap(), bytes, "id {id}");
+            assert_eq!(
+                fs.read_bytes(&ProviderSaf::name_uri(OPAQUE_TREE_A, name)).unwrap(),
+                bytes,
+                "the name URI the application builds reaches the same document"
+            );
+        }
+
+        // One decode is what an id means, and the id space is not closed under
+        // re-escaping: decoding the percent-shaped id twice names a document the
+        // provider does not have, so the read fails instead of finding a sibling.
+        let twice = percent_decode_saf("100%25");
+        assert_eq!(twice, "100%");
+        assert!(fs
+            .read_bytes(&ProviderSaf::name_uri(OPAQUE_TREE_A, &twice))
+            .is_err());
+
+        // The same escaping is what keeps a hostile *name* inside the grant.
+        let before = bridge.child_count(OPAQUE_TREE_A);
+        let escape = ProviderSaf::name_uri(OPAQUE_TREE_A, "../escape.pdf");
+        assert!(parse_saf_document_uri(&escape).is_err(), "{escape} parsed");
+        assert!(fs.write_bytes_atomic(&escape, b"above the grant").is_err());
+        assert!(fs.read_bytes(&escape).is_err());
+        assert!(fs.remove_file(&escape).is_err());
+        assert_eq!(bridge.child_count(OPAQUE_TREE_A), before, "nothing was created");
+        assert_eq!(bridge.stored("spelled-path.pdf").as_deref(), Some(b"the path-shaped id".as_slice()));
+    }
+
+    /// A URI carrying a raw character the parser refuses - a question mark, a
+    /// fragment, a NUL, a control character - is not a document URI, and none of
+    /// them can be repaired into one. The answer has to be a refusal on every
+    /// operation rather than a guess: nothing is read, nothing is written, and
+    /// no document appears anywhere in the grant.
+    #[test]
+    fn a_uri_carrying_a_raw_character_the_parser_refuses_changes_nothing() {
+        let bridge = std::sync::Arc::new(ProviderSaf::new());
+        let fs = NativeLocalFs::with_saf(bridge.clone());
+        let seeded = bridge.seed_file(OPAQUE_TREE_A, "keep.pdf", b"original");
+        let provider_uri = bridge.id_uri(&seeded);
+        let name_uri = ProviderSaf::name_uri(OPAQUE_TREE_A, "keep.pdf");
+
+        for raw in ["?", "#", "\0", "\u{7}"] {
+            // Appended to a URI that was valid, and concatenated by a caller
+            // that built a document URI without escaping the name.
+            let unescaped = format!("{OPAQUE_TREE_A}/document/new{raw}name.pdf");
+            for uri in [format!("{provider_uri}{raw}"), format!("{name_uri}{raw}"), unescaped] {
+                assert!(parse_saf_document_uri(&uri).is_err(), "{uri:?} parsed");
+                assert!(fs.read_bytes(&uri).is_err(), "read {uri:?}");
+                assert!(fs.write_bytes_atomic(&uri, b"replacement").is_err(), "write {uri:?}");
+                assert!(fs.remove_file(&uri).is_err(), "remove {uri:?}");
+                assert!(fs.stat(&uri).is_err(), "stat {uri:?}");
+                assert!(fs.list_dir(&uri).is_err(), "list {uri:?}");
+            }
+        }
+
+        assert_eq!(
+            bridge.stored("keep.pdf").as_deref(),
+            Some(b"original".as_slice()),
+            "the document no malformed URI addressed is untouched"
+        );
+        assert_eq!(names(&fs, OPAQUE_TREE_A), vec!["keep.pdf".to_string()]);
+        assert_eq!(bridge.child_count(OPAQUE_TREE_A), 1);
     }
 }

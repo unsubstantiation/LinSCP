@@ -4768,14 +4768,15 @@
       "id": "platform.android-saf-refusals",
       "area": "Packaging/platforms",
       "status": "verified",
-      "notes": "Every local action the granted-folder bridge does not implement fails closed with a message that names the limitation, and the page stops offering those actions for granted folders. chmod is routed through LocalFs.set_permissions_mode, so the bridge owns its POSIX-permissions message instead of the user getting a raw I/O error, and symlink creation is refused before it touches the bridge. The page asks the shared bundle (safLimitationReason, next to hostCapabilities) before prompting for permissions or drawing the properties rights editor, and shows the reason instead. (The other pane of a local tab keeps its older behaviour for joined paths, which never resolved there as a leaf, on plain and granted panes alike.) Editing, saving, reading properties, local copies and moves, session transfers, synchronization and keep-up-to-date route through LocalFs or staged temporary files instead — see platform.android-saf-editing, platform.android-saf-local-copy-move, platform.android-saf-session-transfers and platform.android-saf-synchronization. A packaged Android emulator test creates a shared-storage directory without a grant and confirms that registering its URI, listing it and saving a document are refused; the external marker stays unchanged and the tree does not appear as a granted root. This tests the ungranted-provider boundary, not operations in an authorized tree.",
+      "notes": "Every local action the granted-folder bridge does not implement fails closed with a message that names the limitation, and the page stops offering those actions for granted folders. chmod is routed through LocalFs.set_permissions_mode, so the bridge owns its POSIX-permissions message instead of the user getting a raw I/O error, and symlink creation is refused before it touches the bridge. The page asks the shared bundle (safLimitationReason, next to hostCapabilities) before prompting for permissions or drawing the properties rights editor, and shows the reason instead. (The other pane of a local tab keeps its older behaviour for joined paths, which never resolved there as a leaf, on plain and granted panes alike.) Editing, saving, reading properties, local copies and moves, session transfers, synchronization and keep-up-to-date route through LocalFs or staged temporary files instead — see platform.android-saf-editing, platform.android-saf-local-copy-move, platform.android-saf-session-transfers and platform.android-saf-synchronization. A packaged Android emulator test creates a shared-storage directory without a grant and confirms that registering its URI, listing it and saving a document are refused; the external marker stays unchanged and the tree does not appear as a granted root. This tests the ungranted-provider boundary, not operations in an authorized tree. The URI parser is what holds the boundary once a folder is granted: it refuses a URI carrying a raw '?', '#', NUL or control character anywhere, a non-tree provider URI, an empty or dot-traversal segment whether literal or percent-encoded, and it treats a document id as one escaped segment, so a provider id that spells a path, a query or a percent escape addresses exactly its own document and a display name that spells a traversal is refused before it reaches the provider. Every one of those refusals is asserted to change nothing: no read, no write, no new document.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/platform/capabilities.ts",
         "source/gui/web/index.html",
         "crates/linscp-tauri/android/LinSCPAndroidPlugin.kt",
         "tools/android_emulator_smoke.mjs",
-        "tools/android_emulator_smoke.sh"
+        "tools/android_emulator_smoke.sh",
+        "crates/linscp-platform/src/lib.rs"
       ],
       "checks": {
         "service": [
@@ -4791,23 +4792,32 @@
         ],
         "android-emulator": [
           "verifyAndroidUngrantedSafRefusals"
+        ],
+        "platform-saf": [
+          "saf_document_uris_reject_non_tree_and_traversal_forms",
+          "saf_uri_parser_allows_double_dots_in_names_and_rejects_traversal_and_raw_providers",
+          "an_id_that_spells_a_path_a_query_or_a_percent_is_still_one_document",
+          "a_uri_carrying_a_raw_character_the_parser_refuses_changes_nothing"
         ]
       },
       "verified_on": {
         "linux": [
           "service",
           "ui-transport",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "windows": [
           "service",
           "ui-transport",
-          "gui"
+          "gui",
+          "platform-saf"
         ],
         "android": [
           "ui-transport",
           "gui",
-          "android-emulator"
+          "android-emulator",
+          "platform-saf"
         ]
       }
     },
