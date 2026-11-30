@@ -282,9 +282,14 @@ class AndroidApplicationIdTests(unittest.TestCase):
         # Node's --check parses the outer template, not its interpolated
         # contents; escaped slashes and other template escapes can break only
         # after it is sent to the WebView. Compile representative expansions.
+        #
+        # The checkout's line endings are not the repository's: a Windows runner
+        # checks this file out with CRLF, so the anchor below normalizes first
+        # instead of failing on a platform this product supports for a reason
+        # that has nothing to do with the smoke script.
         script = r"""
 const fs = require('fs'), vm = require('vm');
-const source = fs.readFileSync('tools/android_emulator_smoke.mjs', 'utf8');
+const source = fs.readFileSync('tools/android_emulator_smoke.mjs', 'utf8').replace(/\r\n/g, '\n');
 const match = source.match(/const expression = (`[\s\S]*?`);\nlet nextId/);
 if (!match) throw new Error('Cannot find smoke expression');
 const build = Function('phase', 'portableBackup', 'application', 'port', 'sshPort', 'fixtureKey', 'return ' + match[1]);
@@ -292,7 +297,10 @@ for (const phase of ['initial', 'portable-import', 'portable-reopen']) {
   new vm.Script(build(phase, {backupBase64: 'Zm9v', keyReference: 'vaultkey://abc'}, 'com.example.app', 8080, 2222, 'Zm9v'));
 }
 """
-        subprocess.run(['node', '-e', script], cwd=ROOT, check=True, capture_output=True, text=True)
+        # A CalledProcessError prints the command line and hides node's own
+        # diagnostic, which is the only part that says what was wrong.
+        result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
     def test_android_navigation_bar_is_hidden_while_app_is_active(self):
         kotlin = (ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt').read_text(encoding='utf-8')

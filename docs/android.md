@@ -328,10 +328,12 @@ is the whole of the promise.
   refusal leaves nothing behind that a receiver could half-read.
 * **Staging an incoming share is best-effort.** The adapter copies shared
   documents on a background thread; a failure logs and toasts "Cannot import
-  shared files" and never reaches the Rust side at all. The app therefore cannot
-  report a share it did not receive, and the half-staged batch stays in cache
-  until the sweep that removes batches older than three days which no pending
-  record names.
+  shared files" and never reaches the Rust side at all, so the app cannot report
+  a share it did not receive. It also does not leave that share behind: a failed
+  staging call deletes every batch it created. What the sweep - which removes
+  batches older than three days that no pending record names - cleans up is a
+  share that was staged and never acknowledged, because the process died before
+  publication.
 * **Acknowledgement follows publication.** `GET /api/shell/pending` publishes
   each staged path into a manifest and acknowledges that path only after the
   publication succeeded, so a blocked manifest answers 500 and the next poll
