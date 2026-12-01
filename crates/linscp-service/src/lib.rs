@@ -10287,7 +10287,17 @@ impl CommanderService {
             Ok(_) => return api_error(400, "Only a regular file can be copied."),
             Err(error) => return api_error(400, error.to_string()),
         };
-        let src_ext = gui_os::stat_extended(Path::new(&from)).ok();
+        // Read before the copy: afterwards the source's mode and timestamp are the
+        // only record of what the copy should have carried over. A failure here is
+        // not a missing file - the source was just confirmed to be a regular file -
+        // and the copy goes ahead regardless, so the loss is recorded against the
+        // destination rather than absorbed. It is recorded after the destination is
+        // resolved below, because a copy into a directory does not land where this
+        // line still thinks it will.
+        let (src_ext, src_stat_problem) = match gui_os::stat_extended(Path::new(&from)) {
+            Ok(info) => (Some(info), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
         if let Ok(dst_meta) = std::fs::symlink_metadata(&destination) {
             if dst_meta.is_dir() && !dst_meta.file_type().is_symlink() {
                 destination = Path::new(&destination).join(&source_leaf).to_string_lossy().into_owned();
@@ -10301,6 +10311,13 @@ impl CommanderService {
         let _ = src_meta;
         match self.local_fs.copy_streamed(&from, &destination) {
             Ok(_) => {
+                if let Some(problem) = &src_stat_problem {
+                    linscp_platform::terminal::note_unapplied_attribute(
+                        Path::new(&destination),
+                        "permissions and modification time carried over from the source",
+                        &format!("the source '{from}' could not be inspected: {problem}"),
+                    );
+                }
                 if let Some(info) = src_ext {
                     // The copy happened either way, so a mode or a timestamp the
                     // filesystem will not take is recorded for the log this service

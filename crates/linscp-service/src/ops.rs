@@ -242,7 +242,33 @@ pub fn write_local_text_file_encoded(
     if encoded_bytes.len() as u64 > MAX_GUI_EDIT_BYTES {
         return Err("Edited content is too large for the built-in editor.".to_string());
     }
-    let existing = stat_extended(path).ok();
+    // A stat that fails because nothing is there is a new file, and the editor
+    // saves those. A stat that fails on a file that *is* there is different:
+    // everything below that protects this save depends on it - the symlink
+    // refusal, the directory refusal, the changed-while-open check, and the mode
+    // carried over from the file being replaced. Absorbing the failure let an
+    // editor that could not inspect a file replace it blind, so a script could
+    // lose its executable bit and a file that changed on the server could be
+    // overwritten, neither with a word said. The stat after the write already
+    // fails the save for exactly this reason; this one does too now.
+    //
+    // The `LocalFs` sibling below still absorbs its stat failure, and rightly: a
+    // SAF bridge cannot tell a missing document from an unreadable one, so it has
+    // no `NotFound` to distinguish. A direct path does.
+    let existing = match stat_extended(path) {
+        Ok(info) => Some(info),
+        Err(linscp_platform::PlatformError::Io(error))
+            if error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            None
+        }
+        Err(error) => {
+            return Err(format!(
+                "Cannot inspect '{}' before replacing it: {error}",
+                path.display()
+            ))
+        }
+    };
     if let Some(ref info) = existing {
         if info.is_symlink {
             return Err("Refusing to overwrite a symbolic link from the editor.".to_string());
@@ -405,8 +431,12 @@ pub fn stat_local_text_file_via_fs(fs: &dyn LocalFs, path: &str) -> Result<Value
 /// (the same granularity remote saves use). A stat failure proceeds to the
 /// write instead of failing: the bridge cannot distinguish a missing
 /// document from an unreadable one, and its write creates-or-replaces, so a
-/// genuinely broken write still surfaces its own error. Permission bits are
-/// not copied: a granted folder has no modes to preserve.
+/// genuinely broken write still surfaces its own error. The cost is that the
+/// symlink, directory and changed-while-open refusals above are skipped with
+/// it, so a document that cannot be inspected is replaced rather than
+/// refused - which is why the direct-path save, which can tell a missing file
+/// from an unreadable one, fails closed instead. Permission bits are not
+/// copied: a granted folder has no modes to preserve.
 pub fn write_local_text_file_via_fs(
     fs: &dyn LocalFs,
     path: &str,
