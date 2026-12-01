@@ -49,11 +49,22 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.bindir, True)
         self.stub_pidof()
 
-    def stub_pidof(self, before_echo=''):
+    def stub_pidof(self, before_echo='', pid=None):
         """The device's `pidof`, optionally doing something on the way to it."""
         stub = self.bindir / 'pidof'
-        stub.write_text(f'#!/bin/sh\n{before_echo}echo {self.app.pid}\n', encoding='utf-8')
+        stub.write_text(
+            f'#!/bin/sh\n{before_echo}echo {pid if pid is not None else self.app.pid}\n',
+            encoding='utf-8')
         stub.chmod(0o755)
+
+    def unused_pid(self):
+        """A pid nothing is running as, so a stop signal sent to it is refused."""
+        probe = subprocess.Popen(['sleep', '0'])
+        pid = probe.pid
+        probe.wait(timeout=30)
+        while pathlib.Path(f'/proc/{pid}').exists():
+            pid += 1
+        return pid
 
     def release_app(self):
         if self.app.poll() is None:
@@ -189,6 +200,47 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
         self.assertIn(f'app pid {self.app.pid}', result.stdout)
         self.assertNotEqual(process_state(self.app.pid), 'T')
 
+    def test_a_shell_that_may_not_stop_the_app_says_so_instead_of_reporting_nothing(self):
+        """Being refused is a different fact from a window that never opened.
+
+        The whole observation rests on SIGSTOP holding the restore still, and
+        whether that signal may be sent is the platform's decision about the
+        watcher's UID and domain, not the script's: run 46418895540 shows it
+        granted on this emulator image, where the selective phase froze at poll
+        96, but a build that refuses it makes every attempt fail while the
+        restore runs to completion unobserved. Reported as `WATCHER_NOTHING`,
+        that is indistinguishable from an application that never started a
+        restore, and the harness would go widening the fixture for a window the
+        platform held shut. A streak of refusals against one pid is the
+        platform's answer; a pid that happened to exit is not, so only a streak
+        is reported.
+        """
+        self.stub_pidof(pid=self.unused_pid())
+        result, _ = self.watch(2)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('WATCHER_UNSTOPPABLE', result.stdout)
+        self.assertRegex(result.stdout, r'refused \d+ consecutive stop signals')
+        self.assertGreaterEqual(int(re.search(r'refused (\d+) consecutive', result.stdout).group(1)), 10)
+        self.assertNotIn('WATCHER_NOTHING', result.stdout)
+
+    def test_a_refusal_that_ends_is_not_reported_as_a_shell_that_may_not_stop(self):
+        """A pid that exits refuses a stop once, and that is not a policy denial.
+
+        The streak has to be against one process: the app is force-stopped and
+        restarted around each phase, so a watcher that counted refusals across pids
+        would name a normal restart as a shell it may not signal.
+        """
+        stub = self.bindir / 'pidof'
+        # A pid that is reaped before it is echoed, so the stop is refused, and a
+        # different one on every call, so no streak can form.
+        stub.write_text('#!/bin/sh\nsleep 0 &\nchild=$!\nwait "$child"\necho "$child"\n',
+                        encoding='utf-8')
+        stub.chmod(0o755)
+        result, _ = self.watch(2)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('WATCHER_NOTHING', result.stdout)
+        self.assertNotIn('WATCHER_UNSTOPPABLE', result.stdout)
+
 
 class RestoreInterruptionBudgetTests(unittest.TestCase):
     """The budget is a race against work the watcher does not control."""
@@ -218,7 +270,7 @@ class RestoreInterruptionBudgetTests(unittest.TestCase):
         harness = HARNESS.read_text(encoding='utf-8')
         self.assertIn('< tools/android_pause_during_restore.sh', harness)
         self.assertIn('run-as "$application" sh -s -- "$application"', harness)
-        # A missed window has three distinct causes; the message names the one
+        # A missed window has several distinct causes; the message names the one
         # that happened instead of leaving a single wording for all of them.
         failure = harness[harness.index('Did not pause an active'):]
         self.assertIn('${watch_result', failure.split('\n')[1])

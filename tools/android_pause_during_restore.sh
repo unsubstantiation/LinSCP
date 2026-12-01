@@ -5,11 +5,17 @@
 # This runs on the device: `adb shell run-as <package> sh -s -- <package>
 # [seconds] < this file`, so the working directory is the application's own data
 # directory, the shell is toybox, and the UID is the application's - which is why
-# it may stop its own process. No test hook and no artificial delay is added to
-# production code for its benefit. What the harness may shape instead is how much
-# work a restore does inside its own journal window: the export fixture leaves
-# enough disposable keys in the full bundle that publishing them takes longer
-# than one attempt takes to look.
+# it may stop its own process. That permission is a policy fact about this build
+# rather than something the script can assume, so a run of refusals from one
+# process is reported as its own reason: a watcher that was never allowed to stop
+# anything would otherwise report only that no journal appeared, and the harness
+# would go widening a fixture for a window the platform held shut.
+#
+# No test hook and no artificial delay is added to production code for its
+# benefit. What the harness may shape instead is how much work a restore does
+# inside its own journal window: the export fixture leaves enough disposable keys
+# in the full bundle that publishing them takes longer than one attempt takes to
+# look.
 #
 # Polling happens here rather than over adb because separate round trips can let
 # a fast restore commit after it was observed but before it was stopped.
@@ -61,6 +67,13 @@ seen=0
 seen_at=0
 app_pid=
 keys_at_start=
+# Consecutive stop signals one process refused. A shell outside the unconfined
+# domain has no permission to stop an application, so the watcher can spend its
+# whole budget being refused and still be able to say so; that is a different
+# fact from a journal that never appeared, and only one of the two is a bug in
+# the product.
+refused=0
+refused_pid=
 
 journal_open() {
   test -f config/.full-restore-journal
@@ -105,9 +118,18 @@ while :; do
   # Stop before looking. What follows is read from a process that can no longer
   # change it, which is the difference between an observation and a guess.
   if ! kill -STOP $p; then
+    # A refusal is only evidence about the policy when the same process refuses
+    # repeatedly: a pid that just exited also refuses, once, and legitimately.
+    if [ "$p" = "$refused_pid" ]; then
+      refused=$((refused + 1))
+    else
+      refused=1
+      refused_pid=$p
+    fi
     sleep "$wait_poll"
     continue
   fi
+  refused=0
   open=no
   published=no
   journal_open && open=yes
@@ -162,7 +184,9 @@ while :; do
   sleep "$wait_poll"
 done
 
-if [ "$seen" = 1 ]; then
+if [ "$seen" = 0 ] && [ "$refused" -ge 10 ]; then
+  echo "WATCHER_UNSTOPPABLE the application refused $refused consecutive stop signals from this shell and was never held still, so nothing on disk could be trusted: $polls attempts over ${budget}s, $(final_state)"
+elif [ "$seen" = 1 ]; then
   echo "WATCHER_NO_KEY the journal opened at poll $seen_at but no vault key was ever published beside it, $polls attempts over ${budget}s, $(final_state)"
 else
   echo "WATCHER_NOTHING no restore journal appeared in $polls attempts over ${budget}s, $(final_state)"
