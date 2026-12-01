@@ -572,13 +572,14 @@ impl CommanderService {
         }
     }
 
-    /// Reports vault key metadata that could not be recorded, once per drain.
+    /// Reports a key pair the vault could not store whole, once per drain.
     ///
-    /// Nothing here fails an import: a key with no recorded public half still
-    /// authenticates, and refusing the import would lose the user's key over
-    /// metadata. The line exists because the alternative is an entry that shows
-    /// no fingerprint and is listed as `SSH key 4f2a9c1b`, with nothing anywhere
-    /// to distinguish that from a key whose comment happens to be empty.
+    /// Nothing here fails an import. Storing a key in the vault is optional, the
+    /// private half is everything authentication needs, and refusing an import
+    /// over the other half would cost the user their key. The line exists because
+    /// the alternative is an entry that shows no fingerprint and is listed as
+    /// `SSH key 4f2a9c1b`, with nothing anywhere to tell that apart from a key
+    /// whose comment happens to be empty.
     fn report_unrecorded_key_metadata(&self) {
         let (total, examples) = linscp_engine::vault_staging::take_unrecorded_key_metadata();
         if total == 0 {
@@ -599,12 +600,12 @@ impl CommanderService {
         let times = if total == 1 { "time" } else { "times" };
         self.add_log(
             &format!(
-                "Stored SSH key metadata could not be recorded, {total} {times}: {detail}. \
-                 The private keys are stored and still authenticate, because only the private \
-                 half is needed for that. What a missing public half costs is the fingerprint \
-                 the vault shows and the match against the same key on a later import, which is \
-                 then made by the private half alone; a missing label costs the name the entry \
-                 is listed under."
+                "An SSH key went into the vault without the other half of its pair, or without \
+                 its label, {total} {times}: {detail}. The private half is stored and the key \
+                 authenticates, because that half is all authentication needs. What an \
+                 incomplete pair costs is the fingerprint the vault shows and the match against \
+                 the same key on a later import, which is then made by the private half alone; a \
+                 missing label costs the name the entry is listed under."
             ),
             "error",
         );
@@ -24258,9 +24259,11 @@ mod tests {
         let text = reported[0]["text"].as_str().unwrap_or_default();
         assert!(text.contains(marker), "{text}");
         assert!(text.contains("integrity check failed"), "{text}");
-        // What still works is said, so the line reads as a loss of metadata and not
-        // as a lost key.
-        assert!(text.contains("still authenticate"), "{text}");
+        // What still works is said, so the line reads as half of a pair missing and
+        // not as a lost key: storing a key in the vault is optional, and the half
+        // that is stored is the half authentication needs.
+        assert!(text.contains("all authentication needs"), "{text}");
+        assert!(text.contains("other half of its pair"), "{text}");
         // One line per batch, not one per call the page makes.
         assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
         assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);

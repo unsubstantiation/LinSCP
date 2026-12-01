@@ -13,28 +13,35 @@ const OFFLINEOTP_TUNNEL_SUFFIX: &str = " [LinSCP jump-host key]";
 /// enough for a 500-entry ring that a single bad import could otherwise fill.
 const UNRECORDED_METADATA_EXAMPLE_LIMIT: usize = 4;
 
-/// The public key or label of a stored SSH key that this process could not
-/// record, with the reason, waiting for the service to report it.
+/// The other half of a stored key pair, or its label, that this process could
+/// not put in the vault, with the reason, waiting for the service to report it.
 ///
-/// A key import has three halves: the private blob, which is what
-/// authentication needs, the public line, which is what the vault shows as a
-/// fingerprint and compares against a later import of the same key, and the
-/// label, which is what the user recognises it by. Only the first is essential,
-/// so every path here keeps going when the other two cannot be produced - and
-/// kept going silently, which is how an entry that reads `SSH key 4f2a9c1b`
-/// instead of the user's own key comment came to look like a normal import. The
-/// causes are ordinary rather than exotic: deriving a public key from an
-/// encrypted private key needs its passphrase, and no path in this crate is
-/// given one, so an encrypted PEM or an encrypted PuTTY PPK stores its private
-/// half and nothing else. Writing the sidecar can fail on its own too, on a full
-/// or read-only configuration directory.
+/// Keeping a key in the vault is optional: a session may point at a key file on
+/// disk instead. What the vault offers is an encrypted copy of the *pair*, and
+/// the pair is what the user sees - the public line as a fingerprint, the label
+/// as the name the entry is listed under. Nobody here is trying to derive a
+/// public key from a private one as an end in itself: a user who supplies both
+/// halves has both stored, and reading the private half is only the last resort
+/// for completing a pair the user handed over half of. That is where this record
+/// comes from. Completing a pair needs to read the private key, reading an
+/// encrypted one needs its passphrase, and no path in this crate is given one,
+/// so an encrypted PEM or an encrypted PuTTY PPK is stored as the private half
+/// alone. That half is everything authentication needs, which is why nothing
+/// here fails an import. What was silent before was the difference between an
+/// entry that holds one half of a pair and a key that simply has no comment:
+/// both looked like `SSH key 4f2a9c1b` with no fingerprint and no explanation.
+///
+/// The sidecar writes can fail on their own too, on a full or read-only
+/// configuration directory, after the private half is stored and the import has
+/// already answered.
 ///
 /// Kept process-wide for the reason the neighbouring slots are: the refusal
 /// happens in a free function many frames below the handler that could report
 /// it, with no `Result` left to carry it - the import succeeded.
 static UNRECORDED_KEY_METADATA: Mutex<(usize, Vec<(String, String)>)> = Mutex::new((0, Vec::new()));
 
-/// Records key metadata that could not be stored, naming the key it belongs to.
+/// Records the half of a pair, or the label, that could not be stored, naming
+/// the key it belongs to.
 ///
 /// Every refusal is counted, so a key that loses both its public file and its
 /// label counts twice and the report's own wording counts refusals rather than
@@ -78,15 +85,17 @@ pub fn take_unrecorded_key_metadata() -> (usize, Vec<(String, String)>) {
     )
 }
 
-/// Derives an `authorized_keys` line from private key text, or says why it
-/// cannot.
+/// Completes a stored pair by reading its public line out of the private half,
+/// or says why it cannot.
 ///
-/// No passphrase is available to this crate, so an encrypted key cannot yield
-/// its public half. The reason says only what is known - that the attempt was
-/// made without a passphrase, and what the parser answered - rather than naming
-/// encryption as the cause, because a damaged file fails the same call and only
-/// the parser can tell the two apart. Empty text is a record carrying only a
-/// public key, which has nothing to derive from and is not a failure.
+/// This is the last resort, behind a `.pub` file beside the key and behind a
+/// public key the interchange record already carries. No passphrase is available
+/// to this crate, so an encrypted private half will not yield its partner. The
+/// reason says only what is known - that the attempt was made without a
+/// passphrase, and what the parser answered - rather than naming encryption as
+/// the cause, because a damaged file fails the same call and only the parser can
+/// tell the two apart. Empty text is a record carrying only a public key, which
+/// has no partner to read and is not a failure.
 pub fn derive_public_ssh_key(raw_key_text: &str) -> Result<String, String> {
     let trimmed = raw_key_text.trim_start_matches('\u{feff}').trim_start();
     if trimmed.is_empty() {
@@ -104,9 +113,9 @@ pub fn derive_public_ssh_key(raw_key_text: &str) -> Result<String, String> {
         .to_string())
 }
 
-/// Derives the public line for a key the caller names, recording the reason when
-/// there is none and returning an empty string so the caller's own logic for a
-/// missing public key is unchanged.
+/// Completes the pair for a key the caller names, recording the reason when the
+/// other half cannot be read and returning an empty string so the caller's own
+/// logic for a key stored on its own is unchanged.
 pub fn derive_public_ssh_key_or_note(subject: &str, raw_key_text: &str) -> String {
     match derive_public_ssh_key(raw_key_text) {
         Ok(public) => public,
