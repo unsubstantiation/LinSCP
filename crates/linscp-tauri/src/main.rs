@@ -69,10 +69,29 @@ impl Output {
         #[cfg(windows)]
         if let Some(console) = self.console.as_mut() {
             // `\r\n`, because the console translates nothing for a File.
-            let _ = console.write_all(text.replace('\n', "\r\n").as_bytes());
-            let _ = console.flush();
+            //
+            // Written and flushed in sequence rather than chained: both borrow the
+            // console mutably, and `and_then` would hold the first borrow across the
+            // second.
+            let written = match console.write_all(text.replace('\n', "\r\n").as_bytes()) {
+                Ok(()) => console.flush(),
+                Err(error) => Err(error),
+            };
+            if written.is_ok() {
+                return;
+            }
+            // The console this process attached to has gone away or refused the
+            // write. A one-shot action's outcome is the only answer its caller ever
+            // gets - it is what says the definitions were installed, or that one of
+            // them could not be made executable - so it goes to stderr rather than
+            // nowhere. `writeln!` and not `eprintln!`, because a panic here would
+            // replace the action's own exit code with 101 and lose the outcome too;
+            // if stderr is gone as well there is no channel left to say that with.
+            let _ = writeln!(std::io::stderr(), "{text}");
             return;
         }
+        // Left as `print!`, which panics when stdout cannot be written: a panic is
+        // loud, and this is the branch with a real stdout to write to.
         print!("{text}");
         let _ = std::io::stdout().flush();
     }
