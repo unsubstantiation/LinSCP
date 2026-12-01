@@ -813,6 +813,7 @@ impl CommanderService {
             ("GET", "/api/vault/keys") => self.handle_vault_ssh_keys(),
             ("POST", "/api/vault/keys/import") => self.handle_vault_ssh_key_import(req.body),
             ("POST", "/api/vault/keys/delete") => self.handle_vault_ssh_key_delete(req.body),
+            ("POST", "/api/vault/keys/use") => self.handle_vault_ssh_key_use(req.body),
             ("GET", "/api/hostkeys") => self.handle_hostkeys_get(),
             ("POST", "/api/hostkeys") => self.handle_hostkeys_post(req.body),
             ("GET", "/api/local/roots") => self.handle_local_roots(),
@@ -5062,7 +5063,19 @@ impl CommanderService {
                 Err(error) => return api_error(400, error),
             }
         } else { None };
-        let keyfile = body.get("keyfile").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        // The vault picker names the key by its opaque reference; the typed-path
+        // dialogue names a file. Both become the interpreter's one argument, and
+        // `copyid` resolves a `vaultkey://` reference through the vault itself,
+        // so a key the user never decrypted to disk installs like any other.
+        let reference = body.get("reference").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let keyfile = if reference.is_empty() {
+            body.get("keyfile").and_then(Value::as_str).unwrap_or("").trim().to_string()
+        } else {
+            match reference.strip_prefix(LOCAL_VAULT_KEY_PREFIX).filter(|id| valid_vault_key_id(id)) {
+                Some(id) => format!("{LOCAL_VAULT_KEY_PREFIX}{id}"),
+                None => return api_error(400, "Invalid encrypted SSH key reference."),
+            }
+        };
         // `copyid` works in the console only on an SSH session whose site
         // names a private key; it installs the matching public key, and with
         // no key configured the command would need an argument nobody typed.
@@ -20193,6 +20206,91 @@ mod tests {
         let reimport = dst.dispatch(request("POST", "/api/vault/import", json!({"password":"backup password", "data_base64":data, "sessions":[]})));
         assert_eq!(reimport.status, 200, "{}", reimport.payload);
         assert_eq!(dst.dispatch(request("GET", "/api/vault/keys", json!({}))).payload["keys"].as_array().unwrap().len(), 1);
+    }
+
+    /// The second half of the Commander's "install a vault key on this server"
+    /// button: the public half is on the server by now, and what is left is
+    /// making a stored session use the key. That is a one-field edit on purpose.
+    /// The tab's own session JSON reaches the page with its secrets redacted, so
+    /// re-saving it through `/api/sessions/save` would wipe a stored password
+    /// nobody asked to remove - which is what this case pins down.
+    #[test]
+    fn a_stored_session_can_be_pointed_at_a_vault_key_without_losing_its_secrets() {
+        let root = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(root.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        // Two keys, not one: the site starts on the first and is moved to the
+        // second, so the answer can name what it replaced. Saving a site whose
+        // keyfile is a path is no substitute - `protect_one_ssh_key` refuses a
+        // path it cannot read and vault-imports one it can, so a path here would
+        // test the import rather than this route.
+        let import = |name: &str, key: &str| {
+            let reply = svc.dispatch(request("POST", "/api/vault/keys/import",
+                json!({"name": name, "private_key": key})));
+            assert_eq!(reply.status, 200, "{}", reply.payload);
+            reply.payload["reference"].as_str().unwrap().to_owned()
+        };
+        let first = import("first fixture", "first fixture private key");
+        let reference = import("second fixture", "second fixture private key");
+        assert_ne!(first, reference, "both fixtures landed on one vault id");
+        let saved = svc.dispatch(request("POST", "/api/sessions/save", json!({
+            "name": "install target",
+            "session": {"protocol":"sftp", "host":"example.test", "port":22, "username":"deploy",
+                "password":"stored session password", "keyfile": first,
+                "key_passphrase":"stored key passphrase"}})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let loaded = |name: &str| {
+            let store = SessionStore::load_from_dir(root.path(), svc.secret_vault.as_ref()).unwrap();
+            store.find(name).cloned().unwrap()
+        };
+        assert_eq!(loaded("install target").private_key.as_deref(), Some(first.as_str()));
+
+        let used = svc.dispatch(request("POST", "/api/vault/keys/use",
+            json!({"site":"install target", "reference": reference})));
+        assert_eq!(used.status, 200, "{}", used.payload);
+        assert_eq!(used.payload["previous"].as_str(), Some(first.as_str()));
+        let site = loaded("install target");
+        assert_eq!(site.private_key.as_deref(), Some(reference.as_str()));
+        // Neither secret was part of the request, and neither is gone: the route
+        // writes one field and re-serializes the store around it.
+        assert_eq!(site.password.as_deref(), Some("stored session password"));
+        assert_eq!(site.key_passphrase.as_deref(), Some("stored key passphrase"));
+        // The rewrite kept them encrypted on disk rather than leaking them into
+        // the file it just wrote.
+        let raw = std::fs::read_to_string(root.path().join("sessions.ini")).unwrap();
+        assert!(!raw.contains("stored session password"), "{raw}");
+        assert!(!raw.contains("stored key passphrase"), "{raw}");
+        assert!(raw.contains(reference.as_str()), "{raw}");
+
+        // Installing the same key twice is one change, and the second answer says
+        // it changed nothing rather than reporting a fresh edit.
+        let again = svc.dispatch(request("POST", "/api/vault/keys/use",
+            json!({"site":"install target", "reference": reference})));
+        assert_eq!(again.status, 200, "{}", again.payload);
+        assert_eq!(again.payload["unchanged"].as_bool(), Some(true));
+
+        // A reference the vault has never held is refused instead of stored: a
+        // site naming a missing key would fail at its next connection, far from
+        // the click that broke it.
+        let never_stored = format!("{}0123456789abcdef0123456789abcdef", LOCAL_VAULT_KEY_PREFIX);
+        let unknown = svc.dispatch(request("POST", "/api/vault/keys/use",
+            json!({"site":"install target", "reference": never_stored})));
+        assert_eq!(unknown.status, 404, "{}", unknown.payload);
+        assert_eq!(loaded("install target").private_key.as_deref(), Some(reference.as_str()));
+
+        for bad in ["vaultkey://../../sessions.ini", "vaultkey://not-a-key-id",
+                    "other://0123456789abcdef0123456789abcdef", ""] {
+            let refused = svc.dispatch(request("POST", "/api/vault/keys/use",
+                json!({"site":"install target", "reference": bad})));
+            assert_eq!(refused.status, 400, "{bad}: {}", refused.payload);
+        }
+        let missing_site = svc.dispatch(request("POST", "/api/vault/keys/use",
+            json!({"site":"no such site", "reference": reference})));
+        assert_eq!(missing_site.status, 404, "{}", missing_site.payload);
+        let unnamed = svc.dispatch(request("POST", "/api/vault/keys/use", json!({"reference": reference})));
+        assert_eq!(unnamed.status, 400, "{}", unnamed.payload);
+        assert_eq!(loaded("install target").private_key.as_deref(), Some(reference.as_str()));
     }
 
     #[test]

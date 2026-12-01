@@ -7567,6 +7567,189 @@ function options(id) {
     }
   }
 
+  /* -------------------------------------------------------------- *
+   * Installing a vault SSH key on the connected server               *
+   * -------------------------------------------------------------- */
+  {
+    const KEY = 'vaultkey://0123456789abcdef0123456789abcdef';
+    const LABEL = 'work-laptop-key';
+    const installButton = doc.getElementById('installVaultKeyBtn');
+    /* A success toast is the #toast box; only an error goes to the log panel,
+     * so the two are read from the two places they are actually written. */
+    const toastText = () => doc.getElementById('toast').textContent;
+    const savedStatus = responses['/api/status'];
+    const savedPrompt = window.prompt;
+    const savedCopyId = responses['/api/session/copyid'];
+    const savedUseKey = responses['/api/vault/keys/use'];
+    const savedSave = responses['/api/sessions/save'];
+    const baseTab = { id: 1, name: 'local test', connected: true,
+      session: { protocol: 'sftp', host: '127.0.0.1', port: 2222, username: 'user', hostkey: '*' },
+      remote_dir: '/tmp/slowremote', local_dir: '/tmp/slowlocal', error: '' };
+    const statusWith = tab => ({ tabs: tab ? [tab] : [], active_tab: tab ? tab.id : null,
+      paused: false, local_dir: '/tmp/slowlocal', remote_dir: '/tmp/slowremote' });
+    const count = path => calls.filter(call => call.path === path).length;
+    const body = call => JSON.parse(call.options.body);
+    /* One picker, two jobs: choosing a key for a form field and choosing a key
+     * to install. The field the picker usually fills is watched, so installing
+     * cannot quietly write a reference into the session dialog as well. */
+    const siteKeyBefore = doc.getElementById('siteKey').value;
+    const openPickerAndChoose = async () => {
+      await window.openInstallVaultKey();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const choice = doc.querySelector('#sshKeyVaultList button');
+      if (choice) choice.click();
+      await new Promise(resolve => setTimeout(resolve, 40));
+      return !!choice;
+    };
+
+    check('the install-key button is a toolbar button the markup starts hidden',
+      !!installButton && installButton.classList.contains('toolbar-button') &&
+        /id="installVaultKeyBtn"\s+hidden/.test(html), String(!!installButton));
+
+    responses['/api/status'] = statusWith(Object.assign({}, baseTab, { site: 'prod' }));
+    await window.refreshStatus();
+    check('the install-key button is offered for a connected SSH-family session',
+      !!installButton && installButton.hidden === false, String(installButton && installButton.hidden));
+
+    responses['/api/status'] = statusWith(Object.assign({}, baseTab,
+      { session: Object.assign({}, baseTab.session, { protocol: 'ftp' }) }));
+    await window.refreshStatus();
+    check('the install-key button is hidden for a session with no channel to run copyid',
+      installButton.hidden === true, String(installButton.hidden));
+
+    responses['/api/status'] = statusWith(Object.assign({}, baseTab, { connected: false }));
+    await window.refreshStatus();
+    check('the install-key button is hidden while the session is not connected',
+      installButton.hidden === true, String(installButton.hidden));
+
+    responses['/api/status'] = statusWith(Object.assign({}, baseTab, { is_local: true }));
+    await window.refreshStatus();
+    check('the install-key button is hidden for a local-to-local tab',
+      installButton.hidden === true, String(installButton.hidden));
+
+    /* The refusal is the page's own, before anything is asked of the server. */
+    const ftpCopyCalls = count('/api/session/copyid');
+    await window.openInstallVaultKey();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    check('the install flow refuses a session that cannot run copyid without asking the server',
+      !doc.getElementById('sshKeyVaultModal').classList.contains('open') &&
+        count('/api/session/copyid') === ftpCopyCalls &&
+        lastLogLine().includes('SSH, SFTP or SCP'), lastLogLine());
+
+    responses['/api/status'] = statusWith(Object.assign({}, baseTab, { site: 'prod' }));
+    await window.refreshStatus();
+    check('the install-key button returns for a connected SSH session',
+      installButton.hidden === false, String(installButton.hidden));
+
+    /* Declining the question reaches neither the server nor the store. */
+    const declinesCopyCalls = count('/api/session/copyid');
+    confirmResult = false;
+    await openPickerAndChoose();
+    confirmResult = true;
+    check('declining the install sends nothing to the server and stores nothing',
+      count('/api/session/copyid') === declinesCopyCalls && count('/api/vault/keys/use') === 0 &&
+        !doc.getElementById('sshKeyVaultModal').classList.contains('open'));
+
+    /* The stored-session path: install first, then point the site at the key. */
+    responses['/api/session/copyid'] = { success: true,
+      output: 'Public key installed in ~/.ssh/authorized_keys.' };
+    responses['/api/vault/keys/use'] = { success: true, site: 'prod', reference: KEY, previous: null };
+    confirmMessages.length = 0;
+    await openPickerAndChoose();
+    const copyCall = calls.filter(call => call.path === '/api/session/copyid').pop();
+    const useCall = calls.filter(call => call.path === '/api/vault/keys/use').pop();
+    check('the picker asks under an install heading, not the session dialog one',
+      doc.getElementById('sshKeyVaultTitle').textContent === 'Choose the key to install on this server',
+      doc.getElementById('sshKeyVaultTitle').textContent);
+    check('the question names the key and the stored session that will use it',
+      confirmMessages.length === 1 && confirmMessages[0].includes(LABEL) &&
+        confirmMessages[0].includes('prod'), confirmMessages.join(' | '));
+    check('the install sends the tab and the opaque vault reference, never key text',
+      !!copyCall && body(copyCall).reference === KEY && body(copyCall).tab === 1 &&
+        body(copyCall).keyfile === undefined, copyCall ? copyCall.options.body : 'no call');
+    check('the stored session is then pointed at the installed key',
+      !!useCall && body(useCall).site === 'prod' && body(useCall).reference === KEY &&
+        count('/api/vault/keys/use') === 1, useCall ? useCall.options.body : 'no call');
+    check('installing a key leaves the session dialog key field alone',
+      doc.getElementById('siteKey').value === siteKeyBefore,
+      doc.getElementById('siteKey').value);
+    check('a successful install on a stored session says the next connection uses the key',
+      toastText().includes(LABEL) && toastText().includes('prod') &&
+        toastText().includes('next connection'), toastText());
+
+    /* A refused install must not change any stored session: a site naming a key
+     * the server has never heard of is worse than the site it replaced. */
+    responses['/api/session/copyid'] = { success: false, error: 'Remote authorized_keys update failed.' };
+    const refusedUseCalls = count('/api/vault/keys/use');
+    await openPickerAndChoose();
+    check('a refused install leaves every stored session alone and says why',
+      count('/api/vault/keys/use') === refusedUseCalls &&
+        lastLogLine().includes('Remote authorized_keys update failed'), lastLogLine());
+
+    /* The key is on the server, so that half is reported beside the refusal
+     * rather than instead of it. */
+    responses['/api/session/copyid'] = { success: true, output: 'installed' };
+    responses['/api/vault/keys/use'] = { success: false, error: "No stored session is named 'prod'." };
+    await openPickerAndChoose();
+    check('a stored session that could not be changed is reported next to the install that worked',
+      lastLogLine().includes('No stored session is named') &&
+        lastLogLine().includes('key is installed'), lastLogLine());
+
+    /* The ad-hoc path: nothing is stored, so the second half is an offer. */
+    responses['/api/status'] = statusWith(baseTab);
+    await window.refreshStatus();
+    responses['/api/vault/keys/use'] = { success: true };
+    responses['/api/sessions/save'] = { success: true };
+    const adhocUseCalls = count('/api/vault/keys/use');
+    const adhocSaveCalls = count('/api/sessions/save');
+    window.prompt = () => 'prod copy';
+    confirmMessages.length = 0;
+    await openPickerAndChoose();
+    const saveCall = calls.filter(call => call.path === '/api/sessions/save').pop();
+    const savedSession = saveCall ? body(saveCall).session : {};
+    check('an ad-hoc connection asks for a name instead of inventing one',
+      confirmMessages.length === 1 && !confirmMessages[0].includes('use it?'),
+      confirmMessages.join(' | '));
+    check('an ad-hoc connection saves itself as a new session naming the installed key',
+      count('/api/sessions/save') === adhocSaveCalls + 1 && !!saveCall &&
+        body(saveCall).name === 'prod copy' && savedSession.keyfile === KEY &&
+        savedSession.host === '127.0.0.1', saveCall ? saveCall.options.body : 'no call');
+    check('the new session carries the connection but no password to store',
+      !('password' in savedSession) && !('key_passphrase' in savedSession) &&
+        !('proxy_password' in savedSession), JSON.stringify(savedSession));
+    check('an ad-hoc connection has no stored session to point at a key',
+      count('/api/vault/keys/use') === adhocUseCalls, String(count('/api/vault/keys/use')));
+
+    check('a kept ad-hoc connection reports both halves of what the button did',
+      toastText().includes(LABEL) && toastText().includes('prod copy'), toastText());
+
+    /* Declining the offer leaves the install exactly as it is: on the server. */
+    window.prompt = () => null;
+    const declinedSaveCalls = count('/api/sessions/save');
+    await openPickerAndChoose();
+    check('declining to keep an ad-hoc connection still reports the install and stores nothing',
+      count('/api/sessions/save') === declinedSaveCalls &&
+        toastText().includes('The public key was uploaded'), toastText());
+
+    responses['/api/sessions/save'] = { success: false, error: 'A session name is required' };
+    window.prompt = () => 'prod copy';
+    await openPickerAndChoose();
+    check('a new session that could not be saved is reported next to the install that worked',
+      lastLogLine().includes('A session name is required') &&
+        lastLogLine().includes('key is installed'), lastLogLine());
+
+    window.closeModal('sshKeyVaultModal');
+    window.prompt = savedPrompt;
+    responses['/api/status'] = savedStatus;
+    await window.refreshStatus();
+    if (savedCopyId === undefined) delete responses['/api/session/copyid'];
+    else responses['/api/session/copyid'] = savedCopyId;
+    if (savedUseKey === undefined) delete responses['/api/vault/keys/use'];
+    else responses['/api/vault/keys/use'] = savedUseKey;
+    if (savedSave === undefined) delete responses['/api/sessions/save'];
+    else responses['/api/sessions/save'] = savedSave;
+  }
+
   check('no script errors', errors.length === 0, errors.join(' | '));
   window.close();
 })();

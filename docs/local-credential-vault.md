@@ -59,6 +59,26 @@ metadata for unencrypted OpenSSH/PEM/PuTTY `.ppk` private keys, preserve
 `.label` metadata, and deduplicate identical private keys in `keys/` across
 direct uploads, session saves, and `replace` imports.
 
+Installing a vault key on a connected server (**Install key** in the toolbar,
+offered only on a connected SSH, SFTP or SCP session) picks a key from the same
+list the session dialog uses and runs the console's own `copyid`, so the GUI and
+the console cannot install a key differently: the `vaultkey://` reference
+travels, the key text does not, and the public line is appended to
+`~/.ssh/authorized_keys` idempotently, with the directory `0700` and the file
+`0600`. The stored session behind the tab is then pointed at the key by
+`POST /api/vault/keys/use`, which rewrites that site's `private_key` and nothing
+else. That narrowness is the point: the tab's session JSON reaches the page with
+its secrets redacted, so saving it back through `/api/sessions/save` would wipe a
+stored password nobody asked to remove, and a site's key passphrase is left as it
+was because a vault key can hold an encrypted PEM that still needs it. The install
+goes first and the store second, because the reverse would leave a site naming a
+key the server has never heard of; a refused install changes no stored session,
+and a session that could not be changed is reported beside the install that
+worked, since the key is on the server either way. A connection that was not
+opened from a stored session has nothing to change, so the second half is an offer
+to save one naming the key - built from the same redacted session, so a password
+typed into a quick-connect bar for one connection does not become a stored secret.
+
 Console `backup export <file>` and `backup import <file>` require
 `LINSCP_BACKUP_PASSWORD` in the application process environment (at least 12
 UTF-8 bytes); do not put it in command arguments or shell history. Environment
