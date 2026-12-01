@@ -634,6 +634,72 @@ class InventoryTests(unittest.TestCase):
                       "what remains is the multiple-document share, not the naming")
         self.assertNotIn("named verify cases", share["acceptance"][0])
 
+    def test_the_interrupted_restore_recovery_the_emulator_runs_is_cited(self):
+        """The row said interrupted recovery was unverified while a job ran it.
+
+        `backup.full-export-import`'s gap listed "recovery from a valid interrupted
+        transaction" beside cross-device portability as unverified, but the smoke
+        force-stops the application mid-import and restarts it into a pending
+        journal, and the phase that meets it asserts configuration gated, a wrong
+        password refused and the original site set restored. It asserted that as an
+        inline block, so no row could name it. Run 46373659761 is a green Android
+        job whose watcher, fixture and restore journal are byte-identical to
+        fe75acd's and whose only harness difference is a log annotation, and its
+        step interrupts both restores twice - so the full transaction's recovery has
+        been observed, just not in a run of the current workflow, and the gap now
+        says which of the two that is instead of claiming neither happened.
+        """
+        smoke = (ROOT / "tools/android_emulator_smoke.mjs").read_text(encoding='utf-8')
+        self.assertRegex(smoke, r"async function verifyAndroidInterruptedImportRecovered\(")
+        self.assertIn("'interruption-recover') return await verifyAndroidInterruptedImportRecovered();", smoke)
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        rows = {row["id"]: row for row in inventory["capabilities"]}
+        backup = rows["backup.full-export-import"]
+        self.assertIn("verifyAndroidInterruptedImportRecovered", backup["checks"]["android-emulator"])
+        self.assertIn("android-emulator", backup["verified_on"]["android"])
+        self.assertNotIn("recovery from a valid interrupted transaction", backup["gap"])
+        self.assertIn("46373659761", backup["gap"],
+                      "the run the full transaction's recovery rests on is named")
+        self.assertIn("green run of the Android job", backup["acceptance"][1])
+        description = inventory["verification"]["platforms"]["android"]["suites"]["android-emulator"]
+        self.assertIn("mid-restore", description,
+                      "the suite description has to say the smoke interrupts restores")
+
+    def test_an_emulator_phase_no_row_can_cite_is_declared_a_fixture(self):
+        """The inline-phase blind spot is pinned shut rather than fixed one at a time.
+
+        Two phases were uncitable for no reason but their shape: a block under
+        `if (phase === 'share-fail')` has no name for the checker's `async function`
+        pattern to find, so a real SEND intent, a blocked manifest retry and an
+        interrupted-restore recovery all ran in every Android job and evidenced
+        nothing. Naming them is the fix, but nothing then stops the next phase being
+        added inline, so the phases that stay inline are listed here with the reason
+        each is not a case: a fixture that stages state, or a phase whose own throw
+        is the point because the harness kills the process around it.
+        """
+        text = (ROOT / "tools/android_emulator_smoke.mjs").read_text(encoding='utf-8')
+        declared = re.search(r"assert\.ok\(\[(.*?)\]\.includes\(phase\)", text, re.S).group(1)
+        phases = re.findall(r"'([a-z0-9-]+)'", declared)
+        self.assertGreater(len(phases), 20, "the phase list changed shape")
+        fixtures = {
+            "initial": "the fall-through path: capability registration and the navigation guard",
+            "backup-setup": "a fixture: it creates the vault and site later phases interrupt",
+            "interruption-export": "a fixture: it stages the two bundles the import phases restore",
+            "interruption-import": "its own throw is the point: the harness force-stops it mid-import",
+            "full-interruption-import": "its own throw is the point: the harness force-stops it mid-import",
+        }
+        dispatch = "\n".join(line for line in text.splitlines() if "return await verify" in line)
+        for phase in phases:
+            if phase in fixtures:
+                self.assertNotIn("'%s'" % phase, dispatch,
+                                 "%s is declared a fixture but is dispatched to a case" % phase)
+                continue
+            if phase.startswith("bio-"):
+                self.assertIn(".startsWith('bio-')", dispatch)
+                continue
+            self.assertIn("'%s'" % phase, dispatch,
+                          "phase %s is an inline block, so no row can cite it" % phase)
+
     def test_the_rows_chunk_9_left_open_name_the_surface_they_ran_on(self):
         """Chunk 9's Done-when is a sentence each row has to be able to answer.
 

@@ -263,7 +263,7 @@
           "vault-password": "crates/linscp-platform/src/password_vault.rs - the password-only vault: setup/unlock/lock round-trip under Argon2id and AES-256-GCM (LSCPVLT1), local blob sealing that fails closed when locked, and rejection of the retired dpapi1$/aks1$ hardware-key prefixes. android-build.yml runs `cargo test -p linscp-platform`, so these cases execute in the Android job on its Linux host; the device's own Keystore-backed wrap is the emulator smoke's evidence.",
           "wayland-compatibility": "tools/tests/test_wayland_compatibility.py - the Wayland compatibility guard and its own regressions: it has to find a display-session decision that reads DISPLAY alone, a terminal candidate that does not say which display server it draws on, an X11-only or Wayland-only helper program, a desktop entry no compositor can complete, and the console and graphical detections disagreeing - and it has to stay quiet about the same constructs when the other half of the answer is in view. The real tree is one of its cases.",
           "platform-linux": "Host-side Linux tests of private files and directories and configuration lookup; these do not execute the Android implementation.",
-          "android-emulator": "tools/android_emulator_smoke.mjs - packaged debug APK on an Android emulator; tests granted-folder editing, properties, WebDAV transfers and synchronization and ungranted SAF refusals, WebView rendering, Android full-backup restore, Keystore-backed vault restart, WebDAV and SFTP verified-resume refusals, real SSH agent refusal and native unsafe external viewer URI refusals. It also sends an explicit SEND intent, verifies staging cleanup, failed manifest retry and restart recovery; it does not exercise the share-sheet resolver or SEND_MULTIPLE.",
+          "android-emulator": "tools/android_emulator_smoke.mjs - packaged debug APK on an Android emulator; tests granted-folder editing, properties, WebDAV transfers and synchronization and ungranted SAF refusals, WebView rendering, Android full-backup restore, Keystore-backed vault restart, WebDAV and SFTP verified-resume refusals, real SSH agent refusal and native unsafe external viewer URI refusals. It also sends an explicit SEND intent, verifies staging cleanup, failed manifest retry and restart recovery, and force-stops the application mid-restore - once for a selective transaction and once for a full one - before recovering each; it does not exercise the share-sheet resolver or SEND_MULTIPLE.",
           "platform-saf": "crates/linscp-platform/src/lib.rs - the platform crate's own cases, including the granted-folder LocalFs and the DocumentsProvider fixture with opaque ids, revocation and duplicate display names. They run on the Android job's Linux host, so they prove the code the APK carries rather than the Android runtime; the emulator smoke is what exercises a real provider.",
           "engine-sync": "crates/linscp-engine/src/sync_planner.rs - the synchronization planner's own cases, run on the Android job's Linux host, so they prove the code the APK carries rather than the Android runtime.",
           "shell-bridge": "crates/linscp-tauri/src/lib.rs - the shell's own IPC bridge, including the incoming-share hand-off order and the desktop no-ops. No Android step executes these cases: android-build.yml tests linscp-platform, -proto, -engine and -service, and the installed app's own dispatch is driven by the emulator smoke instead.",
@@ -6019,7 +6019,8 @@
         "android-emulator": [
           "verifyAndroidFullBackupRestore",
           "verifyAndroidBackupAcrossVaults",
-          "verifyAndroidDamagedRestoreJournal"
+          "verifyAndroidDamagedRestoreJournal",
+          "verifyAndroidInterruptedImportRecovered"
         ],
         "ui-key-session": [
           "the packaged page embeds the exact shared dialog script",
@@ -6044,10 +6045,10 @@
           "ui-key-session"
         ]
       },
-      "gap": "Android emulator coverage includes same-install restore, saved-site and SSH-key-fixture recovery into a fresh vault, and fail-closed handling of a damaged recovery journal. SSH authentication with the restored key is exercised against a disposable fixture on the same emulator, not across physical devices or operating systems. Cross-device and cross-OS portability, recovery from a valid interrupted transaction, and physical-device behavior remain unverified; Rust backup format tests run on CI hosts.",
+      "gap": "Android emulator coverage includes same-install restore, saved-site and SSH-key-fixture recovery into a fresh vault, and fail-closed handling of a damaged recovery journal. SSH authentication with the restored key is exercised against a disposable fixture on the same emulator, not across physical devices or operating systems. Recovery of an interrupted transaction is exercised too: the harness force-stops the application mid-import and restarts it, and the cited case then meets a pending journal with configuration gated, a wrong password refused, and the original site set restored without the transaction's own site. At fe75acd that ran for the selective transaction and not for the full one, whose interruption the watcher missed, so the full transaction's recovery rests on run 46373659761 - the same watcher, fixture and journal byte for byte, in a green job whose only harness difference is a log annotation - rather than on a current master run. Cross-device and cross-OS portability and physical-device behavior remain unverified; Rust backup format tests run on CI hosts.",
       "acceptance": [
         "Test backup portability across real Linux, Windows and Android devices, including authentication with restored SSH keys on each destination.",
-        "Exercise Android interrupted-restore recovery and physical-device behavior."
+        "Recover an interrupted full-restore transaction in a green run of the Android job, and exercise interrupted-restore recovery and the rest of this row on a physical device."
       ]
     },
     {

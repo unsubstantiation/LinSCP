@@ -86,7 +86,15 @@ const expression = `
     // to completion, so nothing was interrupted and nothing can be recovered.
     throw new Error('The full import committed before the harness paused the app, so no interruption was observed');
   }
-  if (${JSON.stringify(phase)} === 'interruption-recover') {
+  // The harness force-stopped the application mid-transaction, restarted it and
+  // cleared nothing: this is the phase that meets the interrupted restore. It
+  // asserts what the page can see - configuration gated until recovery, a wrong
+  // password refused while a journal is pending, and the original site set back
+  // with the transaction's own site absent. The comparisons that need the
+  // sandbox rather than the page (the journal gone, sessions.ini and
+  // sessions.key byte-identical, no newly created key left behind) run in the
+  // shell harness around it and are not part of this case.
+  async function verifyAndroidInterruptedImportRecovered() {
     let blocked = false;
     try { await invoke('GET', '/api/sessions'); } catch (error) { blocked = error.status === 503; }
     if (!blocked) throw new Error('Interrupted import did not gate configuration');
@@ -775,6 +783,7 @@ const expression = `
   if (['saf-pick-start', 'saf-pick-finish', 'saf-reopen'].includes(${JSON.stringify(phase)})) return await verifyAndroidGrantedSafEditing();
   if (['portable-export', 'portable-setup', 'portable-import', 'portable-reopen'].includes(${JSON.stringify(phase)})) return await verifyAndroidBackupAcrossVaults();
   if (${JSON.stringify(phase)} === 'backup-restore') return await verifyAndroidFullBackupRestore();
+  if (${JSON.stringify(phase)} === 'interruption-recover') return await verifyAndroidInterruptedImportRecovered();
   if (${JSON.stringify(phase)} === 'share-fail') return await verifyAndroidFailedShareRetained();
   if (${JSON.stringify(phase)} === 'share-intent') return await verifyAndroidIncomingShareIntent();
   if (${JSON.stringify(phase)} === 'reopen-vault') return await verifyAndroidVaultRestart();
