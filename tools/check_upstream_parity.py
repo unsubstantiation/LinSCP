@@ -196,6 +196,12 @@ CASE_SOURCES = {
     # repository does not build, so these cases drive the same behaviour
     # through the engine instead.
     "engine-script": "crates/linscp-engine/tests/script_engine_cases.rs",
+    # The live GSSAPI exchange. tools/live_kerberos_ci.sh builds a disposable
+    # loopback MIT KDC and an OpenSSH server that accepts GSSAPI only, then
+    # runs the #[ignore]d case with --ignored, so the step decides whether it
+    # ran at all. Linux-only by `#![cfg(target_os = "linux")]` and by its
+    # dependencies: krb5kdc, kdb5_util and a root-privileged sshd.
+    "engine-kerberos": "crates/linscp-engine/tests/live_kerberos.rs",
     # The engine's own editor workflow: the monitored save and the refusal
     # to overwrite a file the server changed meanwhile, both driven against
     # the engine's local session. The editor double is a shell command, so
@@ -479,7 +485,7 @@ def check_capabilities(inventory, errors, root=ROOT):
                                "gui-shell-definitions", "gui-shell-actions",
                                "platform-windows-acl", "platform-linux", "platform-saf", "platform-signals", "proto-ssh", "proto-ftp",
                                "proto-dav-s3", "proto-webdav", "proto-hostkey", "proto-scp",
-                               "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
+                               "engine-kerberos", "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
                                "engine-sync", "vault-password", "service-tabs",
                                "service-share", "shell-bridge"):
                     # A cited case must be a #[test]/#[tokio::test] function,

@@ -466,6 +466,131 @@ class InventoryTests(unittest.TestCase):
                 self.assertIn(suite, record.get("not_runnable", {}),
                               suite + " reads as runnable on " + platform)
 
+    def test_a_suite_that_runs_nowhere_can_only_be_a_pointer(self):
+        """A citation is a claim that a suite ran somewhere.
+
+        Eight registered suites are flagged not runnable on every platform the
+        ledger ships on: the retired C++ and Python-CLI harnesses and the seven
+        argv-driven `live-*` suites, which all need a `linscp` binary this
+        GUI-only distribution does not build. A row may still name their cases -
+        that is how the ledger records what would cover it once a suite runs
+        again - but its own text has to say the case never ran, because the
+        generated plan prints the citation next to the notes and a reader cannot
+        tell a pointer from evidence any other way.
+        """
+        import re
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        platforms = inventory["verification"]["platforms"]
+        registered = set().union(*(set(record["suites"]) for record in platforms.values()))
+        dead = {suite for suite in registered
+                if all(suite in record.get("not_runnable", {}) or suite not in record["suites"]
+                       for record in platforms.values())}
+        self.assertEqual(sorted(dead), ["live-curl", "live-dav", "live-s3", "live-scp",
+                                        "live-sftp", "live-tunnel", "script", "unit"])
+        entries = (list(inventory["commands"].values()) + inventory["features"] +
+                   inventory.get("linscp_additions", []) + inventory["capabilities"])
+        citing = 0
+        for entry in entries:
+            label = entry.get("name") or entry.get("id") or "?"
+            cited = sorted(set(entry.get("checks", {})) & dead)
+            if not cited:
+                continue
+            citing += 1
+            self.assertTrue(
+                re.search(r"pointer|not evidence|no runnable evidence|"
+                          r"no platform has runnable evidence", str(entry.get("notes", ""))),
+                label + " cites " + ", ".join(cited) + ", which run nowhere, "
+                "without saying so in its own notes")
+        self.assertGreaterEqual(citing, 8, "the retired suites stopped being cited at all")
+
+    def test_the_kerberos_citation_points_at_a_step_the_job_really_runs(self):
+        """A run number is not a citation, and the fixture that earned it exists.
+
+        `security.gssapi-and-tunnels` used to record its live GSSAPI evidence as
+        a GitHub Actions run number while citing three suites that run nowhere.
+        The fixture behind that number is still in the tree and still runs -
+        tools/live_kerberos_ci.sh builds a disposable loopback MIT realm and an
+        OpenSSH server that accepts GSSAPI only, then runs the `#[ignore]`d case
+        with --ignored - so it is a suite like any other, on Linux alone: the
+        test file is `#![cfg(target_os = "linux")]` and no Windows or Android
+        step builds the fixture.
+        """
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        row = next(r for r in inventory["capabilities"]
+                   if r["id"] == "security.gssapi-and-tunnels")
+        self.assertEqual(row["checks"]["engine-kerberos"],
+                         ["live_kerberos_authentication_and_delegation"])
+        self.assertIn("engine-kerberos", row["verified_on"]["linux"])
+        platforms = inventory["verification"]["platforms"]
+        for platform in ("windows", "android"):
+            self.assertNotIn("engine-kerberos", row["verified_on"][platform])
+            self.assertIn("engine-kerberos", platforms[platform]["not_runnable"],
+                          platform + " compiles or skips the case, so say so")
+        self.assertIn("live_kerberos_ci.sh", platforms["linux"]["how"])
+        # The step is what makes the case evidence: without it the case is
+        # #[ignore]d and every job skips it.
+        workflow = (ROOT / ".github/workflows/debian-build.yml").read_text(encoding='utf-8')
+        self.assertIn("tools/live_kerberos_ci.sh", workflow)
+        script = (ROOT / "tools/live_kerberos_ci.sh").read_text(encoding='utf-8')
+        self.assertIn("--ignored", script)
+        self.assertIn("--test live_kerberos", script)
+
+    def test_the_server_monitor_row_separates_the_fixture_from_the_server(self):
+        """The monitor ships, so its row exists and its gap is the missing run.
+
+        Nothing in the ledger tracked the multi-server monitor until chunk 9:
+        the display, its four routes, the fixed read-only probe and the
+        `monitor.json` the backup bundle carries all existed with no criterion
+        anywhere, so no gap was tracked either. The row is partial because every
+        polled host in the cited cases is a fixture, and Android runs no service
+        suite at all, so the routes cannot be evidence there.
+        """
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        rows = {row["id"]: row for row in inventory["capabilities"]}
+        monitor = rows["gui.server-monitor"]
+        self.assertEqual(monitor["status"], "partial")
+        self.assertEqual(monitor["area"], "GUI")
+        self.assertIn("ui/src/components/monitor.ts", monitor["source"])
+        self.assertIn("crates/linscp-service/src/monitor.rs", monitor["source"])
+        self.assertIn("ui-server-monitor", monitor["checks"])
+        self.assertIn("service", monitor["checks"])
+        for platform in ("linux", "windows"):
+            self.assertIn("service", monitor["verified_on"][platform])
+        self.assertNotIn("service", monitor["verified_on"]["android"],
+                         "the Android job runs no service suite to cite")
+        self.assertIn("fixture", monitor["gap"])
+        self.assertIn("real SSH server", " ".join(monitor["acceptance"]))
+
+    def test_the_rows_chunk_9_left_open_name_the_surface_they_ran_on(self):
+        """Chunk 9's Done-when is a sentence each row has to be able to answer.
+
+        "Each row names what ran, on which desktop or compositor, and what
+        remains device-only" is prose, so it is easy to lose: these five rows
+        cited evidence without ever saying whether a window manager, a
+        compositor or a desktop session was involved. The fragments below are
+        the answers, pinned so a later edit cannot quietly drop them.
+        """
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        rows = {row["id"]: row for row in inventory["capabilities"]}
+        surfaces = {
+            "desktop.wayland-session": ("Chunk 9 names the two Linux surfaces",
+                                        "headless-backend.so", "openbox", "device-only"),
+            "desktop.scheme-handlers": ("xvfb-run -a", "openbox",
+                                        "_NET_SUPPORTED", "device-only"),
+            "gui.native-path-drop": ("Chunk 9 added no drop on any desktop surface",
+                                     "/proc/<pid>/exe", "device-only"),
+            "platform.terminal-and-console": ("None of this ran inside a desktop session",
+                                              "synthetic frames", "device-only"),
+            "platform.linux-file-events": ("What ran, and where:", "inotify",
+                                           "watch budget", "device-only"),
+            "platform.posix-runtime-services": ("as a pointer, not as evidence",
+                                                "no compositor involved", "device-only"),
+        }
+        for row_id, fragments in surfaces.items():
+            notes = rows[row_id]["notes"]
+            for fragment in fragments:
+                self.assertIn(fragment, notes, row_id + " no longer says " + fragment)
+
     def test_the_real_ledger_is_consistent(self):
         """The shipped inventory has to satisfy its own rules, and the evidence
         it claims has to be evidence the platform it ships on produces."""

@@ -40,7 +40,7 @@
     "policy": "A status of 'verified' means the behavior was checked, not that it looked right while somebody was reading the code. So an entry carries 'verified_on': for each platform LinSCP ships on, the suites whose tests cover it. LinSCP ships on Linux, Windows, and Android - the Rust workspace plus Tauri v2 - so an entry may be 'verified' only when 'linux', 'windows' and 'android' appear in that map naming the suites that actually ran it. The rule is still written for any number of platforms, and a suite that is not listed under a platform cannot be cited for it, because evidence nobody can reproduce is not evidence. The notes stay authoritative about what is missing either way - evidence for the parts that are covered does not certify the rest, which is why --require-full fails while any entry is not verified. A suite flagged not runnable under a platform executes no case there and cannot be cited for it; a capability's citations name only suites whose cases its checks list.",
     "platforms": {
       "linux": {
-        "how": "debian-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport and the fourteen other ui/tests bundle suites: the remote-desktop viewer's frames, wire encoding, input and session, the terminal's renderer and input, the shared server monitor, the editor bundle and the packaged page's key-session build); `cargo test -p linscp-platform -p linscp-types -p linscp-i18n -p linscp-crypto -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-tauri` (platform-signals, proto-ssh, proto-proxy, proto-tunnel, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-url-raw, engine-editor, backup, vault-password, platform-saf, engine-sync, terminal) and `cargo test -p linscp-service` (service, service-commands, service-tabs, service-terminal); dpkg-buildpackage runs debian/rules, which runs `cargo test --workspace --all-targets` (gui-cli, gui-shell-actions, gui-shell-definitions); `python3 tools/check_upstream_parity.py` and the repo-state suites tools/tests/test_parity_inventory.py, test_platform_conversion.py, test_wayland_compatibility.py, test_translations.py, test_gui_distribution.py, test_desktop_uri_smoke.py and test_repo_hygiene.py; the file-manager smoke drives the installed linscp-gui the way a file manager does. Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
+        "how": "debian-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport and the fourteen other ui/tests bundle suites: the remote-desktop viewer's frames, wire encoding, input and session, the terminal's renderer and input, the shared server monitor, the editor bundle and the packaged page's key-session build); `cargo test -p linscp-platform -p linscp-types -p linscp-i18n -p linscp-crypto -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-tauri` (platform-signals, proto-ssh, proto-proxy, proto-tunnel, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-xml, engine-scp, engine-script, engine-url-raw, engine-editor, backup, vault-password, platform-saf, engine-sync, terminal) and `cargo test -p linscp-service` (service, service-commands, service-tabs, service-terminal); dpkg-buildpackage runs debian/rules, which runs `cargo test --workspace --all-targets` (gui-cli, gui-shell-actions, gui-shell-definitions); `python3 tools/check_upstream_parity.py` and the repo-state suites tools/tests/test_parity_inventory.py, test_platform_conversion.py, test_wayland_compatibility.py, test_translations.py, test_gui_distribution.py, test_desktop_uri_smoke.py and test_repo_hygiene.py; the file-manager smoke drives the installed linscp-gui the way a file manager does. the `Exercise isolated Kerberos and SSH delegation` step runs tools/live_kerberos_ci.sh, which builds a disposable loopback MIT KDC and an OpenSSH server that accepts GSSAPI only and then runs the #[ignore]d live_kerberos case (engine-kerberos) - it succeeded in master run 46418895501, where the same job later failed at the live-protocol step; Evidence is an exit-0 run with failed=0 - a failing suite exits non-zero, and its `evidence:` line is not evidence. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
         "date": "2026-11-15",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
@@ -50,6 +50,7 @@
           "engine-scp": "crates/linscp-engine/tests/scp_engine_cases.rs - the SCP engine end to end against the mock server: the live-scp cases ported to Rust - the directory engine, the shell commands and their refusals, the transfers, the staging, the speed limit and the progress meter.",
           "engine-script": "crates/linscp-engine/tests/script_engine_cases.rs - the script interpreter's own cases: the parameter, environment and timestamp expansion, the transfer presets and the resume modes, the stored sessions and their export, the raw session settings and the XML action log. The retired Python suite drove a `linscp` binary this repository does not build, so these cases drive the same behaviour through the engine instead.",
           "engine-sftp": "crates/linscp-engine/tests/sftp_live_cases.rs - the script engine end to end against the mock SSH/SFTP server: the live-sftp cases ported to Rust, plus the change-guards that pin the guarded-upload refusal until guarded SFTP uploads exist.",
+          "engine-kerberos": "crates/linscp-engine/tests/live_kerberos.rs - the live GSSAPI exchange, run by the Debian job's `Exercise isolated Kerberos and SSH delegation` step through tools/live_kerberos_ci.sh: a disposable loopback-only MIT realm (kdb5_util, krb5kdc, a host principal with ok_as_delegate) and an OpenSSH server that accepts GSSAPI and nothing else, with a disposable unlocked account because the runner's own is locked. The case is #[ignore]d and the script runs it with --ignored, so the fixture is what makes it evidence: a missing credential cache and a wrong service principal are refused, then a mutually authenticated login succeeds with delegation off by default and on only when the session asks for a forwarded TGT. One fixture realm on one Linux runner - not a production KDC, not expired tickets, not cross-realm trust.",
           "gui": "source/gui/tests/ClientTest.js under node with jsdom - the real Commander page booted against a stubbed backend: rendering, selection, the editor, synchronization preview and run, filename and full-text search controls/results, the site manager, the embedded terminal (opened only once its modal is on screen, shell output reaching the screen, the poll using the id the backend answered with, a refused terminal reported instead of left black, and polling that stops rather than retrying for ever), queue, host-key verification, synchronized browsing (the counterpart probe, following and refusing when the other side has no such folder) and drag and drop between the panes (payload, drop-target highlight, queued upload with the dragged names, same-pane drop ignored), and browser file/folder drop enumeration with nested paths and explicit empty directories. It also checks the Explorer-style single-panel view (toggle, pane hiding, persisted choice) and the custom-commands dialog (persisted template list, save payload, explicit run confirmation and per-file run results).",
           "gui-cli": "crates/linscp-platform/src/cli_args.rs - the native window's whole command line, decided without a window: --install-shell-integration, --uninstall-shell-integration, --shell-upload FILES... and --help, plus the guarantee that a bare launch, an unknown flag or a contradictory command line opens the window. Pure Rust, so the same tests decide the same way on every target.",
           "gui-localization": "source/gui/tests/LocalizationTest.js under node/jsdom - boots the real English/Spanish page with persisted, server and browser language selection; checks static text and ARIA, queue statuses, plural forms, literal placeholders, host-key verification, editor saves, sync preview and transfer API payloads, and unsaved-edit protection on language changes.",
@@ -129,6 +130,7 @@
           "engine-scp": "crates/linscp-engine/tests/scp_engine_cases.rs - the SCP engine end to end against the mock server: the live-scp cases ported to Rust - the directory engine, the shell commands and their refusals, the transfers, the staging, the speed limit and the progress meter.",
           "engine-script": "crates/linscp-engine/tests/script_engine_cases.rs - the script interpreter's own cases: the parameter, environment and timestamp expansion, the transfer presets and the resume modes, the stored sessions and their export, the raw session settings and the XML action log. The retired Python suite drove a `linscp` binary this repository does not build, so these cases drive the same behaviour through the engine instead.",
           "engine-sftp": "crates/linscp-engine/tests/sftp_live_cases.rs - the script engine end to end against the mock SSH/SFTP server: the live-sftp cases ported to Rust, plus the change-guards that pin the guarded-upload refusal until guarded SFTP uploads exist.",
+          "engine-kerberos": "crates/linscp-engine/tests/live_kerberos.rs - the live GSSAPI exchange, run by the Debian job's `Exercise isolated Kerberos and SSH delegation` step through tools/live_kerberos_ci.sh: a disposable loopback-only MIT realm (kdb5_util, krb5kdc, a host principal with ok_as_delegate) and an OpenSSH server that accepts GSSAPI and nothing else, with a disposable unlocked account because the runner's own is locked. The case is #[ignore]d and the script runs it with --ignored, so the fixture is what makes it evidence: a missing credential cache and a wrong service principal are refused, then a mutually authenticated login succeeds with delegation off by default and on only when the session asks for a forwarded TGT. One fixture realm on one Linux runner - not a production KDC, not expired tickets, not cross-realm trust.",
           "gui": "source/gui/tests/ClientTest.js under node with jsdom - the real Commander page booted against a stubbed backend: rendering, selection, the editor, synchronization preview and run, filename and full-text search controls/results, the site manager, the embedded terminal (opened only once its modal is on screen, shell output reaching the screen, the poll using the id the backend answered with, a refused terminal reported instead of left black, and polling that stops rather than retrying for ever), queue, host-key verification, synchronized browsing (the counterpart probe, following and refusing when the other side has no such folder) and drag and drop between the panes (payload, drop-target highlight, queued upload with the dragged names, same-pane drop ignored), and browser file/folder drop enumeration with nested paths and explicit empty directories. It also checks the Explorer-style single-panel view (toggle, pane hiding, persisted choice) and the custom-commands dialog (persisted template list, save payload, explicit run confirmation and per-file run results).",
           "gui-cli": "cargo test --workspace on Windows runs the same `cli_args` tests the Linux job runs, and the Windows job then drives the built `linscp-gui.exe` the way Explorer does: install into a redirected APPDATA, check the Send To `.cmd` names --shell-upload, run it with a selected file and read the manifest back, then uninstall.",
           "gui-localization": "source/gui/tests/LocalizationTest.js under node/jsdom - boots the real English/Spanish page with persisted, server and browser language selection; checks static text and ARIA, queue statuses, plural forms, literal placeholders, host-key verification, editor saves, sync preview and transfer API payloads, and unsaved-edit protection on language changes.",
@@ -190,6 +192,7 @@
           "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C."
         },
         "not_runnable": {
+          "engine-kerberos": "Linux-only: the test file is `#![cfg(target_os = \"linux\")]`, so it compiles to zero tests in the Windows job's `cargo test --workspace`, and no Windows step builds the KDC and privileged sshd fixture the case needs",
           "desktop-uri-smoke": "POSIX-only: the smoke drives bash, /proc/<pid>/exe and a POSIX process model, so the Windows harness discovers the module and skips every case by design",
           "gui-shell-definitions": "the four cases are #[cfg(target_os = \"linux\")]; a Windows `cargo test` run executes none of them",
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -214,6 +217,7 @@
           "engine-scp": "crates/linscp-engine/tests/scp_engine_cases.rs - the SCP engine end to end against the mock server: the live-scp cases ported to Rust - the directory engine, the shell commands and their refusals, the transfers, the staging, the speed limit and the progress meter.",
           "engine-script": "crates/linscp-engine/tests/script_engine_cases.rs - the script interpreter's own cases: the parameter, environment and timestamp expansion, the transfer presets and the resume modes, the stored sessions and their export, the raw session settings and the XML action log. The retired Python suite drove a `linscp` binary this repository does not build, so these cases drive the same behaviour through the engine instead. The suite runs on the job's Linux host, so it proves the code the APK carries behaves correctly; it does not prove the Android runtime behaves like it.",
           "engine-sftp": "crates/linscp-engine/tests/sftp_live_cases.rs - the script engine end to end against the mock SSH/SFTP server: the live-sftp cases ported to Rust, plus the change-guards that pin the guarded-upload refusal until guarded SFTP uploads exist.",
+          "engine-kerberos": "crates/linscp-engine/tests/live_kerberos.rs - the live GSSAPI exchange, run by the Debian job's `Exercise isolated Kerberos and SSH delegation` step through tools/live_kerberos_ci.sh: a disposable loopback-only MIT realm (kdb5_util, krb5kdc, a host principal with ok_as_delegate) and an OpenSSH server that accepts GSSAPI and nothing else, with a disposable unlocked account because the runner's own is locked. The case is #[ignore]d and the script runs it with --ignored, so the fixture is what makes it evidence: a missing credential cache and a wrong service principal are refused, then a mutually authenticated login succeeds with delegation off by default and on only when the session asks for a forwarded TGT. One fixture realm on one Linux runner - not a production KDC, not expired tickets, not cross-realm trust.",
           "gui": "source/gui/tests/ClientTest.js under node with jsdom - the real Commander page booted against a stubbed backend: rendering, selection, the editor, synchronization preview and run, filename and full-text search controls/results, the site manager, the embedded terminal (opened only once its modal is on screen, shell output reaching the screen, the poll using the id the backend answered with, a refused terminal reported instead of left black, and polling that stops rather than retrying for ever), queue, host-key verification, synchronized browsing (the counterpart probe, following and refusing when the other side has no such folder) and drag and drop between the panes (payload, drop-target highlight, queued upload with the dragged names, same-pane drop ignored), and browser file/folder drop enumeration with nested paths and explicit empty directories. It also checks the Explorer-style single-panel view (toggle, pane hiding, persisted choice) and the custom-commands dialog (persisted template list, save payload, explicit run confirmation and per-file run results).",
           "gui-cli": "The `cli_args` parser is compiled for Android by the APK build, and Android's own entry point refuses shell integration by name instead of writing XDG directories inside the app sandbox. android-build.yml runs `cargo test -p linscp-platform`, so the parser's cases execute in the Android job - but on its Linux host, where the entry point's own rules are not the ones exercised.",
           "gui-localization": "source/gui/tests/LocalizationTest.js under node/jsdom - boots the real English/Spanish page with persisted, server and browser language selection; checks static text and ARIA, queue statuses, plural forms, literal placeholders, host-key verification, editor saves, sync preview and transfer API payloads, and unsaved-edit protection on language changes.",
@@ -269,6 +273,7 @@
           "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs - native watcher installation failure injected into the engine and timed fallback synchronization against a local destination."
         },
         "not_runnable": {
+          "engine-kerberos": "the case is #[ignore]d and only tools/live_kerberos_ci.sh runs it, after building a KDC and a privileged sshd; no Android step does, so the Android job's `cargo test -p linscp-engine` compiles the file and skips the case, and a device has no realm to talk to",
           "desktop-uri-smoke": "no Android step runs the repo-state harness, and the module is Linux-shaped (bash, /proc, xvfb-run)",
           "gui-cli": "the Android job compiles the command line for its Linux host, so the Android entry point's own rules are not the ones exercised there",
           "gui-shell-actions": "the cases run on the Android job's Linux host, where they exercise the desktop shell-integration recording rather than the Android share sheet that writes the same manifest",
@@ -1289,10 +1294,10 @@
     }
   ],
   "linscp_additions": [
-    {
+        {
       "name": "lock / unlock / property",
       "status": "partial",
-      "notes": "WebDAV locks and dead properties, covered by LiveDavTest.py against a server that implements LOCK/UNLOCK/PROPPATCH and by the unit suite's XML checks: 'lock <file> [-timeout=SECONDS]' takes an exclusive write lock and remembers its token, every later upload, delete and move of that path carries the token in the If header, 'unlock <file>' releases it, and 'property <file> -get=NAME | -set=NAME=VALUE' reads and writes one dead property in this client's own namespace. Upstream's WebDAV backend has no LOCK, UNLOCK or PROPPATCH at all, so these are LinSCP commands; a server that does not implement one answers 405 and the command says so. (live-dav needs a `linscp` binary this repo does not build; unit has no build target and cannot be compiled, so no platform has runnable evidence, and this stays partial until a runnable suite covers it.)",
+      "notes": "WebDAV locks and dead properties, covered by LiveDavTest.py against a server that implements LOCK/UNLOCK/PROPPATCH and by the unit suite's XML checks: 'lock <file> [-timeout=SECONDS]' takes an exclusive write lock and remembers its token, every later upload, delete and move of that path carries the token in the If header, 'unlock <file>' releases it, and 'property <file> -get=NAME | -set=NAME=VALUE' reads and writes one dead property in this client's own namespace. Upstream's WebDAV backend has no LOCK, UNLOCK or PROPPATCH at all, so these are LinSCP commands; a server that does not implement one answers 405 and the command says so. (live-dav needs a `linscp` binary this repo does not build; unit has no build target and cannot be compiled, so no platform has runnable evidence and both citations are pointers rather than evidence, and this stays partial until a runnable suite covers it.)",
       "source": [
         "crates/linscp-proto/src/webdav.rs",
         "crates/linscp-engine/src/script.rs"
@@ -1535,10 +1540,10 @@
         ]
       }
     },
-    {
+        {
       "name": "S3 object versions",
       "status": "partial",
-      "notes": "The LinSCP-only `versions` command lists S3 version history and delete markers. The upstream get/rm commands also accept LinSCP `-versionid=` switches for exact-version download/removal; the per-version resumable staging path prevents mixing partial downloads from different immutable IDs. Covered by live-s3. (live-s3 needs a `linscp` binary this repo does not build, so no platform has runnable evidence, and this stays partial until a runnable suite covers it.)",
+      "notes": "The LinSCP-only `versions` command lists S3 version history and delete markers. The upstream get/rm commands also accept LinSCP `-versionid=` switches for exact-version download/removal; the per-version resumable staging path prevents mixing partial downloads from different immutable IDs. Covered by live-s3. (live-s3 needs a `linscp` binary this repo does not build, so no platform has runnable evidence and the citation is a pointer rather than evidence, and this stays partial until a runnable suite covers it.)",
       "source": [
         "crates/linscp-proto/src/s3.rs",
         "crates/linscp-engine/src/script.rs"
@@ -1565,10 +1570,10 @@
         "versions"
       ]
     },
-    {
+        {
       "name": "backup",
       "status": "partial",
-      "notes": "Full application backup as a single distribution-compatible JSON bundle (version 1, LF UTF-8, CRLF-tolerant, unwrapped base64 sessions.key) via `backup export|import <file>` in script mode; covers sessions.ini + sessions.key, workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json, restores identically on Debian, Fedora, Arch, Windows (CRLF) and Android, and is covered by the `backup` (distribution round-trip, CRLF tolerance, fail-closed) and `script` (sessions export/import) suites. Implemented in crates/linscp-engine/src/backup.rs and dispatched in script.rs. (script needs a `linscp` binary this repo does not build; runnable residue is backup on Linux and Windows, but Android has no runnable evidence, so this stays partial until every platform has some.)",
+      "notes": "Full application backup as a single distribution-compatible JSON bundle (version 1, LF UTF-8, CRLF-tolerant, unwrapped base64 sessions.key) via `backup export|import <file>` in script mode; covers sessions.ini + sessions.key, workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json, restores identically on Debian, Fedora, Arch, Windows (CRLF) and Android, and is covered by the `backup` (distribution round-trip, CRLF tolerance, fail-closed) and `script` (sessions export/import) suites. Implemented in crates/linscp-engine/src/backup.rs and dispatched in script.rs. (script needs a `linscp` binary this repo does not build; the script citation is a pointer rather than evidence, and the runnable residue is backup on Linux and Windows, but Android has no runnable evidence, so this stays partial until every platform has some.)",
       "source": [
         "crates/linscp-engine/src/backup.rs",
         "crates/linscp-engine/src/script.rs"
@@ -2409,11 +2414,11 @@
         ]
       }
     },
-    {
+        {
       "id": "transfer.ascii-automatic",
       "area": "Transfers",
       "status": "partial",
-      "notes": "The ASCII mode converts the line endings, the binary mode keeps the bytes, and the automatic mode converts the files its mask names and leaves the others alone. A download is converted to the local native end of line unless '-eol=' names another one; an upload is converted to CRLF unless '-eol=' says otherwise. Fresh ASCII uploads can use server-enforced exclusive creation or an ETag precondition; acknowledged SFTP and FTP staged publication convert before staging; the FTP rename remains explicitly acknowledged as non-atomic and racy.",
+      "notes": "The ASCII mode converts the line endings, the binary mode keeps the bytes, and the automatic mode converts the files its mask names and leaves the others alone. A download is converted to the local native end of line unless '-eol=' names another one; an upload is converted to CRLF unless '-eol=' says otherwise. Fresh ASCII uploads can use server-enforced exclusive creation or an ETag precondition; acknowledged SFTP and FTP staged publication convert before staging; the FTP rename remains explicitly acknowledged as non-atomic and racy. live-dav's test_transfer_preset_drives_ascii_and_loads_with_the_site is cited as a pointer, not as evidence: that suite needs a `linscp` binary this repository does not build, and every platform record flags it not runnable, so the preset-driven ASCII transfer it describes has not run anywhere. The conversion behaviour this row does claim comes from engine-sftp, engine-dav-ascii and engine-ftp-ascii.",
       "source": [
         "crates/linscp-engine/src/text_mode.rs",
         "crates/linscp-engine/src/script.rs",
@@ -2459,11 +2464,11 @@
         "Cover remaining desired live-server behavior without depending on the removed CLI."
       ]
     },
-    {
+        {
       "id": "transfer.filepart-resume",
       "area": "Transfers",
       "status": "partial",
-      "notes": "Downloads can stage in a `.filepart` file beside the destination and resume from that staging file. A mid-flight interruption test verifies the old destination remains untouched, the partial survives and the resumed download is published. SFTP and FTP guarded uploads do not provide this `.filepart` resume behavior; their acknowledged staged publication requires a fresh copy. The GUI verified-resume path compares the checkpoint against remote bytes before resuming and publishes without replacing an existing destination. Ordinary SFTP resume now compares an existing prefix before continuing or adopting a destination, and refuses unsafe, complete, or oversized existing stages rather than deleting them. Ordinary FTP resume also compares the saved prefix before modifying local files; FTP verification drains the full remote file with bounded memory and retains the control connection on mismatch. Ordinary WebDAV and S3 resumes compare the prefix under a strong ETag and use the same condition for the remaining download. Versioned S3 resumes additionally send the version ID and require the server to confirm it on HEAD and each conditional GET; versioned source deletion is refused. FTP/SFTP partial reuse is refused unless the user explicitly accepts best-effort resume for that transfer. The GUI warns that concurrent changes can corrupt the result, and the engine independently enforces the opt-in. Ordinary and GUI resume copy checkpoints into owner-restricted temporary directories and verify the copy; they do not mutate or publish the shared checkpoint, which remains after success or failure. Their pathname-based publication still requires a trusted destination directory and ancestors. ASCII-converted resume and complete or oversized direct partials are refused. The S3 versions dialog offers opt-in verified resume to a new destination, with version-scoped checkpoints; the Linux S3 service fixture exercises an older version, stale partial refusal, and no-overwrite behavior. Granted-folder resume remains unsupported. WebDAV conditional prefix and download responses must return the expected ETag; missing or mismatching tags fail before bytes are written. A Linux service fixture verifies refusal when a WebDAV server ignores If-Match but reports a changed tag. A packaged Android debug APK emulator smoke checks successful WebDAV resume, stale-prefix refusal, and refusal after the source changes while a task is paused; it verifies rejected checkpoints remain intact and no destination appears. The emulator also uses a disposable Paramiko SFTP server to confirm default refusal, successful explicit best-effort resume, and stale-prefix refusal without changing the checkpoint or publishing a destination. This does not make SFTP snapshots atomic. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations.",
+      "notes": "Downloads can stage in a `.filepart` file beside the destination and resume from that staging file. A mid-flight interruption test verifies the old destination remains untouched, the partial survives and the resumed download is published. SFTP and FTP guarded uploads do not provide this `.filepart` resume behavior; their acknowledged staged publication requires a fresh copy. The GUI verified-resume path compares the checkpoint against remote bytes before resuming and publishes without replacing an existing destination. Ordinary SFTP resume now compares an existing prefix before continuing or adopting a destination, and refuses unsafe, complete, or oversized existing stages rather than deleting them. Ordinary FTP resume also compares the saved prefix before modifying local files; FTP verification drains the full remote file with bounded memory and retains the control connection on mismatch. Ordinary WebDAV and S3 resumes compare the prefix under a strong ETag and use the same condition for the remaining download. Versioned S3 resumes additionally send the version ID and require the server to confirm it on HEAD and each conditional GET; versioned source deletion is refused. FTP/SFTP partial reuse is refused unless the user explicitly accepts best-effort resume for that transfer. The GUI warns that concurrent changes can corrupt the result, and the engine independently enforces the opt-in. Ordinary and GUI resume copy checkpoints into owner-restricted temporary directories and verify the copy; they do not mutate or publish the shared checkpoint, which remains after success or failure. Their pathname-based publication still requires a trusted destination directory and ancestors. ASCII-converted resume and complete or oversized direct partials are refused. The S3 versions dialog offers opt-in verified resume to a new destination, with version-scoped checkpoints; the Linux S3 service fixture exercises an older version, stale partial refusal, and no-overwrite behavior. Granted-folder resume remains unsupported. WebDAV conditional prefix and download responses must return the expected ETag; missing or mismatching tags fail before bytes are written. A Linux service fixture verifies refusal when a WebDAV server ignores If-Match but reports a changed tag. A packaged Android debug APK emulator smoke checks successful WebDAV resume, stale-prefix refusal, and refusal after the source changes while a task is paused; it verifies rejected checkpoints remain intact and no destination appears. The emulator also uses a disposable Paramiko SFTP server to confirm default refusal, successful explicit best-effort resume, and stale-prefix refusal without changing the checkpoint or publishing a destination. This does not make SFTP snapshots atomic. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. live-sftp's three interrupted-transfer cases are cited as pointers, not as evidence: the suite needs a `linscp` binary this repository does not build and every platform record flags it not runnable, so no run has staged a filepart through them. What this row claims instead comes from engine-sftp, engine-ftp-ascii, engine-conditional-resume, service, gui and the packaged Android emulator smoke.",
       "source": [
         "crates/linscp-proto/src/sftp.rs",
         "crates/linscp-engine/src/script.rs",
@@ -2541,11 +2546,11 @@
         "Exercise Android-device and relevant live-server behavior without the removed CLI."
       ]
     },
-    {
+        {
       "id": "transfer.resume-modes",
       "area": "Transfers",
       "status": "partial",
-      "notes": "The internal interpreter parses automatic/on/off and per-transfer -resumesupport thresholds. Mock SFTP tests drive the interpreter through resume-off, a per-transfer off override, below/at-threshold staging, and an on-mode refusal when an existing unapproved checkpoint is present. They also verify an existing checkpoint is never altered. FTP/SFTP continuation without an atomic snapshot is refused by default; explicit per-transfer best-effort approval is required where exposed. The GUI-only distribution does not expose the historical script CLI. The packaged Android emulator exercises GUI SFTP resume with a disposable server: risk confirmation, explicit opt-in, successful continuation and stale-prefix refusal.",
+      "notes": "The internal interpreter parses automatic/on/off and per-transfer -resumesupport thresholds. Mock SFTP tests drive the interpreter through resume-off, a per-transfer off override, below/at-threshold staging, and an on-mode refusal when an existing unapproved checkpoint is present. They also verify an existing checkpoint is never altered. FTP/SFTP continuation without an atomic snapshot is refused by default; explicit per-transfer best-effort approval is required where exposed. The GUI-only distribution does not expose the historical script CLI. The packaged Android emulator exercises GUI SFTP resume with a disposable server: risk confirmation, explicit opt-in, successful continuation and stale-prefix refusal. live-sftp's test_option_resume_off_transfers_without_a_staging_file is cited as a pointer, not as evidence: the suite is argv-driven and needs a `linscp` binary this GUI-only distribution does not build, so every platform record flags it not runnable and no run has executed that case. What this row claims comes from engine-script, engine-sftp and, on Android, the packaged emulator smoke.",
       "source": [
         "crates/linscp-engine/src/script.rs",
         "tools/android_emulator_smoke.mjs"
@@ -2655,11 +2660,11 @@
         ]
       }
     },
-    {
+        {
       "id": "transfer.presets",
       "area": "Transfers",
       "status": "partial",
-      "notes": "Named, per-site and rule-selected presets change transfer settings. The queue refuses an unreadable or malformed preset store and a missing site preset rather than silently using defaults; explicit preset opt-out bypasses the store, and site-level opt-out does not fall through to matching rules. The GUI distinguishes automatic matching from explicit manual opt-out, persists the selection, and keeps a missing saved preset visibly selected instead of silently switching it to automatic. Host service tests exercise filtering and refusals, while a packaged Android emulator verifies an explicitly named mask, deleted preset refusal, and mixed per-file automatic matching against a disposable WebDAV server. Explicit transfer settings override preset fields; untouched GUI defaults inherit them. Automatic matching evaluates each selected top-level item, combines filename and session rules, and prioritizes filename rules over session-only rules. Saved override markers retain explicit default-valued settings; old preferences infer non-default overrides. See docs/transfer-presets.md for precedence and migration. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations.",
+      "notes": "Named, per-site and rule-selected presets change transfer settings. The queue refuses an unreadable or malformed preset store and a missing site preset rather than silently using defaults; explicit preset opt-out bypasses the store, and site-level opt-out does not fall through to matching rules. The GUI distinguishes automatic matching from explicit manual opt-out, persists the selection, and keeps a missing saved preset visibly selected instead of silently switching it to automatic. Host service tests exercise filtering and refusals, while a packaged Android emulator verifies an explicitly named mask, deleted preset refusal, and mixed per-file automatic matching against a disposable WebDAV server. Explicit transfer settings override preset fields; untouched GUI defaults inherit them. Automatic matching evaluates each selected top-level item, combines filename and session rules, and prioritizes filename rules over session-only rules. Saved override markers retain explicit default-valued settings; old preferences infer non-default overrides. See docs/transfer-presets.md for precedence and migration. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. live-dav's test_transfer_preset_drives_ascii_and_loads_with_the_site is cited as a pointer, not as evidence: that suite needs the retired CLI binary, every platform record flags it not runnable, and no run has executed it. The precedence this row claims comes from engine-script, service and gui, and from the packaged emulator smoke on Android.",
       "source": [
         "crates/linscp-engine/src/presets.rs",
         "crates/linscp-engine/src/script.rs",
@@ -3055,11 +3060,11 @@
         "Physical devices remain outstanding - an emulator run is not evidence about a device's own storage or lifecycle (chunk 11)."
       ]
     },
-    {
+        {
       "id": "sessions.password-at-rest",
       "area": "Sessions/configuration",
       "status": "partial",
-      "notes": "The native service encrypts saved session metadata in an authenticated vault envelope and encrypts site secrets with a data key wrapped in sessions.key by the local password vault. A locked vault refuses access. On Windows the configuration directory is additionally owner-only: ensure_private_dir applies D:P(A;OICI;FA;;;OW), inherited by children. Legacy compatibility does not imply that the retired CLI or Python client can read the current vault format. A packaged Android debug APK emulator test checks setup, Keystore envelope and sealed site metadata, explicit lock, process restart, wrong-password refusal and successful reconnection using recovered saved credentials. The emulator also independently corrupts the Keystore-wrapped key and sealed site store, verifies unlock and save refusal, compares both on-disk files byte-for-byte after each failure, and reconnects after restoring the originals.",
+      "notes": "The native service encrypts saved session metadata in an authenticated vault envelope and encrypts site secrets with a data key wrapped in sessions.key by the local password vault. A locked vault refuses access. On Windows the configuration directory is additionally owner-only: ensure_private_dir applies D:P(A;OICI;FA;;;OW), inherited by children. Legacy compatibility does not imply that the retired CLI or Python client can read the current vault format. A packaged Android debug APK emulator test checks setup, Keystore envelope and sealed site metadata, explicit lock, process restart, wrong-password refusal and successful reconnection using recovered saved credentials. The emulator also independently corrupts the Keystore-wrapped key and sealed site store, verifies unlock and save refusal, compares both on-disk files byte-for-byte after each failure, and reconnects after restoring the originals. The two live-sftp interoperability cases - a password encrypted by the retired Python client opening the core, and one stored by the core decrypting in Python - are cited as pointers, not as evidence: the suite needs a `linscp` binary this distribution does not build and is flagged not runnable on every platform, and the client it would interoperate with is retired in any case. What this row claims comes from service on Linux and Windows, platform-windows-acl on Windows, and the packaged emulator smoke on Android.",
       "source": [
         "crates/linscp-engine/src/session_store.rs",
         "crates/linscp-platform/src/password_vault.rs",
@@ -3540,12 +3545,12 @@
         ]
       }
     },
-    {
+            {
       "id": "security.gssapi-and-tunnels",
       "area": "Security/authentication",
       "status": "partial",
-      "notes": "SSH jump-host support is tracked separately under security.ssh-jump-hosts. The current Rust SSH transport uses russh's gssapi-with-mic bridge and a system Kerberos context provider: Linux dynamically loads libgssapi_krb5 and Windows loads SSPI from System32. Android has no system provider here. GSSAPI authentication can be attempted when a provider is available; delegation is opt-in. GSSAPI key exchange is not implemented and explicit requests fail closed. The historical isolated MIT KDC and cross-realm cases in LiveSftpTest.py require the retired linscp CLI and are not runnable against the shipped GUI-only distribution. Windows SSPI loader/context construction has a platform unit test, but that does not establish successful Kerberos authentication. GUI and service-tabs tests cover settings and capability/refusal policy, not a live KDC exchange.",
-      "gap": "An isolated Linux MIT KDC and OpenSSH fixture now tests the current russh path with a missing cache, wrong service principal, successful mutually authenticated login, default-off and opt-in delegated credentials, in GitHub Actions run 46108545284. Expired tickets, cross-realm trust, production KDC behavior and Windows SSPI end-to-end authentication remain unverified. Android has no provider; GSSAPI key exchange and jump-host GSSAPI are unsupported; independent delegation security review remains open.",
+      "notes": "SSH jump-host support is tracked separately under security.ssh-jump-hosts. The current Rust SSH transport uses russh's gssapi-with-mic bridge and a system Kerberos context provider: Linux dynamically loads libgssapi_krb5 and Windows loads SSPI from System32. Android has no system provider here. GSSAPI authentication can be attempted when a provider is available; delegation is opt-in. GSSAPI key exchange is not implemented and explicit requests fail closed. The historical isolated MIT KDC and cross-realm cases in LiveSftpTest.py require the retired linscp CLI and are not runnable against the shipped GUI-only distribution. Windows SSPI loader/context construction has a platform unit test, but that does not establish successful Kerberos authentication. GUI and service-tabs tests cover settings and capability/refusal policy, not a live KDC exchange. Three of the suites Linux cites here run nowhere and are pointers, not evidence: unit's TestSshJumpSettings and TestSocks5Helpers have no build target at all, and live-sftp's six GSSAPI cases and live-tunnel's eight jump cases need the retired `linscp` binary, so all three are flagged not runnable on every platform and no run has executed them. The rest of what this row claims comes from engine-script and service-tabs, and from gui's three gap-and-hint checks - which is all Windows cites and all Android cites. The live exchange this row does have is engine-kerberos: the Debian job's isolated-Kerberos step builds a disposable loopback MIT realm and an OpenSSH server that accepts GSSAPI only, then runs the #[ignore]d case that refuses a missing cache and a wrong service principal before authenticating mutually, with delegation off by default and on only when the session asks for a forwarded TGT. That is Linux alone, in one fixture realm: no verified jump, no cross-realm trust and no expired ticket ran anywhere.",
+      "gap": "An isolated Linux MIT KDC and OpenSSH fixture now tests the current russh path with a missing cache, wrong service principal, successful mutually authenticated login, default-off and opt-in delegated credentials, in GitHub Actions run 46108545284, and it still runs: the fixture is cited as engine-kerberos, and the Debian job's `Exercise isolated Kerberos and SSH delegation` step succeeded in master run 46418895501, where the same job later failed at the live-protocol step. Expired tickets, cross-realm trust, production KDC behavior and Windows SSPI end-to-end authentication remain unverified. Android has no provider; GSSAPI key exchange and jump-host GSSAPI are unsupported; independent delegation security review remains open.",
       "acceptance": [
         "Port isolated-realm and cross-realm GSSAPI tests to a supported service or Rust harness; exercise Linux principal selection, missing/expired credentials, mutual authentication and default-off versus opt-in delegation with no silent skips.",
         "Exercise the existing Windows SSPI provider end to end against an AD or Samba KDC, including failures and delegation policy; address any implementation gaps before claiming Windows Kerberos interoperability.",
@@ -3599,10 +3604,14 @@
         "unit": [
           "TestSshJumpSettings",
           "TestSocks5Helpers"
+        ],
+        "engine-kerberos": [
+          "live_kerberos_authentication_and_delegation"
         ]
       },
       "verified_on": {
         "linux": [
+          "engine-kerberos",
           "unit",
           "live-tunnel",
           "engine-script",
@@ -3854,11 +3863,11 @@
         ]
       }
     },
-    {
+        {
       "id": "gui.native-path-drop",
       "area": "GUI",
       "status": "partial",
-      "notes": "Native Tauri drops register a numeric transformCallback ID and carry physical pointer coordinates for CSS-pixel pane hit-testing; jsdom exercises that event contract and right-pane routing; missing coordinates fall back to the focused pane. The backend treats source_paths as authoritative instead of duplicating source_path, and rejects top-level names with surrounding whitespace rather than silently renaming them. Native filesystem upload drops, including a single file, stream to private bounded per-drop staging; errors remove the whole batch. Local file copies and SAF-URI drops can still read a whole file into memory. Android sharing instead stages content URIs and publishes one shell-upload manifest per file. Pending paths survive a failed manifest write and process restart, and concurrent manifest consumers claim by rename. Shared items are queued through /api/shell/consume, not the native-drop conflict dialog; refusals are reported and consumed refusals are not retried automatically. The packaged emulator test uses an explicit SEND of a granted external-storage document, forces publication failure, restarts the process, and verifies the recovered manifest and bytes; it also checks partial staging cleanup after an invalid second URI. This is not an exactly-once guarantee; see docs/native-android-integration.md. Windows final-review run 46124619141 passed an isolated Explorer action smoke; it did not exercise a real OS drag.",
+      "notes": "Native Tauri drops register a numeric transformCallback ID and carry physical pointer coordinates for CSS-pixel pane hit-testing; jsdom exercises that event contract and right-pane routing; missing coordinates fall back to the focused pane. The backend treats source_paths as authoritative instead of duplicating source_path, and rejects top-level names with surrounding whitespace rather than silently renaming them. Native filesystem upload drops, including a single file, stream to private bounded per-drop staging; errors remove the whole batch. Local file copies and SAF-URI drops can still read a whole file into memory. Android sharing instead stages content URIs and publishes one shell-upload manifest per file. Pending paths survive a failed manifest write and process restart, and concurrent manifest consumers claim by rename. Shared items are queued through /api/shell/consume, not the native-drop conflict dialog; refusals are reported and consumed refusals are not retried automatically. The packaged emulator test uses an explicit SEND of a granted external-storage document, forces publication failure, restarts the process, and verifies the recovered manifest and bytes; it also checks partial staging cleanup after an invalid second URI. This is not an exactly-once guarantee; see docs/native-android-integration.md. Windows final-review run 46124619141 passed an isolated Explorer action smoke; it did not exercise a real OS drag. Chunk 9 added no drop on any desktop surface, and this row's evidence is unchanged in kind. The only real window a chunk-9 script found - under Xvfb with openbox, attributed to the prefix executable through /proc/<pid>/exe - was opened by a delivered sftp:// URI, so it belongs to desktop.scheme-handlers; nothing was dragged into it and it is not cited here. A real drag therefore stays device-only: it needs a person pulling paths out of a file manager into the native window on a running desktop, which no runner in this repository provides.",
       "source": [
         "crates/linscp-tauri/src/lib.rs",
         "crates/linscp-service/src/lib.rs",
@@ -4098,11 +4107,11 @@
         ]
       }
     },
-    {
+        {
       "id": "editing.local-editor",
       "area": "Editing/search",
       "status": "verified",
-      "notes": "The in-page editor is a CodeMirror 6 view bundled into the page the same way; the dialog and the save rules are unchanged. GUI reads text and saves locally with a conflict check and atomic replace; symlinks are refused. Opening and saving through the browser editor are exercised by gui on all three platforms, and by service on Linux and Windows: the conflict stamp, the atomic replace, a rename and the backup save directory are driven against real files, and the same read, save, stale-refusal and create-only contract is driven through the provider storage bridge. The Android job does not run the service suite, so its citation there stays the page. Line-ending normalisation on upload belongs to the CLI edit path, not to the browser editor this row describes.",
+      "notes": "The in-page editor is a CodeMirror 6 view bundled into the page the same way; the dialog and the save rules are unchanged. GUI reads text and saves locally with a conflict check and atomic replace; symlinks are refused. Opening and saving through the browser editor are exercised by gui on all three platforms, and by service on Linux and Windows: the conflict stamp, the atomic replace, a rename and the backup save directory are driven against real files, and the same read, save, stale-refusal and create-only contract is driven through the provider storage bridge. The Android job does not run the service suite, so its citation there stays the page. Line-ending normalisation on upload belongs to the CLI edit path, not to the browser editor this row describes. The bundle's own editor case is cited here rather than on editing.remote-editor: ui-editor mounts the shared component in jsdom and asserts the initial cursor report, a jump to a named line and the Go-to-line and Search panels, which is this row's in-page editor rather than the conditional-write rules that row describes.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "ui/src/editor.ts"
@@ -4117,19 +4126,25 @@
         "service": [
           "local_and_dual_local_navigation_editor_conflict_rename_overwrite_and_backup_save_dir",
           "saf_editor_reads_and_saves_through_the_bridge"
+        ],
+        "ui-editor": [
+          "LinSCPEditor mounts, reports initial cursor, jumps to lines, and opens Go-to-line / Search panels"
         ]
       },
       "verified_on": {
         "linux": [
           "gui",
-          "service"
+          "service",
+          "ui-editor"
         ],
         "windows": [
           "gui",
-          "service"
+          "service",
+          "ui-editor"
         ],
         "android": [
-          "gui"
+          "gui",
+          "ui-editor"
         ]
       }
     },
@@ -4372,11 +4387,11 @@
         "No restoration is planned for the GUI-only distribution."
       ]
     },
-    {
+        {
       "id": "desktop.scheme-handlers",
       "area": "Desktop integration",
       "status": "partial",
-      "notes": "The GUI can parse a manually pasted session URL through /api/session/url, including FTPS variants and escaped paths. Invalid URL diagnostics do not echo input, because URLs may contain credentials. The Debian desktop entry advertises selected transfer URI handlers and passes a URL to the native launcher. Cold launches and authenticated running-instance delivery place URLs in a bounded in-memory queue, and the main window offers them for explicit review without connecting automatically. URL text is not stored in the instance endpoint file or printed in argument Debug output. Split URL arguments cannot invoke one-shot actions. Windows users can opt in to per-user URL registration without changing existing defaults; Windows Settings selects the handler. Registry tests use isolated keys, and Windows CI drives install and uninstall through the built binary. Linux and Windows platform tests cover authenticated delivery, bad-token refusal and queue limits; jsdom covers modal deferral and review. A local GIO test selects an isolated XDG default and launches the installed custom-prefix entry with an escaped URI; its executable is a capture stub, not the real GUI. See docs/native-android-integration.md for the remaining boundary. Delivery now has a headless end-to-end shape on Linux: from an installed custom prefix, tools/desktop_uri_smoke.sh builds the prefix's mime cache, registers the entry as the default for x-scheme-handler/sftp, reads that selection back, and delivers the URL twice - once naming the entry (`gio launch`) and once through the selection alone (`gio open`) - requiring each time that the window's /proc/<pid>/exe is the prefix's own executable. What that is not: a session with the user's own defaults, a file manager or a compositor choosing, an xdg-open path, or anything on Windows or Android. The step has not run in a workflow yet.",
+      "notes": "The GUI can parse a manually pasted session URL through /api/session/url, including FTPS variants and escaped paths. Invalid URL diagnostics do not echo input, because URLs may contain credentials. The Debian desktop entry advertises selected transfer URI handlers and passes a URL to the native launcher. Cold launches and authenticated running-instance delivery place URLs in a bounded in-memory queue, and the main window offers them for explicit review without connecting automatically. URL text is not stored in the instance endpoint file or printed in argument Debug output. Split URL arguments cannot invoke one-shot actions. Windows users can opt in to per-user URL registration without changing existing defaults; Windows Settings selects the handler. Registry tests use isolated keys, and Windows CI drives install and uninstall through the built binary. Linux and Windows platform tests cover authenticated delivery, bad-token refusal and queue limits; jsdom covers modal deferral and review. A local GIO test selects an isolated XDG default and launches the installed custom-prefix entry with an escaped URI; its executable is a capture stub, not the real GUI. See docs/native-android-integration.md for the remaining boundary. Delivery now has a headless end-to-end shape on Linux: from an installed custom prefix, tools/desktop_uri_smoke.sh builds the prefix's mime cache, registers the entry as the default for x-scheme-handler/sftp, reads that selection back, and delivers the URL twice - once naming the entry (`gio launch`) and once through the selection alone (`gio open`) - requiring each time that the window's /proc/<pid>/exe is the prefix's own executable. What that is not: a session with the user's own defaults, a file manager or a compositor choosing, an xdg-open path, or anything on Windows or Android. The step has not run in a workflow yet. The surface that runs in is named here because chunk 9 asks for it: `xvfb-run -a` with openbox, so X11 with a window manager and no compositor, entered by a script that waits for `xprop -root _NET_SUPPORTED` before it delivers anything. No Wayland compositor and no desktop environment takes part; the headless Weston launch later in the same job is the Wayland side, and it proves a window under a compositor without delivering a URI to it. The choice a real user's desktop would make - their own default handler, a file manager or compositor resolving the scheme, and the confirmation and host-key dialogs a hostile URL provokes - stays device-only.",
       "source": [
         "debian/linscp.desktop",
         "crates/linscp-platform/src/cli_args.rs",
@@ -4477,11 +4492,11 @@
         ]
       }
     },
-    {
+        {
       "id": "desktop.wayland-session",
       "area": "Desktop integration",
       "status": "partial",
-      "notes": "The Linux platform detects Wayland from nonempty WAYLAND_DISPLAY or XDG_SESSION_TYPE=wayland, then X11 from nonempty DISPLAY, otherwise headless. The native Tauri/WebKitGTK GUI is launched directly by the desktop entry. The Wayland compatibility suite checks source shape, not compositor behavior. The old C++ console and browser launcher are not the shipped GUI. The pure environment classification test ran on Linux in branch run 46120074371. An installed Debian package was launched on a real headless Weston compositor with DISPLAY unset and GDK_BACKEND=wayland; the test observed a LinSCP xdg-toplevel title, configuration acknowledgement and surface commit, and checked native listeners (branch run 46121989363). It used the package artifact built in run 46120074436, not a fresh build. The full Linux final-review package job also passed its fresh-build Weston smoke in branch run 46124619208.",
+      "notes": "The Linux platform detects Wayland from nonempty WAYLAND_DISPLAY or XDG_SESSION_TYPE=wayland, then X11 from nonempty DISPLAY, otherwise headless. The native Tauri/WebKitGTK GUI is launched directly by the desktop entry. The Wayland compatibility suite checks source shape, not compositor behavior. The old C++ console and browser launcher are not the shipped GUI. The pure environment classification test ran on Linux in branch run 46120074371. An installed Debian package was launched on a real headless Weston compositor with DISPLAY unset and GDK_BACKEND=wayland; the test observed a LinSCP xdg-toplevel title, configuration acknowledgement and surface commit, and checked native listeners (branch run 46121989363). It used the package artifact built in run 46120074436, not a fresh build. The full Linux final-review package job also passed its fresh-build Weston smoke in branch run 46124619208. Chunk 9 names the two Linux surfaces this evidence comes from, because neither is a desktop. The Debian job launches the installed package under `weston --backend=headless-backend.so --use-pixman` with DISPLAY unset, which is a compositor with no shell, no panel, no file manager and no input method; tools/desktop_uri_smoke.sh drives an installed prefix's entry under `xvfb-run -a` with openbox after waiting for `xprop -root _NET_SUPPORTED`, which is an X11 window manager with no compositor at all. Both are entered by a script on a GitHub-hosted Ubuntu 24.04 runner, so the honest matrix is headless Weston for Wayland and Xvfb plus openbox for X11. GNOME, KDE, sway and Hyprland, a real X server on real hardware, a mixed XWayland session and fractional scaling were exercised nowhere, and no rendered pixel was ever read back: those stay device-only.",
       "source": [
         "crates/linscp-platform/src/linux.rs",
         "crates/linscp-platform/src/lib.rs",
@@ -4769,11 +4784,11 @@
         "Keep the shipped prefix behaviour cited by platform.make-linux and platform.cmake-linux, whose gui-distribution cases run in the Debian job."
       ]
     },
-    {
+        {
       "id": "platform.posix-runtime-services",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Linux provides private filesystem and configuration helpers and signal handling. The native implementation differs from upstream POSIX runtime services and does not use the retired curl subprocess. Linux and Windows host tests exercise bounded SSH exec capture over a mock server, including interleaved stdout/stderr, a combined limit, timeout, and connection reuse; that is not a local child-process test. An isolated Linux subprocess checks SIGINT, SIGTERM and SIGWINCH delivery, flag clearing, inherited-ignore reset, and restored default termination.",
+      "notes": "Linux provides private filesystem and configuration helpers and signal handling. The native implementation differs from upstream POSIX runtime services and does not use the retired curl subprocess. Linux and Windows host tests exercise bounded SSH exec capture over a mock server, including interleaved stdout/stderr, a combined limit, timeout, and connection reuse; that is not a local child-process test. An isolated Linux subprocess checks SIGINT, SIGTERM and SIGWINCH delivery, flag clearing, inherited-ignore reset, and restored default termination. unit (UnitTest.cpp) is cited on all three platforms as a pointer, not as evidence: the C++ suite has no build target anywhere and every platform record flags it not runnable, so TestPlatformServices never ran. What did run is the Rust side - platform-linux and platform-signals in the Debian job's `cargo test -p linscp-platform`, and proto-ssh's two bounded-exec cases in the Debian and Windows jobs - all of them process-level cases on a GitHub-hosted runner, with no desktop session and no compositor involved; Android's citation is the same host-side code the APK is built from. Local child stdout/stderr capture, Windows console control events and an Android device's own runtime stay device-only.",
       "source": [
         "crates/linscp-platform/src/linux.rs",
         "crates/linscp-platform/src/terminal.rs",
@@ -4817,11 +4832,11 @@
         "Validate Windows console control events and relevant runtime behavior on an Android device."
       ]
     },
-    {
+        {
       "id": "platform.terminal-and-console",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "The shipped terminal is the embedded one. crates/linscp-terminal holds the screen the page renders: a VT parser that completes an escape sequence split across two socket reads instead of printing it as text, scrollback that survives a read of all text, a selection that names the cells the window drew, and a title that follows the stream. The service's bridge recognizes the shell's prompt at every byte boundary, refuses control characters and cancels on Ctrl-C. The page's own surface is asserted in jsdom: a terminal the backend refuses is reported rather than left black, closing a terminal ends the shell it was showing, and Escape inside an active terminal reaches the PTY without closing the modal. Upstream's console entry point and its separate command-line client are not part of the GUI-only distribution, and no case is planned for either. Which terminal program `terminal` starts, and how that depends on the display server, is desktop.wayland-session. The shipped bundle's terminal is asserted in every job as well, with no shell behind it: ui/tests/TerminalRenderer.test.mjs paints synthetic frames through the real renderer (every cell and the cursor, a resize reported only when the grid really changed), encodes a key into the byte sequence the shell expects, reports the session's initial grid and later window resizes in order, polls frames and paints them, closes the remote shell when its window closes, falls back to the native Tauri clipboard when the WebView denies its own, and pauses frame polling when a mobile app is hidden without killing the shell; ui/tests/TerminalInput.test.mjs drives the input attachment - a typed character reaching the shell once and leaving the field empty, Enter as a carriage return rather than the newline a textarea produces, Backspace on an empty field deleting in the shell, and an input method held until its composition commits. The frames are synthetic, so a real shell's output reaching the rendered screen is still what chunk 9 has to produce.",
+      "notes": "The shipped terminal is the embedded one. crates/linscp-terminal holds the screen the page renders: a VT parser that completes an escape sequence split across two socket reads instead of printing it as text, scrollback that survives a read of all text, a selection that names the cells the window drew, and a title that follows the stream. The service's bridge recognizes the shell's prompt at every byte boundary, refuses control characters and cancels on Ctrl-C. The page's own surface is asserted in jsdom: a terminal the backend refuses is reported rather than left black, closing a terminal ends the shell it was showing, and Escape inside an active terminal reaches the PTY without closing the modal. Upstream's console entry point and its separate command-line client are not part of the GUI-only distribution, and no case is planned for either. Which terminal program `terminal` starts, and how that depends on the display server, is desktop.wayland-session. The shipped bundle's terminal is asserted in every job as well, with no shell behind it: ui/tests/TerminalRenderer.test.mjs paints synthetic frames through the real renderer (every cell and the cursor, a resize reported only when the grid really changed), encodes a key into the byte sequence the shell expects, reports the session's initial grid and later window resizes in order, polls frames and paints them, closes the remote shell when its window closes, falls back to the native Tauri clipboard when the WebView denies its own, and pauses frame polling when a mobile app is hidden without killing the shell; ui/tests/TerminalInput.test.mjs drives the input attachment - a typed character reaching the shell once and leaving the field empty, Enter as a carriage return rather than the newline a textarea produces, Backspace on an empty field deleting in the shell, and an input method held until its composition commits. The frames are synthetic, so a real shell's output reaching the rendered screen is still what chunk 9 has to produce. None of this ran inside a desktop session. The terminal crate and the service bridge run in the cargo steps, the gui cases run in jsdom, and the bundle's renderer and input cases paint synthetic frames - in the Debian, Windows and Android jobs alike, with no compositor involved anywhere. The chunk-9 window smokes (Xvfb plus openbox for a prefix install, headless Weston for the package) prove that a window appears and nothing more; neither opens a terminal, so neither is evidence for this row. A real PTY behind the rendered screen stays device-only, and this workspace has no channel into a packaged WebView that could read one.",
       "source": [
         "crates/linscp-terminal/src/lib.rs",
         "crates/linscp-service/src/terminal_bridge.rs",
@@ -4894,11 +4909,11 @@
         "Repeat it on a physical Android device, where the PTY and the foreground service are the device's own (chunk 11)."
       ]
     },
-    {
+        {
       "id": "platform.linux-file-events",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "The synchronization watcher uses filesystem events and retains interval polling as a safety net when a watch cannot be installed.",
+      "notes": "The synchronization watcher uses filesystem events and retains interval polling as a safety net when a watch cannot be installed. What ran, and where: the watcher cases run inside `cargo test -p linscp-engine` on a GitHub-hosted Linux runner in the Debian job and in the host-side cargo steps of the Windows and Android jobs, with the image's default inotify limits. Nothing here draws a window, so no desktop or compositor is involved. Chunk 9 did not spend the watch budget - no runner's fs.inotify.max_user_watches was lowered - so the polling fallback is proven by the case that fails to install a watch on purpose, not by an exhausted host. A device's own file events through a DocumentsUI-granted folder, and a third-party server's Keep up to date, stay device-only.",
       "source": [
         "crates/linscp-engine/src/keepuptodate.rs",
         "crates/linscp-platform/src/watcher.rs"
@@ -5890,10 +5905,80 @@
       }
     },
     {
+      "id": "gui.server-monitor",
+      "area": "GUI",
+      "status": "partial",
+      "notes": "Upstream has no counterpart: this is the LinSCP-only multi-server monitor, specified in docs/server-monitor.md and compared there against SinaXhpm/Submarine. One shared TypeScript display (ui/src/components/monitor.ts) is opened by the Monitor toolbar button in the native window and in the Android app, and both hosts call the same four service routes: GET /api/monitor/hosts, POST /api/monitor/sample, and GET/POST /api/monitor/settings. The service builds one fixed read-only Linux probe in crates/linscp-service/src/monitor.rs, runs it over the tab's already authenticated SSH connection, and persists the settings document as monitor.json in the configuration directory, which the full-backup bundle carries. What the cited cases actually drive: ui-server-monitor runs the shared component in jsdom against a stubbed transport - a selection that opens normal tabs and polls one host at a time while keeping remote names as text, saved sites going through the injected host-key-aware connection callback, a failed host keeping its last good values visibly stale without hiding healthy hosts, pause and resume during an in-flight sample, detail and compact GPU views and keyboard navigation sharing one selection, closing that stops future polling but preserves the selection, explicit network formatters and outage duration, persisted settings with outage notices and beeps, per-server pause and custom metric configuration applied and persisted, a picker that clears stale saved sites while reloading and after a failed refresh, and visual scales that are explicit about unknown sensors and unknown link maxima. gui drives the same display through the real page: opening the shared component, sampling the selected session, rendering telemetry, loading persisted settings and network rates, reusing the terminal endpoint for the monitor shell, resuming monitoring when that shell closes or fails, and keeping the session tab when the monitor closes. service proves the routes refuse an empty, duplicate, non-numeric or oversized tab selection and an out-of-range timeout, report disconnected and unsupported instead of inventing a sample, validate and round-trip the settings document, log the outage, refuse an outage threshold of zero, and never put a saved site's username or password in a response; the container case proves the persisted monitor document and its custom commands are encrypted and locked with the vault. backup carries monitor.json through the distribution-compatible export. None of this is a desktop claim: the component cases run in jsdom and the route cases run against a service instance in a temporary directory, in the Debian, Windows and Android jobs alike.",
+      "source": [
+        "ui/src/components/monitor.ts",
+        "crates/linscp-service/src/monitor.rs",
+        "crates/linscp-service/src/lib.rs",
+        "crates/linscp-engine/src/backup.rs",
+        "docs/server-monitor.md"
+      ],
+      "checks": {
+        "ui-server-monitor": [
+          "monitor visual scales are explicit about unknown sensors and link maxima",
+          "selection opens normal tabs, polls once at a time, and keeps remote names as text",
+          "saved sites use the injected host-key-aware connection callback",
+          "a failed host keeps its last good values visibly stale without hiding healthy hosts",
+          "pause/resume during an in-flight request cannot strand or overlap polling",
+          "detail, compact GPUs, keyboard navigation and terminal pause/resume share one selection",
+          "closing stops future polling but preserves selection for reopening",
+          "network formatters and outage duration are explicit",
+          "persisted settings, outage notices, beeps and recovery use the shared component",
+          "per-server pause and metric/custom configuration are persisted and applied",
+          "picker clears old saved sites while reloading and after a failed refresh"
+        ],
+        "gui": [
+          "monitor opens its shared component",
+          "monitor samples the selected session",
+          "monitor renders telemetry",
+          "monitor loads persisted settings and network rates",
+          "monitor shell reuses the terminal endpoint",
+          "closing the monitor shell resumes monitoring",
+          "opening a separate monitor shell resumes monitoring without closing the monitor",
+          "a failed monitor shell resumes monitoring, closes its PTY and shows no in-app terminal",
+          "closing the monitor keeps the session tab"
+        ],
+        "service": [
+          "monitor_routes_validate_selection_and_never_expose_site_secrets",
+          "desktop_container_monitor_and_commands_are_encrypted_and_locked"
+        ],
+        "backup": [
+          "backup_is_distribution_compatible_between_linux_windows_and_android"
+        ]
+      },
+      "gap": "Every polled host in these cases is a fixture. No case has read a real server's /proc/stat, /proc/meminfo, /proc/net/dev, lscpu, df -Pk, nvidia-smi, amd-smi or rocm-smi output through an authenticated SSH exec channel, so the parsers in crates/linscp-service/src/monitor.rs - CPU deltas and topology, NVIDIA's old and new driver fields, AMD records joined by ID, ROCm bytes, wrapped df lines, nonced custom blocks, the outage threshold - are unit-tested against recorded text rather than a machine's own readings, and the bounded exec deadline and its 2 MiB cap are proven over the loopback SSH fixture in linscp-proto, not against a server. GPU telemetry on a host that actually has a GPU, the outage notice and beep on a real desktop session, and the custom-metric approval question as a person meets it are unverified. Android's citation is host-side: ui-server-monitor and gui run in the Android job's npm test, and the service routes do not run there at all, so nothing here proves the device's own monitor.",
+      "acceptance": [
+        "Sample one real SSH server through the monitor's own routes and show that the readings the display renders are the readings that server's /proc and vendor tools report, on a host with a GPU and its vendor CLI present and on one without either.",
+        "Stop a real server so a saved-site poll crosses the outage threshold, and show the notice, the beep and the recovery on a running desktop session rather than in jsdom."
+      ],
+      "verified_on": {
+        "linux": [
+          "gui",
+          "service",
+          "backup",
+          "ui-server-monitor"
+        ],
+        "windows": [
+          "gui",
+          "service",
+          "backup",
+          "ui-server-monitor"
+        ],
+        "android": [
+          "gui",
+          "backup",
+          "ui-server-monitor"
+        ]
+      }
+    },
+        {
       "id": "backup.full-export-import",
       "area": "Sessions/configuration",
       "status": "partial",
-      "notes": "Full exports refuse external SSH/TLS material, CA directories and file-based public-key pins; use supported key/session export or migrate material first. Key/session merges refuse conflicting shared presets and host keys, but are not a crash-transactional multi-file restore. Linux and Windows backup and interchange regression checks passed at b46fdca (GitHub Actions run 46104449707); see docs/backup-portability.md for limitations. Encrypted portable full application backup (`LSCPBAK1`, independent password, Argon2id + AES-256-GCM, LF-normalized, CRLF-tolerant, no absolute config_dir) and transactional undo-journaled restore (`restore_journal.rs` + `ConfigDirectoryLock` + Linux/Android/Windows directory sync barriers). Covers sessions.ini, vault SSH keys + metadata rewrapped under the destination's unlocked vault key, workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, explorer-commands.json, custom-commands.json, monitor.json, and transfer-presets.ini, and clears device-local auto-reconnect.json. `backup_is_distribution_compatible_between_linux_windows_and_android` tests simulated Linux→Windows→Android format round-trip on CI hosts with vault SSH key rewrapping, encrypted stores, fail-closed validation, and CRLF file tolerance. Implemented in crates/linscp-engine/src/{backup.rs,restore_journal.rs}, `backup export|import <file>` in script.rs, and `POST /api/backup/{export,import}` in crates/linscp-service/src/lib.rs. A packaged Android debug APK emulator test exports an encrypted backup, checks refusal of unconfirmed, wrong-password and corrupted imports and active-session restore, then restores over a changed site list. It verifies the existing Keystore-wrapped key stays unchanged, no restore journal remains, and restored credentials reconnect after process restart. A second emulator test exports from one vault, clears the disposable app data, creates a fresh vault with a different password, imports the backup without replacing its destination key, and reconnects with restored credentials before and after process restart. The cross-vault Android test also restores an encrypted SSH-key fixture and its saved-site reference and label. Import deduplication decrypts the destination key and compares the original fixture both before and after restart; the destination ciphertext differs from the source. A disposable Ed25519 key authorized by a Paramiko SFTP fixture authenticates and lists the server after restoration into the fresh vault and again after an app restart; the test does not involve a physical device or a different operating system. A damaged-journal Android emulator test verifies the startup recovery gate rejects session access and unlock, preserves the journal, saved sites and vault key byte-for-byte, and allows reconnection after the test removes the damaged fixture. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations.",
+      "notes": "Full exports refuse external SSH/TLS material, CA directories and file-based public-key pins; use supported key/session export or migrate material first. Key/session merges refuse conflicting shared presets and host keys, but are not a crash-transactional multi-file restore. Linux and Windows backup and interchange regression checks passed at b46fdca (GitHub Actions run 46104449707); see docs/backup-portability.md for limitations. Encrypted portable full application backup (`LSCPBAK1`, independent password, Argon2id + AES-256-GCM, LF-normalized, CRLF-tolerant, no absolute config_dir) and transactional undo-journaled restore (`restore_journal.rs` + `ConfigDirectoryLock` + Linux/Android/Windows directory sync barriers). Covers sessions.ini, vault SSH keys + metadata rewrapped under the destination's unlocked vault key, workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, explorer-commands.json, custom-commands.json, monitor.json, and transfer-presets.ini, and clears device-local auto-reconnect.json. `backup_is_distribution_compatible_between_linux_windows_and_android` tests simulated Linux→Windows→Android format round-trip on CI hosts with vault SSH key rewrapping, encrypted stores, fail-closed validation, and CRLF file tolerance. Implemented in crates/linscp-engine/src/{backup.rs,restore_journal.rs}, `backup export|import <file>` in script.rs, and `POST /api/backup/{export,import}` in crates/linscp-service/src/lib.rs. A packaged Android debug APK emulator test exports an encrypted backup, checks refusal of unconfirmed, wrong-password and corrupted imports and active-session restore, then restores over a changed site list. It verifies the existing Keystore-wrapped key stays unchanged, no restore journal remains, and restored credentials reconnect after process restart. A second emulator test exports from one vault, clears the disposable app data, creates a fresh vault with a different password, imports the backup without replacing its destination key, and reconnects with restored credentials before and after process restart. The cross-vault Android test also restores an encrypted SSH-key fixture and its saved-site reference and label. Import deduplication decrypts the destination key and compares the original fixture both before and after restart; the destination ciphertext differs from the source. A disposable Ed25519 key authorized by a Paramiko SFTP fixture authenticates and lists the server after restoration into the fresh vault and again after an app restart; the test does not involve a physical device or a different operating system. A damaged-journal Android emulator test verifies the startup recovery gate rejects session access and unlock, preserves the journal, saved sites and vault key byte-for-byte, and allows reconnection after the test removes the damaged fixture. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. The supported key/session export this row's refusals point at is the shared dialog in source/gui/web/key-session.js, and ui-key-session is its evidence: the packaged page embeds that script byte for byte rather than a stale copy, and a controller instance keeps its import scan state private while exposing only the dialog's actions. Those are build and privacy assertions about the dialog, not a cross-device restore.",
       "source": [
         "crates/linscp-engine/src/backup.rs",
         "crates/linscp-engine/src/script.rs",
@@ -5917,21 +6002,28 @@
           "verifyAndroidFullBackupRestore",
           "verifyAndroidBackupAcrossVaults",
           "verifyAndroidDamagedRestoreJournal"
+        ],
+        "ui-key-session": [
+          "the packaged page embeds the exact shared dialog script",
+          "controller instances keep import scan state private and expose only dialog actions"
         ]
       },
       "verified_on": {
         "linux": [
           "backup",
-          "engine-script"
+          "engine-script",
+          "ui-key-session"
         ],
         "windows": [
           "backup",
-          "engine-script"
+          "engine-script",
+          "ui-key-session"
         ],
         "android": [
           "backup",
           "engine-script",
-          "android-emulator"
+          "android-emulator",
+          "ui-key-session"
         ]
       },
       "gap": "Android emulator coverage includes same-install restore, saved-site and SSH-key-fixture recovery into a fresh vault, and fail-closed handling of a damaged recovery journal. SSH authentication with the restored key is exercised against a disposable fixture on the same emulator, not across physical devices or operating systems. Cross-device and cross-OS portability, recovery from a valid interrupted transaction, and physical-device behavior remain unverified; Rust backup format tests run on CI hosts.",
