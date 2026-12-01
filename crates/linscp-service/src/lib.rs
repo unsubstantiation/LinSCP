@@ -2628,8 +2628,19 @@ impl CommanderService {
                 if from == destination {
                     return api_error(400, "Source and destination are the same file.");
                 }
-                if let Ok(Some(_)) = session.stat(&destination).await {
-                    return api_error(400, "The destination already exists.");
+                // The outer check below answers a stat it could not make with a
+                // refusal; this inner one absorbed it, which read a failure to
+                // look as an empty destination and let the copy replace whatever
+                // was inside the directory.
+                match session.stat(&destination).await {
+                    Ok(Some(_)) => return api_error(400, "The destination already exists."),
+                    Ok(None) => {}
+                    Err(error) => {
+                        return api_error(
+                            400,
+                            format!("Cannot check whether '{destination}' already exists: {error}"),
+                        )
+                    }
                 }
             }
             Ok(Some(_)) => return api_error(400, "The destination already exists."),
@@ -2693,7 +2704,19 @@ impl CommanderService {
         if target == name { return api_error(400, "A link and its target need two different names.") }
         let dir = tab.remote_dir.trim_end_matches('/');
         let link = format!("{dir}/{name}");
-        if let Ok(Some(_)) = session.stat(&link).await { return api_error(400, "The link name already exists.") }
+        // A check that could not be made is not an empty name: absorbed here it
+        // read a transient failure or a directory the account cannot list as
+        // "no link there", and handed the name to the server's own symlink call.
+        match session.stat(&link).await {
+            Ok(Some(_)) => return api_error(400, "The link name already exists."),
+            Ok(None) => {}
+            Err(error) => {
+                return api_error(
+                    400,
+                    format!("Cannot check whether '{link}' already exists: {error}"),
+                )
+            }
+        }
         // The target is relative to the link's directory, which is what a
         // server-side link means.
         match session.symlink(&target, &link).await {
@@ -3191,8 +3214,25 @@ impl CommanderService {
                 "success": false, "directory_move_risk": true,
                 "error": "The server may rename a directory without its children being listed first. Continue?"}) };
         }
-        // Renaming onto an existing name would replace it on most servers.
-        if let Ok(Some(_)) = session.stat(&to).await { return api_error(400, "The new name already exists.") }
+        // Renaming onto an existing name would replace it on most servers, so the
+        // destination is checked first - and a check that could not be made is not
+        // a clean destination. The source stat above answers an error with a
+        // refusal; this one absorbed it, so a poisoned FTP control connection, an
+        // `ls` the server would not run or a transient SFTP failure skipped the
+        // guard and let the rename replace whatever was there. Every protocol here
+        // answers a missing path with Ok(None), so an Err is always "could not
+        // look", including the one session type that has no stat at all - which
+        // has no rename either, and now says so before pretending to try.
+        match session.stat(&to).await {
+            Ok(Some(_)) => return api_error(400, "The new name already exists."),
+            Ok(None) => {}
+            Err(error) => {
+                return api_error(
+                    400,
+                    format!("Cannot check whether '{to}' already exists: {error}"),
+                )
+            }
+        }
         match session.rename(&from, &to).await {
             Ok(()) => {
                 self.record_gui_xml_action(&tab.name, |logger| {
@@ -21840,6 +21880,9 @@ mod tests {
         mutate_local_after_upload: Mutex<Option<PathBuf>>,
         obstruct_staging_after_upload: Mutex<Option<(PathBuf, PathBuf)>>,
         fail_remove: Mutex<Option<String>>,
+        /// One path whose `stat` fails, which is how a case asks for a check that
+        /// could not be made rather than an absent file.
+        fail_stat: Mutex<Option<String>>,
         listing_injection: Mutex<Option<(String, String)>>,
         reported_sizes: Mutex<HashMap<String, u64>>,
         perms: Mutex<HashMap<String, String>>,
@@ -21868,6 +21911,7 @@ mod tests {
                 mutate_local_after_upload: Mutex::new(None),
                 obstruct_staging_after_upload: Mutex::new(None),
                 fail_remove: Mutex::new(None),
+                fail_stat: Mutex::new(None),
                 listing_injection: Mutex::new(None),
                 reported_sizes: Mutex::new(HashMap::new()),
                 perms: Mutex::new(HashMap::new()),
@@ -21983,6 +22027,11 @@ mod tests {
         async fn pwd(&self) -> Result<String, ProtoError> { Ok("/".to_string()) }
 
         async fn stat(&self, remote_path: &str) -> Result<Option<FileEntry>, ProtoError> {
+            if self.fail_stat.lock().expect("m").as_deref() == Some(remote_path) {
+                return Err(ProtoError::Transport(format!(
+                    "stat '{remote_path}' was obstructed: simulated interruption"
+                )));
+            }
             let docs = self.docs.lock().expect("m");
             let perms = self.perms.lock().expect("m");
             Ok(docs.get(remote_path).map(|doc| {
@@ -22269,6 +22318,47 @@ mod tests {
         let tab = TabRuntime { id: 7, name: "mock".to_string(), site_name: None, is_local: false, connected: true, local_dir: local_dir.to_string(), remote_dir: "/".to_string(), other_local_dir: String::new(), observed_hostkey: String::new(), hostkey_role: "destination".to_string(), hostkey_changed: false, error: String::new(), spec: None, session_json: json!({"protocol": "dav"}), remote: Some(session) };
         service.state.lock().expect("state mutex").tabs.insert(tab.id, tab);
         7
+    }
+
+    #[tokio::test]
+    async fn a_rename_whose_destination_cannot_be_checked_is_refused_rather_than_replacing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        // SFTP rather than the mock's default WebDAV: WebDAV renames go through a
+        // conditional move with a strong ETag, and this is the path that has only
+        // the destination check to stand between a rename and a replaced file.
+        session.set_scheme(ProtocolScheme::Sftp);
+        session.add_file("/old.txt", b"the file being renamed");
+        session.add_file("/new.txt", b"the file that must survive");
+        let id = insert_remote_tab(&svc, session.clone(), &tmp.path().to_string_lossy());
+        *session.fail_stat.lock().expect("m") = Some("/new.txt".to_string());
+
+        let reply = svc
+            .dispatch_async(ApiEnvelope {
+                method: "POST".into(),
+                path: "/api/remote/rename".into(),
+                body: json!({"tab": id, "old_name": "old.txt", "new_name": "new.txt"}),
+            })
+            .await;
+
+        assert_eq!(reply.status, 400, "{}", reply.payload);
+        let error = reply.payload["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains("Cannot check whether '/new.txt' already exists"),
+            "{error}"
+        );
+        // The refusal is the point: neither file may have moved.
+        assert_eq!(
+            session.bytes_of("/new.txt").as_deref(),
+            Some(b"the file that must survive".as_slice()),
+            "the rename went ahead without being able to check the destination"
+        );
+        assert_eq!(
+            session.bytes_of("/old.txt").as_deref(),
+            Some(b"the file being renamed".as_slice()),
+            "a refused rename consumed its source"
+        );
     }
 
     #[tokio::test]
