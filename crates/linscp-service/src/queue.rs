@@ -992,6 +992,13 @@ impl QueueManager {
         failures
     }
 
+    /// Builds and sends a transfer-progress event, if anybody is listening.
+    ///
+    /// In this distribution nobody is: the sender this queue was constructed with
+    /// had its receiver dropped in the same expression, so the guard is always
+    /// false and the snapshot is never built. The page polls `/api/transfers`
+    /// instead. The guard stays because it is what keeps a real listener cheap
+    /// rather than making every task tick serialize the whole queue for nobody.
     fn broadcast_snapshot(&self) {
         if self.event_tx.receiver_count() > 0 {
             let (transfers, paused) = self.snapshot();

@@ -686,7 +686,22 @@ fn build_native_app_with_bridge(
                 "paths": paths.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
                 "position": { "x": position.x, "y": position.y },
             });
-            let _ = window.emit("native:file-drop", payload);
+            // This emit is the whole delivery: the window consumed the drop before
+            // the page could see it, so a refusal means the user dropped files and
+            // nothing at all will happen. There is no channel left to say that
+            // through - the page cannot be reached, and a dialog would need the same
+            // webview - so the reason and the count go to stderr, which a window
+            // started from a terminal shows and a session journal keeps. The paths
+            // themselves are not printed: a desktop window's stderr can end up in a
+            // log nobody expected, and what the user dragged is not this process's
+            // to publish.
+            if let Err(error) = window.emit("native:file-drop", payload) {
+                eprintln!(
+                    "Warning: a drop of {} path(s) could not be handed to the page ({error}); \
+                     nothing will be queued for it.",
+                    paths.len()
+                );
+            }
         }
     });
     builder.invoke_handler(tauri::generate_handler![

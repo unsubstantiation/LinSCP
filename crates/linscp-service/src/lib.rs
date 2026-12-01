@@ -290,6 +290,12 @@ impl CommanderService {
         } else {
             UserPreferences::default()
         };
+        // The queue is handed a broadcast sender whose receiver is dropped on this
+        // very line, and nothing later gives it another, so its `receiver_count()`
+        // is permanently zero: the two places that would build a transfer-progress
+        // event skip building it. That is the shape the product actually has - the
+        // page polls `/api/transfers` - but it means wiring a listener onto
+        // `event_sender()` alone would not make the queue's progress live.
         let queue = queue::QueueManager::new(tokio::sync::broadcast::channel(64).0, local_fs.clone());
         let xml_log_lock = queue.xml_log_lock();
         let initial_xml = Self::resolve_xml_log_path(&config_root, &preferences).ok().flatten();
@@ -4523,9 +4529,26 @@ impl CommanderService {
         }) }
     }
 
-    /// The broadcast sender the page and the native window listen on. Created
-    /// once and shared, so a terminal opened on any request reaches the same
-    /// listeners as the queue's progress.
+    /// The broadcast sender a push listener would subscribe to. Created once and
+    /// shared, so a terminal opened on any request would reach the same listener
+    /// as the queue's progress.
+    ///
+    /// Nothing subscribes to it in this distribution, and that is worth stating
+    /// where the sends are rather than leaving a reader to work it out: no Rust
+    /// file in the workspace calls `subscribe`, there is no event-stream endpoint
+    /// in the route table, and the page's only pushed event is the window's own
+    /// `native:file-drop`. The page is poll-driven - `/api/transfers`,
+    /// `/api/terminal/frame`, `/api/logs` - and the terminal's bytes are kept in a
+    /// ring buffer with its own dropped-byte count precisely so that polling can
+    /// answer without having seen every event.
+    ///
+    /// So every `send` on this sender answers `Err(SendError)` for having no
+    /// receivers, and discarding that result is the correct handling rather than a
+    /// lost message: there is nobody to lose it to. Two things follow for whoever
+    /// wires a listener up. A broadcast send does not fail when the channel is
+    /// full - it overwrites the oldest value - so loss shows up at the receiver as
+    /// `RecvError::Lagged(n)` and that is where it has to be handled and said. And
+    /// the queue does not share this sender at all: see its construction.
     fn event_sender(&self) -> tokio::sync::broadcast::Sender<Value> {
         let mut slot = self.event_tx.lock().expect("event sender mutex");
         match slot.as_ref() {
@@ -8668,6 +8691,9 @@ impl CommanderService {
             &format!("Uploaded external editor changes to '{}'.", edit.target_path),
             "success",
         );
+        // Inert like every other send on this channel: nothing subscribes, and the
+        // upload is already reported in the application log above, which the page
+        // reads. See `event_sender`.
         let _ = self.event_sender().send(json!({
             "event": "external_edit_uploaded",
             "id": edit_id,

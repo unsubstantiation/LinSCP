@@ -260,6 +260,13 @@ impl EmbeddedTerminal {
                             }
                             g.dropped + g.buffer.len() as u64
                         };
+                        // A push nobody receives: no Rust file subscribes to this
+                        // broadcast and the page has no event stream, so the shell's
+                        // output reaches the screen through the ring buffer above and
+                        // the page's poll of `/api/terminal/frame`. The discarded
+                        // result is "no receivers", not a dropped frame - and the ring
+                        // counts the bytes it does drop, which is the number that
+                        // matters. See `CommanderService::event_sender`.
                         let _ = event_tx.send(json!({
                             "type": "terminal_output",
                             "terminal": id_bg,
