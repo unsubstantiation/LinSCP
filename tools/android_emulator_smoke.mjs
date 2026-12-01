@@ -730,7 +730,16 @@ const expression = `
     const watched = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent(remoteDir + '/watch.txt'));
     if (watched.content !== 'watched provider file') throw new Error('SAF keep-up-to-date missed the file');
   }
-  if (${JSON.stringify(phase)} === 'share-fail') {
+  // The harness makes publication fail by replacing config/shell-manifests with
+  // a regular file, sends one real ACTION_SEND intent through 'am start', and
+  // then force-stops the process and restores the directory. These two cases
+  // are what that fixture proves: a share whose manifest could not be published
+  // is reported as an error and retried by the next poll rather than dropped,
+  // and the same intent is still pending after the restart, with its document
+  // readable and its offer dismissible. They are named functions rather than
+  // inline blocks because a phase that exists only as a string in a dispatch
+  // has no case for the ledger to cite.
+  async function verifyAndroidFailedShareRetained() {
     const root = (await invoke('GET', '/api/status')).local_dir;
     let refused = false;
     for (let i = 0; i < 30 && !refused; i++) {
@@ -746,7 +755,7 @@ const expression = `
     if (!retried) throw new Error('Failed publication was not retried');
     return {root, failedShareRetained: true};
   }
-  if (${JSON.stringify(phase)} === 'share-intent') {
+  async function verifyAndroidIncomingShareIntent() {
     const root = (await invoke('GET', '/api/status')).local_dir;
     let offer;
     for (let i = 0; i < 30 && !offer; i++) {
@@ -766,6 +775,8 @@ const expression = `
   if (['saf-pick-start', 'saf-pick-finish', 'saf-reopen'].includes(${JSON.stringify(phase)})) return await verifyAndroidGrantedSafEditing();
   if (['portable-export', 'portable-setup', 'portable-import', 'portable-reopen'].includes(${JSON.stringify(phase)})) return await verifyAndroidBackupAcrossVaults();
   if (${JSON.stringify(phase)} === 'backup-restore') return await verifyAndroidFullBackupRestore();
+  if (${JSON.stringify(phase)} === 'share-fail') return await verifyAndroidFailedShareRetained();
+  if (${JSON.stringify(phase)} === 'share-intent') return await verifyAndroidIncomingShareIntent();
   if (${JSON.stringify(phase)} === 'reopen-vault') return await verifyAndroidVaultRestart();
   if (${JSON.stringify(phase)} === 'tampered-key' || ${JSON.stringify(phase)} === 'tampered-sessions') return await verifyAndroidVaultTampering();
   const caps = window.LinSCPCore.hostCapabilities({host: window});

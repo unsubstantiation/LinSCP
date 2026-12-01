@@ -561,6 +561,42 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("fixture", monitor["gap"])
         self.assertIn("real SSH server", " ".join(monitor["acceptance"]))
 
+    def test_the_android_share_phases_are_cases_the_ledger_can_cite(self):
+        """A phase that is only a string in a dispatch has nothing to point at.
+
+        `platform.android-share` carried a gap saying its two emulator phases were
+        inline blocks rather than named verify cases, so the ledger could not cite
+        them: the checker finds an emulator case by `async function <name>(`, and an
+        inline `if (phase === 'share-fail')` block has no name to cite. Both phases
+        now dispatch to one, and the row cites both on Android alone, because the
+        emulator smoke runs in no other job. What they prove stays narrow - one
+        ACTION_SEND that `am start` delivered with a real provider URI, a manifest
+        publication blocked and then retried rather than forgotten, and the same
+        offer still pending with its document readable after a force-stop - and the
+        gap still says a multiple-document share is never exercised, since `am
+        start` builds neither the parcelable ArrayList nor ClipData.
+        """
+        smoke = (ROOT / "tools/android_emulator_smoke.mjs").read_text(encoding='utf-8')
+        for case in ("verifyAndroidFailedShareRetained", "verifyAndroidIncomingShareIntent"):
+            self.assertRegex(smoke, r"async function %s\(" % case,
+                             "the checker can only cite a named function")
+        self.assertIn("'share-fail') return await verifyAndroidFailedShareRetained();", smoke)
+        self.assertIn("'share-intent') return await verifyAndroidIncomingShareIntent();", smoke)
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        rows = {row["id"]: row for row in inventory["capabilities"]}
+        share = rows["platform.android-share"]
+        self.assertEqual(share["checks"]["android-emulator"],
+                         ["verifyAndroidFailedShareRetained", "verifyAndroidIncomingShareIntent"])
+        self.assertIn("android-emulator", share["verified_on"]["android"])
+        for platform in ("linux", "windows"):
+            self.assertNotIn("android-emulator", share["verified_on"][platform],
+                             "the emulator smoke runs only in the Android job")
+        self.assertNotIn("inline blocks rather than named verify cases", share["gap"])
+        self.assertIn("ACTION_SEND_MULTIPLE", share["gap"])
+        self.assertIn("ACTION_SEND_MULTIPLE", share["acceptance"][0],
+                      "what remains is the multiple-document share, not the naming")
+        self.assertNotIn("named verify cases", share["acceptance"][0])
+
     def test_the_rows_chunk_9_left_open_name_the_surface_they_ran_on(self):
         """Chunk 9's Done-when is a sentence each row has to be able to answer.
 
