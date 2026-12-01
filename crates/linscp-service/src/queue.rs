@@ -433,9 +433,25 @@ async fn upload_staged_or_binary_file(
         let stage_file = stage_dir.path().join(if leaf.is_empty() { "payload" } else { &leaf });
         std::fs::write(&stage_file, &converted)
             .map_err(|e| format!("Cannot stage converted file: {e}"))?;
-        if let Ok(ext) = linscp_platform::gui_os::stat_extended(local_src) {
-            apply_local_permissions(&stage_file, ext.mode);
-            apply_local_file_times(&stage_file, ext.mtime_secs, ext.mtime_secs);
+        match linscp_platform::gui_os::stat_extended(local_src) {
+            Ok(ext) => {
+                apply_local_permissions(&stage_file, ext.mode);
+                apply_local_file_times(&stage_file, ext.mtime_secs, ext.mtime_secs);
+            }
+            // The upload reads the mode and the time to carry from this staged
+            // file, so a source that could not be read means the converted copy
+            // goes up with the staging directory's own attributes and nobody says
+            // so. Noted rather than refused: the bytes are still the ones the user
+            // asked for, and failing the transfer over an unreadable mode would
+            // cost more than the mode is worth.
+            Err(error) => {
+                let source = local_src.to_string_lossy().into_owned();
+                linscp_platform::terminal::note_unapplied_attribute_error(
+                    &source,
+                    "permissions and modification time",
+                    &error,
+                );
+            }
         }
         let mut bin_flags = flags.clone();
         bin_flags.transfer_mode = TransferMode::Binary;
@@ -1178,15 +1194,42 @@ impl QueueManager {
                 };
                 let saf_dest = crate::is_saf_path(&local_dest.to_string_lossy());
                 if saf_dest {
+                    // Permissive on a refused stat, and it has to stay that way:
+                    // the granted-folder bridge reports a document that is not
+                    // there and one it cannot read as the same error - every
+                    // `MobileBridge::call` failure arrives as
+                    // `PlatformError::Unsupported` - so refusing here would fail
+                    // the first download into every folder that has nothing in it
+                    // yet. The no-replace half of this decision is made again at
+                    // publication, where `publish_staged_file_to_saf` refuses an
+                    // existing destination; that check has the same blind spot and
+                    // says so.
                     if let Ok(info) = self.local_fs.stat(&local_dest.to_string_lossy()) {
                         let allowed_dir = entry.is_dir && flags.merge_directories && info.is_dir && !info.is_symlink;
                         let allowed_file = !entry.is_dir && (*allow_overwrite || flags.append) && !info.is_dir && !info.is_symlink;
                         if !allowed_dir && !allowed_file { return Err("Destination changed or merge/overwrite was not approved.".to_string()); }
                     }
-                } else if let Ok(meta) = std::fs::symlink_metadata(local_dest) {
-                    let allowed_dir = entry.is_dir && flags.merge_directories && meta.is_dir() && !meta.file_type().is_symlink();
-                    let allowed_file = !entry.is_dir && (*allow_overwrite || flags.append) && meta.is_file() && !meta.file_type().is_symlink();
-                    if !allowed_dir && !allowed_file { return Err("Destination changed or merge/overwrite was not approved.".to_string()); }
+                } else {
+                    // An OS path does tell "not there" apart from "could not
+                    // look", so this side refuses. What the check decides is
+                    // whether the write may replace what is already there, and
+                    // whether it may write through a symlink somebody put there
+                    // after the task was queued.
+                    match std::fs::symlink_metadata(local_dest) {
+                        Ok(meta) => {
+                            let allowed_dir = entry.is_dir && flags.merge_directories && meta.is_dir() && !meta.file_type().is_symlink();
+                            let allowed_file = !entry.is_dir && (*allow_overwrite || flags.append) && meta.is_file() && !meta.file_type().is_symlink();
+                            if !allowed_dir && !allowed_file { return Err("Destination changed or merge/overwrite was not approved.".to_string()); }
+                        }
+                        // No destination yet, which is the ordinary case: this
+                        // download is what creates it.
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(format!(
+                                "Cannot check whether the destination '{}' changed: {error}",
+                                local_dest.display()));
+                        }
+                    }
                 }
                 let mut f = flags.clone();
                 // Moves delete separately with source verification, only after
@@ -1667,8 +1710,21 @@ pub fn check_local_conflicts_and_overlap(
             }
         }
 
-        if policy == ConflictPolicy::Ask && std::fs::symlink_metadata(&target).is_ok() {
-            conflicts.push(name);
+        if policy == ConflictPolicy::Ask {
+            match local_destination_state(&target) {
+                LocalDestinationState::Present(_) => conflicts.push(name),
+                LocalDestinationState::Missing => {}
+                // Listing this name as a conflict would tell the user something
+                // already exists at a destination nobody could read, and leaving
+                // it out lets the ask pass with no question asked at all. Neither
+                // is an answer, so the preflight says it could not make one.
+                LocalDestinationState::Unknown(reason) => {
+                    return Err(LocalConflictError {
+                        message: unchecked_destination(target.display(), &reason),
+                        conflicts: Vec::new(),
+                    });
+                }
+            }
         }
     }
 
@@ -1685,8 +1741,32 @@ pub fn check_local_conflicts_and_overlap(
     Ok(())
 }
 
+/// The OS-path twin of `destination_state`: what
+/// `std::fs::symlink_metadata` of a local destination means when a conflict
+/// policy is about to be applied to it.
+///
+/// These are the checks the desktop copy and move paths run, and every one of
+/// them decides whether a write may replace what is already there, whether `Ask`
+/// asks, whether `Skip` skips, and whether `Rename` renames. `NotFound` is the
+/// ordinary answer - this copy is what creates the destination - and is the only
+/// one a caller may proceed on. Anything else is a check that was not made.
+enum LocalDestinationState {
+    Missing,
+    Present(std::fs::Metadata),
+    Unknown(String),
+}
+
+fn local_destination_state(target: &Path) -> LocalDestinationState {
+    match std::fs::symlink_metadata(target) {
+        Ok(meta) => LocalDestinationState::Present(meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => LocalDestinationState::Missing,
+        Err(error) => LocalDestinationState::Unknown(error.to_string()),
+    }
+}
+
 fn unique_local_target(target: &Path) -> PathBuf {
-    if std::fs::symlink_metadata(target).is_err() {
+    // Only a name whose absence was proven is offered; see `unique_fs_target`.
+    if matches!(local_destination_state(target), LocalDestinationState::Missing) {
         return target.to_path_buf();
     }
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
@@ -1700,7 +1780,7 @@ fn unique_local_target(target: &Path) -> PathBuf {
     };
     for n in 1..10_000 {
         let candidate = parent.join(format!("{stem} ({n}){ext}"));
-        if std::fs::symlink_metadata(&candidate).is_err() {
+        if matches!(local_destination_state(&candidate), LocalDestinationState::Missing) {
             return candidate;
         }
     }
@@ -1762,34 +1842,40 @@ fn execute_local_item_with_flags(
     }
 
     let mut effective_target = target.to_path_buf();
-    if let Ok(dst_meta) = std::fs::symlink_metadata(&effective_target) {
-        match policy {
-            ConflictPolicy::Skip => {
-                if !src_meta.is_dir() || src_meta.file_type().is_symlink() {
-                    return Ok(());
+    match local_destination_state(&effective_target) {
+        LocalDestinationState::Present(dst_meta) => {
+            match policy {
+                ConflictPolicy::Skip => {
+                    if !src_meta.is_dir() || src_meta.file_type().is_symlink() {
+                        return Ok(());
+                    }
+                }
+                ConflictPolicy::Rename => {
+                    effective_target = unique_local_target(&effective_target);
+                }
+                ConflictPolicy::Overwrite => {
+                    if src_meta.file_type().is_symlink() {
+                        remove_path_any(&effective_target)?;
+                    }
+                }
+                ConflictPolicy::Ask => {
+                    if !(src_meta.is_dir()
+                        && !src_meta.file_type().is_symlink()
+                        && flags.merge_directories
+                        && dst_meta.is_dir()
+                        && !dst_meta.file_type().is_symlink())
+                    {
+                        return Err(format!(
+                            "Destination '{}' already exists.",
+                            effective_target.display()
+                        ));
+                    }
                 }
             }
-            ConflictPolicy::Rename => {
-                effective_target = unique_local_target(&effective_target);
-            }
-            ConflictPolicy::Overwrite => {
-                if src_meta.file_type().is_symlink() {
-                    remove_path_any(&effective_target)?;
-                }
-            }
-            ConflictPolicy::Ask => {
-                if !(src_meta.is_dir()
-                    && !src_meta.file_type().is_symlink()
-                    && flags.merge_directories
-                    && dst_meta.is_dir()
-                    && !dst_meta.file_type().is_symlink())
-                {
-                    return Err(format!(
-                        "Destination '{}' already exists.",
-                        effective_target.display()
-                    ));
-                }
-            }
+        }
+        LocalDestinationState::Missing => {}
+        LocalDestinationState::Unknown(reason) => {
+            return Err(unchecked_destination(effective_target.display(), &reason));
         }
     }
 
@@ -1842,17 +1928,23 @@ fn local_copy_recursive_with_flags(
     let meta = std::fs::symlink_metadata(source).map_err(|e| e.to_string())?;
     let ft = meta.file_type();
     if ft.is_dir() {
-        if let Ok(existing) = std::fs::symlink_metadata(target) {
-            if existing.file_type().is_symlink() || !existing.is_dir() {
-                match policy {
-                    ConflictPolicy::Skip => return Ok(()),
-                    ConflictPolicy::Overwrite => remove_path_any(target)?,
-                    ConflictPolicy::Rename => {
-                        let alt = unique_local_target(target);
-                        return local_copy_recursive_with_flags(source, &alt, policy, flags, cancel, copied, total, progress);
+        match local_destination_state(target) {
+            LocalDestinationState::Present(existing) => {
+                if existing.file_type().is_symlink() || !existing.is_dir() {
+                    match policy {
+                        ConflictPolicy::Skip => return Ok(()),
+                        ConflictPolicy::Overwrite => remove_path_any(target)?,
+                        ConflictPolicy::Rename => {
+                            let alt = unique_local_target(target);
+                            return local_copy_recursive_with_flags(source, &alt, policy, flags, cancel, copied, total, progress);
+                        }
+                        ConflictPolicy::Ask => return Err("Destination is not a directory.".to_string()),
                     }
-                    ConflictPolicy::Ask => return Err("Destination is not a directory.".to_string()),
                 }
+            }
+            LocalDestinationState::Missing => {}
+            LocalDestinationState::Unknown(reason) => {
+                return Err(unchecked_destination(target.display(), &reason));
             }
         }
         std::fs::create_dir_all(target).map_err(|e| e.to_string())?;
@@ -1954,27 +2046,8 @@ fn local_copy_recursive(
     let ft = meta.file_type();
 
     if ft.is_symlink() {
-        if std::fs::symlink_metadata(target).is_ok() {
-            match policy {
-                ConflictPolicy::Skip => return Ok(()),
-                ConflictPolicy::Overwrite => remove_path_any(target)?,
-                ConflictPolicy::Rename => {
-                    let alt = unique_local_target(target);
-                    return local_copy_recursive(source, &alt, policy, cancel, copied, total, progress);
-                }
-                ConflictPolicy::Ask => {
-                    return Err(format!("Destination '{}' already exists.", target.display()));
-                }
-            }
-        }
-        let link_dest = std::fs::read_link(source).map_err(|e| e.to_string())?;
-        create_local_symlink(&link_dest.to_string_lossy(), target).map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-
-    if ft.is_dir() {
-        if let Ok(existing) = std::fs::symlink_metadata(target) {
-            if existing.file_type().is_symlink() || !existing.is_dir() {
+        match local_destination_state(target) {
+            LocalDestinationState::Present(_) => {
                 match policy {
                     ConflictPolicy::Skip => return Ok(()),
                     ConflictPolicy::Overwrite => remove_path_any(target)?,
@@ -1983,9 +2056,43 @@ fn local_copy_recursive(
                         return local_copy_recursive(source, &alt, policy, cancel, copied, total, progress);
                     }
                     ConflictPolicy::Ask => {
-                        return Err("Destination is not a directory.".to_string());
+                        return Err(format!("Destination '{}' already exists.", target.display()));
                     }
                 }
+            }
+            LocalDestinationState::Missing => {}
+            // Without this check the symlink is created at a destination nobody
+            // could read, which is how a link ends up pointing where the user
+            // did not choose.
+            LocalDestinationState::Unknown(reason) => {
+                return Err(unchecked_destination(target.display(), &reason));
+            }
+        }
+        let link_dest = std::fs::read_link(source).map_err(|e| e.to_string())?;
+        create_local_symlink(&link_dest.to_string_lossy(), target).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    if ft.is_dir() {
+        match local_destination_state(target) {
+            LocalDestinationState::Present(existing) => {
+                if existing.file_type().is_symlink() || !existing.is_dir() {
+                    match policy {
+                        ConflictPolicy::Skip => return Ok(()),
+                        ConflictPolicy::Overwrite => remove_path_any(target)?,
+                        ConflictPolicy::Rename => {
+                            let alt = unique_local_target(target);
+                            return local_copy_recursive(source, &alt, policy, cancel, copied, total, progress);
+                        }
+                        ConflictPolicy::Ask => {
+                            return Err("Destination is not a directory.".to_string());
+                        }
+                    }
+                }
+            }
+            LocalDestinationState::Missing => {}
+            LocalDestinationState::Unknown(reason) => {
+                return Err(unchecked_destination(target.display(), &reason));
             }
         }
         std::fs::create_dir_all(target).map_err(|e| e.to_string())?;
@@ -2002,18 +2109,24 @@ fn local_copy_recursive(
         return Ok(());
     }
 
-    if let Ok(existing) = std::fs::symlink_metadata(target) {
-        match policy {
-            ConflictPolicy::Skip => return Ok(()),
-            ConflictPolicy::Overwrite if existing.is_file() && !existing.file_type().is_symlink() => {},
-            ConflictPolicy::Overwrite => return Err("Refusing to overwrite a symlink or non-file.".to_string()),
-            ConflictPolicy::Rename => {
-                let alt = unique_local_target(target);
-                return local_copy_recursive(source, &alt, policy, cancel, copied, total, progress);
+    match local_destination_state(target) {
+        LocalDestinationState::Present(existing) => {
+            match policy {
+                ConflictPolicy::Skip => return Ok(()),
+                ConflictPolicy::Overwrite if existing.is_file() && !existing.file_type().is_symlink() => {},
+                ConflictPolicy::Overwrite => return Err("Refusing to overwrite a symlink or non-file.".to_string()),
+                ConflictPolicy::Rename => {
+                    let alt = unique_local_target(target);
+                    return local_copy_recursive(source, &alt, policy, cancel, copied, total, progress);
+                }
+                ConflictPolicy::Ask => {
+                    return Err(format!("Destination '{}' already exists.", target.display()));
+                }
             }
-            ConflictPolicy::Ask => {
-                return Err(format!("Destination '{}' already exists.", target.display()));
-            }
+        }
+        LocalDestinationState::Missing => {}
+        LocalDestinationState::Unknown(reason) => {
+            return Err(unchecked_destination(target.display(), &reason));
         }
     }
 
@@ -2117,7 +2230,12 @@ fn split_fs_parent(target: &str) -> (String, String) {
 /// The `{stem} ({n}){ext}` search of `unique_local_target` over `LocalFs`,
 /// so a renamed copy lands on the same name whatever side it lands on.
 fn unique_fs_target(fs: &dyn LocalFs, target: &str) -> String {
-    if fs.stat(target).is_err() {
+    // Only a name whose absence was proven is offered here. A stat that could not
+    // be made does not mean "free": on an OS path it keeps the search going, and
+    // the random name below stays the last resort it already was. A granted
+    // folder cannot prove absence at all - see `destination_state` - so it reads
+    // as free there, exactly as it did before this checked.
+    if matches!(destination_state(fs, target), DestinationState::Missing) {
         return target.to_string();
     }
     let (parent, file_name) = split_fs_parent(target);
@@ -2127,7 +2245,7 @@ fn unique_fs_target(fs: &dyn LocalFs, target: &str) -> String {
     };
     for n in 1..10_000 {
         let candidate = join_fs_child(&parent, &format!("{stem} ({n}){ext}"));
-        if fs.stat(&candidate).is_err() {
+        if matches!(destination_state(fs, &candidate), DestinationState::Missing) {
             return candidate;
         }
     }
@@ -2182,8 +2300,17 @@ fn execute_local_item_fs(
         // always carry the same leaf on both sides, so a provider-side
         // rename could only ever retarget a name onto itself. Same-directory
         // renames are `/api/local/rename`'s job, which renames directly.
-        if fs.stat(target).is_ok() {
-            return Err(format!("Destination '{target}' already exists."));
+        // The move deletes its source once the copy has published, so a
+        // destination this could not look at is the one case where guessing
+        // "nothing there" costs the user data on both sides.
+        match destination_state(fs, target) {
+            DestinationState::Present(_) => {
+                return Err(format!("Destination '{target}' already exists."));
+            }
+            DestinationState::Missing => {}
+            DestinationState::Unknown(reason) => {
+                return Err(unchecked_destination(target, &reason));
+            }
         }
         let mut copied = 0u64;
         let total = compute_fs_size(fs, source);
@@ -2197,20 +2324,26 @@ fn execute_local_item_fs(
     }
 
     let mut effective_target = target.to_string();
-    if fs.stat(&effective_target).is_ok() {
-        match policy {
-            ConflictPolicy::Skip => {
-                if !src.is_dir {
-                    return Ok(());
+    match destination_state(fs, &effective_target) {
+        DestinationState::Present(_) => {
+            match policy {
+                ConflictPolicy::Skip => {
+                    if !src.is_dir {
+                        return Ok(());
+                    }
+                }
+                ConflictPolicy::Rename => {
+                    effective_target = unique_fs_target(fs, &effective_target);
+                }
+                ConflictPolicy::Overwrite => {}
+                ConflictPolicy::Ask => {
+                    return Err(format!("Destination '{effective_target}' already exists."));
                 }
             }
-            ConflictPolicy::Rename => {
-                effective_target = unique_fs_target(fs, &effective_target);
-            }
-            ConflictPolicy::Overwrite => {}
-            ConflictPolicy::Ask => {
-                return Err(format!("Destination '{effective_target}' already exists."));
-            }
+        }
+        DestinationState::Missing => {}
+        DestinationState::Unknown(reason) => {
+            return Err(unchecked_destination(&effective_target, &reason));
         }
     }
 
@@ -2218,6 +2351,48 @@ fn execute_local_item_fs(
     let total = compute_fs_size(fs, source);
     local_copy_recursive_fs(fs, source, &effective_target, policy, cancel, &mut copied, total, progress)?;
     Ok(())
+}
+
+/// What a `LocalFs::stat` of a destination means when a conflict policy is
+/// about to be applied to it.
+///
+/// `Missing` is the only answer a caller may proceed on. `Unknown` is not a
+/// destination state at all - it is a check that could not be made - and
+/// proceeding on it applies a policy nobody was able to evaluate: `Ask` does not
+/// ask, `Skip` does not skip, `Rename` does not rename, the refusal to overwrite
+/// a symlink is never reached, and a move deletes its source afterwards anyway.
+///
+/// A granted folder is the one destination that keeps the permissive reading,
+/// and that is the bridge's contract rather than a judgement call: every
+/// `MobileBridge::call` failure arrives as `PlatformError::Unsupported`, so a
+/// document that is simply not there is indistinguishable from one that could
+/// not be read. Refusing there would fail the first copy into every folder that
+/// has nothing in it yet, which on a granted folder is the ordinary case. An OS
+/// path tells the two apart through `io::ErrorKind::NotFound`, exactly as
+/// `LocalSyncSession::stat` does. `publish_staged_file_to_saf`'s own no-replace
+/// check has the same blind spot for the same reason.
+enum DestinationState {
+    Missing,
+    Present(linscp_types::FileEntry),
+    Unknown(String),
+}
+
+fn destination_state(fs: &dyn LocalFs, target: &str) -> DestinationState {
+    match fs.stat(target) {
+        Ok(entry) => DestinationState::Present(entry),
+        Err(linscp_platform::PlatformError::Io(error))
+            if error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            DestinationState::Missing
+        }
+        Err(_) if crate::is_saf_path(target) => DestinationState::Missing,
+        Err(error) => DestinationState::Unknown(error.to_string()),
+    }
+}
+
+/// The refusal for a destination that could not be checked.
+fn unchecked_destination(target: impl std::fmt::Display, reason: &str) -> String {
+    format!("Cannot check whether '{target}' already exists: {reason}")
 }
 
 fn local_copy_recursive_fs(
@@ -2241,25 +2416,31 @@ fn local_copy_recursive_fs(
     }
 
     if meta.is_dir {
-        if let Ok(existing) = fs.stat(target) {
-            if existing.is_symlink || !existing.is_dir {
-                match policy {
-                    ConflictPolicy::Skip => return Ok(()),
-                    ConflictPolicy::Overwrite => {
-                        if existing.is_dir {
-                            fs.remove_dir_all(target).map_err(|e| e.to_string())?;
-                        } else {
-                            fs.remove_file(target).map_err(|e| e.to_string())?;
+        match destination_state(fs, target) {
+            DestinationState::Present(existing) => {
+                if existing.is_symlink || !existing.is_dir {
+                    match policy {
+                        ConflictPolicy::Skip => return Ok(()),
+                        ConflictPolicy::Overwrite => {
+                            if existing.is_dir {
+                                fs.remove_dir_all(target).map_err(|e| e.to_string())?;
+                            } else {
+                                fs.remove_file(target).map_err(|e| e.to_string())?;
+                            }
+                        }
+                        ConflictPolicy::Rename => {
+                            let alt = unique_fs_target(fs, target);
+                            return local_copy_recursive_fs(fs, source, &alt, policy, cancel, copied, total, progress);
+                        }
+                        ConflictPolicy::Ask => {
+                            return Err("Destination is not a directory.".to_string());
                         }
                     }
-                    ConflictPolicy::Rename => {
-                        let alt = unique_fs_target(fs, target);
-                        return local_copy_recursive_fs(fs, source, &alt, policy, cancel, copied, total, progress);
-                    }
-                    ConflictPolicy::Ask => {
-                        return Err("Destination is not a directory.".to_string());
-                    }
                 }
+            }
+            DestinationState::Missing => {}
+            DestinationState::Unknown(reason) => {
+                return Err(unchecked_destination(target, &reason));
             }
         }
         fs.mkdir_all(target).map_err(|e| e.to_string())?;
@@ -2273,18 +2454,24 @@ fn local_copy_recursive_fs(
         return Ok(());
     }
 
-    if let Ok(existing) = fs.stat(target) {
-        match policy {
-            ConflictPolicy::Skip => return Ok(()),
-            ConflictPolicy::Overwrite if !existing.is_dir && !existing.is_symlink => {}
-            ConflictPolicy::Overwrite => return Err("Refusing to overwrite a symlink or non-file.".to_string()),
-            ConflictPolicy::Rename => {
-                let alt = unique_fs_target(fs, target);
-                return local_copy_recursive_fs(fs, source, &alt, policy, cancel, copied, total, progress);
+    match destination_state(fs, target) {
+        DestinationState::Present(existing) => {
+            match policy {
+                ConflictPolicy::Skip => return Ok(()),
+                ConflictPolicy::Overwrite if !existing.is_dir && !existing.is_symlink => {}
+                ConflictPolicy::Overwrite => return Err("Refusing to overwrite a symlink or non-file.".to_string()),
+                ConflictPolicy::Rename => {
+                    let alt = unique_fs_target(fs, target);
+                    return local_copy_recursive_fs(fs, source, &alt, policy, cancel, copied, total, progress);
+                }
+                ConflictPolicy::Ask => {
+                    return Err(format!("Destination '{target}' already exists."));
+                }
             }
-            ConflictPolicy::Ask => {
-                return Err(format!("Destination '{target}' already exists."));
-            }
+        }
+        DestinationState::Missing => {}
+        DestinationState::Unknown(reason) => {
+            return Err(unchecked_destination(target, &reason));
         }
     }
 
@@ -2303,9 +2490,13 @@ fn local_copy_recursive_fs(
     }
     let written = fs.copy_streamed(source, target).map_err(|e| e.to_string())?;
     // A granted target has no timestamps to set; a plain target keeps the
-    // source's seconds, modes aside (a granted source has none to give).
+    // source's seconds, modes aside (a granted source has none to give). A
+    // refusal on the plain side is the same lost attribute the rest of the
+    // client reports, so it reaches the log instead of ending here.
     if !crate::is_saf_path(target) {
-        let _ = fs.set_mtime(target, meta.mtime);
+        if let Err(error) = fs.set_mtime(target, meta.mtime) {
+            linscp_platform::terminal::note_unapplied_attribute_error(target, "modification time", &error);
+        }
     }
     *copied = copied.saturating_add(written);
     progress(*copied, total);
@@ -2696,6 +2887,112 @@ mod transfer_safety_tests {
         cancel.store(false, Ordering::SeqCst);
         assert!(execute_local_item(&source, &target, false, ConflictPolicy::Overwrite, &cancel, &progress).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A destination whose existence could not be checked is refused rather than
+    /// read as an empty one. The conflict policy, the refusal to write through a
+    /// symlink and - for a move - the deletion of the source all sit behind that
+    /// stat, so guessing "nothing there" is what turns a read error into lost
+    /// data. `ENOTDIR` stands in for the failure because a runner cannot be made
+    /// to refuse a permission: a regular file where a directory has to be answers
+    /// the same way, and it is not `NotFound`.
+    ///
+    /// Both copies here run over OS paths, including the `LocalFs` one, which
+    /// production only reaches when a side is a `content://` path. That is the
+    /// point rather than a shortcut: a granted folder's bridge answers a missing
+    /// document and an unreadable one the same way, so no SAF target can be made
+    /// to fail this check, and the refusal the `LocalFs` arms now carry is
+    /// reachable only from the OS side of them.
+    #[test]
+    fn local_copy_refuses_a_destination_it_cannot_check() {
+        let dir = std::env::temp_dir().join(format!("linscp-copy-unchecked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.txt");
+        std::fs::write(&source, b"payload").unwrap();
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let target = blocker.join("target.txt");
+        let fs = linscp_platform::NativeLocalFs::new();
+        let cancel = AtomicBool::new(false);
+        let progress = |_: u64, _: u64| {};
+        let from = source.to_string_lossy().into_owned();
+        let to = target.to_string_lossy().into_owned();
+        for policy in [ConflictPolicy::Ask, ConflictPolicy::Overwrite, ConflictPolicy::Skip, ConflictPolicy::Rename] {
+            let error = execute_local_item_fs(&fs, &from, &to, false, policy, &cancel, &progress)
+                .expect_err("an unchecked destination was read as an empty one");
+            assert!(error.contains("Cannot check whether"), "{policy:?}: {error}");
+        }
+        // The move is the version that costs data on both sides: it refuses
+        // before the copy starts, so the source is still there afterwards.
+        let move_error = execute_local_item_fs(&fs, &from, &to, true, ConflictPolicy::Ask, &cancel, &progress)
+            .expect_err("a move replaced a destination it could not check");
+        assert!(move_error.contains("Cannot check whether"), "{move_error}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"payload");
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"not a directory");
+        // The OS-path copy runs its own checks - `execute_local_item`'s policy
+        // gate and then `local_copy_recursive`'s file branch - and both used to
+        // read this as an empty destination.
+        let plain_error = execute_local_item(&source, &target, false, ConflictPolicy::Ask, &cancel, &progress)
+            .expect_err("an unchecked destination was read as an empty one");
+        assert!(plain_error.contains("Cannot check whether"), "{plain_error}");
+        // The preflight the `Ask` policy is supposed to raise a question from
+        // cannot invent one either.
+        let preflight = check_local_conflicts_and_overlap(&[source.clone()], &blocker, ConflictPolicy::Ask);
+        match preflight {
+            Err(error) => assert!(error.message.contains("Cannot check whether"), "{}", error.message),
+            Ok(()) => panic!("the ask passed with a destination it could not check"),
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The refusal above is only honest if a destination that really is missing
+    /// still copies. `NotFound` is the answer every one of these checks proceeds
+    /// on, and reading it as a failure instead would fail the first copy into
+    /// every folder that has nothing in it yet - which on a granted folder is
+    /// every copy there ever is, because the bridge cannot tell the two apart.
+    /// These run over OS paths for the same reason the refusal above does.
+    #[test]
+    fn local_copy_still_publishes_to_a_destination_that_is_missing() {
+        let dir = std::env::temp_dir().join(format!("linscp-copy-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.txt");
+        std::fs::write(&source, b"payload").unwrap();
+        let target = dir.join("target.txt");
+        let fs = linscp_platform::NativeLocalFs::new();
+        let cancel = AtomicBool::new(false);
+        let progress = |_: u64, _: u64| {};
+        for policy in [ConflictPolicy::Ask, ConflictPolicy::Overwrite, ConflictPolicy::Skip, ConflictPolicy::Rename] {
+            let _ = std::fs::remove_file(&target);
+            execute_local_item_fs(&fs, &source.to_string_lossy(), &target.to_string_lossy(),
+                false, policy, &cancel, &progress)
+                .unwrap_or_else(|error| panic!("{policy:?} refused a destination nothing was in: {error}"));
+            assert_eq!(std::fs::read(&target).unwrap(), b"payload", "{policy:?}");
+        }
+        // The directory branch has a check of its own, and a missing destination
+        // there means `mkdir_all` rather than a refusal.
+        let tree = dir.join("tree");
+        std::fs::create_dir_all(tree.join("nested")).unwrap();
+        std::fs::write(tree.join("nested").join("leaf.txt"), b"leaf").unwrap();
+        let copied_tree = dir.join("tree-copy");
+        execute_local_item_fs(&fs, &tree.to_string_lossy(), &copied_tree.to_string_lossy(),
+            false, ConflictPolicy::Ask, &cancel, &progress)
+            .unwrap_or_else(|error| panic!("a directory copy refused a destination nothing was in: {error}"));
+        assert_eq!(std::fs::read(copied_tree.join("nested").join("leaf.txt")).unwrap(), b"leaf");
+        // Same on the OS-path copy, whose checks are a separate set of arms.
+        let plain_target = dir.join("plain-target.txt");
+        execute_local_item(&source, &plain_target, false, ConflictPolicy::Ask, &cancel, &progress)
+            .unwrap_or_else(|error| panic!("an OS-path copy refused a destination nothing was in: {error}"));
+        assert_eq!(std::fs::read(&plain_target).unwrap(), b"payload");
+        // And its preflight reports no conflict for a destination that is free.
+        // The destination is a folder of its own: pointed at the source's own
+        // parent it would trip the identical-path refusal before the check ran.
+        let dest = dir.join("destination");
+        std::fs::create_dir_all(&dest).unwrap();
+        check_local_conflicts_and_overlap(&[source.clone()], &dest, ConflictPolicy::Ask)
+            .unwrap_or_else(|error| panic!("a free destination was reported as a conflict: {}", error.message));
         let _ = std::fs::remove_dir_all(dir);
     }
 
