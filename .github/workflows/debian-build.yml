@@ -48,6 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s tools/tests -p test_gui_distribution.py
+          python3 -m unittest discover -s tools/tests -p test_desktop_uri_smoke.py
           python3 -m unittest discover -s tools/tests -p test_native_listeners.py
           python3 -m unittest discover -s tools/tests -p test_android_listeners.py
           python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
@@ -145,6 +146,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y -qq --no-install-recommends \
             build-essential cmake dpkg-dev debhelper pkg-config \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            desktop-file-utils xdg-utils \
             xvfb xdotool xauth openbox x11-utils weston dbus-x11 python3-pyatspi at-spi2-core
 
       - name: Build the frontend bundle
@@ -191,32 +193,54 @@ jobs:
         run: |
           set -euo pipefail
           export LINSCP_CONFIG_DIR=$(mktemp -d)
-          trap 'rm -rf "$LINSCP_CONFIG_DIR"' EXIT
+          export SMOKE_LOG_DIR=$(mktemp -d)
+          trap 'rm -rf "$LINSCP_CONFIG_DIR" "$SMOKE_LOG_DIR"' EXIT
           if xvfb-run -a bash -euo pipefail -c '
             export WEBKIT_DISABLE_COMPOSITING_MODE=1
             export WEBKIT_DISABLE_DMABUF_RENDERER=1
             export LIBGL_ALWAYS_SOFTWARE=1
-            openbox >/dev/null 2>&1 &
+            openbox >"$SMOKE_LOG_DIR/openbox.log" 2>&1 &
             wm=$!
-            sleep 1
-            linscp-gui &
-            app=$!
-            trap "kill $app $wm 2>/dev/null || true" EXIT
-            for i in $(seq 1 120); do
-              if ! kill -0 "$app" 2>/dev/null; then
-                wait "$app" || true
-                echo "Application exited before opening a window" >&2
-                exit 1
-              fi
-              if xdotool search --onlyvisible --name "^LinSCP" >/dev/null 2>&1; then
-                python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR"
-                echo "LinSCP window opened"
-                exit 0
-              fi
+            # Wait for the manager to own the root window instead of sleeping a
+            # fixed second. An unmanaged window never becomes visible to xdotool,
+            # so a manager that is slow to start used to be reported as a launch
+            # failure with nothing in the log to tell the two apart.
+            for i in $(seq 1 30); do
+              xprop -root _NET_SUPPORTED >/dev/null 2>&1 && break
+              kill -0 "$wm" 2>/dev/null || { echo "openbox exited before managing the screen" >&2; cat "$SMOKE_LOG_DIR/openbox.log" >&2; exit 1; }
               sleep 1
             done
-            echo "The LinSCP window did not open within 120 seconds" >&2
-            exit 1
+            xprop -root _NET_SUPPORTED >/dev/null 2>&1 || { echo "openbox never managed the screen" >&2; cat "$SMOKE_LOG_DIR/openbox.log" >&2; exit 1; }
+            linscp-gui >"$SMOKE_LOG_DIR/gui.log" 2>&1 &
+            app=$!
+            trap "kill $app $wm 2>/dev/null || true" EXIT
+            window=
+            for i in $(seq 1 120); do
+              if ! kill -0 "$app" 2>/dev/null; then
+                # The exit status is the fact this step used to discard, which is
+                # why an earlier failure here had no diagnosis: a crash, a refusal
+                # and a kill all printed the same sentence.
+                wait "$app" && status=0 || status=$?
+                echo "::error::linscp-gui exited with status $status before opening a window" >&2
+                tail -n 200 "$SMOKE_LOG_DIR/gui.log" >&2
+                exit 1
+              fi
+              window=$(xdotool search --onlyvisible --pid "$app" --name "^LinSCP" 2>/dev/null | head -n 1 || true)
+              test -n "$window" && break
+              sleep 1
+            done
+            if test -z "$window"; then
+              echo "::error::the LinSCP window did not open within 120 seconds" >&2
+              echo "process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1)" >&2
+              echo "windows on the display:" >&2
+              { xdotool search --name "" getwindowname %@ 2>/dev/null || echo "  none"; } >&2
+              echo "memory: $(grep -E "^(MemAvailable|MemTotal)" /proc/meminfo | tr "\n" " ")" >&2
+              tail -n 200 "$SMOKE_LOG_DIR/gui.log" >&2
+              exit 1
+            fi
+            echo "LinSCP window $window opened for pid $app after $i seconds"
+            python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR"
+            exit 0
           ' > native-smoke.log 2>&1; then
             cat native-smoke.log
           else
@@ -291,6 +315,16 @@ jobs:
           cmake --install "$build_dir"
           tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/linscp-gui" --in-place
 
+      - name: Run the CTest entries CMake registers
+        run: |
+          set -euo pipefail
+          build=$(mktemp -d)
+          trap 'rm -rf "$build"' EXIT
+          # Configuring is enough: both entries are external commands, and the
+          # workspace artifacts are warm from the package build in this job.
+          cmake -S . -B "$build"
+          ctest --test-dir "$build" --output-on-failure
+
       - name: Build and smoke test a custom-prefix Make install
         run: |
           set -euo pipefail
@@ -302,17 +336,7 @@ jobs:
           test -f "$PREFIX_DIR/share/applications/linscp.desktop"
           tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/linscp-gui" --in-place
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
-          xvfb-run -a bash -euo pipefail -c '
-            openbox >/dev/null 2>&1 & wm=$!
-            trap "pkill -f \"^$PREFIX_DIR/bin/linscp-gui\" 2>/dev/null || true; kill $wm 2>/dev/null || true" EXIT
-            gio launch "$PREFIX_DIR/share/applications/linscp.desktop" "sftp://example.invalid/" >make-smoke.log 2>&1
-            for i in $(seq 1 120); do
-              if xdotool search --onlyvisible --name "^LinSCP" >/dev/null 2>&1; then exit 0; fi
-              sleep 1
-            done
-            cat make-smoke.log
-            exit 1
-          '
+          tools/desktop_uri_smoke.sh "$PREFIX_DIR" make
 
       - name: Build and smoke test a custom-prefix CMake install
         run: |
@@ -328,17 +352,7 @@ jobs:
           test -f "$PREFIX_DIR/share/applications/linscp.desktop"
           tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/linscp-gui" --in-place
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
-          xvfb-run -a bash -euo pipefail -c '
-            openbox >/dev/null 2>&1 & wm=$!
-            trap "pkill -f \"^$PREFIX_DIR/bin/linscp-gui\" 2>/dev/null || true; kill $wm 2>/dev/null || true" EXIT
-            gio launch "$PREFIX_DIR/share/applications/linscp.desktop" "sftp://example.invalid/" >cmake-smoke.log 2>&1
-            for i in $(seq 1 120); do
-              if xdotool search --onlyvisible --name "^LinSCP" >/dev/null 2>&1; then exit 0; fi
-              sleep 1
-            done
-            cat cmake-smoke.log
-            exit 1
-          '
+          tools/desktop_uri_smoke.sh "$PREFIX_DIR" cmake
 
       - name: Smoke test the file-manager actions
         run: |

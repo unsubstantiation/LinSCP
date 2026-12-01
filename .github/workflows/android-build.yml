@@ -77,6 +77,7 @@ jobs:
           python3 tools/run_cargo_ci.py cargo test -p linscp-platform -- --nocapture
           python3 tools/run_cargo_ci.py cargo test -p linscp-proto -- --nocapture
           python3 tools/run_cargo_ci.py cargo test -p linscp-engine -- --nocapture
+          python3 tools/run_cargo_ci.py cargo test -p linscp-terminal -- --nocapture
           python3 tools/run_cargo_ci.py cargo test -p linscp-service -- --nocapture --test-threads=1 --skip live_
 
       - name: Check the Android application ID and signing configuration
@@ -202,6 +203,7 @@ jobs:
           python3 tools/run_cargo_ci.py cargo test -p linscp-platform -- --nocapture
           python3 tools/run_cargo_ci.py cargo test -p linscp-proto -- --nocapture
           python3 tools/run_cargo_ci.py cargo test -p linscp-engine -- --nocapture
+          python3 tools/run_cargo_ci.py cargo test -p linscp-terminal -- --nocapture
           python3 tools/run_cargo_ci.py cargo test -p linscp-service -- --nocapture --test-threads=1 --skip live_
 
       - name: Check the Android application ID and signing configuration

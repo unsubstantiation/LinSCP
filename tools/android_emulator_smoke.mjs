@@ -55,6 +55,17 @@ const expression = `
     await invoke('POST', '/api/sessions/save', {name: 'interruption-only', session: {protocol: 'sftp', host: 'invalid.example', username: 'test'}});
     const exported = await invoke('POST', '/api/vault/export', {password: 'interruption backup password', include_vault_keys: true});
     if (!exported.success || !exported.data_base64) throw new Error('Cannot export interruption fixture');
+    // Staged after the selective export so that only the full bundle carries
+    // them. A full restore finishes its cryptography before its journal exists
+    // and then publishes one file per key, so the keys are what keep that journal
+    // open long enough for the on-device watcher to look inside it; each is a few
+    // bytes because the cost that matters is the file, not its contents. Import
+    // deduplicates against every key already stored, so this count is the largest
+    // whose staging stays cheap for the phase that has to create it.
+    for (let i = 0; i < 500; i++) {
+      const staged = await invoke('POST', '/api/vault/keys/import', {name: 'full-interrupt-fixture-' + i, private_key: 'test-only-full-' + i});
+      if (!staged.success || !staged.reference?.startsWith('vaultkey://')) throw new Error('Cannot stage full interruption key ' + i);
+    }
     const full = await invoke('POST', '/api/backup/export', {password: 'interruption backup password'});
     if (!full.success || !full.data_base64) throw new Error('Cannot export full interruption fixture');
     const root = (await invoke('GET', '/api/status')).local_dir;
@@ -70,9 +81,20 @@ const expression = `
     await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
     // Force-stop after the full-restore undo journal becomes visible.
     await invoke('POST', '/api/backup/import', {password: 'interruption backup password', data_base64: ${JSON.stringify(portableBackup)}.fullBackupBase64, confirm_replace: true});
-    throw new Error('Full interruption fixture finished before force-stop');
+    // The harness force-stops this WebView as soon as it reports, so this error is
+    // the only channel left. It says what the watcher could not: the restore ran
+    // to completion, so nothing was interrupted and nothing can be recovered.
+    throw new Error('The full import committed before the harness paused the app, so no interruption was observed');
   }
-  if (${JSON.stringify(phase)} === 'interruption-recover') {
+  // The harness force-stopped the application mid-transaction, restarted it and
+  // cleared nothing: this is the phase that meets the interrupted restore. It
+  // asserts what the page can see - configuration gated until recovery, a wrong
+  // password refused while a journal is pending, and the original site set back
+  // with the transaction's own site absent. The comparisons that need the
+  // sandbox rather than the page (the journal gone, sessions.ini and
+  // sessions.key byte-identical, no newly created key left behind) run in the
+  // shell harness around it and are not part of this case.
+  async function verifyAndroidInterruptedImportRecovered() {
     let blocked = false;
     try { await invoke('GET', '/api/sessions'); } catch (error) { blocked = error.status === 503; }
     if (!blocked) throw new Error('Interrupted import did not gate configuration');
@@ -716,7 +738,16 @@ const expression = `
     const watched = await invoke('GET', '/api/remote/edit?tab=' + tab + '&path=' + encodeURIComponent(remoteDir + '/watch.txt'));
     if (watched.content !== 'watched provider file') throw new Error('SAF keep-up-to-date missed the file');
   }
-  if (${JSON.stringify(phase)} === 'share-fail') {
+  // The harness makes publication fail by replacing config/shell-manifests with
+  // a regular file, sends one real ACTION_SEND intent through 'am start', and
+  // then force-stops the process and restores the directory. These two cases
+  // are what that fixture proves: a share whose manifest could not be published
+  // is reported as an error and retried by the next poll rather than dropped,
+  // and the same intent is still pending after the restart, with its document
+  // readable and its offer dismissible. They are named functions rather than
+  // inline blocks because a phase that exists only as a string in a dispatch
+  // has no case for the ledger to cite.
+  async function verifyAndroidFailedShareRetained() {
     const root = (await invoke('GET', '/api/status')).local_dir;
     let refused = false;
     for (let i = 0; i < 30 && !refused; i++) {
@@ -732,7 +763,7 @@ const expression = `
     if (!retried) throw new Error('Failed publication was not retried');
     return {root, failedShareRetained: true};
   }
-  if (${JSON.stringify(phase)} === 'share-intent') {
+  async function verifyAndroidIncomingShareIntent() {
     const root = (await invoke('GET', '/api/status')).local_dir;
     let offer;
     for (let i = 0; i < 30 && !offer; i++) {
@@ -752,6 +783,9 @@ const expression = `
   if (['saf-pick-start', 'saf-pick-finish', 'saf-reopen'].includes(${JSON.stringify(phase)})) return await verifyAndroidGrantedSafEditing();
   if (['portable-export', 'portable-setup', 'portable-import', 'portable-reopen'].includes(${JSON.stringify(phase)})) return await verifyAndroidBackupAcrossVaults();
   if (${JSON.stringify(phase)} === 'backup-restore') return await verifyAndroidFullBackupRestore();
+  if (${JSON.stringify(phase)} === 'interruption-recover') return await verifyAndroidInterruptedImportRecovered();
+  if (${JSON.stringify(phase)} === 'share-fail') return await verifyAndroidFailedShareRetained();
+  if (${JSON.stringify(phase)} === 'share-intent') return await verifyAndroidIncomingShareIntent();
   if (${JSON.stringify(phase)} === 'reopen-vault') return await verifyAndroidVaultRestart();
   if (${JSON.stringify(phase)} === 'tampered-key' || ${JSON.stringify(phase)} === 'tampered-sessions') return await verifyAndroidVaultTampering();
   const caps = window.LinSCPCore.hostCapabilities({host: window});

@@ -146,9 +146,13 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
     adb exec-out run-as "$application" cat config/sessions.key > "$key_file"
     restart_and_run "$phase" >"$smoke_log.import" 2>&1 &
     import_pid=$!
-    # The watcher polls and pauses from inside the device, where the app's own
-    # UID can stop it; its output says whether the window opened, closed, or
-    # never appeared, and that reason is reported rather than swallowed.
+    # The watcher stops the application and then looks, from inside the device
+    # where the app's own UID may stop it; its output says whether the
+    # transaction was held open, committed first, came and went, or never
+    # appeared, and that reason is reported rather than swallowed. Its budget is
+    # wall-clock and covers the restart above three times over, but it exits as
+    # soon as it can name a reason, so a phase whose restore simply completed
+    # does not spend the whole of it finding that out.
     watch_result=$(adb shell run-as "$application" sh -s -- "$application" \
       < tools/android_pause_during_restore.sh 2>&1 | tr -d '\r') || true
     echo "$watch_result"

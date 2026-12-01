@@ -60,6 +60,10 @@ CASE_SOURCES = {
     "translation-tests": "tools/tests/test_translations.py",
     "platform-conversion": "tools/tests/test_platform_conversion.py",
     "gui-distribution": "tools/tests/test_gui_distribution.py",
+    # The desktop URI smoke's own regressions: they drive the real script
+    # against stand-in desktop tools, so what they prove is the script's
+    # ordering and its refusals, not GIO's behaviour on a runner.
+    "desktop-uri-smoke": "tools/tests/test_desktop_uri_smoke.py",
     "wayland-compatibility": "tools/tests/test_wayland_compatibility.py",
     "backup": "crates/linscp-engine/src/backup.rs",
     # The shared TypeScript bundle every host embeds: the touch shell, the dual
@@ -67,11 +71,36 @@ CASE_SOURCES = {
     # their behaviour is asserted by node against the built bundle instead of
     # through a page that would only reach the parts jsdom can run.
     "ui-transport": "ui/tests/TransportAndPlatform.test.mjs",
+    # The same bundle's other suites, in the same `node --test tests/*.test.mjs`
+    # step every job runs: the remote-desktop viewer's frames, wire encoding,
+    # input translation and session, the terminal's renderer and input, the
+    # shared server monitor, the lazy-loaded editor bundle and the packaged
+    # page's embedded key-session dialog. Until these were registered no row
+    # could cite 129 cases that run in all three jobs.
+    "ui-desktop-frame": "ui/tests/DesktopFrameRenderer.test.mjs",
+    "ui-desktop-input": "ui/tests/DesktopInput.test.mjs",
+    "ui-editor": "ui/tests/Editor.test.mjs",
+    "ui-kdrive-events": "ui/tests/KDriveEvents.test.mjs",
+    "ui-kdrive-frames": "ui/tests/KDriveFramePipeline.test.mjs",
+    "ui-kdrive-decoder": "ui/tests/KDriveImageDecoder.test.mjs",
+    "ui-kdrive-input": "ui/tests/KDriveInput.test.mjs",
+    "ui-kdrive-queue": "ui/tests/KDriveInputQueue.test.mjs",
+    "ui-kdrive-message": "ui/tests/KDriveViewerMessage.test.mjs",
+    "ui-kdrive-session": "ui/tests/KDriveViewerSession.test.mjs",
+    "ui-key-session": "ui/tests/KeySessionBuild.test.mjs",
+    "ui-server-monitor": "ui/tests/ServerMonitor.test.mjs",
+    "ui-terminal-input": "ui/tests/TerminalInput.test.mjs",
+    "ui-terminal-renderer": "ui/tests/TerminalRenderer.test.mjs",
     "android-emulator": "tools/android_emulator_smoke.mjs",
     # The service's own Rust tests drive the same dispatch the three hosts call,
     # so a handler they share (the drop endpoints, remote delete) is evidenced
     # by the code that serves it rather than by a host that happens to wrap it.
     "service": "crates/linscp-service/src/lib.rs",
+    # The monitor's own module. `service` maps to lib.rs, so the ten cases that
+    # parse sensor output, hold a custom block to a nonce and fire the outage
+    # threshold were citable by no row at all. They carry no platform gate, so
+    # all three jobs run them - Android's included, on its Linux host.
+    "service-monitor": "crates/linscp-service/src/monitor.rs",
     # The native window's own command line: `main.rs` starts the window and the
     # platform crate decides what else the arguments mean. A shell-integration claim
     # is only evidence if the shipped binary actually parses its arguments, so the
@@ -113,6 +142,24 @@ CASE_SOURCES = {
     # The SSH/SFTP/SCP/tunnel protocol behaviour against the mock server.
     # Android runs no Rust tests, so Android rows cite other suites instead.
     "proto-ssh": "crates/linscp-proto/tests/ssh_sftp_scp_tunnel.rs",
+    # The dialers themselves, not the transcript that drives them: proxy.rs owns
+    # the SOCKS5 handshake and the rule that a failed proxy never falls back to a
+    # direct connection, tunnel.rs owns the port-forward relay and the spec
+    # parser, and url_and_raw.rs owns what a URL and a raw setting are allowed to
+    # mean - including the proxy policy built from them. Their cases run in every
+    # `cargo test` of those crates, so a proxy or raw-setting claim can cite them
+    # on all three platforms instead of the retired live fixtures.
+    "proto-proxy": "crates/linscp-proto/src/proxy.rs",
+    "proto-tunnel": "crates/linscp-proto/src/tunnel.rs",
+    "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs",
+    # The embedded terminal's own screen: the VT parser, the scrollback, the
+    # selection and the queries a renderer answers from the stream. The page's
+    # terminal cases drive the modal around it; this is the model underneath.
+    "terminal": "crates/linscp-terminal/src/lib.rs",
+    # The bridge between the page's embedded terminal and the shell it opened.
+    # It is not the `service` suite: that one maps to lib.rs, and a citation has
+    # to name the file whose cases run.
+    "service-terminal": "crates/linscp-service/src/terminal_bridge.rs",
     # The FTP/FTPS behaviour against the mock server: the native engine's
     # passive and active data connections, the MLSD/MLST and LIST dialects,
     # the resume and append transfers and the TLS policy.
@@ -154,6 +201,12 @@ CASE_SOURCES = {
     # repository does not build, so these cases drive the same behaviour
     # through the engine instead.
     "engine-script": "crates/linscp-engine/tests/script_engine_cases.rs",
+    # The live GSSAPI exchange. tools/live_kerberos_ci.sh builds a disposable
+    # loopback MIT KDC and an OpenSSH server that accepts GSSAPI only, then
+    # runs the #[ignore]d case with --ignored, so the step decides whether it
+    # ran at all. Linux-only by `#![cfg(target_os = "linux")]` and by its
+    # dependencies: krb5kdc, kdb5_util and a root-privileged sshd.
+    "engine-kerberos": "crates/linscp-engine/tests/live_kerberos.rs",
     # The engine's own editor workflow: the monitored save and the refusal
     # to overwrite a file the server changed meanwhile, both driven against
     # the engine's local session. The editor double is a shell command, so
@@ -427,18 +480,20 @@ def check_capabilities(inventory, errors, root=ROOT):
                 if suite in ("gui", "gui-localization"):
                     # The JS harness calls check('description', condition).
                     expression = r"check\(\s*['\"]" + re.escape(case) + r"['\"]"
-                elif suite == "ui-transport":
-                    # The bundle's own suite is node:test, so a case is a test().
+                elif suite.startswith("ui-"):
+                    # The bundle's own suites are node:test, so a case is a test().
                     expression = r"\btest\(\s*['\"]" + re.escape(case) + r"['\"]"
                 elif suite == "android-emulator":
                     expression = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
-                elif suite in ("service", "service-commands", "gui-cli",
+                elif suite in ("proto-proxy", "proto-tunnel", "engine-url-raw", "terminal", "service-terminal",
+                           "service", "service-commands", "gui-cli",
                                "gui-shell-definitions", "gui-shell-actions",
                                "platform-windows-acl", "platform-linux", "platform-saf", "platform-signals", "proto-ssh", "proto-ftp",
                                "proto-dav-s3", "proto-webdav", "proto-hostkey", "proto-scp",
-                               "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
+                               "engine-kerberos", "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
                                "engine-sync", "vault-password", "service-tabs",
-                               "service-share", "shell-bridge"):
+                               "service-share", "service-monitor",
+                               "shell-bridge"):
                     # A cited case must be a #[test]/#[tokio::test] function,
                     # not merely a function of that name. A helper taking
                     # arguments is not a case: `exercise_remote_delete` was
@@ -511,7 +566,7 @@ def case_links(row):
         for case in cases:
             if suite in ('gui', 'gui-localization'):
                 pattern = r"check\(\s*['\"]" + re.escape(case) + r"['\"]"
-            elif suite == 'ui-transport':
+            elif suite.startswith('ui-'):
                 pattern = r"\btest\(\s*['\"]" + re.escape(case) + r"['\"]"
             elif suite == 'android-emulator':
                 pattern = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
