@@ -5967,7 +5967,13 @@ pub async fn run_pty_shell_session(conn: &SshConnection) -> Result<i32, String> 
         .await
         .map_err(|e| e.to_string())?;
 
-    let _raw_guard = RawTerminalGuard::enter();
+    let (_raw_guard, raw_problems) = RawTerminalGuard::enter();
+    // A shell that could not take over the terminal still runs; it just runs with
+    // the local line discipline in the way, which is worth one line on stderr
+    // before the remote prompt appears rather than a mystery to the user.
+    for problem in raw_problems {
+        eprintln!("Warning: {problem}.");
+    }
 
     let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::channel::<Option<Vec<u8>>>(16);
     let stop_stdin = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -6089,7 +6095,13 @@ pub async fn run_mosh_shell_session(
     // Once mosh-server has forked and UDP association is live, SSH TCP is no longer needed.
     let _ = conn.disconnect().await;
 
-    let _raw_guard = RawTerminalGuard::enter();
+    let (_raw_guard, raw_problems) = RawTerminalGuard::enter();
+    // A shell that could not take over the terminal still runs; it just runs with
+    // the local line discipline in the way, which is worth one line on stderr
+    // before the remote prompt appears rather than a mystery to the user.
+    for problem in raw_problems {
+        eprintln!("Warning: {problem}.");
+    }
 
     let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::channel::<Option<Vec<u8>>>(16);
     let stop_stdin = Arc::new(std::sync::atomic::AtomicBool::new(false));
