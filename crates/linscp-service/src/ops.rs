@@ -11,7 +11,7 @@ use linscp_engine::filemask::{join_remote_path, mode_from_permissions_str, FileM
 use linscp_engine::transfer::{upload_single_file, TransferFlags};
 use linscp_engine::xml_log::SessionLogger;
 use linscp_platform::gui_os::{create_local_symlink, format_listing_date, stat_extended};
-use linscp_platform::terminal::{apply_local_permissions, set_local_permissions};
+use linscp_platform::terminal::apply_local_permissions;
 use linscp_platform::{create_private_dir, write_private_file_atomic, LocalFs};
 use linscp_proto::ssh::extract_openssh_public_key_line;
 use linscp_proto::{download_bytes, RemoteSession, TransferRequest};
@@ -2209,6 +2209,10 @@ mod tests {
     use super::*;
     use linscp_engine::script::{ScriptInterpreter, ScriptRunConfig};
     use linscp_engine::xml_log::SessionLogger;
+    // The shipped code applies permissions through `apply_local_permissions`, which
+    // records what it could not do instead of returning a result, so the fallible
+    // form is only wanted here, to set up a known mode before a test compares it.
+    use linscp_platform::terminal::set_local_permissions;
     use serde_json::json;
 
     #[test]
