@@ -4,6 +4,7 @@ import copy
 import contextlib
 import io
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -557,9 +558,45 @@ class InventoryTests(unittest.TestCase):
         for platform in ("linux", "windows"):
             self.assertIn("service", monitor["verified_on"][platform])
         self.assertNotIn("service", monitor["verified_on"]["android"],
-                         "the Android job runs no service suite to cite")
+                         "the `service` suite's own cases are the desktop hosts', "
+                         "Linux-only ones included")
         self.assertIn("fixture", monitor["gap"])
         self.assertIn("real SSH server", " ".join(monitor["acceptance"]))
+
+    def test_the_monitor_module_own_cases_are_registered_and_every_one_is_cited(self):
+        """One crate, two suites: `service` maps to lib.rs and nothing else.
+
+        The monitor's own module holds ten cases - the vendor parsers, the
+        two-sample rules, the nonce that stops a polled host spoofing a builtin
+        reading, the outage threshold and the probe's timeout - and until a second
+        key existed for that file no row could cite any of them, so the row that
+        tracks the monitor pointed at two dispatch cases in lib.rs and at the
+        jsdom display instead. All three jobs run them: none carries a platform
+        gate, Android's included, whose `cargo test -p linscp-service --skip live_`
+        executes them on the job's Linux host and so proves the code the APK
+        carries rather than the runtime. The set is pinned complete because a
+        partial citation is how a parser stops being anyone's evidence: an
+        eleventh case has to be cited or deliberately left out, not overlooked.
+        """
+        module = (ROOT / "crates/linscp-service/src/monitor.rs").read_text(encoding='utf-8')
+        declared = re.findall(r"#\[test\]\s+fn (\w+)\(", module[module.index("#[cfg(test)]"):])
+        self.assertEqual(len(declared), 10, "the module's case count changed")
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        rows = {row["id"]: row for row in inventory["capabilities"]}
+        monitor = rows["gui.server-monitor"]
+        self.assertEqual(sorted(monitor["checks"]["service-monitor"]), sorted(declared),
+                         "every case in the module is cited, or the omission is a decision")
+        for platform in ("linux", "windows", "android"):
+            self.assertIn("service-monitor", monitor["verified_on"][platform])
+            verification = inventory["verification"]["platforms"][platform]
+            self.assertIn("service-monitor", verification["suites"],
+                          "a cited suite has to be described on the platform that cites it")
+            self.assertIn("service-monitor", verification["how"],
+                          "the how field names the step the citation points at")
+            self.assertNotIn("service-monitor", verification["not_runnable"])
+        # What the cases cannot supply stays in the gap: they parse recorded text.
+        self.assertIn("fixture", monitor["gap"])
+        self.assertEqual(monitor["status"], "partial")
 
     def test_the_android_share_phases_are_cases_the_ledger_can_cite(self):
         """A phase that is only a string in a dispatch has nothing to point at.

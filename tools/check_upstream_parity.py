@@ -96,6 +96,11 @@ CASE_SOURCES = {
     # so a handler they share (the drop endpoints, remote delete) is evidenced
     # by the code that serves it rather than by a host that happens to wrap it.
     "service": "crates/linscp-service/src/lib.rs",
+    # The monitor's own module. `service` maps to lib.rs, so the ten cases that
+    # parse sensor output, hold a custom block to a nonce and fire the outage
+    # threshold were citable by no row at all. They carry no platform gate, so
+    # all three jobs run them - Android's included, on its Linux host.
+    "service-monitor": "crates/linscp-service/src/monitor.rs",
     # The native window's own command line: `main.rs` starts the window and the
     # platform crate decides what else the arguments mean. A shell-integration claim
     # is only evidence if the shipped binary actually parses its arguments, so the
@@ -487,7 +492,8 @@ def check_capabilities(inventory, errors, root=ROOT):
                                "proto-dav-s3", "proto-webdav", "proto-hostkey", "proto-scp",
                                "engine-kerberos", "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
                                "engine-sync", "vault-password", "service-tabs",
-                               "service-share", "shell-bridge"):
+                               "service-share", "service-monitor",
+                               "shell-bridge"):
                     # A cited case must be a #[test]/#[tokio::test] function,
                     # not merely a function of that name. A helper taking
                     # arguments is not a case: `exercise_remote_delete` was
