@@ -1,5 +1,6 @@
 //! Stage SSH keys in memory for atomic session/container updates.
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use rand::RngCore;
 use crate::session_store::StoredSite;
 use crate::vault_keys::valid_id as valid_vault_key_id;
@@ -7,15 +8,113 @@ const LOCAL_VAULT_KEY_PREFIX: &str = "vaultkey://";
 const OFFLINEOTP_SSH_SUFFIX: &str = " [LinSCP SSH key]";
 const OFFLINEOTP_TUNNEL_SUFFIX: &str = " [LinSCP jump-host key]";
 
-fn derive_public_ssh_key_optional(raw_key_text: &str) -> Option<String> {
+/// How many examples of unrecorded key metadata are kept for the report. Every
+/// refusal is counted, so "and N more" is honest, while the log line stays short
+/// enough for a 500-entry ring that a single bad import could otherwise fill.
+const UNRECORDED_METADATA_EXAMPLE_LIMIT: usize = 4;
+
+/// The public key or label of a stored SSH key that this process could not
+/// record, with the reason, waiting for the service to report it.
+///
+/// A key import has three halves: the private blob, which is what
+/// authentication needs, the public line, which is what the vault shows as a
+/// fingerprint and compares against a later import of the same key, and the
+/// label, which is what the user recognises it by. Only the first is essential,
+/// so every path here keeps going when the other two cannot be produced - and
+/// kept going silently, which is how an entry that reads `SSH key 4f2a9c1b`
+/// instead of the user's own key comment came to look like a normal import. The
+/// causes are ordinary rather than exotic: deriving a public key from an
+/// encrypted private key needs its passphrase, and no path in this crate is
+/// given one, so an encrypted PEM or an encrypted PuTTY PPK stores its private
+/// half and nothing else. Writing the sidecar can fail on its own too, on a full
+/// or read-only configuration directory.
+///
+/// Kept process-wide for the reason the neighbouring slots are: the refusal
+/// happens in a free function many frames below the handler that could report
+/// it, with no `Result` left to carry it - the import succeeded.
+static UNRECORDED_KEY_METADATA: Mutex<(usize, Vec<(String, String)>)> = Mutex::new((0, Vec::new()));
+
+/// Records key metadata that could not be stored, naming the key it belongs to.
+///
+/// Every refusal is counted, so a key that loses both its public file and its
+/// label counts twice and the report's own wording counts refusals rather than
+/// keys. Examples are bounded by `UNRECORDED_METADATA_EXAMPLE_LIMIT` and the
+/// rest are counted, which is the shape the neighbouring attribute slot uses.
+///
+/// `subject` is whatever the caller knows the key by - the file name the user
+/// picked, a session's key label, a vault id - and is the only part of the
+/// record that identifies it, because the key text itself must never be quoted
+/// into a log. `reason` comes from this crate or from the operating system; both
+/// are fixed-wording messages, which is why the report does not censor them:
+/// censoring is what removes a password from a path, and mangling a path here
+/// would cost the user the one detail that says which key is affected.
+pub fn note_unrecorded_key_metadata(subject: &str, reason: &str) {
+    // A key with no name of its own is still one the user has to be able to
+    // find, so the record says what it is rather than quoting empty quotes.
+    let subject = if subject.trim().is_empty() { "an unnamed SSH key" } else { subject.trim() };
+    let mut slot = UNRECORDED_KEY_METADATA
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    slot.0 += 1;
+    let already_listed = slot
+        .1
+        .iter()
+        .any(|(listed_subject, listed_reason)| listed_subject == subject && listed_reason == reason);
+    if !already_listed && slot.1.len() < UNRECORDED_METADATA_EXAMPLE_LIMIT {
+        slot.1.push((subject.to_string(), reason.to_string()));
+    }
+}
+
+/// Takes every recorded refusal, oldest first, and empties the slot.
+///
+/// The service drains this from its dispatch hook beside the unwiped-material
+/// and unapplied-attribute notes, so the page's next poll carries it. Draining
+/// is what keeps one import to one line.
+pub fn take_unrecorded_key_metadata() -> (usize, Vec<(String, String)>) {
+    std::mem::take(
+        &mut *UNRECORDED_KEY_METADATA
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
+}
+
+/// Derives an `authorized_keys` line from private key text, or says why it
+/// cannot.
+///
+/// No passphrase is available to this crate, so an encrypted key cannot yield
+/// its public half. The reason says only what is known - that the attempt was
+/// made without a passphrase, and what the parser answered - rather than naming
+/// encryption as the cause, because a damaged file fails the same call and only
+/// the parser can tell the two apart. Empty text is a record carrying only a
+/// public key, which has nothing to derive from and is not a failure.
+pub fn derive_public_ssh_key(raw_key_text: &str) -> Result<String, String> {
     let trimmed = raw_key_text.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
     if trimmed.starts_with("PuTTY-User-Key-File-") {
-        return linscp_crypto::ppk::ppk_authorized_keys_line(trimmed, "").ok();
+        return linscp_crypto::ppk::ppk_authorized_keys_line(trimmed, "")
+            .map_err(|error| format!("reading the public half without a passphrase failed ({error})"));
     }
     if trimmed.starts_with("-----BEGIN ") {
-        return linscp_proto::ssh::extract_openssh_public_key_line(trimmed, None).ok();
+        return linscp_proto::ssh::extract_openssh_public_key_line(trimmed, None)
+            .map_err(|error| format!("reading the public half without a passphrase failed ({error})"));
     }
-    None
+    Err("the stored key text is not a private key format this build can read a public key from"
+        .to_string())
+}
+
+/// Derives the public line for a key the caller names, recording the reason when
+/// there is none and returning an empty string so the caller's own logic for a
+/// missing public key is unchanged.
+pub fn derive_public_ssh_key_or_note(subject: &str, raw_key_text: &str) -> String {
+    match derive_public_ssh_key(raw_key_text) {
+        Ok(public) => public,
+        Err(reason) => {
+            note_unrecorded_key_metadata(subject, &reason);
+            String::new()
+        }
+    }
 }
 
 fn sanitize_vault_key_label(raw: &str) -> String {
@@ -135,7 +234,9 @@ pub fn stage_session_ssh_keys(site: &mut StoredSite, staged: &mut Vec<StagedSess
         public_path.push(".pub");
         let mut public = read_bounded_key_optional(&PathBuf::from(public_path), 32 * 1024)?;
         if public.is_empty() {
-            if let Ok(text) = std::str::from_utf8(&private) { public = derive_public_ssh_key_optional(text).unwrap_or_default(); }
+            if let Ok(text) = std::str::from_utf8(&private) {
+                public = derive_public_ssh_key_or_note(&source.display().to_string(), text);
+            }
         }
         let mut random = [0u8; 16];
         rand::thread_rng().fill_bytes(&mut random);
@@ -198,6 +299,78 @@ mod tests {
     use crate::container_credentials::{ContainerSessionVault, CredentialContainer};
     use crate::session_store::SessionStore;
     use linscp_types::ProtocolScheme;
+
+    #[test]
+    fn a_public_key_that_cannot_be_read_is_recorded_with_its_reason_and_drained() {
+        // This case is the only recorder in this test binary, so the counts are its
+        // own; draining first keeps a leftover from an earlier case out of them.
+        let _ = take_unrecorded_key_metadata();
+        let marker = format!("linscp-unrecorded-{}", std::process::id());
+
+        // A record that carries only a public key has nothing to derive from, and
+        // that is not a failure: reporting it would put a line in the log for every
+        // public-key-only entry an import contains.
+        assert_eq!(derive_public_ssh_key(""), Ok(String::new()));
+        assert_eq!(derive_public_ssh_key_or_note(&marker, ""), "");
+        assert_eq!(take_unrecorded_key_metadata().0, 0, "empty key text was reported");
+
+        // Text that is not a private key format says so in words a user can act on.
+        let reason = derive_public_ssh_key("ssh-rsa AAAAB3 not a private key").unwrap_err();
+        assert!(reason.contains("not a private key format"), "{reason}");
+        // A truncated PuTTY header reaches the parser, and the reason it gives is
+        // carried out rather than flattened into an empty string.
+        let ppk = derive_public_ssh_key("PuTTY-User-Key-File-2: truncated\n").unwrap_err();
+        assert!(ppk.contains("without a passphrase"), "{ppk}");
+
+        // A key with no name of its own still has to be findable in the report.
+        note_unrecorded_key_metadata("   ", "reading the public half without a passphrase failed");
+        note_unrecorded_key_metadata(
+            &format!("{marker}-one"),
+            "reading the public half without a passphrase failed (PPK integrity check failed)",
+        );
+        // The same key losing both sidecars is two refusals, which is why the
+        // report counts refusals rather than keys.
+        note_unrecorded_key_metadata(
+            &format!("{marker}-one"),
+            "writing the label file '/cfg/keys/ab.label': Read-only file system (os error 30)",
+        );
+        for index in 0..5 {
+            note_unrecorded_key_metadata(
+                &format!("{marker}-tree-{index}"),
+                "reading the public half without a passphrase failed",
+            );
+        }
+
+        let (total, examples) = take_unrecorded_key_metadata();
+        assert_eq!(total, 8, "{examples:?}");
+        assert_eq!(examples.len(), UNRECORDED_METADATA_EXAMPLE_LIMIT, "{examples:?}");
+        assert!(
+            examples.iter().any(|(subject, _)| subject == "an unnamed SSH key"),
+            "{examples:?}"
+        );
+        assert!(
+            examples.iter().any(|(subject, reason)| {
+                subject == &format!("{marker}-one") && reason.contains("integrity check failed")
+            }),
+            "{examples:?}"
+        );
+        assert!(
+            examples.iter().any(|(subject, reason)| {
+                subject == &format!("{marker}-one") && reason.contains("writing the label file")
+            }),
+            "{examples:?}"
+        );
+        // Named examples are bounded and the rest are counted, so one import of a
+        // tree of encrypted keys cannot fill a 500-entry log with identical lines.
+        assert!(
+            !examples.iter().any(|(subject, _)| subject == &format!("{marker}-tree-4")),
+            "{examples:?}"
+        );
+        // Taking the record is what keeps the report to one line per batch.
+        let (total_after, examples_after) = take_unrecorded_key_metadata();
+        assert_eq!(total_after, 0, "taking the slot did not empty it");
+        assert!(examples_after.is_empty(), "{examples_after:?}");
+    }
 
     #[test]
     fn tls_material_is_committed_atomically_with_session() {

@@ -336,7 +336,12 @@ impl CommanderService {
             }
             return api_error(400, "Choose a private SSH key file, not a public key (.pub).");
         }
-        let derived_public = derive_public_ssh_key_optional(private_key).unwrap_or_default();
+        // An encrypted key file yields no public half to this handler: it is
+        // given the file text and no passphrase. The import still succeeds,
+        // because authentication needs only the private half, and the reason is
+        // recorded so the entry that ends up with no fingerprint and an invented
+        // label says why in the log instead of looking like a normal import.
+        let derived_public = derive_public_ssh_key_or_note(name.as_str(), private_key);
         let plaintext = zeroize::Zeroizing::new(private_key.as_bytes().to_vec());
         if let Some(Value::String(private_key)) = body.get_mut("private_key") {
             zeroize::Zeroize::zeroize(private_key);

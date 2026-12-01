@@ -16,7 +16,7 @@ use linscp_engine::{
     parse_filezilla_xml, parse_openssh_config, PreferencesStore, SessionStore, StoredSite,
 };
 use linscp_engine::vault_material::materialize_vault_key_paths;
-use linscp_engine::vault_staging::{stage_session_ssh_keys, stage_session_tls_material, StagedSessionKey, StagedTlsMaterial};
+use linscp_engine::vault_staging::{derive_public_ssh_key_or_note, note_unrecorded_key_metadata, stage_session_ssh_keys, stage_session_tls_material, StagedSessionKey, StagedTlsMaterial};
 use linscp_engine::vault_keys::{valid_id as valid_vault_key_id, list_ids as list_vault_key_ids, read_file as read_vault_key_file};
 use linscp_platform::{
     config_dir, gui_os, write_exclusive_private_file, write_private_file_atomic, LocalFs,
@@ -572,6 +572,44 @@ impl CommanderService {
         }
     }
 
+    /// Reports vault key metadata that could not be recorded, once per drain.
+    ///
+    /// Nothing here fails an import: a key with no recorded public half still
+    /// authenticates, and refusing the import would lose the user's key over
+    /// metadata. The line exists because the alternative is an entry that shows
+    /// no fingerprint and is listed as `SSH key 4f2a9c1b`, with nothing anywhere
+    /// to distinguish that from a key whose comment happens to be empty.
+    fn report_unrecorded_key_metadata(&self) {
+        let (total, examples) = linscp_engine::vault_staging::take_unrecorded_key_metadata();
+        if total == 0 {
+            return;
+        }
+        let named = examples
+            .iter()
+            .map(|(subject, reason)| format!("'{subject}': {reason}"))
+            .collect::<Vec<String>>()
+            .join("; ");
+        let detail = if total > examples.len() {
+            format!("{named}; and {} more", total - examples.len())
+        } else {
+            named
+        };
+        // Counted refusals, not counted keys: one key that loses both its public
+        // file and its label is two of these, and the detail names it twice.
+        let times = if total == 1 { "time" } else { "times" };
+        self.add_log(
+            &format!(
+                "Stored SSH key metadata could not be recorded, {total} {times}: {detail}. \
+                 The private keys are stored and still authenticate, because only the private \
+                 half is needed for that. What a missing public half costs is the fingerprint \
+                 the vault shows and the match against the same key on a later import, which is \
+                 then made by the private half alone; a missing label costs the name the entry \
+                 is listed under."
+            ),
+            "error",
+        );
+    }
+
     /// Declares that the caller can show a viewer window on this machine, so
     /// `/api/desktop/launch` may start it instead of writing a ticket file.
     ///
@@ -736,6 +774,7 @@ impl CommanderService {
         self.note_lost_connections();
         self.report_unwiped_secret_material();
         self.report_unapplied_attributes();
+        self.report_unrecorded_key_metadata();
         let method = req.method.to_ascii_uppercase();
         let (raw_path, query_str) = match req.path.split_once('?') {
             Some((p, q)) => (p, q),
@@ -908,6 +947,7 @@ impl CommanderService {
         self.note_lost_connections();
         self.report_unwiped_secret_material();
         self.report_unapplied_attributes();
+        self.report_unrecorded_key_metadata();
         let (method, raw_path) = {
             let m = req.method.to_ascii_uppercase();
             let p = req.path.split('?').next().unwrap_or(&req.path).to_string();
@@ -11553,17 +11593,6 @@ fn looks_like_public_ssh_key(raw_key_text: &str) -> bool {
     false
 }
 
-fn derive_public_ssh_key_optional(raw_key_text: &str) -> Option<String> {
-    let trimmed = raw_key_text.trim_start_matches('\u{feff}').trim_start();
-    if trimmed.starts_with("PuTTY-User-Key-File-") {
-        return linscp_crypto::ppk::ppk_authorized_keys_line(trimmed, "").ok();
-    }
-    if trimmed.starts_with("-----BEGIN ") {
-        return linscp_proto::ssh::extract_openssh_public_key_line(trimmed, None).ok();
-    }
-    None
-}
-
 fn sanitize_vault_key_label(raw: &str) -> String {
     let without_suffix = raw
         .strip_suffix(OFFLINEOTP_SSH_SUFFIX)
@@ -11674,6 +11703,18 @@ fn backfill_vault_key_metadata(
     public_key: &str,
     overwrite_existing: bool,
 ) {
+    // These sidecar writes are the last step of an import that has already
+    // stored the key itself and already answered the caller, so a refusal here
+    // has nowhere to go but the record the service drains. Without it a full or
+    // read-only configuration directory leaves an entry with no public key and
+    // no label, indistinguishable from one whose key simply has no comment.
+    let subject = explicit_label
+        .map(sanitize_vault_key_label)
+        .filter(|clean| !clean.is_empty())
+        // `chars` rather than a byte slice: an id is hex in every path that
+        // reaches here, but a panic inside a report about a failed write would
+        // replace the report with a crash.
+        .unwrap_or_else(|| format!("vault key {}", id.chars().take(8).collect::<String>()));
     if !public_key.is_empty() {
         let public_path = key_dir.join(format!("{id}.pub"));
         if overwrite_existing {
@@ -11681,10 +11722,20 @@ fn backfill_vault_key_metadata(
                 .map(|meta| meta.file_type().is_file())
                 .unwrap_or(true)
             {
-                let _ = write_private_file_atomic(&public_path, public_key.as_bytes());
+                if let Err(error) = write_private_file_atomic(&public_path, public_key.as_bytes()) {
+                    note_unrecorded_key_metadata(
+                        &subject,
+                        &format!("writing the public key file '{}': {error}", public_path.display()),
+                    );
+                }
             }
         } else if std::fs::symlink_metadata(&public_path).is_err() {
-            let _ = write_exclusive_private_file(&public_path, public_key.as_bytes());
+            if let Err(error) = write_exclusive_private_file(&public_path, public_key.as_bytes()) {
+                note_unrecorded_key_metadata(
+                    &subject,
+                    &format!("writing the public key file '{}': {error}", public_path.display()),
+                );
+            }
         }
     }
     if let Some(raw_label) = explicit_label {
@@ -11696,10 +11747,20 @@ fn backfill_vault_key_metadata(
                     .map(|meta| meta.file_type().is_file())
                     .unwrap_or(true)
                 {
-                    let _ = write_private_file_atomic(&label_path, clean.as_bytes());
+                    if let Err(error) = write_private_file_atomic(&label_path, clean.as_bytes()) {
+                        note_unrecorded_key_metadata(
+                            &subject,
+                            &format!("writing the label file '{}': {error}", label_path.display()),
+                        );
+                    }
                 }
             } else if std::fs::symlink_metadata(&label_path).is_err() {
-                let _ = write_exclusive_private_file(&label_path, clean.as_bytes());
+                if let Err(error) = write_exclusive_private_file(&label_path, clean.as_bytes()) {
+                    note_unrecorded_key_metadata(
+                        &subject,
+                        &format!("writing the label file '{}': {error}", label_path.display()),
+                    );
+                }
             }
         }
     }
@@ -12160,7 +12221,7 @@ fn offlineotp_entries_from_sessions(
                 if public_key.is_empty() { public_key = other_public; }
             }
             if public_key.is_empty() {
-                public_key = derive_public_ssh_key_optional(&private_key).unwrap_or_default();
+                public_key = derive_public_ssh_key_or_note(&label, &private_key);
             }
             entries.push(CredentialEntry::SshKey(SshKeyRecord {
                 label: label.clone(),
@@ -12195,7 +12256,7 @@ fn offlineotp_entries_from_sessions(
                 if public_key.is_empty() { public_key = other_public; }
             }
             if public_key.is_empty() {
-                public_key = derive_public_ssh_key_optional(&private_key).unwrap_or_default();
+                public_key = derive_public_ssh_key_or_note(&label, &private_key);
             }
             entries.push(CredentialEntry::SshKey(SshKeyRecord {
                 label: label.clone(),
@@ -12717,7 +12778,7 @@ impl OfflineOtpMaterialStage {
         if key.private_key.len() > 32 * 1024 || key.public_key.len() > 32 * 1024 {
             return Err("Imported SSH key exceeds the 32 KiB per-key limit.".into());
         }
-        let public = if key.public_key.is_empty() { derive_public_ssh_key_optional(&key.private_key).unwrap_or_default() } else { key.public_key.clone() };
+        let public = if key.public_key.is_empty() { derive_public_ssh_key_or_note(&key.label, &key.private_key) } else { key.public_key.clone() };
         if key.private_key.is_empty() {
             if public.is_empty() { return Err("Imported SSH key is empty.".into()); }
             if let Some((id, _)) = self.existing_public.iter().chain(&self.public).find(|(_, value)| *value == public) {
@@ -13180,7 +13241,7 @@ fn protect_one_ssh_key(
     let mut public_text = read_bounded_key_optional(&PathBuf::from(public_source), 32 * 1024)?;
     if public_text.is_empty() {
         if let Ok(private_utf8) = std::str::from_utf8(&plaintext) {
-            public_text = derive_public_ssh_key_optional(private_utf8).unwrap_or_default();
+            public_text = derive_public_ssh_key_or_note(&source.display().to_string(), private_utf8);
         }
     }
     let source_name = source
@@ -13321,7 +13382,7 @@ fn stage_offlineotp_key(
     let effective_public = if !key.public_key.is_empty() {
         key.public_key.clone()
     } else {
-        derive_public_ssh_key_optional(&key.private_key).unwrap_or_default()
+        derive_public_ssh_key_or_note(&key.label, &key.private_key)
     };
     if !key.private_key.is_empty() {
         if let Some(existing_id) = find_existing_vault_key_id(&dir, key.private_key.as_bytes(), secret_vault) {
@@ -24145,6 +24206,45 @@ mod tests {
         // One line per leftover, not one per call the page makes: the log is a
         // 500-entry ring, and a poll of anything would otherwise push the real
         // entries out of it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
+        assert_eq!(reports().len(), 1, "{:?}", reports());
+    }
+
+    #[test]
+    fn key_metadata_that_could_not_be_recorded_is_reported_once_by_the_next_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let marker = "linscp-key-metadata-marker";
+        let reports = || {
+            svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+                .as_array().cloned().unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry["text"].as_str().is_some_and(|text| text.contains(marker)))
+                .collect::<Vec<Value>>()
+        };
+        // Drained first so this case's own batch is what the report names: the slot
+        // is process-wide and the service's cases run in parallel.
+        let _ = linscp_engine::vault_staging::take_unrecorded_key_metadata();
+        linscp_engine::vault_staging::note_unrecorded_key_metadata(
+            marker,
+            "reading the public half without a passphrase failed (PPK integrity check failed)",
+        );
+        // Any call at all drains it, so a page that is polling anything says it -
+        // and the import that lost the metadata is already answered by then, which
+        // is why the wording does not claim the key is unusable.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        let reported = reports();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0]["level"] == json!("error"), "{reported:?}");
+        let text = reported[0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains(marker), "{text}");
+        assert!(text.contains("integrity check failed"), "{text}");
+        // What still works is said, so the line reads as a loss of metadata and not
+        // as a lost key.
+        assert!(text.contains("still authenticate"), "{text}");
+        // One line per batch, not one per call the page makes.
         assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
         assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
         assert_eq!(reports().len(), 1, "{:?}", reports());
