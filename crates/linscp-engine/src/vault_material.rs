@@ -1,6 +1,7 @@
 //! Materialize managed SSH/TLS material only for the duration of a connection.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use linscp_platform::{SecretVault, write_exclusive_private_file};
 use rand::RngCore;
 use crate::vault_keys::valid_id as valid_vault_key_id;
@@ -8,6 +9,65 @@ use crate::vault_keys::valid_id as valid_vault_key_id;
 const LOCAL_VAULT_KEY_PREFIX: &str = "vaultkey://";
 const LOCAL_VAULT_TLS_PREFIX: &str = "vaulttls://";
 const TLS_VAULT_BLOB_LIMIT: u64 = 384 * 1024;
+
+/// Materialized secret material this process could not delete, with the reason,
+/// waiting for the service to report it.
+///
+/// Every removal here happens in a `Drop` or on an error path, where there is no
+/// `Result` left to hand back: the connection has already finished or already
+/// failed for its own reason. Absorbing the removal's result anyway is what made
+/// a decrypted private key that outlives the connection that needed it
+/// invisible - the vault looks locked, the session looks closed, and the file is
+/// still on disk with nothing anywhere that knows its path. The next vault
+/// unlock's recovery scan is the only thing that tries again, and it does not
+/// report a refusal either, so this slot is what makes the leftover nameable.
+///
+/// Kept process-wide rather than per stage because the report has to reach the
+/// service, which is many frames away from a `Drop` inside the engine.
+static UNWIPED_MATERIAL: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+/// Records secret material that could not be removed, once per path.
+///
+/// Public because the removal happens in a `Drop` deep inside the engine and the
+/// report belongs to the host: this is the only channel between the two, and a
+/// host that deletes vault material of its own can report through the same slot.
+pub fn note_unwiped_secret_material(path: &Path, reason: &str) {
+    let mut slot = UNWIPED_MATERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if slot.iter().any(|(recorded, _)| recorded == path) {
+        return;
+    }
+    slot.push((path.to_path_buf(), reason.to_string()));
+}
+
+/// Records a refused removal, unless the material is already gone.
+///
+/// `NotFound` is not a leftover: a stage another process's recovery scan already
+/// took is the normal case, and reporting it would put a line in the user's log
+/// for every connection that raced one.
+fn note_unwiped_material(path: &Path, error: &std::io::Error) {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return;
+    }
+    note_unwiped_secret_material(path, &error.to_string());
+}
+
+/// Removes one piece of materialized secret material, recording a refusal.
+fn remove_secret_material(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        note_unwiped_material(path, &error);
+    }
+}
+
+/// Takes everything that could not be removed, oldest first, and empties the
+/// slot.
+///
+/// The service drains this from its dispatch hook, beside the lost-connection
+/// note, so a leftover is reported by the next call the page makes rather than
+/// never. Draining is what keeps the report to one line per leftover: the slot
+/// records a path once, and taking it removes the record.
+pub fn take_unwiped_secret_material() -> Vec<(PathBuf, String)> {
+    std::mem::take(&mut *UNWIPED_MATERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
 
 fn read_public_optional(path: &Path) -> Result<String, String> {
     let Some(bytes) = crate::vault_keys::read_file(path, 32 * 1024)? else { return Ok(String::new()); };
@@ -109,7 +169,23 @@ impl StageDirectory {
 impl Drop for StageDirectory {
     fn drop(&mut self) {
         if let Ok(_coordinator) = coordinator(&self.root) {
-            let removed = std::fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists();
+            let removal = std::fs::remove_dir_all(&self.dir);
+            if let Err(error) = &removal {
+                // The directory is where the decrypted material was written, so a
+                // refusal can leave the whole stage behind rather than one file.
+                // It is reported only while something is still in there: an empty
+                // directory left behind is litter, and calling it decrypted key
+                // material would send the user looking for a file that is not
+                // there. A directory that cannot be listed is reported, because
+                // then there is no way to know it is empty.
+                let holds_material = std::fs::read_dir(&self.dir)
+                    .map(|mut entries| entries.next().is_some())
+                    .unwrap_or(true);
+                if self.dir.exists() && holds_material {
+                    note_unwiped_material(&self.dir, error);
+                }
+            }
+            let removed = removal.is_ok() || !self.dir.exists();
             // Windows cannot unlink an open lock file. Coordination prevents a
             // new owner or cleanup scan between releasing and deleting it.
             drop(self.owner.take());
@@ -121,7 +197,9 @@ impl Drop for StageDirectory {
 pub struct TemporaryVaultKeys { paths: Vec<PathBuf>, stage: Option<StageDirectory> }
 impl Drop for TemporaryVaultKeys {
     fn drop(&mut self) {
-        for path in &self.paths { let _ = std::fs::remove_file(path); }
+        for path in &self.paths {
+            remove_secret_material(path);
+        }
     }
 }
 
@@ -191,7 +269,10 @@ fn materialize_one_vault_tls_blob(
             }
             Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue,
             Err(error) => {
-                let _ = std::fs::remove_file(&path);
+                // The write can fail after the bytes are on disk - tightening the
+                // permissions is part of it - so this removal is the only thing
+                // standing between a failed write and a plaintext certificate.
+                remove_secret_material(&path);
                 return Err(error.to_string());
             }
         }
@@ -247,7 +328,7 @@ fn materialize_one_vault_key(
             Ok(()) => created.push(path.clone()),
             Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue,
             Err(error) => {
-                let _ = std::fs::remove_file(&path);
+                remove_secret_material(&path);
                 return Err(error.to_string());
             }
         }
@@ -256,13 +337,16 @@ fn materialize_one_vault_key(
             match write_exclusive_private_file(&public_path, public.as_bytes()) {
                 Ok(()) => created.push(public_path),
                 Err(linscp_platform::PlatformError::AlreadyExists(_)) => {
-                    let _ = std::fs::remove_file(&path);
+                    // Taken out of `created` below, so the `TemporaryVaultKeys`
+                    // drop will never see this path: this removal is the last one
+                    // that knows it holds a decrypted private key.
+                    remove_secret_material(&path);
                     created.retain(|created_path| created_path != &path);
                     continue;
                 }
                 Err(error) => {
-                    let _ = std::fs::remove_file(&public_path);
-                    let _ = std::fs::remove_file(&path);
+                    remove_secret_material(&public_path);
+                    remove_secret_material(&path);
                     created.retain(|created_path| created_path != &path);
                     return Err(error.to_string());
                 }
@@ -274,6 +358,44 @@ fn materialize_one_vault_key(
     Err("Cannot create a temporary SSH key file.".to_string())
 }
 
+
+#[cfg(test)]
+mod unwiped_material_tests {
+    use super::*;
+
+    /// A decrypted key that survives the connection that needed it is the one
+    /// failure here a user has to hear about, so what could not be removed is
+    /// kept for the service to report, taking it empties the slot, and material
+    /// that is already gone is not reported as a leftover.
+    #[test]
+    fn material_that_cannot_be_removed_is_kept_for_the_service_to_report() {
+        let root = tempfile::tempdir().unwrap();
+        // A directory is the only thing `remove_file` refuses on every host a
+        // case runs on without needing another user's permissions.
+        let stuck = root.path().join("stuck.key");
+        std::fs::create_dir(&stuck).unwrap();
+        let gone = root.path().join("never-materialized.key");
+        drop(TemporaryVaultKeys {
+            paths: vec![stuck.clone(), gone.clone()],
+            stage: None,
+        });
+
+        let unwiped = take_unwiped_secret_material();
+        assert!(
+            unwiped.iter().any(|(path, reason)| path == &stuck && !reason.is_empty()),
+            "a key that outlived its connection was not recorded: {unwiped:?}"
+        );
+        assert!(
+            !unwiped.iter().any(|(path, _)| path == &gone),
+            "material that was already gone was reported as a leftover: {unwiped:?}"
+        );
+        // One report per leftover: the drain is what makes that true.
+        assert!(
+            !take_unwiped_secret_material().iter().any(|(path, _)| path == &stuck),
+            "taking the slot did not empty it"
+        );
+    }
+}
 
 #[cfg(test)]
 mod stage_tests {

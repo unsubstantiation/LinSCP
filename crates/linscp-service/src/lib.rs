@@ -494,6 +494,40 @@ impl CommanderService {
         );
     }
 
+    /// Says in the user log that decrypted key material outlived the connection
+    /// that needed it.
+    ///
+    /// The engine materializes vault keys and TLS certificates into a private
+    /// stage directory and removes them in a `Drop`, where there is no caller
+    /// left to answer, so it records what survived and this drains it beside the
+    /// lost-connection note: every call the page makes is a chance to say it.
+    /// Unlike a dropped log record the operation itself is unaffected - the
+    /// connection finished, and its result was already reported - so this is a
+    /// report about a file, not about the transfer. It is the one failure here
+    /// nothing else would surface: the vault looks locked and the session looks
+    /// closed either way, and the next vault unlock's recovery scan tries again
+    /// without saying whether it managed.
+    ///
+    /// Not censored, unlike the log-write report beside it: both strings are made
+    /// here rather than quoted from a failure. The path is one `vault_material`
+    /// generated from a validated vault key id inside the stage root, and the
+    /// reason is an operating-system message that names no input, so there is no
+    /// caller-supplied credential for the censor to catch - and running a path
+    /// through the script tokenizer would eat the backslashes of a UNC stage root,
+    /// which is the one thing the user needs to find the file.
+    fn report_unwiped_secret_material(&self) {
+        for (path, reason) in linscp_engine::vault_material::take_unwiped_secret_material() {
+            self.add_log(
+                &format!(
+                    "Decrypted key material could not be removed from '{}': {reason}. \
+                     It is no longer tracked by the vault, so delete the file yourself.",
+                    path.display()
+                ),
+                "error",
+            );
+        }
+    }
+
     /// Declares that the caller can show a viewer window on this machine, so
     /// `/api/desktop/launch` may start it instead of writing a ticket file.
     ///
@@ -656,6 +690,7 @@ impl CommanderService {
     fn dispatch_inner(&self, req: ApiEnvelope) -> ApiReply {
         if let Some(error) = self.config_dispatch_error(&req) { return error; }
         self.note_lost_connections();
+        self.report_unwiped_secret_material();
         let method = req.method.to_ascii_uppercase();
         let (raw_path, query_str) = match req.path.split_once('?') {
             Some((p, q)) => (p, q),
@@ -826,6 +861,7 @@ impl CommanderService {
         // The fallback calls the inner synchronous dispatcher under this same
         // permit, avoiding a second read lock while a restore is waiting.
         self.note_lost_connections();
+        self.report_unwiped_secret_material();
         let (method, raw_path) = {
             let m = req.method.to_ascii_uppercase();
             let p = req.path.split('?').next().unwrap_or(&req.path).to_string();
@@ -23932,6 +23968,48 @@ mod tests {
         assert!(reported[0].contains("Cannot create XML log directory"), "{reported:?}");
         assert_eq!(svc.dispatch(request("GET", "/api/transfers")).status, 200);
         assert_eq!(reports(&svc).len(), 1, "{:?}", reports(&svc));
+    }
+
+    /// Decrypted key material that outlives the connection which needed it is the
+    /// one failure nothing else would surface: the vault looks locked and the
+    /// session looks closed either way. So the engine records what it could not
+    /// delete and the next call the page makes reports it - once, as an error,
+    /// naming the file, because the user has to delete it themselves.
+    #[test]
+    fn a_leftover_decrypted_key_is_reported_once_in_the_user_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let leftover = tmp.path().join("credential-stage").join("stage-0f").join("savedkey-9a.key");
+        let named = leftover.display().to_string();
+        // Counted by this case's own path: the slot is process-wide and the
+        // service's cases run in parallel, so another case's leftover draining
+        // into this log must not change what is asserted here.
+        let reports = || {
+            svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+                .as_array().cloned().unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry["text"].as_str().is_some_and(|text| {
+                    text.contains("Decrypted key material could not be removed") && text.contains(&named)
+                }))
+                .collect::<Vec<Value>>()
+        };
+        linscp_engine::vault_material::note_unwiped_secret_material(&leftover, "Permission denied (os error 13)");
+        // Any call at all drains it, so a page that is polling anything says it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        let reported = reports();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0]["level"] == json!("error"), "{reported:?}");
+        let text = reported[0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains(&named), "{text}");
+        assert!(text.contains("Permission denied"), "{text}");
+        assert!(text.contains("delete the file yourself"), "{text}");
+        // One line per leftover, not one per call the page makes: the log is a
+        // 500-entry ring, and a poll of anything would otherwise push the real
+        // entries out of it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
+        assert_eq!(reports().len(), 1, "{:?}", reports());
     }
 
     #[test]
