@@ -641,6 +641,10 @@ pub struct QueueManager {
     local_fs: Arc<dyn LocalFs>,
     xml_log_path: Arc<Mutex<Option<PathBuf>>>,
     xml_log_lock: Arc<Mutex<()>>,
+    // Why the task logger's records were dropped, and the path they were meant
+    // for. The queue has no user log of its own, so the service drains this when
+    // it lists transfers and reports it the way it reports a direct GUI record.
+    xml_log_failure: Arc<Mutex<Option<(PathBuf, String)>>>,
 }
 
 impl QueueManager {
@@ -658,6 +662,7 @@ impl QueueManager {
             local_fs,
             xml_log_path: Arc::new(Mutex::new(None)),
             xml_log_lock: Arc::new(Mutex::new(())),
+            xml_log_failure: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -669,6 +674,28 @@ impl QueueManager {
 
     pub(crate) fn xml_log_lock(&self) -> Arc<Mutex<()>> {
         Arc::clone(&self.xml_log_lock)
+    }
+
+    /// Keeps the reason a task's XML records could not be written.
+    ///
+    /// Only the first reason is kept, because the later ones are its
+    /// consequences: once the header cannot be written nothing after it parses.
+    /// A task logger is XML-only (`open_shared_xml` sets no text log), so the
+    /// reason always names the action log.
+    pub(crate) fn note_xml_log_failure(&self, reason: &str) {
+        let Some(path) = self.xml_log_path.lock().ok().and_then(|g| g.clone()) else {
+            return;
+        };
+        if let Ok(mut failure) = self.xml_log_failure.lock() {
+            if failure.is_none() {
+                *failure = Some((path, reason.to_string()));
+            }
+        }
+    }
+
+    /// Takes the pending reason, so it is reported once and not on every list.
+    pub(crate) fn take_xml_log_failure(&self) -> Option<(PathBuf, String)> {
+        self.xml_log_failure.lock().ok().and_then(|mut g| g.take())
     }
 
     pub(crate) fn open_task_logger(&self) -> SessionLogger {
@@ -1115,7 +1142,7 @@ impl QueueManager {
         let progress = self.make_progress_cb(task.id, Arc::clone(&task.cancel_flag));
         let mut logger = self.open_task_logger();
 
-        match &task.job {
+        let result = match &task.job {
             QueueJob::CleanupOnly { .. } => Err("Cleanup-only queue entries cannot be executed.".into()),
             QueueJob::RemoteDownload {
                 session,
@@ -1582,7 +1609,15 @@ impl QueueManager {
                 }
                 result.map(|_| ())
             }
+        };
+        // The row reports the transfer, and a record that could not be written
+        // must not change that: the transfer is what the user asked for and the
+        // log is best-effort. It still has to be handed on, or a queue task's
+        // missing records stay invisible while a GUI operation's are reported.
+        if let Some(reason) = logger.write_failure() {
+            self.note_xml_log_failure(&reason);
         }
+        result
     }
 }
 
@@ -2446,6 +2481,39 @@ async fn delete_remote_tree(
         .remove_dir(remote_path)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod xml_log_reporting {
+    use super::*;
+
+    /// A queue task writes through the same shared logger a GUI operation does,
+    /// so a record it cannot write has to be as visible as one a GUI operation
+    /// cannot write: the queue keeps the reason and hands it over exactly once.
+    #[test]
+    fn a_queue_record_that_cannot_be_written_is_kept_for_the_service_to_report() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A parent that is a regular file: the log directory cannot be created,
+        // so every record the task writes is dropped.
+        std::fs::write(tmp.path().join("blocker"), b"not a directory").unwrap();
+        let queue = QueueManager::new(
+            tokio::sync::broadcast::channel(4).0,
+            Arc::new(linscp_platform::NativeLocalFs::new()),
+        );
+        let broken = tmp.path().join("blocker").join("actions.xml");
+        queue.set_xml_log_path(Some(broken.clone()));
+        assert!(queue.take_xml_log_failure().is_none());
+        let mut logger = queue.open_task_logger();
+        logger.record_mkdir("/somewhere", Ok(()));
+        let reason = logger.write_failure().expect("the logger keeps the reason");
+        queue.note_xml_log_failure(&reason);
+        let (path, reported) = queue
+            .take_xml_log_failure()
+            .expect("the queue hands the reason to the service");
+        assert_eq!(path, broken);
+        assert!(reported.contains("Cannot create XML log directory"), "{reported}");
+        assert!(queue.take_xml_log_failure().is_none(), "a reason is handed over once");
+    }
 }
 
 #[cfg(test)]

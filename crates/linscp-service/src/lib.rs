@@ -209,6 +209,11 @@ pub struct CommanderService {
     config_activity: Arc<tokio::sync::RwLock<()>>,
     queue: queue::QueueManager,
     xml_log_lock: Arc<Mutex<()>>,
+    // The XML log path a dropped record has already been reported for. Every
+    // operation records, so reporting each drop would push real entries out of a
+    // user log that keeps its last 500; one line per configured path is enough
+    // to say the log has a gap and why.
+    xml_log_failure_reported: Arc<Mutex<Option<PathBuf>>>,
     share_export_status: Arc<Mutex<share_export::ShareExportStatus>>,
     share_export_cancel: Arc<std::sync::atomic::AtomicBool>,
     /// Whether the caller that built this service can show a *server-side* window.
@@ -328,6 +333,7 @@ impl CommanderService {
             config_activity: Arc::new(tokio::sync::RwLock::new(())),
             queue,
             xml_log_lock,
+            xml_log_failure_reported: Arc::new(Mutex::new(None)),
             share_export_status: Arc::new(Mutex::new(share_export::ShareExportStatus::default())),
             share_export_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             desktop_spawn_allowed: false,
@@ -436,12 +442,56 @@ impl CommanderService {
                 .flatten()
         };
         let Some(path) = xml_path else { return };
-        let Ok(_guard) = self.xml_log_lock.lock() else { return };
-        if let Ok(mut logger) =
-            linscp_engine::xml_log::SessionLogger::open_append_xml(&path, session_name)
-        {
-            record_fn(&mut logger);
+        let Ok(_guard) = self.xml_log_lock.lock() else {
+            self.report_xml_log_failure(
+                &path,
+                "the log lock is held by a writer that panicked",
+            );
+            return;
+        };
+        match linscp_engine::xml_log::SessionLogger::open_append_xml(&path, session_name) {
+            Ok(mut logger) => {
+                record_fn(&mut logger);
+                // The operation succeeded and stays succeeded: a best-effort
+                // record is not a reason to fail it. What it cannot do is vanish,
+                // because then the log has a gap nobody can explain afterwards.
+                // Finished under the same lock, before the reason is read: the
+                // closing tag is a write like any other, and the drop below would
+                // write it after the last chance to report it.
+                logger.finish();
+                if let Some(reason) = logger.write_failure() {
+                    self.report_xml_log_failure(&path, &reason);
+                }
+            }
+            Err(e) => self.report_xml_log_failure(&path, &e),
         }
+    }
+
+    /// Says in the user log that a session log record was dropped, or that the
+    /// log could not be made private to this user.
+    ///
+    /// This is a report, not an error return: the caller's operation already
+    /// succeeded, and the XML log is not a tamper-proof audit trail - it is a
+    /// best-effort record a local user can edit, truncate or point anywhere, so
+    /// its absence proves nothing about the operation and its presence proves
+    /// only that a write succeeded at the time. See
+    /// `docs/remaining-parity-priorities.md`, which states the same limit for
+    /// anyone reading the log as evidence.
+    fn report_xml_log_failure(&self, path: &Path, reason: &str) {
+        {
+            let Ok(mut reported) = self.xml_log_failure_reported.lock() else { return };
+            if reported.as_deref() == Some(path) {
+                return;
+            }
+            *reported = Some(path.to_path_buf());
+        }
+        self.add_log(
+            &linscp_engine::xml_log::censor_log_reason(&format!(
+                "Session log problem at '{}': {reason}",
+                path.display()
+            )),
+            "error",
+        );
     }
 
     /// Declares that the caller can show a viewer window on this machine, so
@@ -6971,6 +7021,12 @@ impl CommanderService {
 
     fn handle_list_transfers(&self) -> ApiReply {
         let (transfers, paused) = self.queue.snapshot();
+        // Drained here, where the page is already looking and no lock is held:
+        // a queue task's dropped XML record is reported through the same channel
+        // as a direct GUI record, once, whatever the task's own outcome was.
+        if let Some((path, reason)) = self.queue.take_xml_log_failure() {
+            self.report_xml_log_failure(&path, &reason);
+        }
         ApiReply{ status: 200, payload: json!({"transfers": transfers, "paused": paused})}
     }
 
@@ -23789,6 +23845,33 @@ mod tests {
         );
     }
 
+    /// The user-log lines that report a dropped XML record.
+    fn reports(svc: &CommanderService) -> Vec<String> {
+        logs(svc)
+            .iter()
+            .filter(|line| line.contains("Session log problem at"))
+            .cloned()
+            .collect()
+    }
+
+    /// Every line in the user log, as text.
+    fn logs(svc: &CommanderService) -> Vec<String> {
+        let reply = svc.dispatch(ApiEnvelope {
+            method: "GET".into(),
+            path: "/api/logs".into(),
+            body: json!({}),
+        });
+        reply.payload["logs"]
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| entry["text"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     #[test]
     fn queue_and_gui_xml_records_share_a_lock_and_preserve_existing_log() {
         let tmp = tempfile::tempdir().unwrap();
@@ -23820,6 +23903,65 @@ mod tests {
         std::fs::write(&path, b"<session>unfinished").unwrap();
         svc.record_gui_xml_action("gui", |l| l.record_mkdir("/lost", Ok(())));
         assert_eq!(std::fs::read(path).unwrap(), b"<session>unfinished");
+        // ... and the record it refused to append is reported, not dropped
+        // silently: the file being left alone is the safe half of the behaviour,
+        // and saying so is the other half.
+        assert_eq!(reports(&svc).len(), 1, "{:?}", logs(&svc));
+    }
+
+    /// The queue writes its records through the same shared logger, so a task
+    /// whose records were dropped has to reach the user log too - not through
+    /// the task row, whose status reports the transfer and nothing else.
+    #[test]
+    fn a_queue_record_that_cannot_be_written_reaches_the_same_user_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str| ApiEnvelope { method: method.into(), path: path.into(), body: json!({}) };
+        std::fs::write(tmp.path().join("blocker"), b"not a directory").unwrap();
+        let broken = tmp.path().join("blocker").join("actions.xml");
+        svc.queue.set_xml_log_path(Some(broken));
+        let mut logger = svc.queue.open_task_logger();
+        logger.record_mkdir("/somewhere", Ok(()));
+        svc.queue
+            .note_xml_log_failure(&logger.write_failure().expect("a dropped record has a reason"));
+        assert!(reports(&svc).is_empty(), "{:?}", logs(&svc));
+        // Nothing is reported until the page asks for the queue, and then once.
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers")).status, 200);
+        let reported = reports(&svc);
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0].contains("Cannot create XML log directory"), "{reported:?}");
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers")).status, 200);
+        assert_eq!(reports(&svc).len(), 1, "{:?}", reports(&svc));
+    }
+
+    #[test]
+    fn a_gui_record_that_cannot_be_written_is_reported_once_to_the_user_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        // A log path under a regular file cannot be created, so every record is
+        // dropped. The operation still succeeds; the dropping must not be quiet.
+        std::fs::write(tmp.path().join("blocker"), b"not a directory").unwrap();
+        let mut prefs = svc.dispatch(request("GET", "/api/preferences", json!({}))).payload["preferences"].clone();
+        prefs["xml_log_enabled"] = json!(true);
+        prefs["xml_log_path"] = json!("blocker/actions.xml");
+        assert_eq!(svc.dispatch(request("POST", "/api/preferences", json!({"action":"save", "preferences":prefs}))).status, 200);
+        svc.record_gui_xml_action("gui", |l| l.record_mkdir("/direct", Ok(())));
+        let reported = reports(&svc);
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0].contains("Session log problem at"), "{reported:?}");
+        assert!(reported[0].contains("Cannot create XML log directory"), "{reported:?}");
+        // Every operation records, so a broken path would otherwise add a line
+        // per operation until the real entries were pushed out of the log.
+        svc.record_gui_xml_action("gui", |l| l.record_rm("/direct", false, Ok(())));
+        svc.record_gui_xml_action("gui", |l| l.record_mkdir("/again", Ok(())));
+        assert_eq!(reports(&svc).len(), 1, "{:?}", reports(&svc));
+        // The report is an error-level entry, so the page shows it as one.
+        let entries = svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+            .as_array().cloned().unwrap_or_default();
+        assert!(entries.iter().any(|entry| entry["level"] == json!("error")
+            && entry["text"].as_str().is_some_and(|text| text.contains("Session log problem at"))),
+            "{entries:?}");
     }
 
     #[test]
