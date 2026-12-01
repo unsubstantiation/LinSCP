@@ -60,6 +60,10 @@ CASE_SOURCES = {
     "translation-tests": "tools/tests/test_translations.py",
     "platform-conversion": "tools/tests/test_platform_conversion.py",
     "gui-distribution": "tools/tests/test_gui_distribution.py",
+    # The desktop URI smoke's own regressions: they drive the real script
+    # against stand-in desktop tools, so what they prove is the script's
+    # ordering and its refusals, not GIO's behaviour on a runner.
+    "desktop-uri-smoke": "tools/tests/test_desktop_uri_smoke.py",
     "wayland-compatibility": "tools/tests/test_wayland_compatibility.py",
     "backup": "crates/linscp-engine/src/backup.rs",
     # The shared TypeScript bundle every host embeds: the touch shell, the dual

@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Desktop discovery, scheme selection and URI delivery for an installed prefix.
+#
+# The prefix smokes used to launch the installed entry by naming its file
+# (`gio launch <entry> <uri>`), which proves GIO can execute an entry somebody
+# points at. It does not prove what the ledger's rows claim: that the desktop's
+# own database discovers the entry from a prefix that is not on PATH, selects it
+# as the handler for a transfer scheme, and delivers a URL through that
+# selection to the prefix's own executable. This asserts each of those in order,
+# and every failure path prints the facts that separate its causes - which entry
+# was read, what the database said, which process owned the window, and what
+# that process's executable resolved to.
+#
+# It is a headless runner's claim, not a desktop session's: the selection is
+# read from the same XDG database a session reads, but no compositor, file
+# manager or user preference is involved, and the tools are stubbed by
+# tools/tests/test_desktop_uri_smoke.py to prove this script's logic rather than
+# GIO's.
+set -euo pipefail
+
+prefix=${1:?pass the installed prefix}
+label=${2:?pass a label for the logs}
+uri=${LINSCP_URI_SMOKE_URI:-sftp://example.invalid/}
+scheme=${LINSCP_URI_SMOKE_SCHEME:-x-scheme-handler/sftp}
+budget=${LINSCP_URI_SMOKE_BUDGET:-120}
+wm_budget=${LINSCP_URI_SMOKE_WM_BUDGET:-30}
+
+entry=$prefix/share/applications/linscp.desktop
+executable=$prefix/bin/linscp-gui
+
+fail() {
+  echo "::error::[$label] $*" >&2
+  exit 1
+}
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || fail "$1 is not installed, so this claim cannot be made here"
+}
+
+# ---------------------------------------------------------------- the entry
+[[ -f $entry ]] || fail "no desktop entry at $entry"
+[[ -x $executable ]] || fail "the entry's executable $executable is not executable"
+
+exec_line=$(sed -n 's/^Exec=//p' "$entry" | head -n 1)
+[[ -n $exec_line ]] || fail "the entry has no Exec line"
+# GIO checks the first Exec word for existence before expanding field codes, so
+# an entry naming a bare `linscp-gui` only launches while the prefix is on PATH
+# - which is exactly what a custom prefix is not.
+case $exec_line in
+  *"$executable"*) ;;
+  *) fail "Exec does not name the prefix executable: $exec_line" ;;
+esac
+case $exec_line in
+  *%u*) ;;
+  *) fail "Exec takes no URL argument, so a scheme delivery has nowhere to go: $exec_line" ;;
+esac
+case $exec_line in
+  *debian/*|*/DEBIAN/*|*tmp*/debian*)
+    fail "Exec leaked a packaging or staging path: $exec_line" ;;
+esac
+try_line=$(sed -n 's/^TryExec=//p' "$entry" | head -n 1)
+[[ -n $try_line ]] || fail "the entry has no TryExec line"
+case $try_line in
+  /*) ;;
+  *) fail "TryExec is a PATH lookup rather than the prefix executable: $try_line" ;;
+esac
+grep -q "^MimeType=.*$scheme;" "$entry" ||
+  fail "the entry does not advertise $scheme, so the database cannot select it"
+grep -q "^Icon=" "$entry" || fail "the entry has no Icon line"
+
+if command -v desktop-file-validate >/dev/null 2>&1; then
+  desktop-file-validate "$entry" || fail "desktop-file-validate refused $entry"
+fi
+
+# ------------------------------------------- discovery in the desktop's own data
+# An isolated XDG home keeps the runner's own defaults out of the answer, and
+# the prefix joins XDG_DATA_DIRS the way a session's data dirs would.
+xdg_data_home=$(mktemp -d)
+xdg_config_home=$(mktemp -d)
+cleanup() { rm -rf "$xdg_data_home" "$xdg_config_home"; }
+trap cleanup EXIT
+export XDG_DATA_HOME=$xdg_data_home
+export XDG_CONFIG_HOME=$xdg_config_home
+export XDG_DATA_DIRS="$prefix/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+
+need update-desktop-database
+need xdg-mime
+update-desktop-database "$prefix/share/applications" ||
+  fail "update-desktop-database refused $prefix/share/applications"
+cache=$prefix/share/applications/mimeinfo.cache
+[[ -f $cache ]] || fail "no mimeinfo.cache was written for the prefix's applications directory"
+grep -q "^$scheme=.*linscp\.desktop" "$cache" ||
+  fail "the prefix's mimeinfo.cache does not list linscp.desktop for $scheme: $(cat "$cache")"
+
+xdg-mime default linscp.desktop "$scheme" ||
+  fail "the desktop refused to make linscp.desktop the default for $scheme"
+selected=$(xdg-mime query default "$scheme" || true)
+[[ $selected == linscp.desktop ]] ||
+  fail "the desktop selected '$selected' for $scheme, not linscp.desktop"
+echo "[$label] the prefix's entry is discovered and selected for $scheme"
+
+# ------------------------------------------------------- delivery to a window
+# Two deliveries, one attribution each. `gio launch` names the entry; `gio open`
+# does not - it asks the database for the scheme's default, which is the
+# selection asserted above. Both have to end in a visible window owned by a
+# process whose executable is the prefix's own.
+export LINSCP_URI_PREFIX=$prefix LINSCP_URI_LABEL=$label LINSCP_URI_URI=$uri
+export LINSCP_URI_BUDGET=$budget LINSCP_URI_WM_BUDGET=$wm_budget
+export LINSCP_URI_DATA_HOME=$xdg_data_home LINSCP_URI_CONFIG_HOME=$xdg_config_home
+need xvfb-run
+xvfb-run -a bash -euo pipefail <<'LAUNCH'
+prefix=$LINSCP_URI_PREFIX
+label=$LINSCP_URI_LABEL
+uri=$LINSCP_URI_URI
+budget=$LINSCP_URI_BUDGET
+wm_budget=$LINSCP_URI_WM_BUDGET
+executable=$prefix/bin/linscp-gui
+wanted=$(realpath "$executable")
+
+fail() {
+  echo "::error::[$label] $*" >&2
+  exit 1
+}
+
+# What was on the display when a window never appeared, which is the fact the
+# old inline smoke threw away along with the launcher's exit status.
+diagnose() {
+  local how=$1
+  echo "[$label] $how: no LinSCP window within $budget seconds" >&2
+  { xdotool search --name '' getwindowname %@ 2>/dev/null || echo "  (no windows at all)"; } >&2
+  { pgrep -a -f "$executable" || echo "  (no process from $executable)"; } >&2
+  command -v gio >/dev/null 2>&1 && { gio version 2>&1 || true; } >&2
+}
+
+openbox >/dev/null 2>&1 &
+wm=$!
+app_pids=()
+cleanup() {
+  local pid
+  for pid in "${app_pids[@]:-}"; do
+    [[ -n $pid ]] && kill "$pid" 2>/dev/null || true
+  done
+  pkill -f "^$executable" 2>/dev/null || true
+  kill "$wm" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# A window manager that is not up yet leaves the application mapping a window
+# nobody manages, and the poll below then waits for a visible window that never
+# becomes one. Wait for the manager to own the root window instead of sleeping.
+for _ in $(seq 1 "$wm_budget"); do
+  xprop -root _NET_SUPPORTED >/dev/null 2>&1 && break
+  kill -0 "$wm" 2>/dev/null || fail "the window manager exited before managing the screen"
+  sleep 1
+done
+xprop -root _NET_SUPPORTED >/dev/null 2>&1 || fail "the window manager never managed the screen"
+
+attribute() {
+  # $1 names the delivery. The window has to belong to the prefix's executable:
+  # a system-wide install on the runner would otherwise satisfy the name search
+  # and the prefix claim would be unearned.
+  local how=$1 window='' pid='' exe=''
+  for _ in $(seq 1 "$budget"); do
+    window=$(xdotool search --onlyvisible --name '^LinSCP' 2>/dev/null | head -n 1 || true)
+    [[ -n $window ]] && break
+    sleep 1
+  done
+  [[ -n $window ]] || { diagnose "$how"; exit 1; }
+  pid=$(xdotool getwindowpid "$window" 2>/dev/null || true)
+  [[ -n $pid ]] || fail "$how: window $window reports no owning process"
+  exe=$(realpath "/proc/$pid/exe" 2>/dev/null || true)
+  [[ -n $exe ]] || fail "$how: /proc/$pid/exe could not be read, so the window is not attributable"
+  [[ $exe == "$wanted" ]] ||
+    fail "$how: the window belongs to $exe, not the prefix executable $wanted"
+  app_pids+=("$pid")
+  echo "[$label] $how delivered $uri to window $window, pid $pid, $exe"
+}
+
+launch_log=$(mktemp)
+gio launch "$prefix/share/applications/linscp.desktop" "$uri" >"$launch_log" 2>&1 ||
+  { cat "$launch_log" >&2; fail "gio launch of the prefix's entry failed"; }
+attribute "the named entry"
+pkill -f "^$executable" 2>/dev/null || true
+for _ in $(seq 1 30); do
+  xdotool search --onlyvisible --name '^LinSCP' >/dev/null 2>&1 || break
+  sleep 1
+done
+
+gio open "$uri" >"$launch_log" 2>&1 ||
+  { cat "$launch_log" >&2; fail "gio open of $uri failed, so the selected handler did not run"; }
+attribute "the database's selection"
+rm -f "$launch_log"
+LAUNCH
+
+echo "[$label] the prefix install is discovered, selected and delivered: $uri"
