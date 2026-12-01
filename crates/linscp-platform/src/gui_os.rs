@@ -554,17 +554,33 @@ exit 0\n"
             // These directories belong to Dolphin, Files and Nemo. LinSCP protects
             // the definition it writes and never rewrites their permissions.
             write_owner_only_file_atomic(&path, body.as_bytes()).map_err(|e| e.to_string())?;
+            // A file-manager script without the executable bit is a menu entry
+            // that does nothing when it is clicked, and this process exits as soon
+            // as the definitions are written: there is no log to drain and no
+            // second chance, so the refusal travels back in the outcome the action
+            // prints.
             #[cfg(unix)]
-            if executable {
+            let not_executable = if executable {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700));
-            }
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                    .err()
+                    .map(|error| error.to_string())
+            } else {
+                None
+            };
             #[cfg(not(unix))]
-            let _ = executable;
+            let not_executable: Option<String> = {
+                let _ = executable;
+                None
+            };
+            let outcome = if existed { "updated" } else { "installed" }.to_string();
             results.push((
                 manager,
                 path.display().to_string(),
-                if existed { "updated" } else { "installed" }.to_string(),
+                match not_executable {
+                    Some(reason) => format!("{outcome}, but not executable: {reason}"),
+                    None => outcome,
+                },
             ));
         }
         Ok(results)

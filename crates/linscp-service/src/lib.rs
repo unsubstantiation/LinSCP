@@ -515,6 +515,44 @@ impl CommanderService {
     /// caller-supplied credential for the censor to catch - and running a path
     /// through the script tokenizer would eat the backslashes of a UNC stage root,
     /// which is the one thing the user needs to find the file.
+    /// Says in the user log that files arrived without the attributes asked for.
+    ///
+    /// The operation succeeded - the bytes are on disk - so this is not an error
+    /// return, and it is aggregated because a tree download can fail the same way
+    /// on every file it contains: a few paths are named and the rest counted, so
+    /// the reason stays visible without filling the 500-entry ring. It is logged
+    /// at error level because this log has no warning level and the alternative is
+    /// a line the page renders as ordinary news, which is the wrong weight for a
+    /// private key that landed at 0644 or a save that took the executable bit off
+    /// a script. The refusal is reported on the call after the one that hit it,
+    /// because the drain is at the top of the dispatch: the page polls often
+    /// enough that this is immediate in practice.
+    fn report_unapplied_attributes(&self) {
+        let (examples, total) = linscp_platform::terminal::take_unapplied_attributes();
+        if total == 0 {
+            return;
+        }
+        let named = examples
+            .iter()
+            .map(|item| format!("'{}' ({}): {}", item.path.display(), item.attribute, item.reason))
+            .collect::<Vec<String>>()
+            .join("; ");
+        let detail = if total > examples.len() {
+            format!("{named}; and {} more", total - examples.len())
+        } else {
+            named
+        };
+        let files = if total == 1 { "file" } else { "files" };
+        self.add_log(
+            &format!(
+                "Could not apply the requested attributes to {total} {files}: {detail}. \
+                 The files themselves are complete; only the permissions or timestamps asked \
+                 for did not happen."
+            ),
+            "error",
+        );
+    }
+
     fn report_unwiped_secret_material(&self) {
         for (path, reason) in linscp_engine::vault_material::take_unwiped_secret_material() {
             self.add_log(
@@ -691,6 +729,7 @@ impl CommanderService {
         if let Some(error) = self.config_dispatch_error(&req) { return error; }
         self.note_lost_connections();
         self.report_unwiped_secret_material();
+        self.report_unapplied_attributes();
         let method = req.method.to_ascii_uppercase();
         let (raw_path, query_str) = match req.path.split_once('?') {
             Some((p, q)) => (p, q),
@@ -862,6 +901,7 @@ impl CommanderService {
         // permit, avoiding a second read lock while a restore is waiting.
         self.note_lost_connections();
         self.report_unwiped_secret_material();
+        self.report_unapplied_attributes();
         let (method, raw_path) = {
             let m = req.method.to_ascii_uppercase();
             let p = req.path.split('?').next().unwrap_or(&req.path).to_string();
@@ -10162,7 +10202,16 @@ impl CommanderService {
             if let Err(error) = self.local_fs.copy_streamed(&from, &destination) {
                 return api_error(400, error.to_string());
             }
-            let _ = self.local_fs.set_mtime(&destination, src_stat.mtime);
+            // The copy happened either way, and a granted folder has no timestamp
+            // a caller can write, so a refusal is recorded rather than returned -
+            // and the platform's own `UnsupportedUri` is not recorded at all.
+            if let Err(error) = self.local_fs.set_mtime(&destination, src_stat.mtime) {
+                linscp_platform::terminal::note_unapplied_attribute_error(
+                    &destination,
+                    "modification time",
+                    &error,
+                );
+            }
             return ApiReply { status: 200, payload: json!({"success": true, "destination": destination}) };
         }
         let src_meta = match std::fs::symlink_metadata(&from) {
@@ -10187,11 +10236,20 @@ impl CommanderService {
         match self.local_fs.copy_streamed(&from, &destination) {
             Ok(_) => {
                 if let Some(info) = src_ext {
-                    let _ = linscp_platform::terminal::set_local_permissions(
+                    // The copy happened either way, so a mode or a timestamp the
+                    // filesystem will not take is recorded for the log this service
+                    // drains instead of being turned into a failed copy.
+                    linscp_platform::terminal::apply_local_permissions(
                         Path::new(&destination),
                         info.mode & 0o777,
                     );
-                    let _ = self.local_fs.set_mtime(&destination, info.mtime_secs);
+                    if let Err(error) = self.local_fs.set_mtime(&destination, info.mtime_secs) {
+                        linscp_platform::terminal::note_unapplied_attribute_error(
+                            &destination,
+                            "modification time",
+                            &error,
+                        );
+                    }
                 }
                 ApiReply { status: 200, payload: json!({"success": true, "destination": destination}) }
             }
@@ -23975,6 +24033,60 @@ mod tests {
     /// session looks closed either way. So the engine records what it could not
     /// delete and the next call the page makes reports it - once, as an error,
     /// naming the file, because the user has to delete it themselves.
+    /// A file that arrives without the permissions or the timestamp asked for is
+    /// not a failed transfer, so it is said once - with the reason, the file and
+    /// how many - rather than turning the operation into an error the user would
+    /// answer by fetching a file they already have.
+    #[test]
+    fn attributes_that_could_not_be_applied_are_reported_once_with_a_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let marker = "linscp-attribute-report-marker";
+        let reports = || {
+            svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+                .as_array().cloned().unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry["text"].as_str().is_some_and(|text| text.contains(marker)))
+                .collect::<Vec<Value>>()
+        };
+        // Drained first so this case's own batch is what the report names: the slot
+        // is process-wide and the service's cases run in parallel.
+        let _ = linscp_platform::terminal::take_unapplied_attributes();
+        let downloaded_key = tmp.path().join(marker).join("id_rsa");
+        linscp_platform::terminal::note_unapplied_attribute(
+            &downloaded_key,
+            "permissions 0600",
+            "Permission denied (os error 13)",
+        );
+        for index in 0..6 {
+            linscp_platform::terminal::note_unapplied_attribute(
+                &tmp.path().join(marker).join(format!("tree-{index}.bin")),
+                "permissions 0644",
+                "Read-only file system (os error 30)",
+            );
+        }
+        // Any call at all drains it, so a page that is polling anything says it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        let reported = reports();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0]["level"] == json!("error"), "{reported:?}");
+        let text = reported[0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("id_rsa"), "{text}");
+        assert!(text.contains("permissions 0600"), "{text}");
+        assert!(text.contains("Permission denied"), "{text}");
+        // Named examples are bounded and the rest are counted, so a tree that fails
+        // the same way on every file cannot fill the log with identical lines.
+        assert!(text.contains("more"), "{text}");
+        assert!(!text.contains("tree-5"), "{text}");
+        // The files are not called a failure: the user has them.
+        assert!(text.contains("complete"), "{text}");
+        // One line per batch, not one per call the page makes.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
+        assert_eq!(reports().len(), 1, "{:?}", reports());
+    }
+
     #[test]
     fn a_leftover_decrypted_key_is_reported_once_in_the_user_log() {
         let tmp = tempfile::tempdir().unwrap();

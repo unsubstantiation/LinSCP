@@ -6,6 +6,7 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -770,6 +771,102 @@ pub fn set_local_file_times(path: &Path, atime: i64, mtime: i64) -> Result<(), P
     Ok(())
 }
 
+/// One attribute a filesystem refused to apply to a file that is already there.
+///
+/// The file itself is complete. A download that lands with the wrong mode, or a
+/// copy whose timestamp did not move, is not a failed transfer, and reporting it
+/// as one would send the user to fetch a file they already have - so the refusal
+/// is recorded here instead of being returned as an error, and the host says it
+/// as a warning in whatever channel the user actually reads.
+pub struct UnappliedAttribute {
+    pub path: PathBuf,
+    /// What was asked for, as the caller asked for it: `permissions 0600`,
+    /// `modification time`.
+    pub attribute: String,
+    /// The operating system's own reason.
+    pub reason: String,
+}
+
+/// How many refusals one report names.
+///
+/// A tree download can fail the same way ten thousand times and the application
+/// log is a ring, so naming a few and counting the rest keeps a reason visible
+/// without pushing out everything else the user asked the log for.
+const UNAPPLIED_EXAMPLE_LIMIT: usize = 4;
+
+/// Refusals this process has not reported yet, and how many there were in all.
+///
+/// Process-wide because the calls that fail are deep inside a transfer, many
+/// frames from anything that can show a message, and because both the engine's
+/// download path and the host's own copy and save paths have to reach the same
+/// report.
+static UNAPPLIED_ATTRIBUTES: Mutex<(Vec<UnappliedAttribute>, usize)> = Mutex::new((Vec::new(), 0));
+
+/// Records an attribute that could not be applied.
+///
+/// Public because a host that applies attributes through its own filesystem
+/// abstraction - a granted Android folder, a streamed copy - has the same
+/// refusal to report and no other channel to report it through.
+pub fn note_unapplied_attribute(path: &Path, attribute: &str, reason: &str) {
+    let mut slot = UNAPPLIED_ATTRIBUTES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    slot.1 += 1;
+    if slot.0.len() < UNAPPLIED_EXAMPLE_LIMIT {
+        slot.0.push(UnappliedAttribute {
+            path: path.to_path_buf(),
+            attribute: attribute.to_string(),
+            reason: reason.to_string(),
+        });
+    }
+}
+
+/// Takes every recorded refusal with the total count, and empties the slot.
+///
+/// The count can be larger than the list: only `UNAPPLIED_EXAMPLE_LIMIT` examples
+/// are kept, and the total is what makes "and 412 more" honest.
+pub fn take_unapplied_attributes() -> (Vec<UnappliedAttribute>, usize) {
+    std::mem::take(
+        &mut *UNAPPLIED_ATTRIBUTES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
+}
+
+/// Records a refusal from a filesystem abstraction, unless the platform has no
+/// such concept at all.
+///
+/// A granted Android folder has no POSIX mode and no timestamp the caller can
+/// write, and `PlatformError::UnsupportedUri` is the platform saying so rather
+/// than a failure: reporting that as one would tell the user something broke
+/// when the thing they asked for does not exist there, on every file of every
+/// transfer into that folder.
+pub fn note_unapplied_attribute_error(path: &str, attribute: &str, error: &PlatformError) {
+    if matches!(error, PlatformError::UnsupportedUri(_)) {
+        return;
+    }
+    note_unapplied_attribute(Path::new(path), attribute, &error.to_string());
+}
+
+/// Applies `mode` to a file that is already written, recording a refusal.
+///
+/// For the callers that ask for the server's own mode or a preset's, where the
+/// alternative was a discarded `Result` and a file that silently did not have
+/// the permissions the user asked for - a private key downloaded as 0644, or a
+/// script that lost the executable bit an editor's save replaced.
+pub fn apply_local_permissions(path: &Path, mode: u32) {
+    if let Err(error) = set_local_permissions(path, mode) {
+        note_unapplied_attribute(path, &format!("permissions {:04o}", mode & 0o7777), &error.to_string());
+    }
+}
+
+/// Applies timestamps to a file that is already written, recording a refusal.
+pub fn apply_local_file_times(path: &Path, atime: i64, mtime: i64) {
+    if let Err(error) = set_local_file_times(path, atime, mtime) {
+        note_unapplied_attribute(path, "modification time", &error.to_string());
+    }
+}
+
 fn civil_from_days(z: i64) -> (i32, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -1381,6 +1478,59 @@ pub fn spawn_proxy_command_stream(
         stdout,
         stdin,
     }))
+}
+
+#[cfg(test)]
+mod attribute_reporting_tests {
+    /// A file that is already written can still refuse the mode or the timestamp
+    /// asked for, and the transfer must not be called a failure for it. So the
+    /// refusal is recorded with the attribute and the operating system's reason,
+    /// a few examples are kept and the rest counted, and taking them empties the
+    /// slot so one report covers one batch.
+    ///
+    /// A missing file is the refusal this can provoke on every host: `set_permissions`
+    /// and `set_times` both answer `NotFound`, which for a file that was just
+    /// downloaded is not a benign case at all - something else took it.
+    #[test]
+    fn an_attribute_that_cannot_be_applied_is_recorded_counted_and_drained() {
+        // This case is the only recorder in this test binary, so the counts are
+        // its own; draining first keeps a leftover from an earlier case out of them.
+        super::take_unapplied_attributes();
+        let missing = std::env::temp_dir()
+            .join(format!("linscp-unapplied-{}", std::process::id()))
+            .join("never-written.key");
+        super::apply_local_permissions(&missing, 0o600);
+        super::apply_local_file_times(&missing, 1_700_000_000, 1_700_000_000);
+        // A tree whose every file refuses the same way must not become a wall of
+        // identical lines in a 500-entry log.
+        for index in 0..8 {
+            super::note_unapplied_attribute(
+                &missing.with_file_name(format!("tree-{index}.bin")),
+                "permissions 0644",
+                "Read-only file system (os error 30)",
+            );
+        }
+
+        let (examples, total) = super::take_unapplied_attributes();
+        assert_eq!(total, 10, "{examples:?}");
+        assert_eq!(examples.len(), super::UNAPPLIED_EXAMPLE_LIMIT, "{examples:?}");
+        let attributes = examples
+            .iter()
+            .filter(|item| item.path == missing)
+            .map(|item| (item.attribute.clone(), item.reason.is_empty()))
+            .collect::<Vec<(String, bool)>>();
+        assert!(
+            attributes.iter().any(|(attribute, empty)| attribute == "permissions 0600" && !empty),
+            "{attributes:?}"
+        );
+        assert!(
+            attributes.iter().any(|(attribute, _)| attribute == "modification time"),
+            "{attributes:?}"
+        );
+        // Taking the record is what keeps the report to one line per batch.
+        let (_, total_after) = super::take_unapplied_attributes();
+        assert_eq!(total_after, 0, "taking the slot did not empty it");
+    }
 }
 
 #[cfg(test)]

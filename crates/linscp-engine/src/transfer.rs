@@ -8,7 +8,7 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 use linscp_crypto::digests::sha256_hex;
 use linscp_platform::terminal::{
-    is_interrupted, set_local_file_times, set_local_permissions, stat_local_path,
+    apply_local_file_times, apply_local_permissions, is_interrupted, stat_local_path,
 };
 use linscp_platform::{saf_document_too_large, LocalFs, MAX_SAF_DOCUMENT_BYTES};
 use linscp_proto::{ProgressCallback, RemoteSession, TransferRequest};
@@ -877,21 +877,28 @@ pub async fn download_single_file(
     Ok(true)
 }
 
+/// Asks the filesystem for the attributes a download was supposed to have.
+///
+/// A refusal is recorded for the host to report rather than returned, because the
+/// bytes are already on disk and the transfer did happen: failing it would tell
+/// the user to fetch a file they have, and staying silent would leave a private
+/// key at 0644 or a preserved timestamp unmoved with nothing anywhere to say so.
+/// `linscp_platform::terminal::take_unapplied_attributes` is what a host drains.
 fn apply_downloaded_attrs(local_dest: &Path, info: &FileEntry, flags: &TransferFlags) {
     match flags.permissions {
         PresetPermissions::Off => {}
         PresetPermissions::FromFile => {
             let mode = mode_from_permissions_str(&info.permissions);
             if mode != 0 {
-                let _ = set_local_permissions(local_dest, mode);
+                apply_local_permissions(local_dest, mode);
             }
         }
         PresetPermissions::Mode(m) => {
-            let _ = set_local_permissions(local_dest, m);
+            apply_local_permissions(local_dest, m);
         }
     }
     if flags.preserve_time && info.mtime > 0 {
-        let _ = set_local_file_times(local_dest, info.mtime, info.mtime);
+        apply_local_file_times(local_dest, info.mtime, info.mtime);
     }
 }
 
@@ -1400,7 +1407,7 @@ pub async fn download_directory_recursive(
             ))
             .await?;
             if flags.preserve_time && flags.preserve_time_dirs && entry.mtime > 0 {
-                let _ = set_local_file_times(&child_local, entry.mtime, entry.mtime);
+                apply_local_file_times(&child_local, entry.mtime, entry.mtime);
             }
         } else if download_single_file(
             session,
@@ -1419,7 +1426,7 @@ pub async fn download_directory_recursive(
     if rel_prefix.is_empty() && flags.preserve_time && flags.preserve_time_dirs {
         if let Ok(Some(st)) = session.stat(remote_dir).await {
             if st.mtime > 0 {
-                let _ = set_local_file_times(local_dir, st.mtime, st.mtime);
+                apply_local_file_times(local_dir, st.mtime, st.mtime);
             }
         }
     }
@@ -1579,7 +1586,7 @@ pub fn stage_saf_upload_source(
             return Err(saf_document_too_large(&name, info.size));
         }
         fs.stage_to_file(uri, &root).map_err(|e| format!("Cannot stage '{uri}' for upload: {e}"))?;
-        let _ = set_local_file_times(&root, info.mtime, info.mtime);
+        apply_local_file_times(&root, info.mtime, info.mtime);
     }
     Ok(SafUploadStage { _guard: guard, root })
 }
@@ -1608,11 +1615,11 @@ fn stage_saf_tree(
                 return Err(saf_document_too_large(&child.name, info.size));
             }
             fs.stage_to_file(&from, &to).map_err(|e| format!("Cannot stage '{from}' for upload: {e}"))?;
-            let _ = set_local_file_times(&to, info.mtime, info.mtime);
+            apply_local_file_times(&to, info.mtime, info.mtime);
         }
     }
     let mtime = fs.stat(uri).map_err(|e| format!("Cannot inspect '{uri}': {e}"))?.mtime;
-    let _ = set_local_file_times(stage, mtime, mtime);
+    apply_local_file_times(stage, mtime, mtime);
     Ok(())
 }
 

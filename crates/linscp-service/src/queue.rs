@@ -27,7 +27,7 @@ use linscp_engine::xml_log::SessionLogger;
 use linscp_platform::gui_os::create_local_symlink;
 use linscp_platform::{saf_document_too_large, LocalFs, MAX_SAF_DOCUMENT_BYTES};
 use linscp_platform::terminal::{
-    clear_interrupted, is_interrupted, set_local_file_times, set_local_permissions,
+    apply_local_file_times, apply_local_permissions, clear_interrupted, is_interrupted,
 };
 use linscp_proto::{ProgressCallback, RemoteSession};
 use linscp_types::{ProtocolScheme, TransferMode};
@@ -275,7 +275,7 @@ fn merge_staged_local_tree(
     if preserve_time_dirs {
         if let Ok(ext) = linscp_platform::gui_os::stat_extended(stage) {
             if ext.mtime_secs > 0 {
-                let _ = set_local_file_times(target, ext.mtime_secs, ext.mtime_secs);
+                apply_local_file_times(target, ext.mtime_secs, ext.mtime_secs);
             }
         }
     }
@@ -364,26 +364,30 @@ async fn download_staged_remote_tree(
         }
     }
     if flags.preserve_time && flags.preserve_time_dirs && entry.mtime > 0 {
-        let _ = set_local_file_times(local, entry.mtime, entry.mtime);
+        apply_local_file_times(local, entry.mtime, entry.mtime);
     }
     Ok(())
 }
 
+/// The queue's own copy of the engine's attribute step, for the files it stages
+/// and converts itself. A refusal is recorded rather than returned for the same
+/// reason: the file is there, and a mode or a timestamp that did not stick is a
+/// warning the host reports, not a failed task.
 fn apply_local_flags_attrs(local_dest: &Path, info: &linscp_types::FileEntry, flags: &TransferFlags) {
     match flags.permissions {
         PresetPermissions::Off => {}
         PresetPermissions::FromFile => {
             let mode = mode_from_permissions_str(&info.permissions);
             if mode != 0 {
-                let _ = set_local_permissions(local_dest, mode);
+                apply_local_permissions(local_dest, mode);
             }
         }
         PresetPermissions::Mode(m) => {
-            let _ = set_local_permissions(local_dest, m);
+            apply_local_permissions(local_dest, m);
         }
     }
     if flags.preserve_time && info.mtime > 0 {
-        let _ = set_local_file_times(local_dest, info.mtime, info.mtime);
+        apply_local_file_times(local_dest, info.mtime, info.mtime);
     }
 }
 
@@ -430,8 +434,8 @@ async fn upload_staged_or_binary_file(
         std::fs::write(&stage_file, &converted)
             .map_err(|e| format!("Cannot stage converted file: {e}"))?;
         if let Ok(ext) = linscp_platform::gui_os::stat_extended(local_src) {
-            let _ = set_local_permissions(&stage_file, ext.mode);
-            let _ = set_local_file_times(&stage_file, ext.mtime_secs, ext.mtime_secs);
+            apply_local_permissions(&stage_file, ext.mode);
+            apply_local_file_times(&stage_file, ext.mtime_secs, ext.mtime_secs);
         }
         let mut bin_flags = flags.clone();
         bin_flags.transfer_mode = TransferMode::Binary;
@@ -1869,7 +1873,7 @@ fn local_copy_recursive_with_flags(
         if flags.preserve_time && flags.preserve_time_dirs {
             if let Ok(src_ext) = linscp_platform::gui_os::stat_extended(source) {
                 if src_ext.mtime_secs > 0 {
-                    let _ = set_local_file_times(target, src_ext.mtime_secs, src_ext.mtime_secs);
+                    apply_local_file_times(target, src_ext.mtime_secs, src_ext.mtime_secs);
                 }
             }
         }
@@ -1888,12 +1892,12 @@ fn local_copy_recursive_with_flags(
     let bytes_before = *copied;
     local_copy_recursive(source, target, policy, cancel, copied, total, progress)?;
     if let PresetPermissions::Mode(mode) = flags.permissions {
-        let _ = set_local_permissions(target, mode);
+        apply_local_permissions(target, mode);
     }
     if !flags.preserve_time {
         if let Ok(now_secs) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             let now = now_secs.as_secs() as i64;
-            let _ = set_local_file_times(target, now, now);
+            apply_local_file_times(target, now, now);
         }
     }
     if let Some(kb) = flags.speed_kbytes_per_sec.filter(|&s| s > 0) {
@@ -2041,8 +2045,8 @@ fn local_copy_recursive(
         drop(writer);
 
         if let Ok(ext) = linscp_platform::gui_os::stat_extended(source) {
-            let _ = set_local_permissions(&tmp_path, ext.mode);
-            let _ = set_local_file_times(&tmp_path, ext.mtime_secs, ext.mtime_secs);
+            apply_local_permissions(&tmp_path, ext.mode);
+            apply_local_file_times(&tmp_path, ext.mtime_secs, ext.mtime_secs);
         }
         if policy == ConflictPolicy::Ask || policy == ConflictPolicy::Skip || policy == ConflictPolicy::Rename {
             // Publish without replacing a destination created after preflight.

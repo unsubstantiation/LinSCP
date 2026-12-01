@@ -1702,7 +1702,17 @@ impl RemoteSession for LocalSyncSession {
                 .map_err(|e| ProtoError::Transport(e.to_string()))?;
             if opts.preserve_time {
                 if let Some(mt) = opts.mtime {
-                    let _ = self.local_fs.set_mtime(&target, mt);
+                    // The document is published either way. On a granted Android
+                    // folder there is no timestamp a caller can write, and the
+                    // platform says so with `UnsupportedUri`, which the recorder
+                    // does not treat as a failure.
+                    if let Err(error) = self.local_fs.set_mtime(&target, mt) {
+                        linscp_platform::terminal::note_unapplied_attribute_error(
+                            &target,
+                            "modification time",
+                            &error,
+                        );
+                    }
                 }
             }
             return Ok(written);
@@ -1764,12 +1774,29 @@ impl RemoteSession for LocalSyncSession {
             .await
             .map_err(|e| ProtoError::Transport(e.to_string()))?;
         drop(out);
+        // Recorded rather than returned: the bytes are flushed and this file did
+        // sync, so a mode or a timestamp the filesystem will not take is a warning
+        // about the file, not a failed synchronization. A granted Android folder
+        // has neither concept, and the platform says so with `UnsupportedUri`,
+        // which the recorder deliberately does not treat as a failure.
         if let Some(mode) = opts.permissions {
-            let _ = self.local_fs.set_permissions_mode(&target, mode);
+            if let Err(error) = self.local_fs.set_permissions_mode(&target, mode) {
+                linscp_platform::terminal::note_unapplied_attribute_error(
+                    &target,
+                    &format!("permissions {mode:04o}"),
+                    &error,
+                );
+            }
         }
         if opts.preserve_time {
             if let Some(mt) = opts.mtime {
-                let _ = self.local_fs.set_mtime(&target, mt);
+                if let Err(error) = self.local_fs.set_mtime(&target, mt) {
+                    linscp_platform::terminal::note_unapplied_attribute_error(
+                        &target,
+                        "modification time",
+                        &error,
+                    );
+                }
             }
         }
         Ok(written)

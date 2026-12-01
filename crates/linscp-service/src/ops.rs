@@ -11,7 +11,7 @@ use linscp_engine::filemask::{join_remote_path, mode_from_permissions_str, FileM
 use linscp_engine::transfer::{upload_single_file, TransferFlags};
 use linscp_engine::xml_log::SessionLogger;
 use linscp_platform::gui_os::{create_local_symlink, format_listing_date, stat_extended};
-use linscp_platform::terminal::set_local_permissions;
+use linscp_platform::terminal::{apply_local_permissions, set_local_permissions};
 use linscp_platform::{create_private_dir, write_private_file_atomic, LocalFs};
 use linscp_proto::ssh::extract_openssh_public_key_line;
 use linscp_proto::{download_bytes, RemoteSession, TransferRequest};
@@ -283,13 +283,19 @@ pub fn write_local_text_file_encoded(
         drop(f);
         if let Some(ref info) = existing {
             if (info.mode & 0o200) != 0 {
-                let _ = set_local_permissions(&tmp, info.mode);
+                // Recorded rather than returned: the replacement below is what the
+                // user asked for, and a mode that could not be carried over is a
+                // warning about the saved file, not a failed save.
+                apply_local_permissions(&tmp, info.mode);
             }
         }
         linscp_platform::atomic_replace_file(&tmp, path).map_err(|e| e.to_string())?;
         if let Some(ref info) = existing {
             if (info.mode & 0o200) == 0 {
-                let _ = set_local_permissions(path, info.mode);
+                // The writable bit is restored after the replacement, so a refusal
+                // here leaves the file read-only: an editor that saved a script
+                // would have taken the executable bit with it.
+                apply_local_permissions(path, info.mode);
             }
         }
         Ok(())
