@@ -168,7 +168,13 @@ impl StageDirectory {
 
 impl Drop for StageDirectory {
     fn drop(&mut self) {
-        if let Ok(_coordinator) = coordinator(&self.root) {
+        // Removing the material needs no coordination, and gating it on the
+        // coordinator meant a coordinator that could not be taken left the
+        // decrypted key material on disk and reported nothing at all - the report
+        // was inside the same block. This stage's own ownership lock is still
+        // held here, so no recovery scan and no new owner can be looking at this
+        // directory; coordination only ever guarded the lock file's deletion.
+        {
             let removal = std::fs::remove_dir_all(&self.dir);
             if let Err(error) = &removal {
                 // The directory is where the decrypted material was written, so a
@@ -185,11 +191,20 @@ impl Drop for StageDirectory {
                     note_unwiped_material(&self.dir, error);
                 }
             }
-            let removed = removal.is_ok() || !self.dir.exists();
-            // Windows cannot unlink an open lock file. Coordination prevents a
-            // new owner or cleanup scan between releasing and deleting it.
-            drop(self.owner.take());
-            if removed { let _ = std::fs::remove_file(&self.lock_path); }
+        }
+        let removed = !self.dir.exists();
+        // Windows cannot unlink an open lock file. Coordination prevents a
+        // new owner or cleanup scan between releasing and deleting it.
+        let coordinator_lock = coordinator(&self.root).ok();
+        drop(self.owner.take());
+        if removed {
+            // Without a coordinator the empty lock file stays, and
+            // `recover_abandoned_vault_material` takes it on its next pass: it
+            // holds no material by then, so there is nothing a user has to hear
+            // about, and a line in the log for it would be noise.
+            if let Some(_coordinator) = coordinator_lock {
+                let _ = std::fs::remove_file(&self.lock_path);
+            }
         }
     }
 }
@@ -453,5 +468,41 @@ mod stage_tests {
         assert!(legacy.exists());
         drop(live);
         assert!(!stage_root(root.path()).read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("stage-")));
+    }
+
+    /// A coordinator that cannot be taken decides nothing about the material.
+    ///
+    /// The removal used to sit inside the coordinator's `if let Ok(..)`, so a root
+    /// the coordinator could not use left the decrypted key on disk and said
+    /// nothing at all - the report was inside the same block. The root is
+    /// retargeted under a regular file because a runner cannot make the real one
+    /// unreadable, and `create_private_dir` under a file fails the same way on
+    /// every host, with no symlink privilege and no second user. What survives is
+    /// the empty lock file, which the next recovery pass takes; that is asserted
+    /// too, because "it self-heals" is the whole reason leaving it is not reported.
+    ///
+    /// This case does not touch the unwiped-material slot: the slot is
+    /// process-wide, and draining it here could take the entry
+    /// `material_that_cannot_be_removed_is_kept_for_the_service_to_report` is
+    /// about to assert on. That a removed stage records nothing is structural -
+    /// the report is inside the removal's `Err` arm.
+    #[test]
+    fn a_stage_dropped_without_a_coordinator_still_removes_its_material() {
+        let root = tempfile::tempdir().unwrap();
+        let mut stage = StageDirectory::create(root.path()).unwrap();
+        std::fs::write(stage.dir.join("secret"), b"decrypted").unwrap();
+        let dir = stage.dir.clone();
+        let lock = stage.lock_path.clone();
+        let blocker = root.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        stage.root = blocker.join("unlocked-keys");
+        drop(stage);
+        assert!(
+            !dir.exists(),
+            "the decrypted material survived a coordinator that could not be taken"
+        );
+        assert!(lock.exists(), "the lock was unlinked without the coordination that guards it");
+        recover_abandoned_vault_material(root.path()).unwrap();
+        assert!(!lock.exists(), "recovery left a coordinator-less stage's lock behind");
     }
 }
