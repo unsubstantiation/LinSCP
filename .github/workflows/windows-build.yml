@@ -57,6 +57,31 @@ jobs:
         shell: bash
         run: python tools/run_cargo_ci.py python -m unittest discover -s tools/tests -p 'test_*.py'
 
+      - name: Record whether this runner can create a symbolic link
+        shell: pwsh
+        run: |
+          # gui.local-symlink asks for a Windows run proving link creation in a
+          # plain directory, and the Rust suite cannot answer it: the one Windows
+          # case that touches symlinks tolerates os error 1314, because the link
+          # is only a fixture for the directory sync it tests - so a runner
+          # without the privilege passes silently and nobody learns which way it
+          # went. This reports the answer as an annotation either way, and cannot
+          # fail the job. It probes the runner, not the product's own
+          # create_local_symlink, which stays unproven on Windows.
+          $target = Join-Path $env:RUNNER_TEMP "linscp-symlink-probe-target"
+          $link = Join-Path $env:RUNNER_TEMP "linscp-symlink-probe-link"
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          Remove-Item -LiteralPath $link -Force -Recurse -ErrorAction SilentlyContinue
+          try {
+            New-Item -ItemType SymbolicLink -Path $link -Target $target -ErrorAction Stop | Out-Null
+            $reads = (Get-Item -LiteralPath $link).Target
+            Write-Output "::notice::this Windows runner created a directory symbolic link in a plain directory, and it reads back as $reads"
+          } catch {
+            Write-Output "::notice::this Windows runner refused a directory symbolic link in a plain directory: $($_.Exception.Message)"
+          }
+          Remove-Item -LiteralPath $link -Force -Recurse -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath $target -Force -Recurse -ErrorAction SilentlyContinue
+
       - name: Build the portable Tauri application
         shell: bash
         run: python tools/run_cargo_ci.py cargo build --release -p linscp-tauri --features native-shell

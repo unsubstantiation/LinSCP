@@ -336,6 +336,31 @@ if not gio.g_app_info_launch_uris(app, uris, None, ctypes.byref(error)):
         for name in ('sendTerminalBytes', 'openTerminalInPage', 'bootTerminalWindow'):
             self.assertIn(name, declared)
 
+    def test_the_windows_job_reports_whether_it_can_create_a_symlink(self):
+        """gui.local-symlink's Windows question has to be answerable by a run.
+
+        The Rust suite cannot answer it: `directory_sync_refuses_directory_
+        symlinks_when_supported` tolerates os error 1314 because the link is a
+        fixture for the sync it tests, so a runner without the privilege passes
+        and reports nothing. The probe step answers it as an annotation instead,
+        on both paths, and this pins that it exists, that it cannot fail the job,
+        and that it does not claim to have tested the product's own function.
+        """
+        workflow = (ROOT / '.github/workflows/windows-build.yml').read_text(encoding='utf-8')
+        step = workflow.split('- name: Record whether this runner can create a symbolic link')[1]
+        step = step.split('- name:')[0]
+        self.assertIn('shell: pwsh', step)
+        self.assertIn('New-Item -ItemType SymbolicLink', step)
+        self.assertIn('-ErrorAction Stop', step, 'a refusal has to reach the catch')
+        self.assertEqual(step.count('::notice::'), 2, 'both outcomes are reported')
+        self.assertIn('refused a directory symbolic link', step)
+        self.assertIn('try {', step)
+        self.assertIn('} catch {', step)
+        self.assertNotIn('exit 1', step, 'a runner fact is not a build failure')
+        self.assertIn('create_local_symlink, which stays unproven', step,
+                      'the probe must not read as evidence about the product function')
+
+
 
 if __name__ == '__main__':
     unittest.main()
