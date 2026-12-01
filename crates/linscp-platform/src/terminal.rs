@@ -42,13 +42,20 @@ unsafe extern "system" fn windows_ctrl_handler(ctrl_type: u32) -> i32 {
 /// Restores `SIG_DFL` on `SIGINT` / `SIGTERM` if a parent supervisor process
 /// spawned `linscp` with `SIG_IGN`, while keeping fatal default termination
 /// active for ordinary commands and transfers.
-pub fn ensure_default_sigint() {
+///
+/// Returns one sentence per disposition that could not be restored. They cannot
+/// be reported from here - this runs before any output channel exists - so the
+/// caller decides where they belong.
+pub fn ensure_default_sigint() -> Vec<String> {
     INTERRUPTED.store(false, Ordering::SeqCst);
+    // Windows inherits no ignored disposition to reset, so this stays empty there.
+    #[allow(unused_mut)]
+    let mut problems: Vec<String> = Vec::new();
     #[cfg(unix)]
     // SAFETY: Queries current signal dispositions with `sigaction` and resets
     // `SIG_IGN` to `SIG_DFL` using valid zeroed `sigaction` structs.
     unsafe {
-        for sig in [libc::SIGINT, libc::SIGTERM] {
+        for (sig, name) in [(libc::SIGINT, "SIGINT"), (libc::SIGTERM, "SIGTERM")] {
             let mut old: libc::sigaction = std::mem::zeroed();
             if libc::sigaction(sig, std::ptr::null(), &mut old) == 0
                 && old.sa_sigaction == libc::SIG_IGN
@@ -56,22 +63,41 @@ pub fn ensure_default_sigint() {
                 let mut dfl: libc::sigaction = std::mem::zeroed();
                 dfl.sa_sigaction = libc::SIG_DFL;
                 libc::sigemptyset(&mut dfl.sa_mask);
-                let _ = libc::sigaction(sig, &dfl, std::ptr::null_mut());
+                if libc::sigaction(sig, &dfl, std::ptr::null_mut()) != 0 {
+                    problems.push(format!(
+                        "{name} is ignored by this process and could not be reset to its \
+                         default action ({}), so it will not terminate linscp.",
+                        last_os_problem()
+                    ));
+                }
             }
         }
         let mut sa_winch: libc::sigaction = std::mem::zeroed();
         sa_winch.sa_sigaction = handle_winch_signal as *const () as libc::sighandler_t;
         libc::sigemptyset(&mut sa_winch.sa_mask);
         sa_winch.sa_flags = libc::SA_RESTART;
-        let _ = libc::sigaction(libc::SIGWINCH, &sa_winch, std::ptr::null_mut());
+        if libc::sigaction(libc::SIGWINCH, &sa_winch, std::ptr::null_mut()) != 0 {
+            problems.push(format!(
+                "Terminal size changes will not be noticed ({}).",
+                last_os_problem()
+            ));
+        }
     }
+    problems
 }
 
 /// Installs process-wide `SIGINT` / `SIGTERM` (and `SIGWINCH` on Unix,
 /// `SetConsoleCtrlHandler` on Windows) handlers for long-running watch loops
 /// (`keepuptodate`, `edit -monitor`), explicitly overriding any inherited `SIG_IGN`.
-pub fn install_cli_signal_handlers() {
+///
+/// Returns one sentence per handler that could not be installed; empty means
+/// every handler is in place. Callers must not drop these: a watch loop that
+/// runs without interrupt handling looks exactly like one that runs with it, so
+/// the user only finds out when Ctrl+C does nothing and the loop has to be
+/// killed from another terminal.
+pub fn install_cli_signal_handlers() -> Vec<String> {
     INTERRUPTED.store(false, Ordering::SeqCst);
+    let mut problems: Vec<String> = Vec::new();
     #[cfg(unix)]
     // SAFETY: Zeroed `sigaction` with async-signal-safe `AtomicBool::store`
     // handlers and `SA_RESTART` is valid across all POSIX targets.
@@ -80,47 +106,102 @@ pub fn install_cli_signal_handlers() {
         sa_int.sa_sigaction = handle_interrupt_signal as *const () as libc::sighandler_t;
         libc::sigemptyset(&mut sa_int.sa_mask);
         sa_int.sa_flags = libc::SA_RESTART;
-        let _ = libc::sigaction(libc::SIGINT, &sa_int, std::ptr::null_mut());
-        let _ = libc::sigaction(libc::SIGTERM, &sa_int, std::ptr::null_mut());
+        for (sig, name, key) in [
+            (libc::SIGINT, "SIGINT", "Ctrl+C"),
+            (libc::SIGTERM, "SIGTERM", "a stop request"),
+        ] {
+            if libc::sigaction(sig, &sa_int, std::ptr::null_mut()) != 0 {
+                problems.push(format!(
+                    "{name} could not be handled ({}), so {key} will not stop the watch loop.",
+                    last_os_problem()
+                ));
+            }
+        }
 
         let mut sa_winch: libc::sigaction = std::mem::zeroed();
         sa_winch.sa_sigaction = handle_winch_signal as *const () as libc::sighandler_t;
         libc::sigemptyset(&mut sa_winch.sa_mask);
         sa_winch.sa_flags = libc::SA_RESTART;
-        let _ = libc::sigaction(libc::SIGWINCH, &sa_winch, std::ptr::null_mut());
+        if libc::sigaction(libc::SIGWINCH, &sa_winch, std::ptr::null_mut()) != 0 {
+            problems.push(format!(
+                "Terminal size changes will not be noticed ({}).",
+                last_os_problem()
+            ));
+        }
     }
 
     #[cfg(windows)]
     // SAFETY: Registers a `system` ABI console control callback for watch loops.
     unsafe {
-        let _ = windows_sys::Win32::System::Console::SetConsoleCtrlHandler(
+        if windows_sys::Win32::System::Console::SetConsoleCtrlHandler(
             Some(windows_ctrl_handler),
             1,
-        );
+        ) == 0
+        {
+            problems.push(format!(
+                "Console control events could not be handled ({}), so Ctrl+C and Ctrl+Break \
+                 will not stop the watch loop. Registering a console control handler needs an \
+                 interactive console session.",
+                last_os_problem()
+            ));
+        }
     }
+    problems
 }
 
 /// Restores default `SIGINT` / `SIGTERM` termination after a watching command finishes.
-pub fn restore_default_signal_handlers() {
+///
+/// Returns one sentence per disposition that could not be restored. A failure
+/// here leaves the watch handler installed, so the next command in the same
+/// process would set a flag nobody reads instead of terminating.
+pub fn restore_default_signal_handlers() -> Vec<String> {
     INTERRUPTED.store(false, Ordering::SeqCst);
+    let mut problems: Vec<String> = Vec::new();
     #[cfg(unix)]
     // SAFETY: Restores `SIG_DFL` using valid zeroed `sigaction` structs.
     unsafe {
         let mut dfl: libc::sigaction = std::mem::zeroed();
         dfl.sa_sigaction = libc::SIG_DFL;
         libc::sigemptyset(&mut dfl.sa_mask);
-        let _ = libc::sigaction(libc::SIGINT, &dfl, std::ptr::null_mut());
-        let _ = libc::sigaction(libc::SIGTERM, &dfl, std::ptr::null_mut());
+        for (sig, name, key) in [
+            (libc::SIGINT, "SIGINT", "Ctrl+C"),
+            (libc::SIGTERM, "SIGTERM", "a stop request"),
+        ] {
+            if libc::sigaction(sig, &dfl, std::ptr::null_mut()) != 0 {
+                problems.push(format!(
+                    "{name} could not be restored to its default action ({}), so {key} may still \
+                     be swallowed by a watch handler that no loop is reading.",
+                    last_os_problem()
+                ));
+            }
+        }
     }
 
     #[cfg(windows)]
     // SAFETY: Unregisters previously registered console control callback.
     unsafe {
-        let _ = windows_sys::Win32::System::Console::SetConsoleCtrlHandler(
+        if windows_sys::Win32::System::Console::SetConsoleCtrlHandler(
             Some(windows_ctrl_handler),
             0,
-        );
+        ) == 0
+        {
+            problems.push(format!(
+                "The console control handler could not be removed ({}), so Ctrl+C may still be \
+                 swallowed by a watch handler that no loop is reading.",
+                last_os_problem()
+            ));
+        }
     }
+    problems
+}
+
+/// The OS reason behind a just-failed handler call, named so a user can act on it.
+///
+/// Read immediately after the failure: `last_os_error` reports the most recent
+/// error this thread saw, and any call in between would overwrite it.
+#[cfg(any(unix, windows))]
+fn last_os_problem() -> String {
+    std::io::Error::last_os_error().to_string()
 }
 
 pub fn is_interrupted() -> bool {

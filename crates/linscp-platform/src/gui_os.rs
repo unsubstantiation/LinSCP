@@ -151,6 +151,11 @@ pub fn stat_extended(path: &Path) -> Result<ExtendedLocalStat, PlatformError> {
 }
 
 /// Creates a local symbolic link at `link_path` pointing to `target`.
+///
+/// A refusal comes back as the requirement it stands for wherever the operating
+/// system named one (see [`explained_symlink_refusal`]): the caller shows this
+/// sentence to the user, and Windows' own wording names neither the privilege
+/// that is missing nor a way to obtain it.
 pub fn create_local_symlink(target: &str, link_path: &Path) -> Result<(), PlatformError> {
     #[cfg(unix)]
     {
@@ -168,12 +173,14 @@ pub fn create_local_symlink(target: &str, link_path: &Path) -> Result<(), Platfo
                 .map(|p| p.join(target_path).is_dir())
                 .unwrap_or(false)
         };
-        if target_is_dir {
-            std::os::windows::fs::symlink_dir(target, link_path)?;
+        let created = if target_is_dir {
+            std::os::windows::fs::symlink_dir(target, link_path)
         } else {
-            std::os::windows::fs::symlink_file(target, link_path)?;
-        }
-        Ok(())
+            std::os::windows::fs::symlink_file(target, link_path)
+        };
+        created.map_err(|error| {
+            explained_symlink_refusal(&error).unwrap_or(PlatformError::Io(error))
+        })
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -182,6 +189,31 @@ pub fn create_local_symlink(target: &str, link_path: &Path) -> Result<(), Platfo
             "Symbolic links are not supported on this platform.".to_string(),
         ))
     }
+}
+
+/// Windows' `ERROR_PRIVILEGE_NOT_HELD`: symbolic links need
+/// `SeCreateSymbolicLinkPrivilege`, which a standard account does not hold.
+#[cfg(any(windows, test))]
+const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+
+/// The requirement behind a refused symbolic link, or `None` when the operating
+/// system's own sentence is already the answer.
+///
+/// Compiled on every platform so the mapping can be exercised where the tests
+/// run - the suite cannot grant itself the Windows privilege, and Linux has no
+/// error 1314 to produce - and applied only on Windows, where the code means
+/// what it says. The raw error is kept at the end: the explanation says what to
+/// do, the code says what the operating system actually returned.
+#[cfg(any(windows, test))]
+fn explained_symlink_refusal(error: &std::io::Error) -> Option<PlatformError> {
+    if error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) {
+        return Some(PlatformError::Requirement(format!(
+            "This Windows account may not create symbolic links. Grant it the 'Create symbolic \
+             links' privilege (SeCreateSymbolicLinkPrivilege) in the local security policy, turn \
+             on Developer Mode in Windows Settings, or run LinSCP as an administrator. ({error})"
+        )));
+    }
+    None
 }
 
 /// Returns the current OS login name, falling back to `"user"`.
@@ -742,6 +774,57 @@ pub fn spawn_safe_external_editor(file_path: &Path) -> Result<String, String> {
 pub(crate) fn data_home_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod symlink_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_windows_privilege_refusal_names_the_privilege_and_a_way_to_get_it() {
+        // The suite cannot hold the privilege it is about, so the refusal is
+        // constructed from the code Windows returns rather than provoked.
+        let refusal = std::io::Error::from_raw_os_error(ERROR_PRIVILEGE_NOT_HELD);
+        let explained = explained_symlink_refusal(&refusal)
+            .expect("a missing privilege is a requirement, not a filesystem state")
+            .to_string();
+        assert!(explained.contains("SeCreateSymbolicLinkPrivilege"), "{explained}");
+        assert!(explained.contains("Developer Mode"), "{explained}");
+        assert!(explained.contains("administrator"), "{explained}");
+        // What the operating system said stays attached for support.
+        assert!(explained.contains("1314"), "{explained}");
+        // It must not read as "this platform cannot do it": the platform can,
+        // this account may not.
+        assert!(!explained.contains("Not supported on this platform"), "{explained}");
+    }
+
+    #[test]
+    fn a_symlink_refusal_that_is_not_a_privilege_stays_the_filesystem_error_it_is() {
+        // The link name being taken, or the folder being read-only, are states a
+        // user can see and fix; rewriting them as a privilege problem would send
+        // them to the security policy for nothing.
+        let taken = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+        assert!(explained_symlink_refusal(&taken).is_none());
+        let missing = std::io::Error::from_raw_os_error(2);
+        assert!(explained_symlink_refusal(&missing).is_none());
+    }
+
+    /// The Unix path keeps reporting the filesystem as the filesystem: only the
+    /// privilege code is rewritten, and only where Windows returns it.
+    #[cfg(unix)]
+    #[test]
+    fn a_taken_link_name_is_refused_as_the_filesystem_error_it_is() {
+        let dir = std::env::temp_dir().join(format!("linscp-symlink-refusal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        let link = dir.join("taken.txt");
+        std::fs::write(&link, b"occupied").expect("occupied link name");
+        let error = create_local_symlink("target.txt", &link)
+            .expect_err("a name that is already taken cannot become a link");
+        assert!(matches!(error, PlatformError::Io(_)), "{error}");
+        assert!(!error.to_string().contains("Operating system requirement"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

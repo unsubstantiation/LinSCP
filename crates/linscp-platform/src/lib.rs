@@ -238,6 +238,12 @@ pub enum PlatformError {
     Watch(String),
     #[error("Not supported on this platform: {0}")]
     Unsupported(String),
+    /// The platform supports the operation but withholds it from this process
+    /// or account until a requirement is met. Kept apart from [`Self::Unsupported`]
+    /// because "not supported on this platform" tells a user to give up, while
+    /// this tells them what to change.
+    #[error("Operating system requirement: {0}")]
+    Requirement(String),
 }
 
 /// Bidirectional async byte stream (e.g. Unix `SSH_AUTH_SOCK`, Windows

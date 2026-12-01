@@ -251,10 +251,19 @@ where
     impl Drop for MonitorSignalGuard {
         fn drop(&mut self) {
             clear_interrupted();
-            restore_default_signal_handlers();
+            // The status channel belongs to the monitor loop that has just
+            // ended; a disposition left installed outlives it and would swallow
+            // Ctrl+C for the next command in this process.
+            for problem in restore_default_signal_handlers() {
+                eprintln!("Warning: {problem}");
+            }
         }
     }
-    install_cli_signal_handlers();
+    // Without a handler the monitor loop polls a flag nothing ever sets, which
+    // looks identical to a working monitor until the user presses Ctrl+C.
+    for problem in install_cli_signal_handlers() {
+        on_status(&format!("Warning: {problem}"));
+    }
     clear_interrupted();
     let _sig_guard = MonitorSignalGuard;
     let target_passes = opts.monitor_passes.max(1);

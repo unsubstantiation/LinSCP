@@ -599,6 +599,20 @@ impl ScriptInterpreter {
             let _ = slot.session.close().await;
         }
         self.logger.finish();
+        // The interpreter is finished, so this is the last moment a reason for a
+        // dropped log record can reach anyone; after it the logger is only
+        // dropped. Not `emit_error`, because the commands succeeded or failed on
+        // their own merits and `self.errors` counts those. Not `emit_status`
+        // either: a user who asked for a log with `-log=` and did not get it has
+        // to be told whatever the log level says.
+        if let Some(reason) = self.logger.write_failure() {
+            let warning = format!("Warning: {reason}\n");
+            if let Some(console) = self.console.clone() {
+                console(&warning, true);
+            } else {
+                eprint!("{warning}");
+            }
+        }
     }
 
     fn emit_error(&mut self, msg: &str) {
