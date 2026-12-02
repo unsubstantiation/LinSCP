@@ -54,7 +54,12 @@ refused. Four cases in the queue worker's own test module cover the refusal, the
 skip that still happens, the shapes that still transfer and the local copy's own
 site, and no ledger suite can cite them; that branch has 736 test attributes. The
 per-site decision, and the six chunks that follow it, are recorded in
-[development chunks for this audit](incomplete-feature-development-chunks.md).
+[development chunks for this audit](incomplete-feature-development-chunks.md),
+whose first section also records what the five runs for `656179b` said once they
+finished: Windows, X2Go and backup portability green, and the two failures those
+two cases were masking — §1.2's reconnect race and §1.3's scheme selection —
+reproducing verbatim now that they are unmasked, while §1.4's Android release
+DevTools socket did not reproduce at all.
 
 The rest of the document is an audit of `c2b47ce` and its wording stays that
 way: it records what the runs said, not what this branch has since changed.

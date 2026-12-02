@@ -22,22 +22,27 @@ reading of source instead of a run. The Python gates run for every chunk:
 `check_platform_conversion`, `compile_translations --check`,
 `build_unified_locales` and `python3 -m unittest discover -s tools/tests`.
 
-## Before any chunk: what master's own runs say
+## Before any chunk: what master's own runs said
 
-At the baseline, PR #171's merge commit had five runs in flight and none
-finished. Until they land, three things are unknown and no chunk should assume
-them:
+The baseline's five runs have now finished. Master at `656179b` is three green
+and two red, where `c2b47ce` was one green, four red and one cancelled without a
+verdict:
 
-- whether the two fixes in PR #171 are green, which is the only thing standing
-  between this repository and a readable CI signal (§1.1);
-- the state of the three checks those two failures were masking — the live FTP
-  reconnect/close race (§1.2), the custom-prefix scheme selection and its
-  never-run CMake twin (§1.3), and the Android release DevTools socket (§1.4);
-- whether the X2Go job produces a verdict at all, having been cancelled at
-  30m21s without one (§1).
+| Run | Workflow | Verdict | What it settled |
+| --- | --- | --- | --- |
+| 46801025045 | Windows build | **success** | First green Windows run since `7c603a7`. PR #171's sealed-store fix passes, and so does its `#[cfg(windows)]` destination-guard arm — the bet that Windows answers an invalid name with something other than `NotFound` held. |
+| 46801025164 | X2Go KDrive | **success** | A verdict at last, in 3m25s, after the 30m21s cancellation at `c2b47ce`. |
+| 46801025071 | Backup portability | **success** | Green at every commit since `7c603a7`. |
+| 46801025140 | Debian build | **failure** | The offline workspace tests (step 10) and CTest (step 16) pass, so the `.deb` builds again. Two checks the failures were masking both reproduce: the live protocol step (13) fails with `live_ftp_reconnect_close_race` FAILED and exit 101 while its thirteen neighbours pass, and the custom-prefix Make install (17) fails with `[make] the desktop selected '' for x-scheme-handler/sftp, not linscp.desktop`. Steps 18 to 21 — the CMake twin, the file-manager actions, upgrade and removal, the portable upload — are **skipped**, so the CMake prefix install has still never executed anywhere. |
+| 46801025028 | Android build | **failure** | The Rust workspace suites (step 10) pass and so does the release APK check (step 17), which is where the DevTools socket failure at `7c603a7` came from: **it did not reproduce**. The job is red one step later, at the emulator smoke (23), whose own assertions all passed — the log reports the smoke test passed and that the packaged app owns no TCP listener — and then dumps the same `Pixel Launcher isn't responding` dialog coordinates five times before exiting 1. |
 
-Chunk 1 does not depend on any of the three. Chunks 2 and 3 do, and each says
-where.
+Two consequences for the chunks below. Chunk 2 is no longer waiting on anything:
+the live step ran, and the case PR #169 rewrote still fails at the merge commit,
+so the close really does not cancel the parked dial. And chunk 3's Android item
+changed shape — the release socket check has now passed once with no change to
+anything that could have caused it, which makes the confounder theory in §1.4
+untested rather than supported, and the emulator smoke's tail is a new red that
+attributes nothing.
 
 ---
 
@@ -124,43 +129,62 @@ persist the auto-reconnect change outside the locks.
 is green in the Debian job's live step, and the close's latency no longer depends
 on a dial's timeout.
 
-**Cannot prove:** Nothing here can be checked without the live step running, and
-that step has not run since `7c603a7` because the offline step failed first
-(§1.5). This chunk is blocked on Chunk 1's predecessors being green — that is,
-on PR #171's fixes landing — and on a run reaching `debian-build.yml:104`.
+**Cannot prove:** The mechanism. The live step ran at `656179b` (run 46801025140)
+and reported the failure, so the symptom is confirmed and unmasked, but an
+annotation is an excerpt: what the close was doing while the dial waited is still
+a reading of `lib.rs:7305-7324` rather than an observation, and only the timing
+case this chunk adds can settle it.
 
 ---
 
 ## Chunk 3 — Remove the confounders so the masked checks report something true
 
 **Why:** Two of the three masked checks failed for reasons that may not be the
-product. The Android release check runs behind two debug smoke passes whose
-script opens `adb forward tcp:9222` twice and never removes it, while its sibling
-traps the same forward on EXIT (§1.4); no code path in the tree can enable a
-DevTools socket in a release build. The Debian scheme smoke fails at the
+product, and the third has now passed once without anything changing that could
+explain it. The Android release check ran at `656179b` and reported no DevTools
+socket; at `7c603a7` it reported one. Nothing in the tree enables a socket in a
+release build (`prepare_android_project.py:189-190` gates on `BuildConfig.DEBUG`
+and `crates/linscp-tauri/Cargo.toml` has no `devtools` feature), so one of the
+two observations was about something other than the app — the confounder named in
+§1.4 is the emulator smoke's `adb forward tcp:9222`, opened twice and never
+removed, while its sibling `android_saf_smoke.sh:91` traps the same forward on
+EXIT. The Debian scheme smoke reproduced verbatim at `656179b`: it fails at the
 `xdg-mime query default` half after the cache and the default both succeeded, and
 prints nothing that separates its causes — and because its step exits non-zero,
-the CMake twin at `debian-build.yml:341` has never executed in any workflow
-(§1.3). Audit §2, and the two "Development:" lines in §1.3 and §1.4.
+the CMake twin at `debian-build.yml:341` was **skipped** again, as it has been in
+every run since it was written. Beside those, the Android job's new red is the
+emulator smoke's tail: every assertion in it passed, and the step then failed
+after dumping one `Pixel Launcher isn't responding` dialog's coordinates five
+times, which tells a reader nothing about what timed out or why. Audit §2, and
+the two "Development:" lines in §1.3 and §1.4.
 
 **Work:** Bash and Python only, which is why this chunk can be verified where the
-Rust chunks cannot. Remove the forward in a trap; attribute the socket to a live
-owner rather than to a name, and print the pid, the socket inode and whether
-`/proc/<pid>/fd` references it when it fails; make the scheme smoke print the
-backend `xdg-mime` chose, whether `mimeapps.list` was written and what it says,
-and whether `gio mime` agrees; and let the CMake smoke run even when the Make one
-fails, so one environment problem cannot hide the other installer. The stubs in
-`tools/tests/test_android_release_signing.py`, `test_android_saf_smoke.py` and
-`test_desktop_uri_smoke.py` are the gates, and they run here.
+Rust chunks cannot. Remove the forward in a trap, and make the release socket
+check attribute a socket to a live owner rather than to a name — printing the
+pid, the socket inode and whether `/proc/<pid>/fd` references it — so that a
+second observation either names the app or names what else was listening. Make
+the scheme smoke print the backend `xdg-mime` chose, whether `mimeapps.list` was
+written and what it says, and whether `gio mime` agrees. Let the CMake smoke run
+even when the Make one fails, so one environment problem cannot hide the other
+installer. And make the emulator smoke say what it was waiting for when a dialog
+it cannot dismiss ends the run, instead of printing the dialog's coordinates
+until the step's own timeout. The stubs that
+already read these scripts — `tools/tests/test_android_release_signing.py`,
+`test_android_saf_smoke.py`, `test_desktop_uri_smoke.py`, and the two that read
+`android_emulator_smoke.sh` without pinning its dialog wait,
+`test_android_application_id.py` and `test_android_pause_during_restore.py` — are
+the gates, and they run here.
 
-**Done when:** Each of the three checks either passes or fails with an annotation
+**Done when:** Each of the four checks either passes or fails with an annotation
 that names its cause, and the CMake prefix smoke has executed at least once in a
 workflow.
 
 **Cannot prove:** A headless runner is not a desktop session and an emulator is
 not a device. Passing the scheme smoke on a runner still does not establish that
 a user's file manager or session default picks the entry, and a clean release
-socket check still does not establish what a rooted device exposes.
+socket check still does not establish what a rooted device exposes — nor, after
+one pass and one failure at different commits, which of those two observations
+was about the app.
 
 ---
 
