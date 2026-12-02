@@ -503,7 +503,7 @@ emulator instance: the foreign row was pid 1528 instead of 1526 and still
 1` with both command-line files absent, and the annotation cap still dropped the
 resolved `wry` line. It also showed what a digest here is not: the library bytes
 differ between the two runs at identical sizes, with no Rust source changed between
-the commits, because `ui/scripts/build.mjs:15-25` stamps the embedded frontend with
+the commits, because `ui/scripts/build.mjs:15-24` stamps the embedded frontend with
 a minute-precision build version. The stamp honours `SOURCE_DATE_EPOCH`; no workflow
 sets it.
 
@@ -529,7 +529,7 @@ unless `--all` is given: any viewable window called LinSCP satisfied it whoever 
 it, while the listener check that follows audits the application's pid. The claim is
 two stages now — a viewable window of this process, then that window's title — and
 every window in the dump carries its id, its pid or `no _NET_WM_PID`, its `Map State`
-and its name (`.github/workflows/debian-build.yml:210-330`). The headless-Weston step
+and its name (`.github/workflows/debian-build.yml:210-347`). The headless-Weston step
 had the same silence with four exits and no commands, and has been skipped in every
 run since, so it is `tools/desktop_wayland_smoke.sh` now, run through the same
 wrapper, with each refusal naming itself and the three protocol requests counted so a
@@ -547,18 +547,77 @@ one reported something true for the first time, and the fourth has not run since
 complaint: the run resolved tauri 2.13.0 because nothing pins it, and a dependency
 release can change what a release artifact is capable of without a commit here.
 
+**Result at `3729d1e`** (the merge of PR #178; runs `46856498662` and
+`46856498629`). **All five workflows are green**, and every check this chunk
+restructured ran and passed: the `.deb` job's 21 steps all succeeded, with the
+native-window smoke (11) passing on the two-stage claim's first run, the
+headless-Weston step (14) passing on the extracted `tools/desktop_wayland_smoke.sh`'s
+first run — so the script reproduces the pass the inline body produced at
+`6872e35` — and **both** custom-prefix installs (17 Make, 18 CMake) running under
+the `if: ${{ always() }}` that made 17 unconditional, which is what "both prefixes
+get a verdict from one commit" meant. Android's step 16 published **nine notices,
+one under a step's cap of ten**, so the folded `resolved wry 0.58.2,
+tauri-runtime-wry 2.13.0, tauri 2.13.0` line survived for the first time in three
+runs, and its six digest notices agree three ways per ABI — x86_64
+`94c1364a0d34111e` at 44755472 bytes and arm64 `d67384edfb44f265` at 44059376,
+each identical across the built tree, the packaged jniLibs and the APK entry, and
+each with **no `setWebContentsDebuggingEnabled`** in it, so the step raised no
+`::error::`. Step 23 then passed on the branch this chunk added: the image handed
+the same kind of socket row to another live process, and the check reported that
+instead of charging it to this build.
+
+Two things this run showed that no earlier run could show.
+
+*The shipped library changed size between two commits that changed no compiled
+source.* `gh api …/compare/6872e35...3729d1e` lists eight files — two workflows,
+two tools, two test modules and two documents — and nothing under `crates/` or
+`ui/`. The two libraries are nonetheless 44755472 and 44059376 bytes against
+44755240 and 44059168 at `6872e35`: **232 and 208 bytes larger**, with the same
+three resolved versions reported both times. The build stamp cannot explain a
+size delta, because `buildStamp()` writes a fixed-width `VYYYY-MM-DD-HH-MM`. So
+something below the three versions the probe reports moved — a crate in the rest
+of the graph, or the toolchain or cache state — and nothing in the run can say
+which. That is `Cargo.lock` and `SOURCE_DATE_EPOCH` measured rather than argued
+for: the artifact this repository ships is not the same bytes twice, and the
+difference is now visible in a number, not only in a digest.
+
+*A passing check publishes nothing.* `tools/android_release_launch_check.sh`
+contains **no workflow command at all** — zero `::notice::` sites — and it runs
+through `tools/run_cargo_ci.py`, which turns output into an annotation only on a
+nonzero exit. The five notice sites in `tools/desktop_wayland_smoke.sh:49-53` and
+the five in `debian-build.yml:271-275` are all inside the dump those checks print
+when they refuse, so a pass emits none of them either; the only five notices the
+whole `.deb` job published came from step 13's vault-lifecycle script. Everything
+step 23 learned on its way to passing — how many foreign rows were live, which
+process held them, `ro.debuggable`, the WebView provider, the control row at
+47821 — is therefore in the job log, which is unreachable from this environment.
+The failure path was made loud by this chunk; the success path is still silent, so
+a green run cannot be told from a green run that saw something worth reading.
+
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
-has a toolchain; and `SOURCE_DATE_EPOCH`, which takes one exported variable in two
-workflows and is what makes this chunk's "two runs of one commit resolve the same
-dependency graph" checkable from the artifacts rather than only from the
-resolved-version notices — the stamp that breaks byte-comparability already honours
-it, and neither build sets it. And this workspace has no adb, no emulator, no xvfb-run and no
-`xdg-mime`, so what is verified here is the stub gates that read these five
-scripts — not one of the checks running on a runner.
+has a toolchain, and which the size delta above now has a number attached to;
+`SOURCE_DATE_EPOCH`, which takes one exported variable in two workflows and is what
+makes this chunk's "two runs of one commit resolve the same dependency graph"
+checkable from the artifacts rather than only from the resolved-version notices —
+the stamp that breaks byte-comparability already honours it, and neither build sets
+it; one notice from each of the three checks that pass silently, saying what they
+saw, which costs one line each and nine free annotation slots; and the
+user-build Android run the launch check still owes. And this workspace has no adb,
+no emulator, no xvfb-run and no `xdg-mime`, so what is verified here is the stub
+gates that read these five scripts — not one of the checks running on a runner.
 
 **Done when:** Each of the four checks either passes or fails with an annotation
 that names its cause, the CMake prefix smoke has executed at least once in a
 workflow, and two runs of one commit resolve the same dependency graph.
+
+**Where that stands at `3729d1e`:** all four checks pass, and each of them has now
+produced a verdict at least once with its current wording — 11 and 14 for the first
+time, 17 and 18 for the second. The CMake prefix smoke has executed and passed
+twice. The third clause is **not met and is now measurably not met**: two commits
+57 minutes apart, with no change under `crates/` or `ui/` between them, produced
+libraries 232 and 208 bytes different in size. Neither "passes" nor "names its
+cause" is satisfied on a success path, because a passing 11, 14 or 23 emits no
+workflow command at all.
 
 **Cannot prove:** A headless runner is not a desktop session and an emulator is
 not a device. Passing the scheme smoke on a runner still does not establish that
@@ -629,20 +688,25 @@ branch fixes.
 
 ## Chunk 5 — Let the ledger cite what actually runs
 
-**Why:** 235 of the base commit's 730 Rust cases sit in files no ledger row can
+**Why:** 241 of the tree's 739 Rust test attributes sit in files no ledger row can
 cite, because `CASE_SOURCES` maps 71 suite keys to specific paths and 51 test
-files have no key — including `queue.rs`, `terminal.rs`, `vault_material.rs` and
-`linscp-proto/src/s3.rs`, which is where the last three chunks' cases landed. Ten
-citations still point at suites no workflow runs (§2, P3). Every one of those
-cases is therefore recorded in prose, and a reader cannot distinguish a row with
-no evidence from a row whose evidence is uncitable.
+files have no key — including `queue.rs` (20), `terminal.rs` (5),
+`vault_material.rs` (4) and `linscp-proto/src/s3.rs` (7), which is where the last
+three chunks' cases landed; by crate the uncitable cases are proto 73, engine 70,
+platform 35, service 33, crypto 14, tauri 7, i18n 6, types 3. Fourteen citations
+point at suites the ledger itself flags as not runnable on all three platforms, and
+two entries cite nothing else (§2, P3). Every one of those cases is therefore
+recorded in prose, and a reader cannot distinguish a row with no evidence from a
+row whose evidence is uncitable.
 
 **Work:** Add suite keys for the modules whose cases carry ledger claims, one at a
 time, satisfying the citation validation at `check_upstream_parity.py:784` and the
 generated links that consume the mapping; move the prose records into `checks`
-where a row's claim now rests on them; and either retire the ten dead-suite
+where a row's claim now rests on them; and either retire the fourteen dead-suite
 citations or mark them in the row's own text as pointers to a suite that runs
-nowhere.
+nowhere. The two entries that cite nothing but such suites — `lock / unlock /
+property` and `S3 object versions` — are the ones to do first, because their whole
+evidence is prose.
 
 **Done when:** No case this plan's chunks added is recorded only in prose, and no
 row cites a suite that no workflow runs without saying so.
@@ -655,12 +719,15 @@ regenerated for the anchors rather than for any change of status.
 
 ## Chunk 6 — One wording per refusal
 
-**Why:** The service dispatch layer carries 21 refusal strings for unsupported
-operations, 19 distinct sentences: "verified resume is not supported for granted
-folders" appears three times, one of them without a terminating period, and
-"wildcard SSH host keys are not supported" twice, also once without (§2, P3).
-Users see the same refusal worded two ways, and a translation or a test that
-matches one misses the other.
+**Why:** The service crate carries 20 refusal literals for unsupported operations
+and 17 distinct sentences: "wildcard SSH host keys are not supported" exists with
+and without a terminating period (`lib.rs:1169`, `lib.rs:13357`), the granted-folder
+resume refusal exists in two lengths and two modules (`lib.rs:2247`, `lib.rs:5663`,
+`queue.rs:1289`), one refusal is byte-identical thirteen lines apart (`lib.rs:9267`,
+`lib.rs:9280`), and "file masks are not supported for remote moves" has a sibling
+without the word remote that no punctuation rule would catch (§2, P3). Users see the
+same refusal worded two ways, and a translation or a test that matches one misses
+the other.
 
 **Work:** One constant per refusal, used at every site, with the punctuation
 settled once. No behaviour changes and no message is reworded beyond the
@@ -696,6 +763,139 @@ rather than a case nobody wrote.
 **Cannot prove:** A case that runs on a hosted runner is not the packaged
 application, and `ui-*` and `gui` citations describe behaviour against synthetic
 frames and a stubbed IPC.
+
+---
+
+## The index — every unfinished thing, one row each
+
+Chunks 1-7 grew out of a bug hunt, so they are ordered by what a reader of a
+failing CI log needed next. This index is ordered the other way: one row per
+unfinished thing, so a reader who starts from a capability in
+[upstream-parity.json](upstream-parity.json) lands on the chunk or the audit
+section that owns it. It makes no claim of its own — every row points at text
+already in this file or in the
+[audit](incomplete-features-needing-development.md) — and the counts are the
+checker's, not a recount:
+
+    $ python3 tools/check_upstream_parity.py | tail -2
+    Evidence recorded per platform (android: 166, linux: 178, windows: 172); 78 of 187 entries verified.
+    Upstream 246bbd42342c4443bd9ff806e91dc0bca9f83869: 40 commands, 13 LinSCP-specific entries,
+    15 feature areas, 62 broad gaps; 119 granular capabilities, 47 capability gaps.
+
+Of the 119 capability rows 72 are verified and **47 are not**. Their own triage
+column in [feature-development-triage.md](feature-development-triage.md) splits
+them **5 / 32 / 10**, and that split is why this index has three groups: five rows
+say the code is not finished, thirty-two say the code exists and the evidence does
+not, and ten are recorded decisions rather than work. Group D lists the unfinished
+things no ledger row carries at all, because they are properties of this
+repository rather than of a capability.
+
+### A — five rows whose triage says the code is not finished
+
+| Capability | Triage | What is missing | Where it is scheduled |
+| --- | --- | --- | --- |
+| `transfer.filepart-resume` | Development + evidence | GUI upload resume, ASCII resume and verified resume to granted folders are refused, and FTP/SFTP download resume needs explicit best-effort consent because neither pins an atomic source snapshot; a lost S3 multipart record now succeeds and reports instead of failing | audit §2 |
+| `security.gssapi-and-tunnels` | Development + evidence | Windows SSPI has no fixture; cross-realm and expired credentials; Android system GSSAPI; GSSAPI key exchange; jump-host delegation; an independent review of delegation itself | audit §2 |
+| `desktop.scheme-handlers` | Development + evidence | delivery from a custom prefix now passes on both build systems (steps 17 and 18 at `6872e35`); still missing a session's own defaults, Android deep links, untrusted-URL validation and opt-in Windows registration | audit §1.3, §2 |
+| `platform.debian-package` | Investigation + evidence | the `.deb` job went green at `6872e35`, but there is no published artifact to upgrade from, so upgrade and removal are tested same-payload on ubuntu-24.04 only | audit §2 |
+| `desktop.remote` | Development + evidence | saved RDP passwords are not passed to viewers, tunneled SPICE with a separate TLS port is refused, every file operation on a desktop session answers `UnsupportedCapability` (`crates/linscp-proto/src/remote_desktop.rs:936-947`, by design and documented at `:932`), and no real server has been used — the nine `ui-*` suites assert against synthetic frames | audit §2 |
+
+Three of the five need a product decision before code (is guarded-upload resume
+worth building; which remote-desktop combinations are supported; is delegation
+reviewed by anyone independent), and two need an environment this repository does
+not have (a Windows SSPI fixture, a real RDP/VNC/SPICE server).
+
+### B — 32 rows whose triage says evidence, not code
+
+Each of these has an implementation the ledger cites; what is missing is proof
+against something other than a synthetic frame, a stubbed IPC or a hosted runner.
+The per-row next step is the triage table's third column and is not repeated here.
+
+| Area | Rows | What stands between them and `verified` |
+| --- | --- | --- |
+| Packaging/platforms (11) | `platform.make-linux`, `platform.cmake-linux`, `platform.posix-runtime-services`, `platform.terminal-and-console`, `platform.linux-file-events`, `platform.conversion-completeness`, `platform.android-saf-editing`, `platform.android-saf-local-copy-move`, `platform.android-saf-session-transfers`, `platform.android-saf-synchronization`, `platform.android-share` | a desktop session, a real device, and — for `android-share` — a sender that can build `ACTION_SEND_MULTIPLE`, which `am start` cannot |
+| Sessions/configuration (5) | `sessions.site-manager`, `sessions.password-at-rest`, `sessions.proxy-settings`, `sessions.rawsettings`, `backup.full-export-import` | `sessions.rawsettings` is writable here (chunk 7); the rest need a third-party server or a device |
+| GUI (4) | `gui.native-path-drop`, `gui.local-symlink`, `gui.remote-delete`, `gui.server-monitor` | a window manager and a file manager that are not the smoke's stubs |
+| Transfers (3) | `transfer.ascii-automatic`, `transfer.resume-modes`, `transfer.presets` | live servers; the `live-*` citations point at suites no workflow runs (chunk 5) |
+| Automation (2) | `automation.xml-action-log`, `automation.upstream-xml-compatibility` | upstream action-log samples |
+| Editing/search (2) | `editing.encoding-policy`, `editing.non-utf8-encodings` | `editing.encoding-policy` needs a Windows line-ending case that needs no shell — writable here (chunk 7) |
+| Security/authentication (2) | `security.proxy-isolation`, `security.gui-api-token` | an isolated proxy and an API-token audit |
+| Synchronization (2) | `sync.one-way`, `sync.keepuptodate-inotify` | a device and a long-lived inotify watch |
+| Desktop integration (1) | `desktop.wayland-session` | a compositor session; the headless-Weston step now runs the smoke but is not a session (audit §1.6) |
+
+Two of the 32 are writable in this repository and are chunk 7. The other thirty
+name a device, a server, a session or a sample corpus, and no amount of work here
+produces that evidence.
+
+The ledger's `not_runnable` flags are **per platform**, and they are not all
+dead citations: `desktop.wayland-session`, `platform.conversion-completeness` and
+`security.gui-account` each cite a suite that is flagged on one or two platforms
+and runs on the platform the row actually claims. Only two entries in the whole
+ledger cite nothing but suites flagged on all three — `lock / unlock / property`
+(`live-dav`, `unit`) and `S3 object versions` (`live-s3`) — and neither is a
+capability row, which is why no capability row's evidence is entirely prose.
+
+### C — 10 rows that are decisions, not backlog
+
+`automation.command-interpreter`, `automation.literal-gui-command`,
+`automation.dotnet`, `automation.powershell` (four surfaces of the retired CLI),
+`desktop.launcher-prefix`, `platform.prefix-lookup`, `transfer.curl-progress`,
+`scp.curl-file-transfer`, `security.gui-account`, `locale.translations`. The seven `missing` rows among them are pinned by
+`test_development_triage_covers_each_gap_once_without_promoting_it`, which requires
+each of their lines to say `Out of scope`, so deleting one to make the count look
+better fails a case; the other three are `Scope decision`, `Optional parity` and
+`Optional expansion` rows the triage keeps visible for the same reason. See "What no chunk schedules" below and audit §4.
+
+### D — unfinished things no ledger row carries
+
+| # | What is unfinished | Where it is scheduled | Done when |
+| --- | --- | --- | --- |
+| D1 | The repository commits no `Cargo.lock`, so every job re-resolves the graph — `tauri = "2.1"` floated to 2.13.0 and wry with it | chunk 3's *Still open* | a lock file is committed and CI uses `--locked`, or the reason it is not is recorded in the audit |
+| D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything — and at `3729d1e` the two libraries also differed in **size** by 232 and 208 bytes with no compiled source changed, which the fixed-width stamp cannot explain | chunk 3's *Still open* | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps. `buildStamp()` (`ui/scripts/build.mjs:15-24`) already honours it, but it tests only `configured === undefined` and then **throws** on anything that is not a positive whole number of seconds — so an exported empty string becomes `Number('')`, which is 0, and fails the frontend build rather than falling back to the clock. Whatever exports it has to export the commit's epoch |
+| D3 | The release-socket finding rests on images with `ro.debuggable=1`; the device-side branch passed once at `3729d1e`, but on such an image, and no run has observed it on a user build | chunk 3's *Still open*; audit §2 | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` |
+| D4 | Nine public functions in four `#![allow(dead_code)]` modules have no caller, three of them second implementations of shipping features, and `tabs.rs:158` panics on a vault answer that is not 32 bytes | chunk 4; audit §2 | each is deleted, wired or documented, and the four crate-level allows are narrowed so dead code warns again |
+| D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer |
+| D6 | 241 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has |
+| D7 | `crates/linscp-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 | one constant per refusal |
+| D8 | Two broadcast channels exist and neither has a receiver: the queue's is dropped at `lib.rs:321` (so `queue.rs:1021`'s `receiver_count() > 0` guard skips building progress events) and `event_sender`'s at `lib.rs:4772`; wiring one does not fix the other, and the page polls instead | audit §2, P3 | both get a receiver and `RecvError::Lagged` is handled and said, or both senders and their documentation go |
+| D10 | Three checks pass silently: `tools/android_release_launch_check.sh` has no `::notice::` site at all, and the five sites in `tools/desktop_wayland_smoke.sh:49-53` and the five in `debian-build.yml:271-275` sit inside the dump each prints when it refuses, while `tools/run_cargo_ci.py` annotates only a nonzero exit — so a green run publishes nothing about what any of them saw | chunk 3's *Still open*; audit §1.6 and §2 | each of the three emits one notice on success saying what it decided, inside the ten-per-step budget a passing step leaves almost entirely free |
+| D9 | **Closed by reading this tree.** Two findings carried over from an older audit: the site form's FTPS selector sends `explicit`/`implicit`/`""` where the engine stores numeric modes, and `currentSiteForm` sends TLS field names the parser's allowlist supposedly did not accept | [native-feature-audit-followup-2026-11-20.md](native-feature-audit-followup-2026-11-20.md) lines 15 and 21 — a file whose own header already says it describes the tree as it was, not the implementation now | Nothing. `tabs.rs:796-807` translates `explicit`/`implicit`/`""` to `3`/`1`/removed and answers `Invalid FTPS mode '<mode>'` for anything else, under a comment that says never let an unknown value downgrade to plaintext; `tabs.rs:808-810` renames `pinned_pubkey`; the allowlist at `tabs.rs:665-742` carries both TLS spellings; and `gui_ftps_and_tls_fields_are_translated_and_fail_closed` (`tabs.rs:1520-1537`) sends the GUI's own spelling and asserts both the translation and the refusal |
+
+D9 is the only row this index closes instead of scheduling, and it is worth
+keeping as the example: a finding that was fixed before this audit's base commit
+was still being carried forward as open work, because the document that recorded
+it is dated and nothing re-read it. It is closed by reading, not by running — no
+toolchain here compiles `tabs.rs` — so what it establishes is that the code and a
+case for it exist, not that the case passes.
+
+The other nine rows are open. D2 and D10 are the cheapest: one exported variable
+and three notice lines, neither of which needs a toolchain, a device or a decision.
+D1 and D3 need a machine this workspace is not, and D4, D5 and D8 need somebody to
+choose.
+
+### E — the order, and why
+
+1. **D1 and D2 first**, because until they land no other item's evidence is
+   comparable: a re-resolved graph means two runs can exercise different code, and
+   a build stamp means two runs of the same code produce different bytes. `3729d1e`
+   measured it — 232 and 208 bytes of difference between two commits that changed
+   nothing under `crates/` or `ui/` — so this is no longer a hypothetical.
+2. **D3 next**, because it is one workflow run and it is the only outstanding
+   question about a finding this process already retracted once.
+3. **Then the decisions** — D4, D5, D8 and the three product decisions in group A —
+   which are cheap to make and expensive to leave, since each one keeps a tested
+   surface alive that no user reaches.
+4. **Then the tooling** — D6 and D7 — which changes no behaviour but decides
+   whether the ledger can be trusted to say what runs.
+5. **Beside all of it, D10**, which is three lines and changes no behaviour: a
+   check that cannot say what it saw when it passes will keep producing green runs
+   that nobody can audit, which is the failure this whole file started from.
+6. **Last, the evidence**: chunk 7's two writable cases now, and group B's other
+   thirty whenever a device, a server or a session exists.
+
+What no step in that order can do is make a hosted runner into a desktop session
+or an emulator into a device. Every green step recorded in this file is a
+statement about a runner, and the audit's §6 lists what that excludes.
 
 ---
 
