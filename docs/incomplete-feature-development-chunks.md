@@ -1,0 +1,253 @@
+# Development chunks for the incomplete-feature audit
+
+Baseline: `656179b70c88cbeff897a6a18ef27bf20adbeaf2` (PR #171, which merged the
+audit and the two test fixes that had made master red on four platforms). The
+audit this plan implements is
+[incomplete features needing development](incomplete-features-needing-development.md);
+its section numbers are cited below so a chunk can be read against the evidence
+that produced it.
+
+These chunks are numbered from 1 and are **not** the thirteen chunks in
+[feature-development chunks](feature-development-chunks.md). That document
+planned the work from the `fe75acd` baseline and its sequence is complete; this
+one plans what the `c2b47ce` audit found, which is a different set: less missing
+evidence, more code that is present and wrong, unreachable, or unmeasured.
+
+Each chunk is independently reviewable and states what it cannot prove. No Rust
+toolchain exists in the workspace these are written in, so no chunk's Rust is
+compiled before it merges, and every chunk says which of its claims rest on a
+reading of source instead of a run. The Python gates run for every chunk:
+`check_upstream_parity` with and without `--write-report`,
+`check_ci_test_execution`, `check_repo_hygiene`, `check_shared_frontend`,
+`check_platform_conversion`, `compile_translations --check`,
+`build_unified_locales` and `python3 -m unittest discover -s tools/tests`.
+
+## Before any chunk: what master's own runs say
+
+At the baseline, PR #171's merge commit had five runs in flight and none
+finished. Until they land, three things are unknown and no chunk should assume
+them:
+
+- whether the two fixes in PR #171 are green, which is the only thing standing
+  between this repository and a readable CI signal (§1.1);
+- the state of the three checks those two failures were masking — the live FTP
+  reconnect/close race (§1.2), the custom-prefix scheme selection and its
+  never-run CMake twin (§1.3), and the Android release DevTools socket (§1.4);
+- whether the X2Go job produces a verdict at all, having been cancelled at
+  30m21s without one (§1).
+
+Chunk 1 does not depend on any of the three. Chunks 2 and 3 do, and each says
+where.
+
+---
+
+## Chunk 1 — Make "only if newer" mean what it says
+
+**Why:** The transfer filter a user sets to leave up-to-date files alone is
+implemented at four sites as `if let (Ok(source), Ok(destination)) = (stat, stat)
+{ compare }`, so when either timestamp cannot be read the comparison is skipped
+and the file transfers anyway: `queue.rs:414` (local to remote through the ASCII
+path), `queue.rs:1288` (download into a granted folder), `queue.rs:1338`
+(download into an OS path with ASCII staging) and `queue.rs:1981` (local to
+local). "Only if newer" silently becomes "every file", which on a large tree is a
+transfer nobody authorized and, on a metered link, a cost. Nothing in the queue's
+own test module mentioned `newer_only` at all before this chunk. Audit §2, first
+P1 item.
+
+**Work:** Give the filter the doctrine the destination guards already have —
+a check that could not be made is not an answer, and proceeding on it applies a
+policy nobody was able to evaluate — by adding one verdict type and two
+classifiers beside `destination_state`, and routing three of the four sites
+through them. The fourth, the granted-folder download, keeps its permissive
+reading and says why at the site, because a bridge that answers a missing
+document and an unreadable one identically cannot support a refusal without
+failing the first download into every empty folder.
+
+**Done when:** All three OS-path sites refuse an item whose timestamps could not
+be compared, naming the file and the operating system's reason; the granted-folder
+site still transfers and carries the contract in a comment; the ordinary
+behaviour is unchanged and covered — a destination that is up to date is still
+skipped, one that is missing still transfers, a directory destination still
+transfers, and a source timestamp of zero still transfers; and the cases run on
+every platform rather than depending on a POSIX error number.
+
+**Cannot prove:** The refusal at the two remote sites (the ASCII upload and the
+ASCII download) has no case, because provoking it needs a session double and the
+queue's test module has none — the doubles live in the service crate's. What is
+covered is the classification the three OS sites share with them.
+
+---
+
+## Chunk 2 — Let a close cancel a dial that is still parked
+
+**Why:** Master's own live case says a tab closed while its dial waits at a
+server's login answers 400 `Connection timed out after 30 seconds.` where the
+guarantee PR #169 wrote into the case is `Connection was cancelled.` (§1.2). The
+user waits out a connection timeout for a cancellation they already performed,
+and is told the wrong reason. Audit §2, second P0 item.
+
+**Work:** Measure before changing anything. The audit's mechanism is a
+hypothesis: `handle_tabs_close` takes `session_key_lock` and the `state` mutex,
+performs vault-backed file I/O through `auto_reconnect::load`, and only then
+clears the reservation, while `connect_tab` needs the same `state` mutex after
+its dial. The first deliverable is a case that times a close against a parked
+dial and fails if the close waits for the dial, so the fix has something to
+answer to and a future regression has something to trip. Only then move the
+cancellation ahead of the I/O — clear the tab and its reservations first, or
+persist the auto-reconnect change outside the locks.
+
+**Done when:** The timing case exists and passes, `live_ftp_reconnect_close_race`
+is green in the Debian job's live step, and the close's latency no longer depends
+on a dial's timeout.
+
+**Cannot prove:** Nothing here can be checked without the live step running, and
+that step has not run since `7c603a7` because the offline step failed first
+(§1.5). This chunk is blocked on Chunk 1's predecessors being green — that is,
+on PR #171's fixes landing — and on a run reaching `debian-build.yml:104`.
+
+---
+
+## Chunk 3 — Remove the confounders so the masked checks report something true
+
+**Why:** Two of the three masked checks failed for reasons that may not be the
+product. The Android release check runs behind two debug smoke passes whose
+script opens `adb forward tcp:9222` twice and never removes it, while its sibling
+traps the same forward on EXIT (§1.4); no code path in the tree can enable a
+DevTools socket in a release build. The Debian scheme smoke fails at the
+`xdg-mime query default` half after the cache and the default both succeeded, and
+prints nothing that separates its causes — and because its step exits non-zero,
+the CMake twin at `debian-build.yml:341` has never executed in any workflow
+(§1.3). Audit §2, and the two "Development:" lines in §1.3 and §1.4.
+
+**Work:** Bash and Python only, which is why this chunk can be verified where the
+Rust chunks cannot. Remove the forward in a trap; attribute the socket to a live
+owner rather than to a name, and print the pid, the socket inode and whether
+`/proc/<pid>/fd` references it when it fails; make the scheme smoke print the
+backend `xdg-mime` chose, whether `mimeapps.list` was written and what it says,
+and whether `gio mime` agrees; and let the CMake smoke run even when the Make one
+fails, so one environment problem cannot hide the other installer. The stubs in
+`tools/tests/test_android_release_signing.py`, `test_android_saf_smoke.py` and
+`test_desktop_uri_smoke.py` are the gates, and they run here.
+
+**Done when:** Each of the three checks either passes or fails with an annotation
+that names its cause, and the CMake prefix smoke has executed at least once in a
+workflow.
+
+**Cannot prove:** A headless runner is not a desktop session and an emulator is
+not a device. Passing the scheme smoke on a runner still does not establish that
+a user's file manager or session default picks the entry, and a clean release
+socket check still does not establish what a rooted device exposes.
+
+---
+
+## Chunk 4 — Decide what the unreachable surface is
+
+**Why:** Nine public functions in the four service modules whose crate-level
+`#![allow(dead_code)]` hides them have no caller anywhere: three are second
+implementations of features that ship elsewhere (`read_remote_text_file`,
+`compute_remote_checksum`, `run_ssh_copyid`), four are wrappers superseded by
+encoding-aware twins, and two are redundant accessors. Beside them,
+`check_local_conflicts_and_overlap` and its `LocalConflictError` are called only
+from inside a test module, so a conflict pre-flight the `Ask` policy was written
+around never runs (§2, P1 and P2).
+
+**Work:** Delete the seven that are superseded, keep or delete
+`check_local_conflicts_and_overlap` according to whether the queue wants a
+pre-flight at all — and if it does, wire it where an `Ask` policy is about to be
+applied, which is the only place its structured error means anything. Then narrow
+the four crate-level `allow` attributes far enough that dead code becomes visible
+again, and drop the `#[allow(dead_code)]` at `gui_os.rs:232`, which sits on a
+function with three live callers.
+
+**Done when:** No public function in those four modules lacks a caller outside
+its own test module, the pre-flight either has one or is gone, and a new dead
+function produces a warning.
+
+**Cannot prove:** Deletion is not behaviour change, and this chunk claims none.
+What it cannot show is that nothing outside the workspace — a downstream build, a
+feature-gated path — reached those functions; the search covered `crates/`, `ui/`
+and the page.
+
+---
+
+## Chunk 5 — Let the ledger cite what actually runs
+
+**Why:** 235 of the base commit's 730 Rust cases sit in files no ledger row can
+cite, because `CASE_SOURCES` maps 71 suite keys to specific paths and 51 test
+files have no key — including `queue.rs`, `terminal.rs`, `vault_material.rs` and
+`linscp-proto/src/s3.rs`, which is where the last three chunks' cases landed. Ten
+citations still point at suites no workflow runs (§2, P3). Every one of those
+cases is therefore recorded in prose, and a reader cannot distinguish a row with
+no evidence from a row whose evidence is uncitable.
+
+**Work:** Add suite keys for the modules whose cases carry ledger claims, one at a
+time, satisfying the citation validation at `check_upstream_parity.py:784` and the
+generated links that consume the mapping; move the prose records into `checks`
+where a row's claim now rests on them; and either retire the ten dead-suite
+citations or mark them in the row's own text as pointers to a suite that runs
+nowhere.
+
+**Done when:** No case this plan's chunks added is recorded only in prose, and no
+row cites a suite that no workflow runs without saying so.
+
+**Cannot prove:** A citation is not a run. Rows that move evidence from prose into
+`checks` are not thereby more verified, and the two generated reports have to be
+regenerated for the anchors rather than for any change of status.
+
+---
+
+## Chunk 6 — One wording per refusal
+
+**Why:** The service dispatch layer carries 21 refusal strings for unsupported
+operations, 19 distinct sentences: "verified resume is not supported for granted
+folders" appears three times, one of them without a terminating period, and
+"wildcard SSH host keys are not supported" twice, also once without (§2, P3).
+Users see the same refusal worded two ways, and a translation or a test that
+matches one misses the other.
+
+**Work:** One constant per refusal, used at every site, with the punctuation
+settled once. No behaviour changes and no message is reworded beyond the
+duplicates agreeing with each other.
+
+**Done when:** Each distinct refusal exists once, and the four locales carry one
+entry per refusal rather than one per spelling.
+
+**Cannot prove:** Nothing about whether a refusal is the right answer. §5 of the
+audit lists the three most likely to be reported as defects, and changing those is
+a product decision this chunk does not make.
+
+---
+
+## Chunk 7 — Produce the evidence that can be produced here
+
+**Why:** 28 rows need evidence rather than code, and most of it needs a device, a
+third-party server or a desktop session. Not all of it does. Two named gaps are
+writable in this repository: `editing.encoding-policy` has no Windows line-ending
+case because the editor double there is a shell command, and `sessions.rawsettings`
+asserts its accepted set family by family rather than naming every setting, so a
+dropped name would not fail a suite (§3).
+
+**Work:** Add a Windows line-ending case that needs no shell, and turn the
+raw-settings families into named lists so a dropped setting fails. Then re-read
+the 28 rows for anything else whose stated blocker is a harness rather than a
+device, and write those down as they are found rather than scheduling them here.
+
+**Done when:** Those two rows cite a runnable case for the part that was missing,
+and the remaining evidence gaps in the triage name a device, a server or a session
+rather than a case nobody wrote.
+
+**Cannot prove:** A case that runs on a hosted runner is not the packaged
+application, and `ui-*` and `gui` citations describe behaviour against synthetic
+frames and a stubbed IPC.
+
+---
+
+## What no chunk schedules
+
+The audit's §4 is a list of decisions, not work: seven `missing` rows describing
+the retired CLI's surfaces, and seven more classified Out of scope, Scope
+decision, Optional parity or Optional expansion. Nothing here restores a
+standalone CLI, a .NET or PowerShell interface, a separate core to locate beside
+a running binary, a multi-user server deployment, recursive SCP `D`/`E` wire
+streams or a fifth language. If one of those becomes a goal it needs a product
+decision first, and then a chunk of its own.
