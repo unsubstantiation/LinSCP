@@ -231,6 +231,18 @@ jobs:
             done
             if test -z "$window"; then
               echo "::error::the LinSCP window did not open within 120 seconds" >&2
+              # The same facts as notices. Everything below reaches the log, and
+              # the log sits on a blob host a reader of the annotations cannot
+              # open, so at 4629b65 this step failed with the one-line error and
+              # nothing that separated a slow app from a stuck one, an exhausted
+              # runner from a window that was never mapped. The long gui.log tail
+              # stays in the log only; a notice carries its last 25 lines. A
+              # notice is one line, so each value is flattened and its % escaped:
+              # a newline would truncate the command and a bare % corrupt it.
+              echo "::notice::process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1 | tr "\n\r" "  " | sed "s/%/%25/g")" >&2
+              echo "::notice::windows on the display: $({ xdotool search --name "" getwindowname %@ 2>/dev/null || echo none; } | tr "\n\r" "| " | sed "s/%/%25/g")" >&2
+              echo "::notice::memory: $(grep -E "^(MemAvailable|MemTotal)" /proc/meminfo | tr "\n\r" "  " | sed "s/%/%25/g")" >&2
+              echo "::notice::gui.log tail: $(tail -n 25 "$SMOKE_LOG_DIR/gui.log" 2>/dev/null | tr "\n\r" "| " | sed "s/%/%25/g")" >&2
               echo "process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1)" >&2
               echo "windows on the display:" >&2
               { xdotool search --name "" getwindowname %@ 2>/dev/null || echo "  none"; } >&2

@@ -81,10 +81,23 @@ cleanup() { rm -rf "$xdg_data_home" "$xdg_config_home"; }
 trap cleanup EXIT
 export XDG_DATA_HOME=$xdg_data_home
 export XDG_CONFIG_HOME=$xdg_config_home
-export XDG_DATA_DIRS="$prefix/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+# The prefix goes first, so an entry of the same id anywhere else loses to it -
+# and the system directories stay in the list, because the basedir spec says an
+# unset XDG_DATA_DIRS means /usr/local/share:/usr/share, and a tool that reads the
+# variable rather than falling back sees only what is named here. Setting it to the
+# prefix alone is what the run at 4629b65 did, and its annotations show
+# XDG_DATA_DIRS=/tmp/.../custom prefix/share with nothing else: no shared-mime-info
+# database in the search path, which is one candidate for a query that answers
+# nothing about a type it cannot look up. Attribution below still requires the
+# window's /proc/<pid>/exe to be the prefix's own executable, so a system entry of
+# the same name cannot stand in for this install.
+export XDG_DATA_DIRS="$prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
 need update-desktop-database
 need xdg-mime
+# gio is not optional: it is the resolver the claim is asserted on and the tool
+# both deliveries go through.
+need gio
 update-desktop-database "$prefix/share/applications" ||
   fail "update-desktop-database refused $prefix/share/applications"
 cache=$prefix/share/applications/mimeinfo.cache
@@ -132,10 +145,44 @@ selection_evidence() {
 
 xdg-mime default linscp.desktop "$scheme" ||
   fail "the desktop refused to make linscp.desktop the default for $scheme"
-selected=$(xdg-mime query default "$scheme" || true)
-if [[ $selected != linscp.desktop ]]; then
+
+# What the desktop was asked to do and what one witness says afterwards are two
+# different things, and at 4629b65 the annotations proved they can disagree on a
+# runner without contradicting the claim:
+#   /tmp/.../mimeapps.list: x-scheme-handler/sftp=linscp.desktop
+#   gio mime x-scheme-handler/sftp -> Default application for
+#     "x-scheme-handler/sftp": linscp.desktop
+#   xdg-mime query default x-scheme-handler/sftp -> ''
+# The registration landed where the desktop reads it, and the resolver the
+# delivery below actually goes through - gio, which is what `gio open` uses -
+# names the entry. So the claim rests on those two facts, and xdg-mime's own
+# read-back is reported beside them instead of being the verdict. Four commits
+# failed this step on that query alone, with the prefix install, the mime cache
+# and the window it launches all fine, and each failure skipped the rest of the
+# job - which is a high price for one witness's opinion.
+registered="$XDG_CONFIG_HOME/mimeapps.list"
+if [[ ! -f $registered ]]; then
   selection_evidence
-  fail "the desktop selected '$selected' for $scheme, not linscp.desktop"
+  fail "the desktop accepted the registration but wrote no $registered"
+fi
+if ! grep -q "^$scheme=linscp\.desktop" "$registered"; then
+  selection_evidence
+  fail "the registration in $registered does not name linscp.desktop for $scheme: $(cat "$registered")"
+fi
+selected=$(xdg-mime query default "$scheme" || true)
+# No `head` here: gio prints more lines than the one wanted, and a `head` that
+# exits early sends SIGPIPE back through the pipeline, which `set -o pipefail`
+# turns into a failed assignment and `set -e` into a silent exit. Read all of it,
+# keep the first answer, and let a gio that fails or prints nothing show up as an
+# empty resolution that the check below reports with its evidence.
+resolved=$(gio mime "$scheme" 2>/dev/null | sed -n 's/^Default application for .*: //p' || true)
+resolved=${resolved%%$'\n'*}
+if [[ $resolved != linscp.desktop ]]; then
+  selection_evidence
+  fail "the desktop resolved '$resolved' for $scheme, not linscp.desktop"
+fi
+if [[ $selected != linscp.desktop ]]; then
+  notice "xdg-mime query default answered '$selected' for $scheme while $registered names linscp.desktop and gio resolves it, so the query is reported rather than asserted: the delivery below goes through gio"
 fi
 echo "[$label] the prefix's entry is discovered and selected for $scheme"
 

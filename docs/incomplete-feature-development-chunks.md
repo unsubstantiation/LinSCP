@@ -412,6 +412,58 @@ empty answer CI actually produced and requires the notices to separate "the list
 says `linscp.desktop`" from "the query answered nothing", and one requires the
 same of a wrong answer.
 
+**Result at `4629b65`.** Both probes decided something on their first run, which is
+the argument this chunk was making rather than a claim it was asking a reader to
+accept.
+
+The desktop smoke's notices said that the registration row, the prefix's cache row
+and `gio mime`'s resolution all named `linscp.desktop`, and that only `xdg-mime
+query default` answered `''` — with the `XDG_DATA_DIRS` notice showing the prefix's
+`share` and nothing else, so no `shared-mime-info` database was in the search path
+for that query's backend to consult. Four commits had failed this step on that one
+witness, and each failure skipped the rest of the `.deb` job. The claim therefore
+moved to the row the desktop reads plus the resolver `gio open` actually uses; the
+query is a notice beside them, `XDG_DATA_DIRS` keeps the system directories it used
+to drop, and `gio` is a required tool (`tools/desktop_uri_smoke.sh:94`, `:100`,
+`:163-186`). Four cases were rewritten to that meaning — a registration that names
+another entry and a resolver that names another entry both refuse; an empty or
+disagreeing query does not — plus two for a registration that exits 0 without
+writing the file and for a missing `gio`. The case the ledger cites by name,
+`test_a_database_that_selects_something_else_is_not_the_claim`
+(`docs/upstream-parity.json:4429`), kept its name and changed its meaning, so no
+citation moved.
+
+The Android survivor probe attributed the release socket to the release process:
+the row went when pid 11773 was force-stopped, so §1.4 stops being a question about
+CI and becomes a defect in the shipped artifact, with the dependency reading that
+follows recorded in §1.4's result paragraph and in §2's new P0 item. What this
+chunk adds to it is evidence rather than a fix, because the two candidates cannot
+be separated here: the build step now reports the digest and size of every library
+it packaged into `jniLibs`, of every `liblinscp_tauri.so` inside every APK it
+produced, of every one under `target/`, and of the resolved
+`tauri`/`tauri-runtime-wry`/`wry` versions in the `Cargo.lock` that build generates
+but the repository does not keep (`.github/workflows/android-build.yml:269-293`);
+and the launch check names the process behind every socket row on the device — the
+fact pid 1552 was missing — and reports `ro.debuggable`, the two
+`/data/local/tmp/*-command-line` files and the WebView provider
+(`tools/android_release_launch_check.sh:116-134`).
+
+One new red arrived beside them and is not explained: the native window smoke
+(`.github/workflows/debian-build.yml:192`) timed out at this commit after passing at
+`f41d953`, in a commit that touched nothing it runs, and its four diagnostics went
+into a log nobody can open. They are notices now (`:242-245`), flattened and
+`%`-escaped, pinned by `test_the_debian_smokes_report_which_of_their_causes_happened`
+in `tools/tests/test_desktop_uri_smoke.py`. It also
+skipped steps 12-17, which is why the Make prefix's scheme smoke has no verdict at
+this commit while its CMake twin does.
+
+Against this chunk's *Done when*: the CMake prefix smoke has now executed in a
+workflow, and both checks that failed at `4629b65` failed with annotations naming
+their causes; the Make prefix's twin never ran, because the step ahead of it timed
+out — the new red above. `Cargo.lock` is still open, and §1.4 makes it
+load-bearing rather than only a reproducibility complaint: without it, "the wry
+this build resolved" is not a fact anyone can read.
+
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
 has a toolchain. And this workspace has no adb, no emulator, no xvfb-run and no
 `xdg-mime`, so what is verified here is the stub gates that read these five

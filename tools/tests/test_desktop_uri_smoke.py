@@ -48,6 +48,9 @@ list="$XDG_CONFIG_HOME/mimeapps.list"
 case $1 in
   default)
     [ "${STUB_MIME_REFUSE:-}" = 1 ] && { echo "stub: refused" >&2; exit 1; }
+    # Exiting 0 is not the same as writing the file, and a smoke that reads only
+    # the exit status cannot tell the two apart.
+    [ "${STUB_MIME_NO_LIST:-}" = 1 ] && exit 0
     printf '[Default Applications]\\n%s=%s\\n' "$3" "$2" > "$list"
     ;;
   query)
@@ -76,14 +79,33 @@ resolve() {
   IFS=$saved
   return 1
 }
+# Real gio resolves a scheme through GLib's own database - the mimeapps.list the
+# registration wrote - and not by asking xdg-mime, so the stub does the same. Its
+# answer is what the smoke now asserts on, and it prints gio's own wording, curly
+# quotes included, because the script parses that line.
+default_for() {
+  if [ -n "${STUB_GIO_DEFAULT:-}" ]; then printf '%s' "$STUB_GIO_DEFAULT"; return 0; fi
+  sed -n "s|^$1=||p" "${XDG_CONFIG_HOME}/mimeapps.list" 2>/dev/null | head -n 1
+}
 case $1 in
-  version) echo "stub gio 2.0" ;;
+  version) echo "stub gio 2.0"; exit 0 ;;
+  mime)
+    answer=$(default_for "$2")
+    printf 'Default application for “%s”: %s\n' "$2" "$answer"
+    echo "Registered applications:"
+    if [ -n "$answer" ]; then printf '\t%s\n' "$answer"; fi
+    # Only launch and open start anything. Falling through into the launch code
+    # below would background a `sleep 300` that inherits this pipe's write end,
+    # and a reader waiting for EOF then waits for the sleep instead of for gio.
+    exit 0
+    ;;
   launch)
     line=$(resolve "$(basename "$2")") || { echo "stub: no such entry" >&2; exit 1; }
     ;;
   open)
     scheme=x-scheme-handler/${2%%://*}
-    default=$(xdg-mime query default "$scheme") || { echo "stub: no default" >&2; exit 1; }
+    default=$(default_for "$scheme")
+    [ -n "$default" ] || { echo "stub: no default" >&2; exit 1; }
     line=$(resolve "$default") || { echo "stub: no such entry" >&2; exit 1; }
     ;;
   *) echo "stub: unsupported gio $1" >&2; exit 1 ;;
@@ -221,49 +243,74 @@ class DesktopUriSmokeTests(unittest.TestCase):
                         result.stderr)
 
     def test_a_database_that_selects_something_else_is_not_the_claim(self):
-        prefix = self.prefix()
-        result = self.run_smoke(prefix, env={'STUB_MIME_SELECTED': 'other.desktop'})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("the desktop selected 'other.desktop'", result.stderr)
-        self.assertFalse((self.state / 'pid').exists(),
-                         'a wrong selection must stop before any delivery')
+        """One witness disagreeing does not defeat the claim; the delivery path does.
 
-    def test_an_empty_selection_says_which_half_of_the_chain_disagreed(self):
-        """The failure three consecutive commits produced, verbatim and empty.
-
-        The step is a plain `run:` with no wrapper, so only a workflow command
-        reaches an annotation, and the job log sits on a blob host that a reader
-        of the annotations cannot open. The causes therefore have to be notices
-        on stdout: on stderr they are invisible to everyone but a person who can
-        open the log, which is what made three identical reports undiagnosable.
+        At 4629b65 the annotations showed `xdg-mime query default` answering ''
+        while `$XDG_CONFIG_HOME/mimeapps.list` named linscp.desktop and `gio mime`
+        resolved it - and four commits had failed this step on that query alone,
+        each one skipping the rest of the Debian job. The claim now rests on the
+        file the desktop reads and on the resolver `gio open` actually uses, and
+        xdg-mime's answer is reported beside them rather than being the verdict.
         """
         prefix = self.prefix()
-        result = self.run_smoke(prefix, env={'STUB_MIME_EMPTY': '1'})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("the desktop selected '' for x-scheme-handler/sftp", result.stderr)
-
-        notices = [line for line in result.stdout.splitlines()
-                   if line.startswith('::notice::')]
-        self.assertTrue(notices, 'the causes must reach an annotation, not only the log')
-        joined = '\n'.join(notices)
-        # Registration worked and the query came back empty. Those are different
-        # failures with different causes, and the report keeps them apart: the
-        # list says what was written, the query says what the desktop answered.
-        self.assertIn('mimeapps.list: x-scheme-handler/sftp=linscp.desktop', joined)
-        self.assertIn("xdg-mime query default x-scheme-handler/sftp -> ''", joined)
-        self.assertIn('mimeinfo.cache', joined)
-        self.assertIn('XDG_DATA_DIRS=', joined)
-        # The backend's own view is asked for too, because `xdg-mime query` and
-        # `gio mime` can disagree and only one of them is the delivery path.
-        self.assertIn('gio mime x-scheme-handler/sftp ->', joined)
-
-    def test_a_wrong_selection_reports_its_causes_as_notices_too(self):
-        prefix = self.prefix()
         result = self.run_smoke(prefix, env={'STUB_MIME_SELECTED': 'other.desktop'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("xdg-mime query default answered 'other.desktop'", result.stdout)
+        self.assertIn('names linscp.desktop and gio resolves it', result.stdout)
+        self.assertIn('discovered and selected for x-scheme-handler/sftp', result.stdout)
+        # The run went on to deliver, which is the half those four runs skipped.
+        self.assertTrue((self.state / 'pid').exists())
+
+    def test_an_empty_query_is_reported_beside_the_facts_that_carried_the_claim(self):
+        """The exact answer CI produced four commits running, now a notice."""
+        prefix = self.prefix()
+        result = self.run_smoke(prefix, env={'STUB_MIME_EMPTY': '1'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        notices = '\n'.join(line for line in result.stdout.splitlines()
+                            if line.startswith('::notice::'))
+        self.assertIn("xdg-mime query default answered ''", notices)
+        self.assertIn('the delivery below goes through gio', notices)
+        self.assertTrue((self.state / 'pid').exists())
+
+    def test_a_resolver_that_names_another_entry_is_not_the_claim(self):
+        """gio is the resolver both deliveries go through, so it carries the claim."""
+        prefix = self.prefix()
+        result = self.run_smoke(prefix, env={'STUB_GIO_DEFAULT': 'other.desktop'})
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("the desktop selected 'other.desktop'", result.stderr)
-        self.assertIn("xdg-mime query default x-scheme-handler/sftp -> 'other.desktop'",
-                      result.stdout)
+        self.assertIn("the desktop resolved 'other.desktop' for x-scheme-handler/sftp",
+                      result.stderr)
+        self.assertFalse((self.state / 'pid').exists(),
+                         'a wrong resolution must stop before any delivery')
+        # And the causes reach an annotation, not only a log nobody can open.
+        notices = '\n'.join(line for line in result.stdout.splitlines()
+                            if line.startswith('::notice::'))
+        self.assertIn('mimeapps.list: x-scheme-handler/sftp=linscp.desktop', notices)
+        self.assertIn('gio mime x-scheme-handler/sftp ->', notices)
+        # The query's own answer is still evidence, just not the verdict - and
+        # here it is the mirror image of what CI produced: xdg-mime says
+        # linscp.desktop while the resolver says something else, so the two
+        # witnesses disagree in the other direction and the report has to show
+        # both rather than only the one that carried the refusal.
+        self.assertIn("xdg-mime query default x-scheme-handler/sftp -> 'linscp.desktop'",
+                      notices)
+        self.assertIn('mimeinfo.cache', notices)
+        self.assertIn('XDG_DATA_DIRS=', notices)
+
+    def test_a_registration_that_exits_zero_without_writing_is_reported(self):
+        """`xdg-mime default` returning 0 is not the same as it writing the file."""
+        prefix = self.prefix()
+        result = self.run_smoke(prefix, env={'STUB_MIME_NO_LIST': '1'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('accepted the registration but wrote no', result.stderr)
+        self.assertIn('mimeapps.list', result.stderr)
+
+    def test_a_missing_gio_is_a_refusal_not_a_silent_pass(self):
+        """gio is load-bearing now: the claim and both deliveries rest on it."""
+        prefix = self.prefix()
+        (self.stub_dir / 'gio').unlink()
+        result = self.run_smoke(prefix)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('gio is not installed', result.stderr)
 
     def test_a_refused_default_registration_is_reported(self):
         prefix = self.prefix()
@@ -337,6 +384,15 @@ class DesktopUriSmokeTests(unittest.TestCase):
         self.assertIn('xdotool search --onlyvisible --pid "$app"', workflow)
         self.assertIn('xprop -root _NET_SUPPORTED', workflow)
         self.assertIn('getwindowname %@', workflow)
+        # And the facts have to be notices, not only log lines: at 4629b65 this
+        # step failed with the one-line error, and the log holding the process
+        # state, the window list, the memory and the application's own output is
+        # on a blob host that a reader of the annotations cannot open.
+        for fact in ('::notice::process $app:', '::notice::windows on the display:',
+                     '::notice::memory:', '::notice::gui.log tail:'):
+            self.assertIn(fact, workflow, f'{fact} never reaches an annotation')
+        # A notice is one line, so the values are flattened and escaped.
+        self.assertIn('sed "s/%/%25/g"', workflow)
         # Both prefix installs deliver through the shared smoke rather than
         # naming the entry inline, so one implementation carries the claim.
         self.assertEqual(workflow.count('tools/desktop_uri_smoke.sh "$PREFIX_DIR"'), 2)

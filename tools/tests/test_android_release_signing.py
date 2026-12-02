@@ -399,6 +399,16 @@ class ReleaseLaunchCheckTests(unittest.TestCase):
         self.assertIn("webview_devtools_remote_[0-9]+", script)
         self.assertIn('leftover from a process that died', script)
         self.assertIn('is $alive', script)
+        # At 4629b65 that listing found a second row, `..._1552`, and could not
+        # say whose it was - so it could not separate "this image enables WebView
+        # debugging for any app on it" from "this release build enables it for
+        # itself". A pid's process name and the device's own enablers are what
+        # separate them, and both are cheap for a shell to read.
+        self.assertIn('/proc/${other_pid}/cmdline', script)
+        self.assertIn('(${name:-name unreadable})', script)
+        for enabler in ('ro.debuggable', '/data/local/tmp/webview-command-line',
+                        '/data/local/tmp/chrome-command-line', 'dumpsys webviewupdate'):
+            self.assertIn(enabler, script, f'{enabler} is not reported')
 
     def test_a_matched_socket_is_attributed_by_the_app_s_death_not_by_its_name(self):
         """A name in /proc/net/unix is not an owner, and a shell cannot read one.

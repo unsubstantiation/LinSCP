@@ -105,13 +105,33 @@ if [[ -n "$sockets" ]]; then
   while read -r other; do
     [[ -n "$other" ]] || continue
     other_pid=$(awk -F'webview_devtools_remote_' '{print $2}' <<<"$other" | tr -dc '0-9')
+    name=''
     if adb shell "[ -d /proc/${other_pid:-0} ]" >/dev/null 2>&1; then
       alive='alive'
+      # A pid says nothing about whose socket it is; the process name does. At
+      # 4629b65 a second row named pid 1552 and the report could not say whether
+      # that was another app, a system process or this one under another name -
+      # which is the difference between "this image enables debugging for anyone"
+      # and "this release build enables it for itself".
+      name=$(adb shell "cat /proc/${other_pid}/cmdline" 2>/dev/null | tr '\0' ' ' | tr -d '\r')
     else
       alive='gone, so this row is a leftover from a process that died'
     fi
-    echo "    pid ${other_pid:-unparsed} is $alive: $other" >&2
+    echo "    pid ${other_pid:-unparsed} (${name:-name unreadable}) is $alive: $other" >&2
   done <<<"$(adb shell cat /proc/net/unix | tr -d '\r' | grep -E 'webview_devtools_remote_[0-9]+' || true)"
+  # What the device would enable it with, if this build did not. Chromium reads
+  # command-line flags from /data/local/tmp for any app on a debuggable image,
+  # `ro.debuggable` says whether this emulator is such an image, and the provider
+  # says which WebView answered. These are the alternatives to "the release
+  # library was built with debugging on", and none of them is visible in the
+  # runner's own build tree, so a report that omits them leaves the two causes
+  # looking the same.
+  echo "  what the device itself could enable it with:" >&2
+  echo "    ro.debuggable: $(adb shell getprop ro.debuggable 2>/dev/null | tr -d '\r')" >&2
+  for flags in /data/local/tmp/webview-command-line /data/local/tmp/chrome-command-line; do
+    echo "    $flags: $(adb shell "cat $flags 2>/dev/null || echo absent" | tr -d '\r')" >&2
+  done
+  echo "    WebView provider: $(adb shell dumpsys webviewupdate --query 2>/dev/null | tr -d '\r' | head -n 1)" >&2
 fi
 # The same artifact's idle network surface: no TCP listener of its own, loopback
 # or routable. `adb reverse` supplies the control row this check demands, because
