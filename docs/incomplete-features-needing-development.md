@@ -984,6 +984,16 @@ delete it and keep the per-item guards as the only answer. Leaving a tested
 function that no caller reaches means its tests keep passing while the behaviour
 they describe does not happen.
 
+*On this branch:* wired, not deleted. `execute_local_item_with_flags` — the
+single production entry for local-to-local queue items — runs the check before
+the copy and refuses with its structured message, so the hazard only this check
+sees, a directory copied or moved into itself, is now refused in the product
+instead of recursing into its own output. The conflict list duplicates the
+per-item guards by design: those run per item, this one runs before the first
+byte moves. The `Ask` dialogue the error type was written around still does not
+exist in the queue; refusal is the queue's only honest answer, and raising a
+dialogue from it stays a product decision.
+
 ### P1 — desktop scheme handling **(ledger: `desktop.scheme-handlers`)** — **delivered on both prefix paths; the session default is still untested**
 
 No longer red: the smoke passed at `7254497` on the CMake prefix path (its first
@@ -1104,6 +1114,16 @@ and they matter for two reasons: they rot silently under `allow(dead_code)`, and
 a reader — or a ledger citation — can mistake them for the shipped path.
 `tabs.rs:158` also carries a latent panic (`arr.copy_from_slice(&*bytes)` on a
 vault answer that is not 32 bytes) that nothing can reach today.
+
+*On this branch:* all nine rows above are deleted from `ops.rs`, `queue.rs` and
+`tabs.rs`, each grepped caller-free as text across `crates/`, `ui/` and `tools/`
+first, so no feature-gated caller was deleted with them — the caveat chunk 4
+raised for `enqueue_launch_url` does not apply to a function with no caller at
+all. The four crate-level `allow` headers (`lib.rs:2`, `ops.rs:1`, `queue.rs:1`,
+`tabs.rs:1`) no longer carry `dead_code`, and the pointless
+`#[allow(dead_code)]` on `gui_os.rs`'s `find_program_on_path` — a function with
+live callers — is gone, so a new dead function warns again. Line numbers in the
+table are pre-deletion.
 *Development:* delete the seven that are superseded, keep or wire
 `check_local_conflicts_and_overlap` per the item above, and narrow the four
 crate-level `allow` attributes so dead code becomes visible again — the allows

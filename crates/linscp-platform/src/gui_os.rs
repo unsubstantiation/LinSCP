@@ -229,7 +229,6 @@ pub fn default_os_username() -> String {
     "user".to_string()
 }
 
-#[allow(dead_code)]
 fn find_program_on_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {

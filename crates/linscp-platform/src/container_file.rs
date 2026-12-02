@@ -4,7 +4,7 @@
 //! replacements. The directory must be trusted against arbitrary renames by
 //! other users; neither this lock nor pathname checks defeat hostile writers
 //! with directory write access. Plaintext is never written to disk.
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use rand::RngCore;
@@ -14,6 +14,7 @@ use crate::{container_cipher, PlatformError};
 
 #[cfg(unix)]
 fn create_owner_file(path: &Path) -> Result<File, PlatformError> {
+    use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
     Ok(OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)?)
 }

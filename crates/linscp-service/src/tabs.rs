@@ -1,4 +1,4 @@
-#![allow(unused_variables, unused_imports, dead_code, clippy::all)]
+#![allow(unused_variables, unused_imports, clippy::all)]
 //! Connection-pooled Commander tabs (`TabRuntime`), local-to-local tabs,
 //! session JSON <-> `ParsedSiteSpec` conversion, and SSH host-key challenges.
 
@@ -153,16 +153,6 @@ pub fn load_or_create_master_key(
     let mut arr = [0u8; 32];
     arr.copy_from_slice(&*bytes);
     Ok(SessionMasterKey::from_array(arr))
-}
-
-pub fn load_existing_master_key(
-    config_root: &Path,
-    vault: &dyn SecretVault,
-) -> Option<SessionMasterKey> {
-    let bytes = vault.load_master_key(config_root).ok().flatten()?;
-    let mut arr = [0u8; 32];
-    arr.copy_from_slice(&*bytes);
-    Some(SessionMasterKey::from_array(arr))
 }
 
 pub fn stored_site_to_gui_json(site: &StoredSite) -> Value {

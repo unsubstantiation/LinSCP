@@ -1,4 +1,4 @@
-#![allow(unused_variables, unused_imports, dead_code, clippy::all)]
+#![allow(unused_variables, unused_imports, clippy::all)]
 //! Priority transfer queue (`QueueManager`) with background Tokio worker,
 //! pause/resume/cancel/retry/prioritize/clear, remote upload/download/move,
 //! local-to-local copy/move (`ask`/`overwrite`/`skip`/`rename`), remote-to-remote
@@ -761,10 +761,6 @@ impl QueueManager {
     /// configuration restore while background transfers can touch files.
     pub fn has_unfinished_work(&self) -> bool {
         self.inner.lock().map(|g| g.worker_active || g.tasks.iter().any(|task| matches!(task.status.as_str(), "queued" | "running"))).unwrap_or(true)
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.inner.lock().map(|g| g.paused).unwrap_or(false)
     }
 
     pub fn enqueue(
@@ -1893,6 +1889,20 @@ fn execute_local_item_with_flags(
         LocalDestinationState::Unknown(reason) => {
             return Err(unchecked_destination(effective_target.display(), &reason));
         }
+    }
+
+    // The per-item guard above answers whether this one destination may be
+    // written; it cannot see the hazard only a whole-operation view can: a
+    // directory copied or moved into itself, which would recurse into its own
+    // output until cancelled. `check_local_conflicts_and_overlap` has always
+    // refused exactly that, and until now nothing outside a test module called
+    // it (D5). This is the single production entry for local-to-local items,
+    // so it is where the check belongs; its conflict list duplicates the
+    // per-item guard by design, because the guard runs per item and this runs
+    // before the first byte moves.
+    let sources = [source.to_path_buf()];
+    if let Err(conflict) = check_local_conflicts_and_overlap(&sources, &effective_target, policy) {
+        return Err(conflict.message);
     }
 
     let mut copied = 0u64;

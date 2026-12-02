@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments)]
-#![allow(unused_variables, unused_imports, dead_code, unused_mut, clippy::all)]
+#![allow(unused_variables, unused_imports, unused_mut, clippy::all)]
 //! Transport-neutral Commander backend service (`CommanderService`).
 //!
 //! `linscp-tauri` (native Linux, Windows, and Android shell) routes every UI
