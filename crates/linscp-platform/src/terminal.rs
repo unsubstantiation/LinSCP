@@ -6,6 +6,7 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -42,13 +43,33 @@ unsafe extern "system" fn windows_ctrl_handler(ctrl_type: u32) -> i32 {
 /// Restores `SIG_DFL` on `SIGINT` / `SIGTERM` if a parent supervisor process
 /// spawned `linscp` with `SIG_IGN`, while keeping fatal default termination
 /// active for ordinary commands and transfers.
-pub fn ensure_default_sigint() {
+///
+/// Returns one sentence per disposition that could not be restored. They cannot
+/// be reported from here - this runs before any output channel exists - so the
+/// caller decides where they belong.
+///
+/// No shipped entry point calls this, and that is a decision rather than an
+/// oversight. The distribution is `linscp-gui`: a window plus the one-shot actions
+/// a file manager or desktop definition runs (see `crates/linscp-tauri/src/main.rs`),
+/// and none of those runs ordinary commands and transfers in a terminal - the
+/// console client that would is out of scope, as `automation.command-interpreter`
+/// records. Wiring it into the window would also be the wrong call on its own
+/// terms: `SIG_DFL` for `SIGTERM` means dying at once when the session logs out,
+/// which beats ignoring the signal but loses state, and saving state first belongs
+/// to the window's own lifecycle, not to a platform helper. So it stays, with the
+/// case in `tests/signal_handling.rs` that pins it, as the behaviour a console
+/// entry point needs if one ever ships - and as the answer for any supervisor that
+/// spawns this process with `SIG_IGN`.
+pub fn ensure_default_sigint() -> Vec<String> {
     INTERRUPTED.store(false, Ordering::SeqCst);
+    // Windows inherits no ignored disposition to reset, so this stays empty there.
+    #[allow(unused_mut)]
+    let mut problems: Vec<String> = Vec::new();
     #[cfg(unix)]
     // SAFETY: Queries current signal dispositions with `sigaction` and resets
     // `SIG_IGN` to `SIG_DFL` using valid zeroed `sigaction` structs.
     unsafe {
-        for sig in [libc::SIGINT, libc::SIGTERM] {
+        for (sig, name) in [(libc::SIGINT, "SIGINT"), (libc::SIGTERM, "SIGTERM")] {
             let mut old: libc::sigaction = std::mem::zeroed();
             if libc::sigaction(sig, std::ptr::null(), &mut old) == 0
                 && old.sa_sigaction == libc::SIG_IGN
@@ -56,22 +77,47 @@ pub fn ensure_default_sigint() {
                 let mut dfl: libc::sigaction = std::mem::zeroed();
                 dfl.sa_sigaction = libc::SIG_DFL;
                 libc::sigemptyset(&mut dfl.sa_mask);
-                let _ = libc::sigaction(sig, &dfl, std::ptr::null_mut());
+                if libc::sigaction(sig, &dfl, std::ptr::null_mut()) != 0 {
+                    problems.push(format!(
+                        "{name} is ignored by this process and could not be reset to its \
+                         default action ({}), so it will not terminate linscp.",
+                        last_os_problem()
+                    ));
+                }
             }
         }
         let mut sa_winch: libc::sigaction = std::mem::zeroed();
         sa_winch.sa_sigaction = handle_winch_signal as *const () as libc::sighandler_t;
         libc::sigemptyset(&mut sa_winch.sa_mask);
         sa_winch.sa_flags = libc::SA_RESTART;
-        let _ = libc::sigaction(libc::SIGWINCH, &sa_winch, std::ptr::null_mut());
+        if libc::sigaction(libc::SIGWINCH, &sa_winch, std::ptr::null_mut()) != 0 {
+            problems.push(format!(
+                "Terminal size changes will not be noticed ({}).",
+                last_os_problem()
+            ));
+        }
     }
+    problems
 }
 
 /// Installs process-wide `SIGINT` / `SIGTERM` (and `SIGWINCH` on Unix,
 /// `SetConsoleCtrlHandler` on Windows) handlers for long-running watch loops
 /// (`keepuptodate`, `edit -monitor`), explicitly overriding any inherited `SIG_IGN`.
-pub fn install_cli_signal_handlers() {
+///
+/// Which shipped path reaches this: an `edit -monitor` typed into the GUI's
+/// console panel, where the interpreter's status channel is the panel's own
+/// captured output. The queue's watch jobs do not - they run `keepuptodate` with
+/// `install_signal_handlers` off, because a GUI host has no terminal to stop and
+/// cancels through its own flag instead.
+///
+/// Returns one sentence per handler that could not be installed; empty means
+/// every handler is in place. Callers must not drop these: a watch loop that
+/// runs without interrupt handling looks exactly like one that runs with it, so
+/// the user only finds out when Ctrl+C does nothing and the loop has to be
+/// killed from another terminal.
+pub fn install_cli_signal_handlers() -> Vec<String> {
     INTERRUPTED.store(false, Ordering::SeqCst);
+    let mut problems: Vec<String> = Vec::new();
     #[cfg(unix)]
     // SAFETY: Zeroed `sigaction` with async-signal-safe `AtomicBool::store`
     // handlers and `SA_RESTART` is valid across all POSIX targets.
@@ -80,47 +126,127 @@ pub fn install_cli_signal_handlers() {
         sa_int.sa_sigaction = handle_interrupt_signal as *const () as libc::sighandler_t;
         libc::sigemptyset(&mut sa_int.sa_mask);
         sa_int.sa_flags = libc::SA_RESTART;
-        let _ = libc::sigaction(libc::SIGINT, &sa_int, std::ptr::null_mut());
-        let _ = libc::sigaction(libc::SIGTERM, &sa_int, std::ptr::null_mut());
+        for (sig, name, key) in [
+            (libc::SIGINT, "SIGINT", "Ctrl+C"),
+            (libc::SIGTERM, "SIGTERM", "a stop request"),
+        ] {
+            if libc::sigaction(sig, &sa_int, std::ptr::null_mut()) != 0 {
+                problems.push(format!(
+                    "{name} could not be handled ({}), so {key} will not stop the watch loop.",
+                    last_os_problem()
+                ));
+            }
+        }
 
         let mut sa_winch: libc::sigaction = std::mem::zeroed();
         sa_winch.sa_sigaction = handle_winch_signal as *const () as libc::sighandler_t;
         libc::sigemptyset(&mut sa_winch.sa_mask);
         sa_winch.sa_flags = libc::SA_RESTART;
-        let _ = libc::sigaction(libc::SIGWINCH, &sa_winch, std::ptr::null_mut());
+        if libc::sigaction(libc::SIGWINCH, &sa_winch, std::ptr::null_mut()) != 0 {
+            problems.push(format!(
+                "Terminal size changes will not be noticed ({}).",
+                last_os_problem()
+            ));
+        }
     }
 
     #[cfg(windows)]
     // SAFETY: Registers a `system` ABI console control callback for watch loops.
     unsafe {
-        let _ = windows_sys::Win32::System::Console::SetConsoleCtrlHandler(
+        if windows_sys::Win32::System::Console::SetConsoleCtrlHandler(
             Some(windows_ctrl_handler),
             1,
-        );
+        ) == 0
+        {
+            problems.push(format!(
+                "Console control events could not be handled ({}), so Ctrl+C and Ctrl+Break \
+                 will not stop the watch loop. Registering a console control handler needs an \
+                 interactive console session.",
+                last_os_problem()
+            ));
+        }
     }
+    problems
 }
 
 /// Restores default `SIGINT` / `SIGTERM` termination after a watching command finishes.
-pub fn restore_default_signal_handlers() {
+///
+/// Returns one sentence per disposition that could not be restored. A failure
+/// here leaves the watch handler installed, so the next command in the same
+/// process would set a flag nobody reads instead of terminating.
+pub fn restore_default_signal_handlers() -> Vec<String> {
     INTERRUPTED.store(false, Ordering::SeqCst);
+    let mut problems: Vec<String> = Vec::new();
     #[cfg(unix)]
     // SAFETY: Restores `SIG_DFL` using valid zeroed `sigaction` structs.
     unsafe {
         let mut dfl: libc::sigaction = std::mem::zeroed();
         dfl.sa_sigaction = libc::SIG_DFL;
         libc::sigemptyset(&mut dfl.sa_mask);
-        let _ = libc::sigaction(libc::SIGINT, &dfl, std::ptr::null_mut());
-        let _ = libc::sigaction(libc::SIGTERM, &dfl, std::ptr::null_mut());
+        for (sig, name, key) in [
+            (libc::SIGINT, "SIGINT", "Ctrl+C"),
+            (libc::SIGTERM, "SIGTERM", "a stop request"),
+        ] {
+            if libc::sigaction(sig, &dfl, std::ptr::null_mut()) != 0 {
+                problems.push(format!(
+                    "{name} could not be restored to its default action ({}), so {key} may still \
+                     be swallowed by a watch handler that no loop is reading.",
+                    last_os_problem()
+                ));
+            }
+        }
     }
 
     #[cfg(windows)]
     // SAFETY: Unregisters previously registered console control callback.
     unsafe {
-        let _ = windows_sys::Win32::System::Console::SetConsoleCtrlHandler(
+        if windows_sys::Win32::System::Console::SetConsoleCtrlHandler(
             Some(windows_ctrl_handler),
             0,
-        );
+        ) == 0
+        {
+            problems.push(format!(
+                "The console control handler could not be removed ({}), so Ctrl+C may still be \
+                 swallowed by a watch handler that no loop is reading.",
+                last_os_problem()
+            ));
+        }
     }
+    problems
+}
+
+/// What a secret prompt says when the terminal will not stop echoing input.
+///
+/// Kept apart from the write so the wording can be pinned on a host that has no
+/// terminal on standard input, which is every host the cases run on: no case can
+/// provoke the refusal, so the sentence is the part that can be proven.
+#[cfg(any(unix, windows))]
+fn echo_still_on_warning(reason: &str) -> String {
+    format!(
+        "Warning: this terminal could not stop echoing input ({reason}), so what you type for \
+         this prompt is visible on the screen, in its scrollback and in anything recording it. \
+         Abort with Ctrl+C if that is not acceptable."
+    )
+}
+
+/// Writes [`echo_still_on_warning`] where the prompt itself goes.
+///
+/// The write's own failure is discarded because stderr is the last channel there
+/// is: with no terminal to warn about and no log attached to a bare prompt, a
+/// warning that cannot be written has nowhere left to go.
+#[cfg(any(unix, windows))]
+fn warn_echo_still_on(reason: &str) {
+    let _ = writeln!(std::io::stderr(), "{}", echo_still_on_warning(reason));
+    let _ = std::io::stderr().flush();
+}
+
+/// The OS reason behind a just-failed handler call, named so a user can act on it.
+///
+/// Read immediately after the failure: `last_os_error` reports the most recent
+/// error this thread saw, and any call in between would overwrite it.
+#[cfg(any(unix, windows))]
+fn last_os_problem() -> String {
+    std::io::Error::last_os_error().to_string()
 }
 
 pub fn is_interrupted() -> bool {
@@ -191,6 +317,14 @@ pub fn terminal_size() -> (u32, u32) {
 
 /// RAII guard placing an interactive terminal into raw mode for `-shell` and
 /// restoring the original attributes on `Drop`.
+///
+/// `enter` answers `(guard, problems)`: the guard is `None` both when there is no
+/// terminal to put into raw mode - a piped or scripted shell, which is fine and
+/// silent - and when the terminal refused, which is not fine, so `problems` names
+/// the refusal and what it costs. A cooked terminal under an interactive shell
+/// means the local line discipline eats what the remote shell should see: Ctrl+C
+/// stops this process instead of reaching the remote job, and arrow keys and tab
+/// completion send escape sequences nobody interprets.
 pub struct RawTerminalGuard {
     #[cfg(unix)]
     saved: libc::termios,
@@ -214,23 +348,41 @@ const _: () = {
 };
 
 impl RawTerminalGuard {
-    pub fn enter() -> Option<Self> {
+    pub fn enter() -> (Option<Self>, Vec<String>) {
         if !stdin_is_terminal() {
-            return None;
+            return (None, Vec::new());
         }
         #[cfg(unix)]
         // SAFETY: Reads and sets `termios` on `STDIN_FILENO` after verifying TTY.
         unsafe {
             let mut saved: libc::termios = std::mem::zeroed();
             if libc::tcgetattr(libc::STDIN_FILENO, &mut saved) != 0 {
-                return None;
+                return (
+                    None,
+                    vec![format!(
+                        "the terminal's settings could not be read ({}), so the interactive \
+                         shell runs with local line editing on: Ctrl+C stops this process \
+                         instead of reaching the remote shell, and arrow keys and tab \
+                         completion send escapes nobody interprets",
+                        last_os_problem()
+                    )],
+                );
             }
             let mut raw = saved;
             libc::cfmakeraw(&mut raw);
             if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, &raw) != 0 {
-                return None;
+                return (
+                    None,
+                    vec![format!(
+                        "the terminal could not be put into raw mode ({}), so the interactive \
+                         shell runs with local line editing on: Ctrl+C stops this process \
+                         instead of reaching the remote shell, and arrow keys and tab \
+                         completion send escapes nobody interprets",
+                        last_os_problem()
+                    )],
+                );
             }
-            Some(Self { saved })
+            (Some(Self { saved }), Vec::new())
         }
 
         #[cfg(windows)]
@@ -242,16 +394,30 @@ impl RawTerminalGuard {
             };
             let h_in = GetStdHandle(STD_INPUT_HANDLE);
             let mut mode = 0u32;
+            let refusal = |what: &str, reason: String| -> (Option<Self>, Vec<String>) {
+                (
+                    None,
+                    vec![format!(
+                        "the console could not {what} ({reason}), so the interactive shell runs \
+                         with local line input on: Ctrl+C stops this process instead of reaching \
+                         the remote shell, and arrow keys and tab completion send escapes nobody \
+                         interprets"
+                    )],
+                )
+            };
             if GetConsoleMode(h_in, &mut mode) == 0 {
-                return None;
+                return refusal("read its input mode", last_os_problem());
             }
             let raw_mode = mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT);
             if SetConsoleMode(h_in, raw_mode) == 0 {
-                return None;
+                return refusal("be put into raw mode", last_os_problem());
             }
-            Some(Self {
-                saved_in: (h_in as isize, mode),
-            })
+            (
+                Some(Self {
+                    saved_in: (h_in as isize, mode),
+                }),
+                Vec::new(),
+            )
         }
     }
 }
@@ -260,15 +426,32 @@ impl Drop for RawTerminalGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
         // SAFETY: Restores the `termios` captured in `RawTerminalGuard::enter`.
-        unsafe {
-            let _ = libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, &self.saved);
-        }
+        let problem = unsafe {
+            if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, &self.saved) == 0 {
+                None
+            } else {
+                Some(last_os_problem())
+            }
+        };
         #[cfg(windows)]
         // SAFETY: Restores the Win32 console mode captured in `enter`.
-        unsafe {
-            let _ = windows_sys::Win32::System::Console::SetConsoleMode(
+        let problem = unsafe {
+            if windows_sys::Win32::System::Console::SetConsoleMode(
                 self.saved_in.0 as windows_sys::Win32::Foundation::HANDLE,
                 self.saved_in.1,
+            ) == 0
+            {
+                Some(last_os_problem())
+            } else {
+                None
+            }
+        };
+        if let Some(problem) = problem {
+            // Outlives this process: the terminal is left in raw mode, so the
+            // shell the user lands back in echoes nothing and buffers nothing.
+            eprintln!(
+                "Warning: the terminal could not be returned to its normal mode ({problem}); run \
+                 `reset` before typing anything else, because it is still in raw mode."
             );
         }
     }
@@ -281,13 +464,16 @@ pub fn read_stdin_chunk(buf: &mut [u8]) -> std::io::Result<usize> {
 }
 
 /// Reads a password/passphrase from standard input with terminal echo disabled.
+///
+/// Echo is only suppressed when standard input is a terminal, and a refusal to
+/// suppress it is said out loud before the secret is read rather than absorbed:
+/// the alternative is a password typed onto the screen, into scrollback, into a
+/// `script` recording or onto a shared display, with nothing to tell the user it
+/// happened. It is a warning and not a refusal to read, because a visible prompt
+/// on a terminal that will not take the setting is still a working login, and
+/// failing closed would turn a warning into a lockout with no way around it from
+/// the same terminal.
 pub fn read_password_no_echo(prompt: &str) -> std::io::Result<Option<String>> {
-    if !prompt.is_empty() {
-        let mut err = std::io::stderr();
-        err.write_all(prompt.as_bytes())?;
-        err.flush()?;
-    }
-
     #[cfg(unix)]
     struct EchoGuard(Option<libc::termios>);
     #[cfg(unix)]
@@ -295,8 +481,21 @@ pub fn read_password_no_echo(prompt: &str) -> std::io::Result<Option<String>> {
         fn drop(&mut self) {
             if let Some(ref orig) = self.0 {
                 // SAFETY: Restores original `termios` flags on `STDIN_FILENO`.
-                unsafe {
-                    let _ = libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, orig);
+                let problem = unsafe {
+                    if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, orig) == 0 {
+                        None
+                    } else {
+                        Some(last_os_problem())
+                    }
+                };
+                if let Some(problem) = problem {
+                    // Echo left off outlives this process: the shell that gets the
+                    // terminal back would swallow every character the user types.
+                    eprintln!(
+                        "Warning: the terminal's echo could not be turned back on ({problem}); \
+                         run `reset` before typing anything else, or what you type stays \
+                         invisible."
+                    );
                 }
             }
         }
@@ -307,13 +506,22 @@ pub fn read_password_no_echo(prompt: &str) -> std::io::Result<Option<String>> {
         // SAFETY: Disables `ECHO` on `STDIN_FILENO` while keeping canonical line editing.
         unsafe {
             let mut orig: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(libc::STDIN_FILENO, &mut orig) == 0 {
+            if libc::tcgetattr(libc::STDIN_FILENO, &mut orig) != 0 {
+                warn_echo_still_on(&format!(
+                    "its settings could not be read: {}",
+                    last_os_problem()
+                ));
+                EchoGuard(None)
+            } else {
                 let mut noecho = orig;
                 noecho.c_lflag &= !libc::ECHO;
-                let _ = libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, &noecho);
-                EchoGuard(Some(orig))
-            } else {
-                EchoGuard(None)
+                if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, &noecho) != 0 {
+                    warn_echo_still_on(&last_os_problem());
+                    // Nothing was changed, so there is nothing to put back.
+                    EchoGuard(None)
+                } else {
+                    EchoGuard(Some(orig))
+                }
             }
         }
     } else {
@@ -327,8 +535,19 @@ pub fn read_password_no_echo(prompt: &str) -> std::io::Result<Option<String>> {
         fn drop(&mut self) {
             if let Some((h, mode)) = self.0 {
                 // SAFETY: Restores original Win32 console mode.
-                unsafe {
-                    let _ = windows_sys::Win32::System::Console::SetConsoleMode(h, mode);
+                let problem = unsafe {
+                    if windows_sys::Win32::System::Console::SetConsoleMode(h, mode) == 0 {
+                        Some(last_os_problem())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(problem) = problem {
+                    eprintln!(
+                        "Warning: the console's echo could not be turned back on ({problem}); \
+                         open a new console window, because what you type in this one stays \
+                         invisible."
+                    );
                 }
             }
         }
@@ -343,16 +562,31 @@ pub fn read_password_no_echo(prompt: &str) -> std::io::Result<Option<String>> {
             };
             let h = GetStdHandle(STD_INPUT_HANDLE);
             let mut mode = 0u32;
-            if GetConsoleMode(h, &mut mode) != 0 {
-                let _ = SetConsoleMode(h, mode & !ENABLE_ECHO_INPUT);
-                WinEchoGuard(Some((h, mode)))
-            } else {
+            if GetConsoleMode(h, &mut mode) == 0 {
+                warn_echo_still_on(&format!(
+                    "its mode could not be read: {}",
+                    last_os_problem()
+                ));
                 WinEchoGuard(None)
+            } else if SetConsoleMode(h, mode & !ENABLE_ECHO_INPUT) == 0 {
+                warn_echo_still_on(&last_os_problem());
+                WinEchoGuard(None)
+            } else {
+                WinEchoGuard(Some((h, mode)))
             }
         }
     } else {
         WinEchoGuard(None)
     };
+
+    // Written after the attempt above, so a refusal is on the screen before the
+    // prompt: a warning that follows "Password:" reads as part of the prompt, and
+    // one that arrives while the user is typing arrives too late to matter.
+    if !prompt.is_empty() {
+        let mut err = std::io::stderr();
+        err.write_all(prompt.as_bytes())?;
+        err.flush()?;
+    }
 
     let mut line = String::new();
     let n = std::io::stdin().lock().read_line(&mut line)?;
@@ -535,6 +769,175 @@ pub fn set_local_file_times(path: &Path, atime: i64, mtime: i64) -> Result<(), P
     let times = std::fs::FileTimes::new().set_accessed(at).set_modified(mt);
     file.set_times(times)?;
     Ok(())
+}
+
+/// One attribute a filesystem refused to apply to a file that is already there.
+///
+/// The file itself is complete. A download that lands with the wrong mode, or a
+/// copy whose timestamp did not move, is not a failed transfer, and reporting it
+/// as one would send the user to fetch a file they already have - so the refusal
+/// is recorded here instead of being returned as an error, and the host says it
+/// as a warning in whatever channel the user actually reads.
+#[derive(Debug)]
+pub struct UnappliedAttribute {
+    pub path: PathBuf,
+    /// What was asked for, as the caller asked for it: `permissions 0600`,
+    /// `modification time`.
+    pub attribute: String,
+    /// The operating system's own reason.
+    pub reason: String,
+}
+
+/// How many refusals one report names.
+///
+/// A tree download can fail the same way ten thousand times and the application
+/// log is a ring, so naming a few and counting the rest keeps a reason visible
+/// without pushing out everything else the user asked the log for.
+const UNAPPLIED_EXAMPLE_LIMIT: usize = 4;
+
+/// Refusals this process has not reported yet, and how many there were in all.
+///
+/// Process-wide because the calls that fail are deep inside a transfer, many
+/// frames from anything that can show a message, and because both the engine's
+/// download path and the host's own copy and save paths have to reach the same
+/// report.
+static UNAPPLIED_ATTRIBUTES: Mutex<(Vec<UnappliedAttribute>, usize)> = Mutex::new((Vec::new(), 0));
+
+/// Records an attribute that could not be applied.
+///
+/// Public because a host that applies attributes through its own filesystem
+/// abstraction - a granted Android folder, a streamed copy - has the same
+/// refusal to report and no other channel to report it through.
+pub fn note_unapplied_attribute(path: &Path, attribute: &str, reason: &str) {
+    let mut slot = UNAPPLIED_ATTRIBUTES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    slot.1 += 1;
+    if slot.0.len() < UNAPPLIED_EXAMPLE_LIMIT {
+        slot.0.push(UnappliedAttribute {
+            path: path.to_path_buf(),
+            attribute: attribute.to_string(),
+            reason: reason.to_string(),
+        });
+    }
+}
+
+/// Takes every recorded refusal with the total count, and empties the slot.
+///
+/// The count can be larger than the list: only `UNAPPLIED_EXAMPLE_LIMIT` examples
+/// are kept, and the total is what makes "and 412 more" honest.
+pub fn take_unapplied_attributes() -> (Vec<UnappliedAttribute>, usize) {
+    std::mem::take(
+        &mut *UNAPPLIED_ATTRIBUTES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
+}
+
+/// Records a refusal from a filesystem abstraction, unless the platform has no
+/// such concept at all.
+///
+/// A granted Android folder has no POSIX mode and no timestamp the caller can
+/// write, and `PlatformError::UnsupportedUri` is the platform saying so rather
+/// than a failure: reporting that as one would tell the user something broke
+/// when the thing they asked for does not exist there, on every file of every
+/// transfer into that folder.
+pub fn note_unapplied_attribute_error(path: &str, attribute: &str, error: &PlatformError) {
+    if matches!(error, PlatformError::UnsupportedUri(_)) {
+        return;
+    }
+    note_unapplied_attribute(Path::new(path), attribute, &error.to_string());
+}
+
+/// Applies `mode` to a file that is already written, recording a refusal.
+///
+/// For the callers that ask for the server's own mode or a preset's, where the
+/// alternative was a discarded `Result` and a file that silently did not have
+/// the permissions the user asked for - a private key downloaded as 0644, or a
+/// script that lost the executable bit an editor's save replaced.
+pub fn apply_local_permissions(path: &Path, mode: u32) {
+    if let Err(error) = set_local_permissions(path, mode) {
+        note_unapplied_attribute(path, &format!("permissions {:04o}", mode & 0o7777), &error.to_string());
+    }
+}
+
+/// Applies timestamps to a file that is already written, recording a refusal.
+pub fn apply_local_file_times(path: &Path, atime: i64, mtime: i64) {
+    if let Err(error) = set_local_file_times(path, atime, mtime) {
+        note_unapplied_attribute(path, "modification time", &error.to_string());
+    }
+}
+
+/// One durable record this process could not keep: a write that was refused, or
+/// a file that could not be read back.
+///
+/// The operation the record belonged to still did what the user asked - an S3
+/// multipart upload whose checkpoint sidecar could not be written uploads its
+/// object anyway - so what is lost is what the record was *for*: resuming that
+/// upload after an interruption, or aborting it by its id. That loss is not this
+/// operation's outcome, and returning it as an error would fail a transfer that
+/// succeeded. Recorded here instead, for the host to say in whatever channel the
+/// user actually reads - and since the application log has only info, success and
+/// error, it lands as an error line about a transfer that worked, which is what
+/// the wording has to make unmistakable.
+///
+/// A record that is simply not there yet is not a loss and is never recorded:
+/// `NotFound` is the ordinary first answer, and reporting it would put a line in
+/// the log for every connection that has not uploaded anything yet.
+///
+/// Kept apart from [`UnappliedAttribute`] because the two reports promise
+/// different things: that one says the file is complete and only an attribute is
+/// missing, this one says the operation is complete and only its recovery record
+/// is.
+#[derive(Debug)]
+pub struct LostRecord {
+    pub path: PathBuf,
+    /// What the record was for and which way it was lost, as the caller named
+    /// it: `S3 multipart resume`, `S3 multipart resume, reading it back`.
+    pub kind: String,
+    /// The operating system's own reason, or the encoder's.
+    pub reason: String,
+}
+
+/// How many losses one report names; the reasoning is `UNAPPLIED_EXAMPLE_LIMIT`'s.
+const LOST_RECORD_EXAMPLE_LIMIT: usize = 4;
+
+/// Losses this process has not reported yet, and how many there were in all.
+///
+/// Process-wide for the reason the attribute slot is: the write happens inside a
+/// protocol crate's transfer loop, many frames from anything that can show a
+/// message, and that crate has no channel to the host's log.
+static LOST_RECORDS: Mutex<(Vec<LostRecord>, usize)> = Mutex::new((Vec::new(), 0));
+
+/// Records a durable record that could not be kept.
+///
+/// Public because the callers are in the protocol crates, which cannot reach a
+/// host log and must not fail an operation that succeeded. Callers decide what
+/// counts as a loss, which is why `NotFound` is not filtered here: only the
+/// caller knows whether the record was expected to exist.
+pub fn note_lost_record(path: &Path, kind: &str, reason: &str) {
+    let mut slot = LOST_RECORDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    slot.1 += 1;
+    if slot.0.len() < LOST_RECORD_EXAMPLE_LIMIT {
+        slot.0.push(LostRecord {
+            path: path.to_path_buf(),
+            kind: kind.to_string(),
+            reason: reason.to_string(),
+        });
+    }
+}
+
+/// Takes every recorded loss with the total count, and empties the slot.
+///
+/// The count can be larger than the list, for `UNAPPLIED_EXAMPLE_LIMIT`'s reason.
+pub fn take_lost_records() -> (Vec<LostRecord>, usize) {
+    std::mem::take(
+        &mut *LOST_RECORDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
 }
 
 fn civil_from_days(z: i64) -> (i32, u32, u32) {
@@ -1148,6 +1551,139 @@ pub fn spawn_proxy_command_stream(
         stdout,
         stdin,
     }))
+}
+
+#[cfg(test)]
+mod attribute_reporting_tests {
+    /// A file that is already written can still refuse the mode or the timestamp
+    /// asked for, and the transfer must not be called a failure for it. So the
+    /// refusal is recorded with the attribute and the operating system's reason,
+    /// a few examples are kept and the rest counted, and taking them empties the
+    /// slot so one report covers one batch.
+    ///
+    /// A missing file is the refusal this can provoke on every host: `set_permissions`
+    /// and `set_times` both answer `NotFound`, which for a file that was just
+    /// downloaded is not a benign case at all - something else took it.
+    #[test]
+    fn an_attribute_that_cannot_be_applied_is_recorded_counted_and_drained() {
+        // This case is the only recorder in this test binary, so the counts are
+        // its own; draining first keeps a leftover from an earlier case out of them.
+        super::take_unapplied_attributes();
+        let missing = std::env::temp_dir()
+            .join(format!("linscp-unapplied-{}", std::process::id()))
+            .join("never-written.key");
+        super::apply_local_permissions(&missing, 0o600);
+        super::apply_local_file_times(&missing, 1_700_000_000, 1_700_000_000);
+        // A tree whose every file refuses the same way must not become a wall of
+        // identical lines in a 500-entry log.
+        for index in 0..8 {
+            super::note_unapplied_attribute(
+                &missing.with_file_name(format!("tree-{index}.bin")),
+                "permissions 0644",
+                "Read-only file system (os error 30)",
+            );
+        }
+
+        let (examples, total) = super::take_unapplied_attributes();
+        assert_eq!(total, 10, "{examples:?}");
+        assert_eq!(examples.len(), super::UNAPPLIED_EXAMPLE_LIMIT, "{examples:?}");
+        let attributes = examples
+            .iter()
+            .filter(|item| item.path == missing)
+            .map(|item| (item.attribute.clone(), item.reason.is_empty()))
+            .collect::<Vec<(String, bool)>>();
+        assert!(
+            attributes.iter().any(|(attribute, empty)| attribute == "permissions 0600" && !empty),
+            "{attributes:?}"
+        );
+        assert!(
+            attributes.iter().any(|(attribute, _)| attribute == "modification time"),
+            "{attributes:?}"
+        );
+        // Taking the record is what keeps the report to one line per batch.
+        let (_, total_after) = super::take_unapplied_attributes();
+        assert_eq!(total_after, 0, "taking the slot did not empty it");
+    }
+}
+
+#[cfg(test)]
+mod lost_record_tests {
+    /// A record kept for a later resume is not the operation it belongs to, so a
+    /// write that fails is recorded with what the record was for and drained by
+    /// the host - never returned, which would fail a transfer that succeeded.
+    #[test]
+    fn a_record_that_cannot_be_kept_is_recorded_counted_and_drained() {
+        // This case is the only recorder of these in this test binary, so the
+        // counts are its own; draining first keeps a leftover out of them.
+        super::take_lost_records();
+        let sidecar = std::env::temp_dir()
+            .join(format!("linscp-lost-record-{}", std::process::id()))
+            .join("s3_multipart_resume.json");
+        // A transfer that checkpoints every part records the same path once per
+        // part, and the application log is a ring.
+        for _ in 0..6 {
+            super::note_lost_record(&sidecar, "S3 multipart resume", "Read-only file system (os error 30)");
+        }
+        let other = sidecar.with_file_name("other.json");
+        super::note_lost_record(&other, "S3 multipart resume", "No space left on device (os error 28)");
+        // The read side loses the same record a different way, and the kind is
+        // what tells the two apart in the report.
+        super::note_lost_record(&other, "S3 multipart resume, reading it back", "Permission denied (os error 13)");
+
+        let (examples, total) = super::take_lost_records();
+        assert_eq!(total, 8, "{examples:?}");
+        assert_eq!(examples.len(), super::LOST_RECORD_EXAMPLE_LIMIT, "{examples:?}");
+        assert!(
+            examples.iter().all(|item| item.kind.starts_with("S3 multipart resume") && !item.reason.is_empty()),
+            "{examples:?}"
+        );
+        assert!(
+            examples.iter().any(|item| item.path == sidecar),
+            "the path the record was going to is not named: {examples:?}"
+        );
+        // Taking the record is what keeps the report to one line per batch.
+        let (_, total_after) = super::take_lost_records();
+        assert_eq!(total_after, 0, "taking the slot did not empty it");
+    }
+}
+
+#[cfg(test)]
+mod terminal_mode_reporting_tests {
+    /// A secret prompt that cannot stop echoing has to say so, in terms a user can
+    /// act on: what is exposed, where, and how to back out. The sentence is the
+    /// only part of this that can be proven here, because no case can make a real
+    /// terminal refuse `tcsetattr` / `SetConsoleMode`.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_secret_prompt_says_so_when_the_terminal_will_not_stop_echoing() {
+        let warning = super::echo_still_on_warning("Permission denied (os error 13)");
+        // Names the refusal, so it can be searched for and matched to a platform.
+        assert!(warning.contains("Permission denied"), "{warning}");
+        // Says what is at stake, in the places it actually persists.
+        assert!(warning.contains("visible"), "{warning}");
+        assert!(warning.contains("scrollback"), "{warning}");
+        // Offers the way out, and does not claim the read was abandoned.
+        assert!(warning.contains("Ctrl+C"), "{warning}");
+        assert!(!warning.contains("cancelled"), "{warning}");
+        // One line: a multi-line warning between the prompt and the typed secret
+        // reads as part of the prompt.
+        assert!(!warning.contains('\n'), "{warning}");
+    }
+
+    /// A shell with nothing on standard input has no echo to take over and no
+    /// refusal to report; warning there would be noise on every scripted run.
+    #[test]
+    fn a_piped_shell_has_no_terminal_refusal_to_report() {
+        if super::stdin_is_terminal() {
+            // Running this in a real terminal would put that terminal into raw
+            // mode, so the case only runs where stdin is piped, as it is under
+            // `cargo test` in CI.
+            return;
+        }
+        let (guard, problems) = super::RawTerminalGuard::enter();
+        assert!(guard.is_none());
+        assert!(problems.is_empty(), "{problems:?}");
+    }
 }
 
 #[cfg(test)]

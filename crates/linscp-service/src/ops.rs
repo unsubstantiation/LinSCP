@@ -11,7 +11,7 @@ use linscp_engine::filemask::{join_remote_path, mode_from_permissions_str, FileM
 use linscp_engine::transfer::{upload_single_file, TransferFlags};
 use linscp_engine::xml_log::SessionLogger;
 use linscp_platform::gui_os::{create_local_symlink, format_listing_date, stat_extended};
-use linscp_platform::terminal::set_local_permissions;
+use linscp_platform::terminal::apply_local_permissions;
 use linscp_platform::{create_private_dir, write_private_file_atomic, LocalFs};
 use linscp_proto::ssh::extract_openssh_public_key_line;
 use linscp_proto::{download_bytes, RemoteSession, TransferRequest};
@@ -242,7 +242,33 @@ pub fn write_local_text_file_encoded(
     if encoded_bytes.len() as u64 > MAX_GUI_EDIT_BYTES {
         return Err("Edited content is too large for the built-in editor.".to_string());
     }
-    let existing = stat_extended(path).ok();
+    // A stat that fails because nothing is there is a new file, and the editor
+    // saves those. A stat that fails on a file that *is* there is different:
+    // everything below that protects this save depends on it - the symlink
+    // refusal, the directory refusal, the changed-while-open check, and the mode
+    // carried over from the file being replaced. Absorbing the failure let an
+    // editor that could not inspect a file replace it blind, so a script could
+    // lose its executable bit and a file that changed on the server could be
+    // overwritten, neither with a word said. The stat after the write already
+    // fails the save for exactly this reason; this one does too now.
+    //
+    // The `LocalFs` sibling below still absorbs its stat failure, and rightly: a
+    // SAF bridge cannot tell a missing document from an unreadable one, so it has
+    // no `NotFound` to distinguish. A direct path does.
+    let existing = match stat_extended(path) {
+        Ok(info) => Some(info),
+        Err(linscp_platform::PlatformError::Io(error))
+            if error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            None
+        }
+        Err(error) => {
+            return Err(format!(
+                "Cannot inspect '{}' before replacing it: {error}",
+                path.display()
+            ))
+        }
+    };
     if let Some(ref info) = existing {
         if info.is_symlink {
             return Err("Refusing to overwrite a symbolic link from the editor.".to_string());
@@ -283,13 +309,19 @@ pub fn write_local_text_file_encoded(
         drop(f);
         if let Some(ref info) = existing {
             if (info.mode & 0o200) != 0 {
-                let _ = set_local_permissions(&tmp, info.mode);
+                // Recorded rather than returned: the replacement below is what the
+                // user asked for, and a mode that could not be carried over is a
+                // warning about the saved file, not a failed save.
+                apply_local_permissions(&tmp, info.mode);
             }
         }
         linscp_platform::atomic_replace_file(&tmp, path).map_err(|e| e.to_string())?;
         if let Some(ref info) = existing {
             if (info.mode & 0o200) == 0 {
-                let _ = set_local_permissions(path, info.mode);
+                // The writable bit is restored after the replacement, so a refusal
+                // here leaves the file read-only: an editor that saved a script
+                // would have taken the executable bit with it.
+                apply_local_permissions(path, info.mode);
             }
         }
         Ok(())
@@ -399,8 +431,12 @@ pub fn stat_local_text_file_via_fs(fs: &dyn LocalFs, path: &str) -> Result<Value
 /// (the same granularity remote saves use). A stat failure proceeds to the
 /// write instead of failing: the bridge cannot distinguish a missing
 /// document from an unreadable one, and its write creates-or-replaces, so a
-/// genuinely broken write still surfaces its own error. Permission bits are
-/// not copied: a granted folder has no modes to preserve.
+/// genuinely broken write still surfaces its own error. The cost is that the
+/// symlink, directory and changed-while-open refusals above are skipped with
+/// it, so a document that cannot be inspected is replaced rather than
+/// refused - which is why the direct-path save, which can tell a missing file
+/// from an unreadable one, fails closed instead. Permission bits are not
+/// copied: a granted folder has no modes to preserve.
 pub fn write_local_text_file_via_fs(
     fs: &dyn LocalFs,
     path: &str,
@@ -2203,6 +2239,10 @@ mod tests {
     use super::*;
     use linscp_engine::script::{ScriptInterpreter, ScriptRunConfig};
     use linscp_engine::xml_log::SessionLogger;
+    // The shipped code applies permissions through `apply_local_permissions`, which
+    // records what it could not do instead of returning a result, so the fallible
+    // form is only wanted here, to set up a known mode before a test compares it.
+    use linscp_platform::terminal::set_local_permissions;
     use serde_json::json;
 
     #[test]

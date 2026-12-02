@@ -158,6 +158,15 @@ pub struct XmlDiffRecord {
     pub mtime: Option<i64>,
 }
 
+/// Censors a sentence about a failed log write before it reaches a user log.
+///
+/// The reason quotes whatever the failure quoted - a path, a session name, an io
+/// error - and any of those can carry a credential the caller embedded, so it
+/// goes through the same two passes as every other diagnostic the logger writes.
+pub fn censor_log_reason(text: &str) -> String {
+    censored_for_log(&redact_diagnostic_secrets(text))
+}
+
 /// Combined diagnostic text log and XSD-valid XML session action log.
 pub struct SessionLogger {
     text_path: Option<PathBuf>,
@@ -175,6 +184,15 @@ pub struct SessionLogger {
     xml_groups: bool,
     group_open: bool,
     xml_closed: bool,
+    /// The first reason a log record could not be written, already censored.
+    ///
+    /// The logs are best-effort: an operation that succeeded must not fail
+    /// because its record could not be written. But a record that silently
+    /// vanished leaves a gap nobody can explain afterwards, so the reason is
+    /// kept here for the caller to report. A mutex because `log_text` only has
+    /// `&self` - it opens and appends per line, so it cannot hold an open file
+    /// to borrow mutably.
+    write_failure: Mutex<Option<String>>,
 }
 
 impl Default for SessionLogger {
@@ -192,6 +210,7 @@ impl Default for SessionLogger {
             xml_groups: true,
             group_open: false,
             xml_closed: true,
+            write_failure: Mutex::new(None),
         }
     }
 }
@@ -221,6 +240,9 @@ impl SessionLogger {
 
         let mut xml_file = None;
         let mut xml_closed = true;
+        // A permission that could not be set is not a reason to lose the log,
+        // but it is a reason to say the log is not private to this user.
+        let mut open_problem: Option<String> = None;
         if let Some(xp) = xml_log_path {
             if let Some(parent) = xp.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(parent).map_err(|e| {
@@ -229,7 +251,12 @@ impl SessionLogger {
             }
             let f = File::create(xp)
                 .map_err(|e| format!("Cannot open XML log file '{}': {e}", xp.display()))?;
-            let _ = linscp_platform::terminal::set_local_permissions(xp, 0o600);
+            if let Err(e) = linscp_platform::terminal::set_local_permissions(xp, 0o600) {
+                open_problem = Some(format!(
+                    "Cannot set the XML action log '{}' to private permissions: {e}",
+                    xp.display()
+                ));
+            }
             xml_file = Some(f);
             xml_closed = false;
         }
@@ -253,7 +280,11 @@ impl SessionLogger {
             xml_groups,
             group_open: false,
             xml_closed,
+            write_failure: Mutex::new(None),
         };
+        if let Some(problem) = open_problem {
+            logger.record_write_failure(&problem);
+        }
         logger.log_text(0, "LinSCP session log started.");
         Ok(logger)
     }
@@ -273,7 +304,17 @@ impl SessionLogger {
             .truncate(false)
             .open(xp)
             .map_err(|e| format!("Cannot open XML log file '{}': {e}", xp.display()))?;
-        let _ = linscp_platform::terminal::set_local_permissions(xp, 0o600);
+        // A mode that could not be set does not make the log unwritable, so it
+        // must not fail the append. It does mean the log may stay readable by
+        // another local account, which the caller has to be told about.
+        let permissions = linscp_platform::terminal::set_local_permissions(xp, 0o600)
+            .err()
+            .map(|e| {
+                format!(
+                    "Cannot set the XML action log '{}' to private permissions: {e}",
+                    xp.display()
+                )
+            });
         let len = f.metadata().map_err(|e| format!("Cannot inspect XML log: {e}"))?.len();
         let mut header_already_present = false;
         if len > 0 {
@@ -299,7 +340,7 @@ impl SessionLogger {
             } else {
                 initial_session_name.to_string()
             };
-        Ok(Self {
+        let logger = Self {
             text_path: None,
             text_level: 0,
             text_log_sensitive: false,
@@ -312,7 +353,12 @@ impl SessionLogger {
             xml_groups: false,
             group_open: false,
             xml_closed: false,
-        })
+            write_failure: Mutex::new(None),
+        };
+        if let Some(problem) = permissions {
+            logger.record_write_failure(&problem);
+        }
+        Ok(logger)
     }
 
     /// GUI queue logger: append each complete record while holding the
@@ -326,6 +372,25 @@ impl SessionLogger {
 
     fn xml_enabled(&self) -> bool {
         self.xml_file.is_some() || self.xml_shared.is_some()
+    }
+
+    /// Why a record was dropped, or `None` if every record was written.
+    ///
+    /// The sentence names the log it refers to and is censored, so it is safe to
+    /// show: an io error quotes whatever the failure quoted, and a path or a
+    /// session name can carry a credential.
+    pub fn write_failure(&self) -> Option<String> {
+        self.write_failure.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    /// Keeps the first reason only. Later failures are consequences of it - a
+    /// header that never landed makes every record after it unparseable - and a
+    /// caller reporting the last one would name the symptom, not the cause.
+    fn record_write_failure(&self, reason: &str) {
+        let Ok(mut failure) = self.write_failure.lock() else { return };
+        if failure.is_none() {
+            *failure = Some(censor_log_reason(reason));
+        }
     }
 
     pub fn set_session_name(&mut self, name: &str) {
@@ -347,13 +412,28 @@ impl SessionLogger {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <session xmlns=\"{SESSION_XML_NAMESPACE}\" name=\"{safe_name}\" start=\"{start}\">\n"
         );
-        if let Some(pg) = self.pending_group_line.take() {
-            header.push_str(&pg);
+        let group_line = self.pending_group_line.take();
+        if let Some(pg) = &group_line {
+            header.push_str(pg);
         }
-        self.xml_header_written = true;
-        if let Some(ref mut f) = self.xml_file {
-            let _ = f.write_all(header.as_bytes());
-            let _ = f.flush();
+        // Marking the header written before it is on disk meant a failed header
+        // was never retried and every later record was appended to a file with no
+        // <session> element, which no consumer can parse and no reader explains.
+        let written = match self.xml_file {
+            Some(ref mut f) => match f.write_all(header.as_bytes()) {
+                Ok(()) => f.flush().map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            },
+            None => Ok(()),
+        };
+        match written {
+            Ok(()) => self.xml_header_written = true,
+            Err(e) => {
+                // Put the group line back: the header it belonged to is not on
+                // disk, so the retry has to carry it.
+                self.pending_group_line = group_line;
+                self.record_write_failure(&format!("Cannot write the XML action log header: {e}"));
+            }
         }
     }
 
@@ -368,19 +448,45 @@ impl SessionLogger {
         let Some(ref path) = self.text_path else {
             return;
         };
-        if let Some(rot) = self.rotation {
-            rotate_if_needed(path, rot);
-        }
         let line_body = if self.text_log_sensitive {
             message.to_string()
         } else {
             censored_for_log(&redact_diagnostic_secrets(message))
         };
         let ts = now_utc_iso();
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, ". {ts} {line_body}");
-            let _ = f.flush();
-            let _ = linscp_platform::terminal::set_local_permissions(path, 0o600);
+        if let Some(rot) = self.rotation {
+            if let Err(reason) = rotate_if_needed(path, rot) {
+                self.record_write_failure(&reason);
+            }
+        }
+        let mut f = match OpenOptions::new().create(true).append(true).open(path) {
+            Ok(file) => file,
+            Err(e) => {
+                self.record_write_failure(&format!(
+                    "Cannot open the text log '{}': {e}",
+                    path.display()
+                ));
+                return;
+            }
+        };
+        let written = match writeln!(f, ". {ts} {line_body}") {
+            Ok(()) => f.flush(),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = written {
+            self.record_write_failure(&format!(
+                "Cannot write the text log '{}': {e}",
+                path.display()
+            ));
+        }
+        // 0o600 is what keeps another local account out of a log that quotes
+        // paths, host names and error text; a refusal to set it is not fatal,
+        // but it is not nothing either.
+        if let Err(e) = linscp_platform::terminal::set_local_permissions(path, 0o600) {
+            self.record_write_failure(&format!(
+                "Cannot set the text log '{}' to private permissions: {e}",
+                path.display()
+            ));
         }
     }
 
@@ -438,11 +544,28 @@ impl SessionLogger {
     }
 
     fn write_xml(&mut self, chunk: &str) {
-        if let Some((path, lock)) = &self.xml_shared {
-            if let Ok(_guard) = lock.lock() {
-                if let Ok(mut logger) = Self::open_append_xml(path, "gui") {
+        // The shared path and lock are cloned out first: recording a failure
+        // borrows this logger mutably, which a live borrow of `xml_shared`
+        // would exclude.
+        if let Some((path, lock)) = self.xml_shared.clone() {
+            let Ok(_guard) = lock.lock() else {
+                self.record_write_failure(
+                    "Cannot take the XML action log lock, so a record was dropped",
+                );
+                return;
+            };
+            match Self::open_append_xml(&path, "gui") {
+                Ok(mut logger) => {
                     logger.write_xml(chunk);
+                    // Finished here rather than at the drop below: the closing tag
+                    // is a write like any other, and a failure at Drop would land
+                    // in a field nobody reads again.
+                    logger.finish();
+                    if let Some(reason) = logger.write_failure() {
+                        self.record_write_failure(&reason);
+                    }
                 }
+                Err(e) => self.record_write_failure(&e),
             }
             return;
         }
@@ -450,9 +573,15 @@ impl SessionLogger {
             return;
         }
         self.ensure_xml_header();
-        if let Some(ref mut f) = self.xml_file {
-            let _ = f.write_all(chunk.as_bytes());
-            let _ = f.flush();
+        let written = match self.xml_file {
+            Some(ref mut f) => match f.write_all(chunk.as_bytes()) {
+                Ok(()) => f.flush().map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            },
+            None => Ok(()),
+        };
+        if let Err(e) = written {
+            self.record_write_failure(&format!("Cannot write the XML action log: {e}"));
         }
     }
 
@@ -781,34 +910,125 @@ impl Drop for SessionLogger {
     }
 }
 
-fn rotate_if_needed(path: &Path, policy: LogRotationPolicy) {
+/// Rotates `path` once it reaches the policy's size, keeping `max_files`
+/// generations, and says why it did not if it did not: a rotation that fails
+/// leaves the log growing past the size the user asked for, which is a fact the
+/// caller has to report rather than absorb.
+fn rotate_if_needed(path: &Path, policy: LogRotationPolicy) -> Result<(), String> {
     let Ok(meta) = std::fs::metadata(path) else {
-        return;
+        // No log yet, so nothing has reached the size limit.
+        return Ok(());
     };
     if meta.len() < policy.max_bytes {
-        return;
+        return Ok(());
     }
     let base = path.display().to_string();
     if policy.max_files == 0 {
-        let _ = std::fs::remove_file(path);
-        return;
+        return std::fs::remove_file(path).map_err(|e| {
+            format!("Cannot remove the text log '{base}' that reached its size limit: {e}")
+        });
     }
     let oldest = PathBuf::from(format!("{base}.{}", policy.max_files));
-    let _ = std::fs::remove_file(&oldest);
+    // The oldest generation is about to be replaced, so an absent one is normal.
+    if let Err(e) = std::fs::remove_file(&oldest) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!(
+                "Cannot remove the oldest text log '{}': {e}",
+                oldest.display()
+            ));
+        }
+    }
     for idx in (1..policy.max_files).rev() {
         let from = PathBuf::from(format!("{base}.{idx}"));
         let to = PathBuf::from(format!("{base}.{}", idx + 1));
         if from.exists() {
-            let _ = std::fs::rename(&from, &to);
+            std::fs::rename(&from, &to).map_err(|e| {
+                format!(
+                    "Cannot rotate the text log '{}' to '{}': {e}",
+                    from.display(),
+                    to.display()
+                )
+            })?;
         }
     }
     let first = PathBuf::from(format!("{base}.1"));
-    let _ = std::fs::rename(path, &first);
+    std::fs::rename(path, &first).map_err(|e| {
+        format!("Cannot rotate the text log '{base}' that reached its size limit: {e}")
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_that_cannot_be_written_reports_why_instead_of_vanishing() {
+        // A parent that is a regular file is the portable way to fail a write:
+        // creating the directory the log lives in cannot succeed, so the record
+        // is dropped. What matters is that dropping it is not silent.
+        let tmp = tempfile::tempdir().unwrap();
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let mut logger = SessionLogger::open_shared_xml(
+            blocker.join("actions.xml"),
+            Arc::new(Mutex::new(())),
+        );
+        assert_eq!(logger.write_failure(), None);
+        logger.record_mkdir("/somewhere", Ok(()));
+        let reason = logger
+            .write_failure()
+            .expect("a dropped record has to be reported");
+        assert!(reason.contains("Cannot create XML log directory"), "{reason}");
+        // The first reason is the cause; the next record's failure is a symptom.
+        logger.record_rm("/somewhere", false, Ok(()));
+        assert_eq!(logger.write_failure(), Some(reason.clone()));
+    }
+
+    #[test]
+    fn a_size_limit_that_cannot_be_enforced_is_reported_instead_of_absorbed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let text_path = tmp.path().join("session.log");
+        // The oldest generation is a directory: removing it with `remove_file`
+        // fails on both hosts and for any user, so the rotation cannot happen
+        // without depending on a privilege the runner may or may not have.
+        std::fs::create_dir(tmp.path().join("session.log.2")).unwrap();
+        std::fs::write(&text_path, b"a line that is already over the limit").unwrap();
+        let policy = LogRotationPolicy { max_files: 2, max_bytes: 1 };
+        let logger = SessionLogger::open(Some(&text_path), 0, false, Some(policy), None, false, "nosession").unwrap();
+        logger.log_event("next line");
+        let reason = logger
+            .write_failure()
+            .expect("an unenforced size limit has to be reported");
+        assert!(reason.contains("Cannot remove the oldest text log"), "{reason}");
+        assert!(reason.contains("session.log.2"), "{reason}");
+        // The line is still appended: a size limit is not a reason to lose the
+        // diagnostic the user asked for.
+        assert!(std::fs::read_to_string(&text_path).unwrap().contains("next line"));
+    }
+
+    #[test]
+    fn rotation_still_keeps_the_generations_it_is_asked_to_keep() {
+        let tmp = tempfile::tempdir().unwrap();
+        let text_path = tmp.path().join("session.log");
+        let policy = LogRotationPolicy { max_files: 2, max_bytes: 1 };
+        let logger = SessionLogger::open(Some(&text_path), 0, false, Some(policy), None, false, "nosession").unwrap();
+        logger.log_event("second line");
+        logger.log_event("third line");
+        assert!(tmp.path().join("session.log.1").exists(), "the newest generation is kept");
+        assert!(tmp.path().join("session.log.2").exists(), "the older generation is kept");
+        assert_eq!(logger.write_failure(), None, "a rotation that worked is not a failure");
+    }
+
+    #[test]
+    fn a_reported_reason_is_censored_before_it_reaches_the_user_log() {
+        // The reason quotes the failure, and a failure quotes a path, a session
+        // name or an URL - any of which can carry a credential.
+        let switch = censor_log_reason("Cannot open XML log file '-password=hunter2': denied");
+        assert!(!switch.contains("hunter2"), "{switch}");
+        assert!(switch.contains("-password=***"), "{switch}");
+        let url = censor_log_reason("Cannot append sftp://user:secret@host/actions.xml");
+        assert!(!url.contains("secret"), "{url}");
+    }
 
     #[test]
     fn multiline_quoted_diagnostic_secrets_are_redacted_before_xml_line_splitting() {

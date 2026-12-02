@@ -614,6 +614,11 @@ fn parse_disks(text: &str) -> Vec<MonitorDisk> {
         let Ok(total_kib) = fields[1].parse::<u64>() else { continue };
         let Ok(used_kib) = fields[2].parse::<u64>() else { continue };
         let Ok(available_kib) = fields[3].parse::<u64>() else { continue };
+        // A line this parser cannot read is dropped rather than shown as a
+        // filesystem with no capacity or no use: the host's `df` is text, and a
+        // wrong number in a disk list is worse than a row the list does not
+        // have. This expression is the only place that decides, so the decision
+        // is written down here rather than left to its shape.
         let percent = fields[4].trim_end_matches('%').parse::<f64>().ok();
         let (Some(total), Some(used), Some(available), Some(percent)) = (total_kib.checked_mul(1024), used_kib.checked_mul(1024), available_kib.checked_mul(1024), percent) else { continue };
         if total == 0 || !percent.is_finite() { continue; }

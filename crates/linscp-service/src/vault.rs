@@ -317,6 +317,75 @@ impl CommanderService {
         ApiReply { status: 200, payload: json!({"success": true, "deleted": true}) }
     }
 
+    /// Points one stored session at an encrypted SSH key the vault already holds.
+    ///
+    /// This is the second half of the Commander's "install a vault key on this
+    /// server" button. The first half ran the interpreter's own `copyid`, so the
+    /// key's public half is on the server before this is called; what is left is
+    /// making the stored session use the key from its next connection. That is a
+    /// one-field change rather than a re-save of the whole site: the tab's own
+    /// session JSON has its secrets redacted before the page ever sees it, so
+    /// posting it back through `/api/sessions/save` would wipe a stored password
+    /// nobody asked to remove. Only `private_key` is written here.
+    ///
+    /// The key's passphrase is left alone on purpose. A vault key can hold an
+    /// encrypted PEM whose passphrase the site already carries, and clearing a
+    /// field this route has no way to judge would break that connection instead
+    /// of repairing it.
+    pub(super) fn handle_vault_ssh_key_use(&self, body: Value) -> ApiReply {
+        let _guard = self.session_key_lock.lock().expect("session key lock");
+        let config_root = self.config_root();
+        let Some(id) = body.get("reference").and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix(LOCAL_VAULT_KEY_PREFIX))
+            .filter(|id| valid_vault_key_id(id)) else {
+            return api_error(400, "Invalid encrypted SSH key reference.");
+        };
+        let reference = format!("{LOCAL_VAULT_KEY_PREFIX}{id}");
+        let site_name = match Self::validate_site_or_folder_path(
+            body.get("site").and_then(Value::as_str).unwrap_or(""), "The stored session name") {
+            Ok(name) => name,
+            Err(error) => return api_error(400, error),
+        };
+        // Asked of the listing the key picker itself shows, so a reference this
+        // route accepts and one the picker can offer cannot drift apart. It also
+        // carries the vault's own answer about being locked (423) or unreadable
+        // (500) rather than this route guessing at either, and it never reads
+        // the private half: existence is all a stored reference needs.
+        let listed = self.handle_vault_ssh_keys();
+        if listed.status != 200 {
+            return listed;
+        }
+        let known = listed.payload.get("keys").and_then(Value::as_array).is_some_and(|keys| {
+            keys.iter().any(|key| key.get("reference").and_then(Value::as_str) == Some(reference.as_str()))
+        });
+        if !known {
+            return api_error(404, "SSH key is no longer in the vault.");
+        }
+        let mut store = match SessionStore::load_from_dir(&config_root, self.secret_vault.as_ref()) {
+            Ok(store) => store,
+            Err(error) => return api_error(500, format!("Cannot load stored sessions: {error}")),
+        };
+        let Some(site) = store.find(&site_name).cloned() else {
+            return api_error(404, format!("No stored session is named '{site_name}'."));
+        };
+        if site.private_key.as_deref() == Some(reference.as_str()) {
+            return ApiReply { status: 200, payload: json!({"success": true, "site": site_name,
+                "reference": reference, "previous": site.private_key, "unchanged": true}) };
+        }
+        let previous = site.private_key.clone();
+        let mut updated = site;
+        updated.private_key = Some(reference.clone());
+        store.upsert(updated);
+        // A vault that is locked leaves every site's secret as the raw ciphertext
+        // it was read as, and serialization writes that back untouched, so a
+        // one-field edit cannot wipe a password it was never able to decrypt.
+        if let Err(error) = store.save_to_dir(&config_root, self.secret_vault.as_ref()) {
+            return api_error(500, format!("Cannot save stored sessions: {error}"));
+        }
+        ApiReply { status: 200, payload: json!({"success": true, "site": site_name,
+            "reference": reference, "previous": previous}) }
+    }
+
     pub(super) fn handle_vault_ssh_key_import(&self, mut body: Value) -> ApiReply {
         let _guard = self.session_key_lock.lock().expect("session key lock");
         let config_root = self.config_root();
@@ -336,7 +405,14 @@ impl CommanderService {
             }
             return api_error(400, "Choose a private SSH key file, not a public key (.pub).");
         }
-        let derived_public = derive_public_ssh_key_optional(private_key).unwrap_or_default();
+        // The vault stores a pair, and this handler is handed one half of it: the
+        // file text, with no `.pub` beside it to read and no passphrase for an
+        // encrypted one. Completing the pair from the private half is a
+        // convenience, so the import succeeds either way - authentication needs
+        // only what was handed over - and the reason is recorded, so an entry
+        // that ends up with no fingerprint and an invented label says why in the
+        // log instead of looking like a normal import.
+        let derived_public = derive_public_ssh_key_or_note(name.as_str(), private_key);
         let plaintext = zeroize::Zeroizing::new(private_key.as_bytes().to_vec());
         if let Some(Value::String(private_key)) = body.get_mut("private_key") {
             zeroize::Zeroize::zeroize(private_key);

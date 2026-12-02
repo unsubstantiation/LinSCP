@@ -25,17 +25,25 @@ use crate::xml_log::SessionLogger;
 struct SignalHandlerGuard;
 
 impl SignalHandlerGuard {
-    fn acquire() -> Self {
-        install_cli_signal_handlers();
+    /// Installs the watch-loop handlers through `install`, which a test can
+    /// replace so a refused installation can be exercised without changing this
+    /// process's real signal dispositions.
+    fn acquire(install: &impl Fn() -> Vec<String>) -> (Self, Vec<String>) {
+        let problems = install();
         clear_interrupted();
-        Self
+        (Self, problems)
     }
 }
 
 impl Drop for SignalHandlerGuard {
     fn drop(&mut self) {
         clear_interrupted();
-        restore_default_signal_handlers();
+        // No status channel is left to report through once the loop has ended,
+        // and a disposition that stayed installed outlives this command: the
+        // next one in the same process would swallow Ctrl+C instead of stopping.
+        for problem in restore_default_signal_handlers() {
+            eprintln!("Warning: {problem}");
+        }
     }
 }
 
@@ -95,12 +103,24 @@ pub async fn run_keep_up_to_date<F>(
 where
     F: FnMut(&str),
 {
-    run_with_watcher_factory(session, local_root, remote_root, local_fs, opts, logger, on_status, LocalDirWatcher::watch).await
+    run_with_watcher_factory(
+        session,
+        local_root,
+        remote_root,
+        local_fs,
+        opts,
+        logger,
+        on_status,
+        LocalDirWatcher::watch,
+        install_cli_signal_handlers,
+    )
+    .await
 }
 
-// Isolate watcher creation so its failure and fallback can be exercised without
-// depending on exhausting OS watches or changing process-wide limits.
-async fn run_with_watcher_factory<F, W>(
+// Isolate watcher creation and handler installation so either one's failure and
+// fallback can be exercised without depending on exhausting OS watches,
+// changing process-wide limits, or altering this process's signal dispositions.
+async fn run_with_watcher_factory<F, W, H>(
     session: &dyn RemoteSession,
     local_root: &Path,
     remote_root: &str,
@@ -109,10 +129,12 @@ async fn run_with_watcher_factory<F, W>(
     logger: &mut SessionLogger,
     mut on_status: F,
     watch: W,
+    install_handlers: H,
 ) -> Result<usize, String>
 where
     F: FnMut(&str),
     W: FnOnce(&Path, bool) -> Result<LocalDirWatcher, linscp_platform::PlatformError>,
+    H: Fn() -> Vec<String>,
 {
     let saf_fs = local_fs.filter(|_| local_root.to_string_lossy().starts_with("content://"));
     if let Some(fs) = saf_fs {
@@ -175,7 +197,15 @@ where
     let _sig_guard = if !opts.install_signal_handlers || opts.max_passes == 1 {
         None
     } else {
-        Some(SignalHandlerGuard::acquire())
+        // A loop that runs without interrupt handling looks exactly like one
+        // that runs with it: both poll `is_interrupted()`, and only one of them
+        // ever sees the flag set. Say so before the first pass instead of
+        // leaving the user to find out when Ctrl+C does nothing.
+        let (guard, problems) = SignalHandlerGuard::acquire(&install_handlers);
+        for problem in problems {
+            on_status(&format!("Warning: {problem}"));
+        }
+        Some(guard)
     };
     if opts.max_passes != 1 {
         on_status(&format!(
@@ -322,13 +352,70 @@ mod tests {
                 first_pass = Some(std::time::Instant::now());
                 std::fs::write(source.join("later.txt"), b"later").unwrap();
             }
-        }, |_path, _recursive| Err(linscp_platform::PlatformError::Watch("injected failure".into()))).await.unwrap();
+        }, |_path, _recursive| Err(linscp_platform::PlatformError::Watch("injected failure".into())), Vec::new).await.unwrap();
         assert!(first_pass.unwrap().elapsed() >= Duration::from_millis(350));
         assert!(statuses.iter().any(|s| s.contains("notifications are unavailable")), "{statuses:?}");
         assert!(statuses.iter().any(|s| s.starts_with("Pass 2:")), "{statuses:?}");
         assert!(applied >= 2);
         assert_eq!(std::fs::read(target.join("later.txt")).unwrap(), b"later");
     }
+
+    /// A watch loop whose handlers were refused looks exactly like one whose
+    /// handlers installed, so the refusal has to be said before the first pass.
+    #[tokio::test]
+    async fn a_refused_signal_handler_is_reported_before_the_watch_loop_starts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        let target = tmp.path().join("target");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(source.join("first.txt"), b"first").unwrap();
+        let fs = Arc::new(NativeLocalFs::new());
+        let session = LocalSyncSession::new(target.to_string_lossy().into_owned(), fs);
+        // A real installation would change this process's dispositions for every
+        // other test, so the refusal is injected instead.
+        let opts = KeepUpToDateOptions {
+            interval_ms: 200,
+            max_passes: 2,
+            install_signal_handlers: true,
+            ..Default::default()
+        };
+        let mut logger = SessionLogger::open(None, 0, false, None, None, false, "test").unwrap();
+        let mut statuses = Vec::new();
+        run_with_watcher_factory(
+            &session,
+            &source,
+            "/",
+            None,
+            &opts,
+            &mut logger,
+            |status| statuses.push(status.to_string()),
+            |_path, _recursive| Err(linscp_platform::PlatformError::Watch("injected failure".into())),
+            || {
+                vec![
+                    "SIGINT could not be handled (Operation not permitted), so Ctrl+C \
+                     will not stop the watch loop."
+                        .to_string(),
+                ]
+            },
+        )
+        .await
+        .unwrap();
+        // The loop still ran - a missing handler is not a reason to refuse the
+        // synchronization the user asked for - but it said so first.
+        let warning = statuses
+            .iter()
+            .position(|s| s.starts_with("Warning:"))
+            .expect("a refused handler must be reported");
+        let watching = statuses
+            .iter()
+            .position(|s| s.starts_with("Watching"))
+            .expect("the watch loop must still start");
+        assert!(warning < watching, "{statuses:?}");
+        assert!(statuses[warning].contains("Ctrl+C will not stop the watch loop"), "{statuses:?}");
+        assert!(statuses.iter().any(|s| s.starts_with("Pass 2:")), "{statuses:?}");
+    }
+
     // A source change is injected after local enumeration, while the first
     // remote listing is being planned. The installed watcher must keep it.
     struct ChangeDuringFirstPlan {

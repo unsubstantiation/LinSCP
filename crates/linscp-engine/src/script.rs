@@ -599,6 +599,20 @@ impl ScriptInterpreter {
             let _ = slot.session.close().await;
         }
         self.logger.finish();
+        // The interpreter is finished, so this is the last moment a reason for a
+        // dropped log record can reach anyone; after it the logger is only
+        // dropped. Not `emit_error`, because the commands succeeded or failed on
+        // their own merits and `self.errors` counts those. Not `emit_status`
+        // either: a user who asked for a log with `-log=` and did not get it has
+        // to be told whatever the log level says.
+        if let Some(reason) = self.logger.write_failure() {
+            let warning = format!("Warning: {reason}\n");
+            if let Some(console) = self.console.clone() {
+                console(&warning, true);
+            } else {
+                eprint!("{warning}");
+            }
+        }
     }
 
     fn emit_error(&mut self, msg: &str) {
@@ -5953,7 +5967,13 @@ pub async fn run_pty_shell_session(conn: &SshConnection) -> Result<i32, String> 
         .await
         .map_err(|e| e.to_string())?;
 
-    let _raw_guard = RawTerminalGuard::enter();
+    let (_raw_guard, raw_problems) = RawTerminalGuard::enter();
+    // A shell that could not take over the terminal still runs; it just runs with
+    // the local line discipline in the way, which is worth one line on stderr
+    // before the remote prompt appears rather than a mystery to the user.
+    for problem in raw_problems {
+        eprintln!("Warning: {problem}.");
+    }
 
     let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::channel::<Option<Vec<u8>>>(16);
     let stop_stdin = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -6075,7 +6095,13 @@ pub async fn run_mosh_shell_session(
     // Once mosh-server has forked and UDP association is live, SSH TCP is no longer needed.
     let _ = conn.disconnect().await;
 
-    let _raw_guard = RawTerminalGuard::enter();
+    let (_raw_guard, raw_problems) = RawTerminalGuard::enter();
+    // A shell that could not take over the terminal still runs; it just runs with
+    // the local line discipline in the way, which is worth one line on stderr
+    // before the remote prompt appears rather than a mystery to the user.
+    for problem in raw_problems {
+        eprintln!("Warning: {problem}.");
+    }
 
     let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::channel::<Option<Vec<u8>>>(16);
     let stop_stdin = Arc::new(std::sync::atomic::AtomicBool::new(false));

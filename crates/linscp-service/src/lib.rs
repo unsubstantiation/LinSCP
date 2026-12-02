@@ -16,7 +16,7 @@ use linscp_engine::{
     parse_filezilla_xml, parse_openssh_config, PreferencesStore, SessionStore, StoredSite,
 };
 use linscp_engine::vault_material::materialize_vault_key_paths;
-use linscp_engine::vault_staging::{stage_session_ssh_keys, stage_session_tls_material, StagedSessionKey, StagedTlsMaterial};
+use linscp_engine::vault_staging::{derive_public_ssh_key_or_note, note_unrecorded_key_metadata, stage_session_ssh_keys, stage_session_tls_material, StagedSessionKey, StagedTlsMaterial};
 use linscp_engine::vault_keys::{valid_id as valid_vault_key_id, list_ids as list_vault_key_ids, read_file as read_vault_key_file};
 use linscp_platform::{
     config_dir, gui_os, write_exclusive_private_file, write_private_file_atomic, LocalFs,
@@ -209,6 +209,11 @@ pub struct CommanderService {
     config_activity: Arc<tokio::sync::RwLock<()>>,
     queue: queue::QueueManager,
     xml_log_lock: Arc<Mutex<()>>,
+    // The XML log path a dropped record has already been reported for. Every
+    // operation records, so reporting each drop would push real entries out of a
+    // user log that keeps its last 500; one line per configured path is enough
+    // to say the log has a gap and why.
+    xml_log_failure_reported: Arc<Mutex<Option<PathBuf>>>,
     share_export_status: Arc<Mutex<share_export::ShareExportStatus>>,
     share_export_cancel: Arc<std::sync::atomic::AtomicBool>,
     /// Whether the caller that built this service can show a *server-side* window.
@@ -285,6 +290,12 @@ impl CommanderService {
         } else {
             UserPreferences::default()
         };
+        // The queue is handed a broadcast sender whose receiver is dropped on this
+        // very line, and nothing later gives it another, so its `receiver_count()`
+        // is permanently zero: the two places that would build a transfer-progress
+        // event skip building it. That is the shape the product actually has - the
+        // page polls `/api/transfers` - but it means wiring a listener onto
+        // `event_sender()` alone would not make the queue's progress live.
         let queue = queue::QueueManager::new(tokio::sync::broadcast::channel(64).0, local_fs.clone());
         let xml_log_lock = queue.xml_log_lock();
         let initial_xml = Self::resolve_xml_log_path(&config_root, &preferences).ok().flatten();
@@ -328,6 +339,7 @@ impl CommanderService {
             config_activity: Arc::new(tokio::sync::RwLock::new(())),
             queue,
             xml_log_lock,
+            xml_log_failure_reported: Arc::new(Mutex::new(None)),
             share_export_status: Arc::new(Mutex::new(share_export::ShareExportStatus::default())),
             share_export_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             desktop_spawn_allowed: false,
@@ -436,12 +448,206 @@ impl CommanderService {
                 .flatten()
         };
         let Some(path) = xml_path else { return };
-        let Ok(_guard) = self.xml_log_lock.lock() else { return };
-        if let Ok(mut logger) =
-            linscp_engine::xml_log::SessionLogger::open_append_xml(&path, session_name)
-        {
-            record_fn(&mut logger);
+        let Ok(_guard) = self.xml_log_lock.lock() else {
+            self.report_xml_log_failure(
+                &path,
+                "the log lock is held by a writer that panicked",
+            );
+            return;
+        };
+        match linscp_engine::xml_log::SessionLogger::open_append_xml(&path, session_name) {
+            Ok(mut logger) => {
+                record_fn(&mut logger);
+                // The operation succeeded and stays succeeded: a best-effort
+                // record is not a reason to fail it. What it cannot do is vanish,
+                // because then the log has a gap nobody can explain afterwards.
+                // Finished under the same lock, before the reason is read: the
+                // closing tag is a write like any other, and the drop below would
+                // write it after the last chance to report it.
+                logger.finish();
+                if let Some(reason) = logger.write_failure() {
+                    self.report_xml_log_failure(&path, &reason);
+                }
+            }
+            Err(e) => self.report_xml_log_failure(&path, &e),
         }
+    }
+
+    /// Says in the user log that a session log record was dropped, or that the
+    /// log could not be made private to this user.
+    ///
+    /// This is a report, not an error return: the caller's operation already
+    /// succeeded, and the XML log is not a tamper-proof audit trail - it is a
+    /// best-effort record a local user can edit, truncate or point anywhere, so
+    /// its absence proves nothing about the operation and its presence proves
+    /// only that a write succeeded at the time. See
+    /// `docs/remaining-parity-priorities.md`, which states the same limit for
+    /// anyone reading the log as evidence.
+    fn report_xml_log_failure(&self, path: &Path, reason: &str) {
+        {
+            let Ok(mut reported) = self.xml_log_failure_reported.lock() else { return };
+            if reported.as_deref() == Some(path) {
+                return;
+            }
+            *reported = Some(path.to_path_buf());
+        }
+        self.add_log(
+            &linscp_engine::xml_log::censor_log_reason(&format!(
+                "Session log problem at '{}': {reason}",
+                path.display()
+            )),
+            "error",
+        );
+    }
+
+    /// Says in the user log that decrypted key material outlived the connection
+    /// that needed it.
+    ///
+    /// The engine materializes vault keys and TLS certificates into a private
+    /// stage directory and removes them in a `Drop`, where there is no caller
+    /// left to answer, so it records what survived and this drains it beside the
+    /// lost-connection note: every call the page makes is a chance to say it.
+    /// Unlike a dropped log record the operation itself is unaffected - the
+    /// connection finished, and its result was already reported - so this is a
+    /// report about a file, not about the transfer. It is the one failure here
+    /// nothing else would surface: the vault looks locked and the session looks
+    /// closed either way, and the next vault unlock's recovery scan tries again
+    /// without saying whether it managed.
+    ///
+    /// Not censored, unlike the log-write report beside it: both strings are made
+    /// here rather than quoted from a failure. The path is one `vault_material`
+    /// generated from a validated vault key id inside the stage root, and the
+    /// reason is an operating-system message that names no input, so there is no
+    /// caller-supplied credential for the censor to catch - and running a path
+    /// through the script tokenizer would eat the backslashes of a UNC stage root,
+    /// which is the one thing the user needs to find the file.
+    /// Says in the user log that files arrived without the attributes asked for.
+    ///
+    /// The operation succeeded - the bytes are on disk - so this is not an error
+    /// return, and it is aggregated because a tree download can fail the same way
+    /// on every file it contains: a few paths are named and the rest counted, so
+    /// the reason stays visible without filling the 500-entry ring. It is logged
+    /// at error level because this log has no warning level and the alternative is
+    /// a line the page renders as ordinary news, which is the wrong weight for a
+    /// private key that landed at 0644 or a save that took the executable bit off
+    /// a script. The refusal is reported on the call after the one that hit it,
+    /// because the drain is at the top of the dispatch: the page polls often
+    /// enough that this is immediate in practice.
+    fn report_unapplied_attributes(&self) {
+        let (examples, total) = linscp_platform::terminal::take_unapplied_attributes();
+        if total == 0 {
+            return;
+        }
+        let named = examples
+            .iter()
+            .map(|item| format!("'{}' ({}): {}", item.path.display(), item.attribute, item.reason))
+            .collect::<Vec<String>>()
+            .join("; ");
+        let detail = if total > examples.len() {
+            format!("{named}; and {} more", total - examples.len())
+        } else {
+            named
+        };
+        let files = if total == 1 { "file" } else { "files" };
+        self.add_log(
+            &format!(
+                "Could not apply the requested attributes to {total} {files}: {detail}. \
+                 The files themselves are complete; only the permissions or timestamps asked \
+                 for did not happen."
+            ),
+            "error",
+        );
+    }
+
+    fn report_unwiped_secret_material(&self) {
+        for (path, reason) in linscp_engine::vault_material::take_unwiped_secret_material() {
+            self.add_log(
+                &format!(
+                    "Decrypted key material could not be removed from '{}': {reason}. \
+                     It is no longer tracked by the vault, so delete the file yourself.",
+                    path.display()
+                ),
+                "error",
+            );
+        }
+    }
+
+    /// Reports a key pair the vault could not store whole, once per drain.
+    ///
+    /// Nothing here fails an import. Storing a key in the vault is optional, the
+    /// private half is everything authentication needs, and refusing an import
+    /// over the other half would cost the user their key. The line exists because
+    /// the alternative is an entry that shows no fingerprint and is listed as
+    /// `SSH key 4f2a9c1b`, with nothing anywhere to tell that apart from a key
+    /// whose comment happens to be empty.
+    fn report_unrecorded_key_metadata(&self) {
+        let (total, examples) = linscp_engine::vault_staging::take_unrecorded_key_metadata();
+        if total == 0 {
+            return;
+        }
+        let named = examples
+            .iter()
+            .map(|(subject, reason)| format!("'{subject}': {reason}"))
+            .collect::<Vec<String>>()
+            .join("; ");
+        let detail = if total > examples.len() {
+            format!("{named}; and {} more", total - examples.len())
+        } else {
+            named
+        };
+        // Counted refusals, not counted keys: one key that loses both its public
+        // file and its label is two of these, and the detail names it twice.
+        let times = if total == 1 { "time" } else { "times" };
+        self.add_log(
+            &format!(
+                "An SSH key went into the vault without the other half of its pair, or without \
+                 its label, {total} {times}: {detail}. The private half is stored and the key \
+                 authenticates, because that half is all authentication needs. What an \
+                 incomplete pair costs is the fingerprint the vault shows and the match against \
+                 the same key on a later import, which is then made by the private half alone; a \
+                 missing label costs the name the entry is listed under."
+            ),
+            "error",
+        );
+    }
+
+    /// Says that a record kept for a later resume could not be kept.
+    ///
+    /// The transfer the record belonged to is not being called a failure here and
+    /// must not be: an S3 multipart upload whose checkpoint sidecar could not be
+    /// written uploaded its object anyway, and the protocol crate records the loss
+    /// rather than returning it for exactly that reason. What the user has to hear
+    /// is what the record was for. The app resumes an interrupted upload from it
+    /// and aborts an unfinished one with the upload id in it, so without it the
+    /// next attempt starts from the beginning and the parts already handed to the
+    /// server stay there with nothing here able to clear them.
+    fn report_lost_records(&self) {
+        let (examples, total) = linscp_platform::terminal::take_lost_records();
+        if total == 0 {
+            return;
+        }
+        let named = examples
+            .iter()
+            .map(|item| format!("'{}' ({}): {}", item.path.display(), item.kind, item.reason))
+            .collect::<Vec<String>>()
+            .join("; ");
+        let detail = if total > examples.len() {
+            format!("{named}; and {} more", total - examples.len())
+        } else {
+            named
+        };
+        let times = if total == 1 { "time" } else { "times" };
+        self.add_log(
+            &format!(
+                "A record kept for resuming a transfer could not be kept, {total} {times}: \
+                 {detail}. The transfers themselves are not being reported as failures - what \
+                 they were asked to move arrived. What is lost is the resume: an interrupted \
+                 upload of the same object now starts again from the beginning, and an upload \
+                 already under way can no longer be resumed or aborted from here, so the parts \
+                 it sent stay on the server."
+            ),
+            "error",
+        );
     }
 
     /// Declares that the caller can show a viewer window on this machine, so
@@ -606,6 +812,10 @@ impl CommanderService {
     fn dispatch_inner(&self, req: ApiEnvelope) -> ApiReply {
         if let Some(error) = self.config_dispatch_error(&req) { return error; }
         self.note_lost_connections();
+        self.report_unwiped_secret_material();
+        self.report_unapplied_attributes();
+        self.report_unrecorded_key_metadata();
+        self.report_lost_records();
         let method = req.method.to_ascii_uppercase();
         let (raw_path, query_str) = match req.path.split_once('?') {
             Some((p, q)) => (p, q),
@@ -643,6 +853,7 @@ impl CommanderService {
             ("GET", "/api/vault/keys") => self.handle_vault_ssh_keys(),
             ("POST", "/api/vault/keys/import") => self.handle_vault_ssh_key_import(req.body),
             ("POST", "/api/vault/keys/delete") => self.handle_vault_ssh_key_delete(req.body),
+            ("POST", "/api/vault/keys/use") => self.handle_vault_ssh_key_use(req.body),
             ("GET", "/api/hostkeys") => self.handle_hostkeys_get(),
             ("POST", "/api/hostkeys") => self.handle_hostkeys_post(req.body),
             ("GET", "/api/local/roots") => self.handle_local_roots(),
@@ -776,6 +987,10 @@ impl CommanderService {
         // The fallback calls the inner synchronous dispatcher under this same
         // permit, avoiding a second read lock while a restore is waiting.
         self.note_lost_connections();
+        self.report_unwiped_secret_material();
+        self.report_unapplied_attributes();
+        self.report_unrecorded_key_metadata();
+        self.report_lost_records();
         let (method, raw_path) = {
             let m = req.method.to_ascii_uppercase();
             let p = req.path.split('?').next().unwrap_or(&req.path).to_string();
@@ -2455,8 +2670,19 @@ impl CommanderService {
                 if from == destination {
                     return api_error(400, "Source and destination are the same file.");
                 }
-                if let Ok(Some(_)) = session.stat(&destination).await {
-                    return api_error(400, "The destination already exists.");
+                // The outer check below answers a stat it could not make with a
+                // refusal; this inner one absorbed it, which read a failure to
+                // look as an empty destination and let the copy replace whatever
+                // was inside the directory.
+                match session.stat(&destination).await {
+                    Ok(Some(_)) => return api_error(400, "The destination already exists."),
+                    Ok(None) => {}
+                    Err(error) => {
+                        return api_error(
+                            400,
+                            format!("Cannot check whether '{destination}' already exists: {error}"),
+                        )
+                    }
                 }
             }
             Ok(Some(_)) => return api_error(400, "The destination already exists."),
@@ -2520,7 +2746,19 @@ impl CommanderService {
         if target == name { return api_error(400, "A link and its target need two different names.") }
         let dir = tab.remote_dir.trim_end_matches('/');
         let link = format!("{dir}/{name}");
-        if let Ok(Some(_)) = session.stat(&link).await { return api_error(400, "The link name already exists.") }
+        // A check that could not be made is not an empty name: absorbed here it
+        // read a transient failure or a directory the account cannot list as
+        // "no link there", and handed the name to the server's own symlink call.
+        match session.stat(&link).await {
+            Ok(Some(_)) => return api_error(400, "The link name already exists."),
+            Ok(None) => {}
+            Err(error) => {
+                return api_error(
+                    400,
+                    format!("Cannot check whether '{link}' already exists: {error}"),
+                )
+            }
+        }
         // The target is relative to the link's directory, which is what a
         // server-side link means.
         match session.symlink(&target, &link).await {
@@ -3018,8 +3256,25 @@ impl CommanderService {
                 "success": false, "directory_move_risk": true,
                 "error": "The server may rename a directory without its children being listed first. Continue?"}) };
         }
-        // Renaming onto an existing name would replace it on most servers.
-        if let Ok(Some(_)) = session.stat(&to).await { return api_error(400, "The new name already exists.") }
+        // Renaming onto an existing name would replace it on most servers, so the
+        // destination is checked first - and a check that could not be made is not
+        // a clean destination. The source stat above answers an error with a
+        // refusal; this one absorbed it, so a poisoned FTP control connection, an
+        // `ls` the server would not run or a transient SFTP failure skipped the
+        // guard and let the rename replace whatever was there. Every protocol here
+        // answers a missing path with Ok(None), so an Err is always "could not
+        // look", including the one session type that has no stat at all - which
+        // has no rename either, and now says so before pretending to try.
+        match session.stat(&to).await {
+            Ok(Some(_)) => return api_error(400, "The new name already exists."),
+            Ok(None) => {}
+            Err(error) => {
+                return api_error(
+                    400,
+                    format!("Cannot check whether '{to}' already exists: {error}"),
+                )
+            }
+        }
         match session.rename(&from, &to).await {
             Ok(()) => {
                 self.record_gui_xml_action(&tab.name, |logger| {
@@ -4397,9 +4652,26 @@ impl CommanderService {
         }) }
     }
 
-    /// The broadcast sender the page and the native window listen on. Created
-    /// once and shared, so a terminal opened on any request reaches the same
-    /// listeners as the queue's progress.
+    /// The broadcast sender a push listener would subscribe to. Created once and
+    /// shared, so a terminal opened on any request would reach the same listener
+    /// as the queue's progress.
+    ///
+    /// Nothing subscribes to it in this distribution, and that is worth stating
+    /// where the sends are rather than leaving a reader to work it out: no Rust
+    /// file in the workspace calls `subscribe`, there is no event-stream endpoint
+    /// in the route table, and the page's only pushed event is the window's own
+    /// `native:file-drop`. The page is poll-driven - `/api/transfers`,
+    /// `/api/terminal/frame`, `/api/logs` - and the terminal's bytes are kept in a
+    /// ring buffer with its own dropped-byte count precisely so that polling can
+    /// answer without having seen every event.
+    ///
+    /// So every `send` on this sender answers `Err(SendError)` for having no
+    /// receivers, and discarding that result is the correct handling rather than a
+    /// lost message: there is nobody to lose it to. Two things follow for whoever
+    /// wires a listener up. A broadcast send does not fail when the channel is
+    /// full - it overwrites the oldest value - so loss shows up at the receiver as
+    /// `RecvError::Lagged(n)` and that is where it has to be handled and said. And
+    /// the queue does not share this sender at all: see its construction.
     fn event_sender(&self) -> tokio::sync::broadcast::Sender<Value> {
         let mut slot = self.event_tx.lock().expect("event sender mutex");
         match slot.as_ref() {
@@ -4832,7 +5104,19 @@ impl CommanderService {
                 Err(error) => return api_error(400, error),
             }
         } else { None };
-        let keyfile = body.get("keyfile").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        // The vault picker names the key by its opaque reference; the typed-path
+        // dialogue names a file. Both become the interpreter's one argument, and
+        // `copyid` resolves a `vaultkey://` reference through the vault itself,
+        // so a key the user never decrypted to disk installs like any other.
+        let reference = body.get("reference").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let keyfile = if reference.is_empty() {
+            body.get("keyfile").and_then(Value::as_str).unwrap_or("").trim().to_string()
+        } else {
+            match reference.strip_prefix(LOCAL_VAULT_KEY_PREFIX).filter(|id| valid_vault_key_id(id)) {
+                Some(id) => format!("{LOCAL_VAULT_KEY_PREFIX}{id}"),
+                None => return api_error(400, "Invalid encrypted SSH key reference."),
+            }
+        };
         // `copyid` works in the console only on an SSH session whose site
         // names a private key; it installs the matching public key, and with
         // no key configured the command would need an argument nobody typed.
@@ -6971,6 +7255,12 @@ impl CommanderService {
 
     fn handle_list_transfers(&self) -> ApiReply {
         let (transfers, paused) = self.queue.snapshot();
+        // Drained here, where the page is already looking and no lock is held:
+        // a queue task's dropped XML record is reported through the same channel
+        // as a direct GUI record, once, whatever the task's own outcome was.
+        if let Some((path, reason)) = self.queue.take_xml_log_failure() {
+            self.report_xml_log_failure(&path, &reason);
+        }
         ApiReply{ status: 200, payload: json!({"transfers": transfers, "paused": paused})}
     }
 
@@ -8536,6 +8826,9 @@ impl CommanderService {
             &format!("Uploaded external editor changes to '{}'.", edit.target_path),
             "success",
         );
+        // Inert like every other send on this channel: nothing subscribes, and the
+        // upload is already reported in the application log above, which the page
+        // reads. See `event_sender`.
         let _ = self.event_sender().send(json!({
             "event": "external_edit_uploaded",
             "id": edit_id,
@@ -10070,7 +10363,16 @@ impl CommanderService {
             if let Err(error) = self.local_fs.copy_streamed(&from, &destination) {
                 return api_error(400, error.to_string());
             }
-            let _ = self.local_fs.set_mtime(&destination, src_stat.mtime);
+            // The copy happened either way, and a granted folder has no timestamp
+            // a caller can write, so a refusal is recorded rather than returned -
+            // and the platform's own `UnsupportedUri` is not recorded at all.
+            if let Err(error) = self.local_fs.set_mtime(&destination, src_stat.mtime) {
+                linscp_platform::terminal::note_unapplied_attribute_error(
+                    &destination,
+                    "modification time",
+                    &error,
+                );
+            }
             return ApiReply { status: 200, payload: json!({"success": true, "destination": destination}) };
         }
         let src_meta = match std::fs::symlink_metadata(&from) {
@@ -10080,7 +10382,17 @@ impl CommanderService {
             Ok(_) => return api_error(400, "Only a regular file can be copied."),
             Err(error) => return api_error(400, error.to_string()),
         };
-        let src_ext = gui_os::stat_extended(Path::new(&from)).ok();
+        // Read before the copy: afterwards the source's mode and timestamp are the
+        // only record of what the copy should have carried over. A failure here is
+        // not a missing file - the source was just confirmed to be a regular file -
+        // and the copy goes ahead regardless, so the loss is recorded against the
+        // destination rather than absorbed. It is recorded after the destination is
+        // resolved below, because a copy into a directory does not land where this
+        // line still thinks it will.
+        let (src_ext, src_stat_problem) = match gui_os::stat_extended(Path::new(&from)) {
+            Ok(info) => (Some(info), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
         if let Ok(dst_meta) = std::fs::symlink_metadata(&destination) {
             if dst_meta.is_dir() && !dst_meta.file_type().is_symlink() {
                 destination = Path::new(&destination).join(&source_leaf).to_string_lossy().into_owned();
@@ -10094,12 +10406,28 @@ impl CommanderService {
         let _ = src_meta;
         match self.local_fs.copy_streamed(&from, &destination) {
             Ok(_) => {
+                if let Some(problem) = &src_stat_problem {
+                    linscp_platform::terminal::note_unapplied_attribute(
+                        Path::new(&destination),
+                        "permissions and modification time carried over from the source",
+                        &format!("the source '{from}' could not be inspected: {problem}"),
+                    );
+                }
                 if let Some(info) = src_ext {
-                    let _ = linscp_platform::terminal::set_local_permissions(
+                    // The copy happened either way, so a mode or a timestamp the
+                    // filesystem will not take is recorded for the log this service
+                    // drains instead of being turned into a failed copy.
+                    linscp_platform::terminal::apply_local_permissions(
                         Path::new(&destination),
                         info.mode & 0o777,
                     );
-                    let _ = self.local_fs.set_mtime(&destination, info.mtime_secs);
+                    if let Err(error) = self.local_fs.set_mtime(&destination, info.mtime_secs) {
+                        linscp_platform::terminal::note_unapplied_attribute_error(
+                            &destination,
+                            "modification time",
+                            &error,
+                        );
+                    }
                 }
                 ApiReply { status: 200, payload: json!({"success": true, "destination": destination}) }
             }
@@ -11377,17 +11705,6 @@ fn looks_like_public_ssh_key(raw_key_text: &str) -> bool {
     false
 }
 
-fn derive_public_ssh_key_optional(raw_key_text: &str) -> Option<String> {
-    let trimmed = raw_key_text.trim_start_matches('\u{feff}').trim_start();
-    if trimmed.starts_with("PuTTY-User-Key-File-") {
-        return linscp_crypto::ppk::ppk_authorized_keys_line(trimmed, "").ok();
-    }
-    if trimmed.starts_with("-----BEGIN ") {
-        return linscp_proto::ssh::extract_openssh_public_key_line(trimmed, None).ok();
-    }
-    None
-}
-
 fn sanitize_vault_key_label(raw: &str) -> String {
     let without_suffix = raw
         .strip_suffix(OFFLINEOTP_SSH_SUFFIX)
@@ -11498,6 +11815,18 @@ fn backfill_vault_key_metadata(
     public_key: &str,
     overwrite_existing: bool,
 ) {
+    // These sidecar writes are the last step of an import that has already
+    // stored the key itself and already answered the caller, so a refusal here
+    // has nowhere to go but the record the service drains. Without it a full or
+    // read-only configuration directory leaves an entry with no public key and
+    // no label, indistinguishable from one whose key simply has no comment.
+    let subject = explicit_label
+        .map(sanitize_vault_key_label)
+        .filter(|clean| !clean.is_empty())
+        // `chars` rather than a byte slice: an id is hex in every path that
+        // reaches here, but a panic inside a report about a failed write would
+        // replace the report with a crash.
+        .unwrap_or_else(|| format!("vault key {}", id.chars().take(8).collect::<String>()));
     if !public_key.is_empty() {
         let public_path = key_dir.join(format!("{id}.pub"));
         if overwrite_existing {
@@ -11505,10 +11834,20 @@ fn backfill_vault_key_metadata(
                 .map(|meta| meta.file_type().is_file())
                 .unwrap_or(true)
             {
-                let _ = write_private_file_atomic(&public_path, public_key.as_bytes());
+                if let Err(error) = write_private_file_atomic(&public_path, public_key.as_bytes()) {
+                    note_unrecorded_key_metadata(
+                        &subject,
+                        &format!("writing the public key file '{}': {error}", public_path.display()),
+                    );
+                }
             }
         } else if std::fs::symlink_metadata(&public_path).is_err() {
-            let _ = write_exclusive_private_file(&public_path, public_key.as_bytes());
+            if let Err(error) = write_exclusive_private_file(&public_path, public_key.as_bytes()) {
+                note_unrecorded_key_metadata(
+                    &subject,
+                    &format!("writing the public key file '{}': {error}", public_path.display()),
+                );
+            }
         }
     }
     if let Some(raw_label) = explicit_label {
@@ -11520,10 +11859,20 @@ fn backfill_vault_key_metadata(
                     .map(|meta| meta.file_type().is_file())
                     .unwrap_or(true)
                 {
-                    let _ = write_private_file_atomic(&label_path, clean.as_bytes());
+                    if let Err(error) = write_private_file_atomic(&label_path, clean.as_bytes()) {
+                        note_unrecorded_key_metadata(
+                            &subject,
+                            &format!("writing the label file '{}': {error}", label_path.display()),
+                        );
+                    }
                 }
             } else if std::fs::symlink_metadata(&label_path).is_err() {
-                let _ = write_exclusive_private_file(&label_path, clean.as_bytes());
+                if let Err(error) = write_exclusive_private_file(&label_path, clean.as_bytes()) {
+                    note_unrecorded_key_metadata(
+                        &subject,
+                        &format!("writing the label file '{}': {error}", label_path.display()),
+                    );
+                }
             }
         }
     }
@@ -11984,7 +12333,7 @@ fn offlineotp_entries_from_sessions(
                 if public_key.is_empty() { public_key = other_public; }
             }
             if public_key.is_empty() {
-                public_key = derive_public_ssh_key_optional(&private_key).unwrap_or_default();
+                public_key = derive_public_ssh_key_or_note(&label, &private_key);
             }
             entries.push(CredentialEntry::SshKey(SshKeyRecord {
                 label: label.clone(),
@@ -12019,7 +12368,7 @@ fn offlineotp_entries_from_sessions(
                 if public_key.is_empty() { public_key = other_public; }
             }
             if public_key.is_empty() {
-                public_key = derive_public_ssh_key_optional(&private_key).unwrap_or_default();
+                public_key = derive_public_ssh_key_or_note(&label, &private_key);
             }
             entries.push(CredentialEntry::SshKey(SshKeyRecord {
                 label: label.clone(),
@@ -12541,7 +12890,7 @@ impl OfflineOtpMaterialStage {
         if key.private_key.len() > 32 * 1024 || key.public_key.len() > 32 * 1024 {
             return Err("Imported SSH key exceeds the 32 KiB per-key limit.".into());
         }
-        let public = if key.public_key.is_empty() { derive_public_ssh_key_optional(&key.private_key).unwrap_or_default() } else { key.public_key.clone() };
+        let public = if key.public_key.is_empty() { derive_public_ssh_key_or_note(&key.label, &key.private_key) } else { key.public_key.clone() };
         if key.private_key.is_empty() {
             if public.is_empty() { return Err("Imported SSH key is empty.".into()); }
             if let Some((id, _)) = self.existing_public.iter().chain(&self.public).find(|(_, value)| *value == public) {
@@ -13004,7 +13353,7 @@ fn protect_one_ssh_key(
     let mut public_text = read_bounded_key_optional(&PathBuf::from(public_source), 32 * 1024)?;
     if public_text.is_empty() {
         if let Ok(private_utf8) = std::str::from_utf8(&plaintext) {
-            public_text = derive_public_ssh_key_optional(private_utf8).unwrap_or_default();
+            public_text = derive_public_ssh_key_or_note(&source.display().to_string(), private_utf8);
         }
     }
     let source_name = source
@@ -13145,7 +13494,7 @@ fn stage_offlineotp_key(
     let effective_public = if !key.public_key.is_empty() {
         key.public_key.clone()
     } else {
-        derive_public_ssh_key_optional(&key.private_key).unwrap_or_default()
+        derive_public_ssh_key_or_note(&key.label, &key.private_key)
     };
     if !key.private_key.is_empty() {
         if let Some(existing_id) = find_existing_vault_key_id(&dir, key.private_key.as_bytes(), secret_vault) {
@@ -19900,6 +20249,91 @@ mod tests {
         assert_eq!(dst.dispatch(request("GET", "/api/vault/keys", json!({}))).payload["keys"].as_array().unwrap().len(), 1);
     }
 
+    /// The second half of the Commander's "install a vault key on this server"
+    /// button: the public half is on the server by now, and what is left is
+    /// making a stored session use the key. That is a one-field edit on purpose.
+    /// The tab's own session JSON reaches the page with its secrets redacted, so
+    /// re-saving it through `/api/sessions/save` would wipe a stored password
+    /// nobody asked to remove - which is what this case pins down.
+    #[test]
+    fn a_stored_session_can_be_pointed_at_a_vault_key_without_losing_its_secrets() {
+        let root = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(root.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        // Two keys, not one: the site starts on the first and is moved to the
+        // second, so the answer can name what it replaced. Saving a site whose
+        // keyfile is a path is no substitute - `protect_one_ssh_key` refuses a
+        // path it cannot read and vault-imports one it can, so a path here would
+        // test the import rather than this route.
+        let import = |name: &str, key: &str| {
+            let reply = svc.dispatch(request("POST", "/api/vault/keys/import",
+                json!({"name": name, "private_key": key})));
+            assert_eq!(reply.status, 200, "{}", reply.payload);
+            reply.payload["reference"].as_str().unwrap().to_owned()
+        };
+        let first = import("first fixture", "first fixture private key");
+        let reference = import("second fixture", "second fixture private key");
+        assert_ne!(first, reference, "both fixtures landed on one vault id");
+        let saved = svc.dispatch(request("POST", "/api/sessions/save", json!({
+            "name": "install target",
+            "session": {"protocol":"sftp", "host":"example.test", "port":22, "username":"deploy",
+                "password":"stored session password", "keyfile": first,
+                "key_passphrase":"stored key passphrase"}})));
+        assert_eq!(saved.status, 200, "{}", saved.payload);
+        let loaded = |name: &str| {
+            let store = SessionStore::load_from_dir(root.path(), svc.secret_vault.as_ref()).unwrap();
+            store.find(name).cloned().unwrap()
+        };
+        assert_eq!(loaded("install target").private_key.as_deref(), Some(first.as_str()));
+
+        let used = svc.dispatch(request("POST", "/api/vault/keys/use",
+            json!({"site":"install target", "reference": reference})));
+        assert_eq!(used.status, 200, "{}", used.payload);
+        assert_eq!(used.payload["previous"].as_str(), Some(first.as_str()));
+        let site = loaded("install target");
+        assert_eq!(site.private_key.as_deref(), Some(reference.as_str()));
+        // Neither secret was part of the request, and neither is gone: the route
+        // writes one field and re-serializes the store around it.
+        assert_eq!(site.password.as_deref(), Some("stored session password"));
+        assert_eq!(site.key_passphrase.as_deref(), Some("stored key passphrase"));
+        // The rewrite kept them encrypted on disk rather than leaking them into
+        // the file it just wrote.
+        let raw = std::fs::read_to_string(root.path().join("sessions.ini")).unwrap();
+        assert!(!raw.contains("stored session password"), "{raw}");
+        assert!(!raw.contains("stored key passphrase"), "{raw}");
+        assert!(raw.contains(reference.as_str()), "{raw}");
+
+        // Installing the same key twice is one change, and the second answer says
+        // it changed nothing rather than reporting a fresh edit.
+        let again = svc.dispatch(request("POST", "/api/vault/keys/use",
+            json!({"site":"install target", "reference": reference})));
+        assert_eq!(again.status, 200, "{}", again.payload);
+        assert_eq!(again.payload["unchanged"].as_bool(), Some(true));
+
+        // A reference the vault has never held is refused instead of stored: a
+        // site naming a missing key would fail at its next connection, far from
+        // the click that broke it.
+        let never_stored = format!("{}0123456789abcdef0123456789abcdef", LOCAL_VAULT_KEY_PREFIX);
+        let unknown = svc.dispatch(request("POST", "/api/vault/keys/use",
+            json!({"site":"install target", "reference": never_stored})));
+        assert_eq!(unknown.status, 404, "{}", unknown.payload);
+        assert_eq!(loaded("install target").private_key.as_deref(), Some(reference.as_str()));
+
+        for bad in ["vaultkey://../../sessions.ini", "vaultkey://not-a-key-id",
+                    "other://0123456789abcdef0123456789abcdef", ""] {
+            let refused = svc.dispatch(request("POST", "/api/vault/keys/use",
+                json!({"site":"install target", "reference": bad})));
+            assert_eq!(refused.status, 400, "{bad}: {}", refused.payload);
+        }
+        let missing_site = svc.dispatch(request("POST", "/api/vault/keys/use",
+            json!({"site":"no such site", "reference": reference})));
+        assert_eq!(missing_site.status, 404, "{}", missing_site.payload);
+        let unnamed = svc.dispatch(request("POST", "/api/vault/keys/use", json!({"reference": reference})));
+        assert_eq!(unnamed.status, 400, "{}", unnamed.payload);
+        assert_eq!(loaded("install target").private_key.as_deref(), Some(reference.as_str()));
+    }
+
     #[test]
     fn key_session_export_refuses_unrepresentable_paths_and_missing_presets() {
         let root = tempfile::tempdir().unwrap();
@@ -21585,6 +22019,9 @@ mod tests {
         mutate_local_after_upload: Mutex<Option<PathBuf>>,
         obstruct_staging_after_upload: Mutex<Option<(PathBuf, PathBuf)>>,
         fail_remove: Mutex<Option<String>>,
+        /// One path whose `stat` fails, which is how a case asks for a check that
+        /// could not be made rather than an absent file.
+        fail_stat: Mutex<Option<String>>,
         listing_injection: Mutex<Option<(String, String)>>,
         reported_sizes: Mutex<HashMap<String, u64>>,
         perms: Mutex<HashMap<String, String>>,
@@ -21613,6 +22050,7 @@ mod tests {
                 mutate_local_after_upload: Mutex::new(None),
                 obstruct_staging_after_upload: Mutex::new(None),
                 fail_remove: Mutex::new(None),
+                fail_stat: Mutex::new(None),
                 listing_injection: Mutex::new(None),
                 reported_sizes: Mutex::new(HashMap::new()),
                 perms: Mutex::new(HashMap::new()),
@@ -21728,6 +22166,11 @@ mod tests {
         async fn pwd(&self) -> Result<String, ProtoError> { Ok("/".to_string()) }
 
         async fn stat(&self, remote_path: &str) -> Result<Option<FileEntry>, ProtoError> {
+            if self.fail_stat.lock().expect("m").as_deref() == Some(remote_path) {
+                return Err(ProtoError::Transport(format!(
+                    "stat '{remote_path}' was obstructed: simulated interruption"
+                )));
+            }
             let docs = self.docs.lock().expect("m");
             let perms = self.perms.lock().expect("m");
             Ok(docs.get(remote_path).map(|doc| {
@@ -22014,6 +22457,47 @@ mod tests {
         let tab = TabRuntime { id: 7, name: "mock".to_string(), site_name: None, is_local: false, connected: true, local_dir: local_dir.to_string(), remote_dir: "/".to_string(), other_local_dir: String::new(), observed_hostkey: String::new(), hostkey_role: "destination".to_string(), hostkey_changed: false, error: String::new(), spec: None, session_json: json!({"protocol": "dav"}), remote: Some(session) };
         service.state.lock().expect("state mutex").tabs.insert(tab.id, tab);
         7
+    }
+
+    #[tokio::test]
+    async fn a_rename_whose_destination_cannot_be_checked_is_refused_rather_than_replacing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        // SFTP rather than the mock's default WebDAV: WebDAV renames go through a
+        // conditional move with a strong ETag, and this is the path that has only
+        // the destination check to stand between a rename and a replaced file.
+        session.set_scheme(ProtocolScheme::Sftp);
+        session.add_file("/old.txt", b"the file being renamed");
+        session.add_file("/new.txt", b"the file that must survive");
+        let id = insert_remote_tab(&svc, session.clone(), &tmp.path().to_string_lossy());
+        *session.fail_stat.lock().expect("m") = Some("/new.txt".to_string());
+
+        let reply = svc
+            .dispatch_async(ApiEnvelope {
+                method: "POST".into(),
+                path: "/api/remote/rename".into(),
+                body: json!({"tab": id, "old_name": "old.txt", "new_name": "new.txt"}),
+            })
+            .await;
+
+        assert_eq!(reply.status, 400, "{}", reply.payload);
+        let error = reply.payload["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains("Cannot check whether '/new.txt' already exists"),
+            "{error}"
+        );
+        // The refusal is the point: neither file may have moved.
+        assert_eq!(
+            session.bytes_of("/new.txt").as_deref(),
+            Some(b"the file that must survive".as_slice()),
+            "the rename went ahead without being able to check the destination"
+        );
+        assert_eq!(
+            session.bytes_of("/old.txt").as_deref(),
+            Some(b"the file being renamed".as_slice()),
+            "a refused rename consumed its source"
+        );
     }
 
     #[tokio::test]
@@ -23789,6 +24273,33 @@ mod tests {
         );
     }
 
+    /// The user-log lines that report a dropped XML record.
+    fn reports(svc: &CommanderService) -> Vec<String> {
+        logs(svc)
+            .iter()
+            .filter(|line| line.contains("Session log problem at"))
+            .cloned()
+            .collect()
+    }
+
+    /// Every line in the user log, as text.
+    fn logs(svc: &CommanderService) -> Vec<String> {
+        let reply = svc.dispatch(ApiEnvelope {
+            method: "GET".into(),
+            path: "/api/logs".into(),
+            body: json!({}),
+        });
+        reply.payload["logs"]
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| entry["text"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     #[test]
     fn queue_and_gui_xml_records_share_a_lock_and_preserve_existing_log() {
         let tmp = tempfile::tempdir().unwrap();
@@ -23820,6 +24331,257 @@ mod tests {
         std::fs::write(&path, b"<session>unfinished").unwrap();
         svc.record_gui_xml_action("gui", |l| l.record_mkdir("/lost", Ok(())));
         assert_eq!(std::fs::read(path).unwrap(), b"<session>unfinished");
+        // ... and the record it refused to append is reported, not dropped
+        // silently: the file being left alone is the safe half of the behaviour,
+        // and saying so is the other half.
+        assert_eq!(reports(&svc).len(), 1, "{:?}", logs(&svc));
+    }
+
+    /// The queue writes its records through the same shared logger, so a task
+    /// whose records were dropped has to reach the user log too - not through
+    /// the task row, whose status reports the transfer and nothing else.
+    #[test]
+    fn a_queue_record_that_cannot_be_written_reaches_the_same_user_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str| ApiEnvelope { method: method.into(), path: path.into(), body: json!({}) };
+        std::fs::write(tmp.path().join("blocker"), b"not a directory").unwrap();
+        let broken = tmp.path().join("blocker").join("actions.xml");
+        svc.queue.set_xml_log_path(Some(broken));
+        let mut logger = svc.queue.open_task_logger();
+        logger.record_mkdir("/somewhere", Ok(()));
+        svc.queue
+            .note_xml_log_failure(&logger.write_failure().expect("a dropped record has a reason"));
+        assert!(reports(&svc).is_empty(), "{:?}", logs(&svc));
+        // Nothing is reported until the page asks for the queue, and then once.
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers")).status, 200);
+        let reported = reports(&svc);
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0].contains("Cannot create XML log directory"), "{reported:?}");
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers")).status, 200);
+        assert_eq!(reports(&svc).len(), 1, "{:?}", reports(&svc));
+    }
+
+    /// Decrypted key material that outlives the connection which needed it is the
+    /// one failure nothing else would surface: the vault looks locked and the
+    /// session looks closed either way. So the engine records what it could not
+    /// delete and the next call the page makes reports it - once, as an error,
+    /// naming the file, because the user has to delete it themselves.
+    /// A file that arrives without the permissions or the timestamp asked for is
+    /// not a failed transfer, so it is said once - with the reason, the file and
+    /// how many - rather than turning the operation into an error the user would
+    /// answer by fetching a file they already have.
+    #[test]
+    fn attributes_that_could_not_be_applied_are_reported_once_with_a_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let marker = "linscp-attribute-report-marker";
+        let reports = || {
+            svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+                .as_array().cloned().unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry["text"].as_str().is_some_and(|text| text.contains(marker)))
+                .collect::<Vec<Value>>()
+        };
+        // Drained first so this case's own batch is what the report names: the slot
+        // is process-wide and the service's cases run in parallel.
+        let _ = linscp_platform::terminal::take_unapplied_attributes();
+        let downloaded_key = tmp.path().join(marker).join("id_rsa");
+        linscp_platform::terminal::note_unapplied_attribute(
+            &downloaded_key,
+            "permissions 0600",
+            "Permission denied (os error 13)",
+        );
+        for index in 0..6 {
+            linscp_platform::terminal::note_unapplied_attribute(
+                &tmp.path().join(marker).join(format!("tree-{index}.bin")),
+                "permissions 0644",
+                "Read-only file system (os error 30)",
+            );
+        }
+        // Any call at all drains it, so a page that is polling anything says it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        let reported = reports();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0]["level"] == json!("error"), "{reported:?}");
+        let text = reported[0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("id_rsa"), "{text}");
+        assert!(text.contains("permissions 0600"), "{text}");
+        assert!(text.contains("Permission denied"), "{text}");
+        // Named examples are bounded and the rest are counted, so a tree that fails
+        // the same way on every file cannot fill the log with identical lines.
+        assert!(text.contains("more"), "{text}");
+        assert!(!text.contains("tree-5"), "{text}");
+        // The files are not called a failure: the user has them.
+        assert!(text.contains("complete"), "{text}");
+        // One line per batch, not one per call the page makes.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
+        assert_eq!(reports().len(), 1, "{:?}", reports());
+    }
+
+    /// A record kept for a later resume is not the transfer it belongs to, so the
+    /// report says the transfer arrived, names what the record was for, and counts
+    /// what it bounded - one line per batch, not one per checkpoint.
+    #[test]
+    fn a_resume_record_that_could_not_be_kept_is_reported_once_with_a_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let marker = "linscp-lost-record-marker";
+        let reports = || {
+            svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+                .as_array().cloned().unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry["text"].as_str().is_some_and(|text| text.contains(marker)))
+                .collect::<Vec<Value>>()
+        };
+        // Drained first so this case's own batch is what the report names: the slot
+        // is process-wide and the service's cases run in parallel.
+        let _ = linscp_platform::terminal::take_lost_records();
+        let sidecar = tmp.path().join(marker).join("s3_multipart_resume.json");
+        linscp_platform::terminal::note_lost_record(
+            &sidecar,
+            "S3 multipart resume",
+            "Read-only file system (os error 30)",
+        );
+        for index in 0..6 {
+            linscp_platform::terminal::note_lost_record(
+                &tmp.path().join(marker).join(format!("part-{index}.json")),
+                "S3 multipart resume",
+                "No space left on device (os error 28)",
+            );
+        }
+        // Any call at all drains it, so a page that is polling anything says it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        let reported = reports();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0]["level"] == json!("error"), "{reported:?}");
+        let text = reported[0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("s3_multipart_resume.json"), "{text}");
+        assert!(text.contains("S3 multipart resume"), "{text}");
+        assert!(text.contains("Read-only file system"), "{text}");
+        // Named examples are bounded and the rest are counted.
+        assert!(text.contains("more"), "{text}");
+        assert!(!text.contains("part-5"), "{text}");
+        // The transfer is not called a failure: its bytes arrived, and saying
+        // otherwise would send the user to fetch an object that is there.
+        assert!(text.contains("not being reported as failures"), "{text}");
+        // What the loss costs is the reason to say anything at all.
+        assert!(text.contains("resumed or aborted"), "{text}");
+        // One line per batch, not one per call the page makes.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
+        assert_eq!(reports().len(), 1, "{:?}", reports());
+    }
+
+    #[test]
+    fn a_leftover_decrypted_key_is_reported_once_in_the_user_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let leftover = tmp.path().join("credential-stage").join("stage-0f").join("savedkey-9a.key");
+        let named = leftover.display().to_string();
+        // Counted by this case's own path: the slot is process-wide and the
+        // service's cases run in parallel, so another case's leftover draining
+        // into this log must not change what is asserted here.
+        let reports = || {
+            svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+                .as_array().cloned().unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry["text"].as_str().is_some_and(|text| {
+                    text.contains("Decrypted key material could not be removed") && text.contains(&named)
+                }))
+                .collect::<Vec<Value>>()
+        };
+        linscp_engine::vault_material::note_unwiped_secret_material(&leftover, "Permission denied (os error 13)");
+        // Any call at all drains it, so a page that is polling anything says it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        let reported = reports();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0]["level"] == json!("error"), "{reported:?}");
+        let text = reported[0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains(&named), "{text}");
+        assert!(text.contains("Permission denied"), "{text}");
+        assert!(text.contains("delete the file yourself"), "{text}");
+        // One line per leftover, not one per call the page makes: the log is a
+        // 500-entry ring, and a poll of anything would otherwise push the real
+        // entries out of it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
+        assert_eq!(reports().len(), 1, "{:?}", reports());
+    }
+
+    #[test]
+    fn key_metadata_that_could_not_be_recorded_is_reported_once_by_the_next_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let marker = "linscp-key-metadata-marker";
+        let reports = || {
+            svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+                .as_array().cloned().unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry["text"].as_str().is_some_and(|text| text.contains(marker)))
+                .collect::<Vec<Value>>()
+        };
+        // Drained first so this case's own batch is what the report names: the slot
+        // is process-wide and the service's cases run in parallel.
+        let _ = linscp_engine::vault_staging::take_unrecorded_key_metadata();
+        linscp_engine::vault_staging::note_unrecorded_key_metadata(
+            marker,
+            "reading the public half without a passphrase failed (PPK integrity check failed)",
+        );
+        // Any call at all drains it, so a page that is polling anything says it -
+        // and the import that lost the metadata is already answered by then, which
+        // is why the wording does not claim the key is unusable.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        let reported = reports();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0]["level"] == json!("error"), "{reported:?}");
+        let text = reported[0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains(marker), "{text}");
+        assert!(text.contains("integrity check failed"), "{text}");
+        // What still works is said, so the line reads as half of a pair missing and
+        // not as a lost key: storing a key in the vault is optional, and the half
+        // that is stored is the half authentication needs.
+        assert!(text.contains("all authentication needs"), "{text}");
+        assert!(text.contains("other half of its pair"), "{text}");
+        // One line per batch, not one per call the page makes.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
+        assert_eq!(reports().len(), 1, "{:?}", reports());
+    }
+
+    #[test]
+    fn a_gui_record_that_cannot_be_written_is_reported_once_to_the_user_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        // A log path under a regular file cannot be created, so every record is
+        // dropped. The operation still succeeds; the dropping must not be quiet.
+        std::fs::write(tmp.path().join("blocker"), b"not a directory").unwrap();
+        let mut prefs = svc.dispatch(request("GET", "/api/preferences", json!({}))).payload["preferences"].clone();
+        prefs["xml_log_enabled"] = json!(true);
+        prefs["xml_log_path"] = json!("blocker/actions.xml");
+        assert_eq!(svc.dispatch(request("POST", "/api/preferences", json!({"action":"save", "preferences":prefs}))).status, 200);
+        svc.record_gui_xml_action("gui", |l| l.record_mkdir("/direct", Ok(())));
+        let reported = reports(&svc);
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0].contains("Session log problem at"), "{reported:?}");
+        assert!(reported[0].contains("Cannot create XML log directory"), "{reported:?}");
+        // Every operation records, so a broken path would otherwise add a line
+        // per operation until the real entries were pushed out of the log.
+        svc.record_gui_xml_action("gui", |l| l.record_rm("/direct", false, Ok(())));
+        svc.record_gui_xml_action("gui", |l| l.record_mkdir("/again", Ok(())));
+        assert_eq!(reports(&svc).len(), 1, "{:?}", reports(&svc));
+        // The report is an error-level entry, so the page shows it as one.
+        let entries = svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+            .as_array().cloned().unwrap_or_default();
+        assert!(entries.iter().any(|entry| entry["level"] == json!("error")
+            && entry["text"].as_str().is_some_and(|text| text.contains("Session log problem at"))),
+            "{entries:?}");
     }
 
     #[test]

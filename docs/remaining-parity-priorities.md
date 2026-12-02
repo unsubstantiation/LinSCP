@@ -46,14 +46,27 @@ privacy behavior.
 
 GUI queue and direct action appends use a shared in-process lock per complete
 record; a transfer does not hold the lock while awaiting the network. A clear
-may be followed by later records from an active task. Logging is best-effort:
-errors are not surfaced to the operation's caller. A nonempty file without the
-expected closing tag is preserved and later appends are refused, but the tail
-check does not validate the whole existing document. A crash or I/O failure can
-still leave an incomplete log; external writers, other processes and malicious
-path replacement are not synchronized by this lock. The preview returns at
-most the last 512 KiB; its tail may not itself be a well-formed XML document.
-Do not use the log as a transactional or tamper-proof audit trail.
+may be followed by later records from an active task. Logging stays best-effort
+in the one sense that matters to the operation: a record that cannot be written
+never fails the operation it describes, because the operation is what the user
+asked for and the log is not. It is no longer silent about it. The logger keeps
+the first reason a record was dropped - a header that would not write,
+a shared log that would not reopen, a lock left poisoned, a text log it could
+not open, append to, rotate or make private - censored through the same two
+passes as every other diagnostic, and the service reports it once per configured
+log path in the application log the page reads; a queue task's reason is drained
+when the page lists transfers, because the queue has no log of its own. Later
+failures are not reported separately: they are consequences of the first. A
+nonempty file without the expected closing tag is preserved and later appends
+are refused, but the tail check does not validate the whole existing document. A
+crash or I/O failure can still leave an incomplete log, and a process that dies
+between an operation and its record leaves no reason anywhere; external writers,
+other processes and malicious path replacement are not synchronized by this
+lock. The preview returns at most the last 512 KiB; its tail may not itself be a
+well-formed XML document. Do not use the log as a transactional or tamper-proof
+audit trail: the account that owns the file, and any administrator, can edit,
+truncate or redirect it - including by changing the preference that names the
+path - and nothing in the format records that this happened.
 
 ## Recursive SCP wire format
 
