@@ -106,10 +106,11 @@ deleting the source. A remote-to-local move checks cancellation before attemptin
 source deletion, but cancellation during an already-started delete cannot
 reverse it.
 
-- No-overwrite SFTP, WebDAV and S3 uploads use exclusive creation. S3 uploads
-  using conditional publication are limited to 1 GiB. Queued WebDAV/S3
-  overwrites require a strong ETag and server-enforced conditions; unsupported
-  overwrites are refused.
+- No-overwrite SFTP, WebDAV and S3 uploads use exclusive creation. An S3
+  conditional upload is one buffered PUT up to 16 MiB and a multipart upload above
+  that; it is refused above the 5 TiB S3 object maximum, and with resume or append
+  requested. Queued WebDAV/S3 overwrites require a strong ETag and
+  server-enforced conditions; unsupported overwrites are refused.
 - FTP/FTPS uploads require explicit acceptance of a destination rename race and
   a server supporting STOU with an RFC 1123 FILE response. A competing target
   can be overwritten after the check; a failure can leave a temporary file.

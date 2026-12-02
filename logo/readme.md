@@ -1,24 +1,24 @@
 # LinSCP logo
 
-The mark is a fairy penguin - *Eudyptula minor*, the smallest penguin, whose
-feathers are slate blue - with a blue arrow arriving from the left (downloads)
-and a green arrow leaving to the right (uploads).
+The mark is a fairy penguin — *Eudyptula minor*, the smallest penguin — with a
+blue arrow arriving from the left (downloads) and a green arrow leaving to the
+right (uploads).
 
 ## Files
 
-| File | What it is |
-| --- | --- |
-| `linscp-mark-source.png` | 1600x1600 master artwork on flat white. Keep it as the pristine source. |
-| `linscp-mark.png` | Master mark, background removed, full width. Used by `../readme.md`. |
-| `linscp-mark-compact.png` | Penguin with simplified solid arrows, for 32-64px sizes. |
-| `linscp-mark-symbol.png` | Penguin only, for 16-24px sizes. |
-| `linscp-badge.png`, `linscp-symbol.png` | Rounded-tile compositions at 1024px. |
-| `linscp-logo.png` | Horizontal lock-up: badge plus wordmark. |
+| File | Pixels | What it is |
+| --- | --- | --- |
+| `linscp-mark-source.png` | 1600² | Master artwork on flat white; pristine source, unreferenced. |
+| `linscp-mark.png` | 1024² | The mark, background removed; the only referenced file (`../readme.md`, Tauri bundle icons). |
+| `linscp-mark-compact.png` | 1024² | Simplified solid arrows, for 32–64 px; unreferenced. |
+| `linscp-mark-symbol.png` | 1024² | Penguin only, for 16–24 px; unreferenced. |
+| `linscp-badge.png`, `linscp-symbol.png` | 256² | Rounded tiles: penguin with both arrows / penguin only; unreferenced. |
+| `linscp-logo.png` | 1064×320 | Badge plus wordmark reading *LinuxSCP*, not this project's name; unreferenced. |
 
 ## Licence
 
-The artwork in this folder is original to this fork and is **not** covered by
-the PolyForm Noncommercial License that covers the code. The same artwork is
-copied to `../debian/linscp.png`, `../debian/linscp.svg`,
-`../source/gui/web/favicon.png` and `../source/gui/web/icon.svg`, and those
-copies carry the same licence. See [`../NOTICE`](../NOTICE).
+Original to this project and **not** covered by the code's PolyForm
+Noncommercial License; per [`../NOTICE`](../NOTICE) it may not be redistributed
+with another program. Byte-identical renditions ship as `../debian/linscp.png`
+= `../source/gui/web/favicon.png` (64 px) and `../debian/linscp.svg` =
+`../source/gui/web/icon.svg`, same terms.
