@@ -79,10 +79,23 @@ own (739 test attributes)"), `check_repo_hygiene`, `check_shared_frontend`,
 messages") — and `python3 -m unittest discover -s tools/tests` reports **312
 tests, OK, 12 skipped**.
 
+**Status at `27f5bfa` (master, the merge of PR #180).** Two docs-only merges
+landed since: PR #179 at `ff5e3ff` refreshed this audit and the chunk file, and
+PR #180 at `27f5bfa` re-measured the three readme files against the tree and
+replaced the stale `1 GiB` conditional-upload limit in
+[transfer-safety.md](transfer-safety.md) with the buffered-PUT/multipart switch
+`s3.rs` actually implements. `gh api …/compare/3729d1e...27f5bfa` lists six
+files, all of them documents, so every code-derived number above is unchanged by
+construction; the gates and the 312-case suite were re-run at this commit
+anyway and still pass. What the two commits did change is the run record: three
+live suites refused on trees whose code is identical to `3729d1e`'s, each while
+every other workflow of the same commit stayed green. That is §1.7, and it is
+what chunk 8 schedules.
+
 The rest of the document is an audit of `c2b47ce` and its wording stays that
 way: it records what the runs said, not what this branch has since changed. The
 one-row-per-item index of everything unfinished — the 47 ledger rows in three
-groups, plus the ten things no ledger row carries, nine of them open and one
+groups, plus the eleven things no ledger row carries, ten of them open and one
 closed by reading the tree — is the closing
 index of
 [development chunks for this audit](incomplete-feature-development-chunks.md).
@@ -139,6 +152,18 @@ commits.
 | `3729d1e` | Debian build / Linux checks & unit tests | success (run 46856498662) | 7 green for the second run, so the runner-dependent case #177 removed stays removed |
 | `3729d1e` | Debian build / Debian package (.deb) | success (run 46856498662) | **all 21 steps**, with 11 the two-stage window claim, 14 the extracted Weston script and 17 both prefixes passing on their first run under `if: ${{ always() }}` |
 | `3729d1e` | Android build / Signed Android release APK | success (run 46856498629) | 16 the library scan, publishing nine notices with `resolved wry 0.58.2` folded in at last; 23 the launch check on its foreign-row branch, passing without publishing anything |
+| `ff5e3ff` | Windows build | success (run 46866201497) | — |
+| `ff5e3ff` | Cross-OS backup portability | success (run 46866201476) | — |
+| `ff5e3ff` | X2Go KDrive integration | **failure** (run 46866201732) | 5 Install a disposable KDrive fixture — timed out at 12 minutes with no output of its own |
+| `ff5e3ff` | Debian build / Linux checks & unit tests | success (run 46866201580) | — |
+| `ff5e3ff` | Debian build / Debian package (.deb) | success (run 46866201580) | — |
+| `ff5e3ff` | Android build / Signed Android release APK | **failure** (run 46866201510) | 23 Exercise the WebView, Rust IPC and WebDAV transfers, then the signed APK — the launch check refused inside its socket census |
+| `27f5bfa` | Windows build | success (run 46872928580) | — |
+| `27f5bfa` | Cross-OS backup portability | success (run 46872928566) | — |
+| `27f5bfa` | X2Go KDrive integration | success (run 46872928573) | — |
+| `27f5bfa` | Debian build / Linux checks & unit tests | success (run 46872928604) | — |
+| `27f5bfa` | Debian build / Debian package (.deb) | **failure** (run 46872928604) | 13 Exercise native session editing, backup, restore and rekey — the vault-lifecycle smoke timed out waiting for a file chooser to close |
+| `27f5bfa` | Android build / Signed Android release APK | success (run 46872928557) | — |
 
 At `4629b65` the `.deb` job's steps 12-17 were skipped behind step 11, so the Make
 prefix's scheme smoke did not run and every scheme notice in §1.3 is the CMake
@@ -154,6 +179,14 @@ decided: the launch check has no `::notice::` site at all, and the window and
 Weston smokes keep theirs inside the dump they print when they refuse, so the only
 annotations the whole `.deb` job produced were five from a step that was already
 green (§1.6, and the chunk file's *Result at `3729d1e`*).
+
+The two commits that follow keep neither property. `ff5e3ff` and `27f5bfa`
+change only documents — six files between `3729d1e` and `27f5bfa`, none of them
+compiled — and between them three live suites refused on code nobody changed,
+each while every other workflow of the same commit stayed green. Nothing reran
+them: manual dispatch and reruns are forbidden to this process, and no workflow
+retries a failed step, so master stayed red from each refusal until the next
+push exercised the suite again. That is §1.7.
 
 ### 1.1 Two cases PR #170 added: one fails on all four platforms, one only on Windows
 
@@ -781,6 +814,58 @@ all, or which of the three Wayland requests arrived first — the two facts thes
 restructurings were built to surface.
 
 ---
+
+### 1.7 Two docs-only commits, three live-suite refusals
+
+Between `3729d1e` and `27f5bfa` the tree changed only in documents: PR #179 at
+`ff5e3ff` refreshed this file and the chunk file, and PR #180 at `27f5bfa`
+rewrote the three readme files and corrected one stale sentence in
+[transfer-safety.md](transfer-safety.md). The compare lists six files and none
+of them compiles. Three live suites nevertheless refused, and in every one of
+the three cases the same suite passed at the commit before or the commit after,
+on the same code.
+
+**X2Go at `ff5e3ff`** (run 46866201732, job 143408123694) died in step 5,
+*Install a disposable KDrive fixture*, and its only annotation is the runner's
+own: "The action 'Install a disposable KDrive fixture' has timed out after 12
+minutes." The workflow passed at `3729d1e` and passed again at `27f5bfa`, so
+what hung was the fixture's installation on one runner, not the integration. A
+step that can hang for twelve minutes and then say only that it hung is also a
+D10-shaped hole: the annotation names the step, not the command inside it.
+
+**Android at `ff5e3ff`** (run 46866201510, job 143408122725) failed step 23
+inside `tools/android_release_launch_check.sh`, whose output the failure
+annotation carries as far as the socket census: the release process's row
+`@webview_devtools_remote_12320` listening, "held by no fd table this shell may
+read", then "every WebView DevTools socket on the device right now:" and nothing
+the annotation preserves beyond it. The script has exactly two refusals after
+that census — the row surviving the app's own force-stop, which makes it a
+leftover named for a reused pid, or the row dying with the app while no other
+live process holds one, which leaves nothing but this build to explain it — and
+both are facts about the emulator's moment, not about the artifact: the same
+script on the same artifact passed at `3729d1e` on the foreign-row branch and
+passed again at `27f5bfa`. Which branch refused is not recoverable, because job
+logs are not reachable through the API. This is the second time the socket
+verdict has flipped with no code change — the first retraction is §1.4's — and
+D3's outstanding run on a user-build image is what would retire the question
+instead of leaving it to the emulator's pid table.
+
+**Debian at `27f5bfa`** (run 46872928604, job 143431549709) failed step 13,
+*Exercise native session editing, backup, restore and rekey*, at
+`tools/desktop_vault_lifecycle_smoke.py:126`: the wait for the file chooser to
+close raised its timeout, and the notice published with the refusal dumps a tree
+in which the chooser is still open — `file chooser:Select File … push
+button:Cancel | push button:Open` — just after "Saved encrypted backup through
+native GUI". The same step was green in the previous commit's run, and in this
+very run the sibling job passed the gates and the 312-case suite, so the refusal
+is the chooser's timing under Weston, one budget wide. Unlike the other two it
+at least said what it saw — but only because a refusal dumps; its passes still
+say nothing (D10).
+
+Three refusals, three suites, one shared shape: each waits on something a hosted
+runner schedules — a package mirror, an emulator's pid table, a compositor's
+event loop — with a fixed budget and no second attempt, and two of the three
+publish almost nothing when they refuse. That is the whole of chunk 8.
 
 ## 2. Features that need code
 
