@@ -337,6 +337,81 @@ package it was on. The install now has `timeout-minutes: 12` and installs withou
 `-qq` (`:22-34`), which makes the next cancellation name the fixture step and
 leave the cases their budget.
 
+**What the first run of these changes showed** (`f41d953`, the merge of PR #174):
+
+- The CMake prefix smoke **executed for the first time in any run** and failed
+  with the same sentence as the Make one: `[cmake] the desktop selected '' for
+  x-scheme-handler/sftp, not linscp.desktop`. Two installers, two prefix trees,
+  one identical failure — so whatever causes it is common to both, which is the
+  script's own isolated XDG environment and the runner's `xdg-mime`, not a defect
+  in either installer. That is the second of this chunk's "done when" conditions
+  met, and it is the first evidence that the scheme failure is not a packaging
+  bug.
+- The X2Go job passed end to end, fixture install and `live_x2go` cases both, so
+  the 30-minute cancellation at `ff34541` was a slow or hung `apt-get` on that
+  runner rather than a permanent condition. The new 12-minute step bound was not
+  needed this time; it exists so the next one names the step.
+- Chunk 2 is **judged and green**: Debian's `Exercise live protocol integration
+  tests` step passed at `ff34541`, which is the first run of the dial-cancel
+  fix, so `live_ftp_reconnect_close_race` no longer fails.
+- The Android job failed at the same step, but with a report that finally says
+  something. The release launch check printed the row it matched verbatim —
+  `0000000000000000: 00000002 00000000 00010000 0001 01 76571
+  @webview_devtools_remote_11571` — and then
+  `inode 76571: held by no fd table this shell may read`. Four facts come out of
+  that. It is an **abstract** socket (`@`); it is **listening** (flags `00010000`
+  is `SO_ACCEPTCON`, type `0001` is `SOCK_STREAM`), so anything on the device can
+  dial it; the pid in its name, **11571, is the release process's own**, because
+  the grep is anchored to that pid; and the fd scan could not name an owner,
+  because `adb shell` runs as `shell` and cannot readlink an app process's or
+  adbd's fd table. That last part is honest and, on a non-rooted device,
+  inconclusive **by construction** — a first attempt that could only ever answer
+  "no owner I may read".
+- The forward is gone from that run, because `cleanup()` now removes it, and the
+  row was still there. That retires §1.4's confounder theory as stated: an
+  `adb forward` is a mapping adbd keeps plus a connection it makes on demand, and
+  neither creates a *listening* row in `/proc/net/unix` named for a pid. What is
+  left is a socket that some process with pid 11571 opened, and the only process
+  with that pid at that moment was the release build.
+
+So the check now decides the question two ways that need no root, both placed
+after the listener check — which needs the process alive to mean anything, and
+would otherwise pass on an app this script had already killed. It force-stops the
+app and re-reads `/proc/net/unix`, reporting whether the row went with the
+process, which makes it the app's own, or survived it, which makes it a leftover
+under a reused pid. And it lists every `webview_devtools_remote_<pid>` row on the
+device with that pid's liveness, so one matched row can be seen against the debug
+build's. Beside that, `tools/prepare_android_project.py` now refuses a generated
+`MainActivity` whose `setWebContentsDebuggingEnabled` call has no
+`BuildConfig.DEBUG` guard within three lines, and quotes the lines it objected
+to: its own injection is guarded, but it is skipped whenever the template already
+contains the call, so the template's form is what ships in the signed artifact and
+nothing in this repository had ever read it. Three cases pin the probes in
+`tools/tests/test_android_release_signing.py` and the two forms of the generated
+project in `tools/tests/test_android_application_id.py`.
+
+If the row turns out to be the release process's own, this is a defect in the
+shipped Android artifact rather than a CI artifact: anything on the device could
+attach to the window that holds the vault. Nothing in this repository enables it,
+so the call would be arriving in the generated Tauri Android project, which is not
+in the tree — which is exactly why the generator now reads it and says what it
+found.
+
+One channel fact came out of that run and changed the work. A job log lives on a
+blob host (`productionresultssa*.blob.core.windows.net`) that is not reachable
+from where these verdicts are read, so **annotations are the only channel**. The
+Android scripts already reach them: `tools/run_cargo_ci.py:28-39` turns the last
+34,200 characters of a failed child's combined output into up to nine chunked
+`::error` annotations, which is why the picker's new report and the socket
+check's new inode lines need no further help. The desktop smoke is a plain
+`run:` with no such wrapper, so its evidence — printed to stderr in the commit
+above — went into the log and nowhere else. It now goes out as `::notice::` lines
+on stdout, which the runner parses into annotations, and two cases in
+`tools/tests/test_desktop_uri_smoke.py` pin that: one drives the stub to the
+empty answer CI actually produced and requires the notices to separate "the list
+says `linscp.desktop`" from "the query answered nothing", and one requires the
+same of a wrong answer.
+
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
 has a toolchain. And this workspace has no adb, no emulator, no xvfb-run and no
 `xdg-mime`, so what is verified here is the stub gates that read these five

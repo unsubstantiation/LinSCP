@@ -51,6 +51,7 @@ case $1 in
     printf '[Default Applications]\\n%s=%s\\n' "$3" "$2" > "$list"
     ;;
   query)
+    if [ "${STUB_MIME_EMPTY:-}" = 1 ]; then exit 0; fi
     if [ -n "${STUB_MIME_SELECTED:-}" ]; then printf '%s\\n' "$STUB_MIME_SELECTED"; exit 0; fi
     [ -f "$list" ] || exit 1
     sed -n "s|^$3=||p" "$list"
@@ -226,6 +227,43 @@ class DesktopUriSmokeTests(unittest.TestCase):
         self.assertIn("the desktop selected 'other.desktop'", result.stderr)
         self.assertFalse((self.state / 'pid').exists(),
                          'a wrong selection must stop before any delivery')
+
+    def test_an_empty_selection_says_which_half_of_the_chain_disagreed(self):
+        """The failure three consecutive commits produced, verbatim and empty.
+
+        The step is a plain `run:` with no wrapper, so only a workflow command
+        reaches an annotation, and the job log sits on a blob host that a reader
+        of the annotations cannot open. The causes therefore have to be notices
+        on stdout: on stderr they are invisible to everyone but a person who can
+        open the log, which is what made three identical reports undiagnosable.
+        """
+        prefix = self.prefix()
+        result = self.run_smoke(prefix, env={'STUB_MIME_EMPTY': '1'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the desktop selected '' for x-scheme-handler/sftp", result.stderr)
+
+        notices = [line for line in result.stdout.splitlines()
+                   if line.startswith('::notice::')]
+        self.assertTrue(notices, 'the causes must reach an annotation, not only the log')
+        joined = '\n'.join(notices)
+        # Registration worked and the query came back empty. Those are different
+        # failures with different causes, and the report keeps them apart: the
+        # list says what was written, the query says what the desktop answered.
+        self.assertIn('mimeapps.list: x-scheme-handler/sftp=linscp.desktop', joined)
+        self.assertIn("xdg-mime query default x-scheme-handler/sftp -> ''", joined)
+        self.assertIn('mimeinfo.cache', joined)
+        self.assertIn('XDG_DATA_DIRS=', joined)
+        # The backend's own view is asked for too, because `xdg-mime query` and
+        # `gio mime` can disagree and only one of them is the delivery path.
+        self.assertIn('gio mime x-scheme-handler/sftp ->', joined)
+
+    def test_a_wrong_selection_reports_its_causes_as_notices_too(self):
+        prefix = self.prefix()
+        result = self.run_smoke(prefix, env={'STUB_MIME_SELECTED': 'other.desktop'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the desktop selected 'other.desktop'", result.stderr)
+        self.assertIn("xdg-mime query default x-scheme-handler/sftp -> 'other.desktop'",
+                      result.stdout)
 
     def test_a_refused_default_registration_is_reported(self):
         prefix = self.prefix()

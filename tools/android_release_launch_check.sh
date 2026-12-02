@@ -71,10 +71,13 @@ fi
 # because one process id is a prefix of another: without it, some other app's
 # socket named `..._12345` would convict this build's pid of 1234.
 sockets=$(adb shell cat /proc/net/unix | tr -d '\r' | grep -E "webview_devtools_remote_${pid}\b" || true)
+found_socket=0
 if [[ -n "$sockets" ]]; then
+  found_socket=1
   echo "$application exposes a WebView DevTools socket in its release build:" >&2
   while read -r row; do
     inode=$(awk '{print $7}' <<<"$row")
+    flags=$(awk '{print $4}' <<<"$row")
     # A name in /proc/net/unix is not an owner. Whose fd table holds the row's
     # inode says whether a live process is listening or whether the row is a
     # leftover from one that died - and a release build is not debuggable, so
@@ -83,10 +86,32 @@ if [[ -n "$sockets" ]]; then
     # of the two it has.
     owners=$(adb shell "for fd in /proc/[0-9]*/fd/*; do t=\$(readlink \"\$fd\" 2>/dev/null); if [ \"\$t\" = \"socket:[$inode]\" ]; then echo \"\$fd\"; fi; done" 2>/dev/null |
       tr -d '\r' | cut -d/ -f3 | sort -u | paste -sd, - || true)
+    # SO_ACCEPTCON is what makes a row an endpoint anything on the device can
+    # dial, rather than one half of a connection somebody already made.
+    case $flags in
+      00010000) kind='listening, so anything on the device can connect to it' ;;
+      *) kind="flags $flags, not a listening socket" ;;
+    esac
     echo "  $row" >&2
-    echo "    inode $inode: held by ${owners:-no fd table this shell may read}" >&2
+    echo "    inode $inode: $kind; held by ${owners:-no fd table this shell may read}" >&2
   done <<<"$sockets"
-  exit 1
+  # Every DevTools socket on the device at that moment, and whether the pid its
+  # name carries is still alive. A row whose pid is gone is a leftover from
+  # something that died; a row whose pid is this process is the release build's
+  # own. Without this, one matched row cannot be told apart from a device full of
+  # them, and the debug build the WebView smoke ran twice in this same step is the
+  # obvious other source.
+  echo "  every WebView DevTools socket on the device right now:" >&2
+  while read -r other; do
+    [[ -n "$other" ]] || continue
+    other_pid=$(awk -F'webview_devtools_remote_' '{print $2}' <<<"$other" | tr -dc '0-9')
+    if adb shell "[ -d /proc/${other_pid:-0} ]" >/dev/null 2>&1; then
+      alive='alive'
+    else
+      alive='gone, so this row is a leftover from a process that died'
+    fi
+    echo "    pid ${other_pid:-unparsed} is $alive: $other" >&2
+  done <<<"$(adb shell cat /proc/net/unix | tr -d '\r' | grep -E 'webview_devtools_remote_[0-9]+' || true)"
 fi
 # The same artifact's idle network surface: no TCP listener of its own, loopback
 # or routable. `adb reverse` supplies the control row this check demands, because
@@ -95,4 +120,34 @@ control_port=47821
 adb reverse "tcp:$control_port" "tcp:$control_port"
 python3 tools/check_android_listeners.py "$application" --foreign-listener "$control_port"
 adb reverse --remove "tcp:$control_port"
+if [[ $found_socket == 1 ]]; then
+  # Only now: everything above needs the process alive, and a listener check
+  # against an app this script had already killed would pass for the wrong
+  # reason, which is the mistake this check exists to avoid.
+  #
+  # The fd scan cannot name an owner here - `adb shell` runs as `shell`, so it
+  # cannot readlink the fd table of an app process or of adbd - and a name is not
+  # an owner either. What a shell can do is watch the row across the app's own
+  # death. A socket that goes when the process goes was that process's. One that
+  # survives belongs to something else, and the likeliest something else is the
+  # debug build the WebView smoke ran twice earlier in this same step: it opens
+  # `webview_devtools_remote_<its pid>`, and pid reuse would hand this install a
+  # row naming its own number.
+  adb shell am force-stop "$application"
+  survivors=$sockets
+  for _ in $(seq 1 10); do
+    survivors=$(adb shell cat /proc/net/unix | tr -d '\r' | grep -E "webview_devtools_remote_${pid}\b" || true)
+    [[ -z "$survivors" ]] && break
+    sleep 1
+  done
+  if [[ -z "$survivors" ]]; then
+    echo "  the row went when $application (pid $pid) was force-stopped, so the release" >&2
+    echo "  process itself opened it: this is the app, not a leftover from the smoke" >&2
+  else
+    echo "  the row SURVIVED force-stopping $application (pid $pid), so it is not this" >&2
+    echo "  process's socket, and a socket named for a pid that is gone is a leftover:" >&2
+    echo "$survivors" | sed 's/^/    /' >&2
+  fi
+  exit 1
+fi
 echo "Signed release APK installs and runs as $application ($data_dir), not debuggable, with no WebView socket and no TCP listener"

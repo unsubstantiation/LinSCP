@@ -251,6 +251,15 @@ run either passes or gives both prefixes a verdict. The assertion is still on
 `xdg-mime query default`, so the evidence is now a report rather than a change of
 claim: whichever half of the chain disagreed is in the log.
 
+*Result at `f41d953`:* the cmake twin ran for the first time and produced the
+identical failure, `[cmake] the desktop selected '' for x-scheme-handler/sftp`.
+Two installers and two prefix trees, one sentence — so the cause is common to
+both, which is this script's isolated XDG environment and the runner's
+`xdg-mime`, not either installer. The evidence also had to move: a job log sits
+on a blob host that a reader of the annotations cannot open, so the causes are
+now `::notice::` lines on stdout (`tools/desktop_uri_smoke.sh:95-131`) rather
+than stderr lines in a log nobody can read.
+
 ### 1.4 Android at `7c603a7`: the release check convicts the wrong build
 
 ```
@@ -296,6 +305,34 @@ debuggable, so that scan can only read the fd tables the device permits, and the
 report says "no fd table this shell may read" rather than claiming nobody owns the
 socket. The next failure names an owner or names the limit of what it could see;
 it cannot convict a pid on a name alone. Neither change has run on a device here.
+
+*Result at `f41d953`, and the theory above is retired.* The check ran with the
+forward removed and still found a row, and printed it:
+`0000000000000000: 00000002 00000000 00010000 0001 01 76571
+@webview_devtools_remote_11571`, with `inode 76571: held by no fd table this
+shell may read`. An `adb forward` is a mapping adbd keeps and a connection it
+makes on demand, so it cannot create a *listening* row named for a pid, and
+removing both forwards changed nothing — the confounder named above does not
+explain this. What the row does say is that it is abstract, that flags `00010000`
+make it a listening `SOCK_STREAM` endpoint anything on the device can dial, and
+that the pid in its name is the release process's own, since the grep is anchored
+to it. The fd scan could not name an owner because `adb shell` runs as `shell` and
+cannot readlink an app process's or adbd's fd table, which makes it inconclusive
+by construction on a non-rooted device rather than merely empty.
+
+Two rootless probes replace it, both after the listener check so that check still
+sees a live process: force-stop the app and re-read `/proc/net/unix`, where a row
+that goes with the process was the app's and a row that survives is a leftover
+under a reused pid; and list every `webview_devtools_remote_<pid>` row on the
+device with that pid's liveness. `tools/prepare_android_project.py:189-209` also
+refuses a generated `MainActivity` whose `setWebContentsDebuggingEnabled` call has
+no `BuildConfig.DEBUG` guard within three lines, quoting the lines — its own
+injection is guarded but is skipped whenever the template already has the call, so
+the template's form is what ships in the signed artifact and nothing had read it.
+If the row is the release process's own, the shipped Android artifact exposes a
+WebView DevTools socket and this is a product defect, not a CI artifact; the call
+would be arriving from the generated Tauri Android project, which is not in the
+tree.
 
 ### 1.5 What `c2b47ce` has now proven, and what is still unproven
 
