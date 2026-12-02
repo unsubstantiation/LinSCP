@@ -18244,6 +18244,10 @@ mod tests {
         assert!(!state.pending_connections.contains(&id), "the dial left its reservation behind");
         assert!(!state.pending_sites.contains_key(&id), "the dial left a pending site behind");
         assert!(!state.dial_cancels.contains_key(&id), "the dial left its cancellation handle behind");
+        // True twice over here, and worth saying so: a fresh open whose dial never
+        // connected is not in `state.tabs` to begin with, and the close removes it
+        // in any case. The survival list matters most for the reconnecting tab the
+        // live case closes, which is in `state.tabs` and has a session behind it.
         assert!(!state.tabs.contains_key(&id), "the close left the tab behind");
         drop(state);
         silent.abort();
@@ -18257,7 +18261,10 @@ mod tests {
     /// not happen is a 409 that tore the connection down on the way out, leaving
     /// a tab that is still open, still refusing to close, and now reporting a
     /// cancellation the user did not get: the only way back from that is to dial
-    /// again, and the dial was never the thing the refusal was about.
+    /// again, and the dial was never the thing the refusal was about. In the
+    /// product that tab is a reconnecting one and it is in `state.tabs`; what this
+    /// case can observe is the dial being allowed to finish and the wait that
+    /// costs, because a fresh open whose dial fails was never inserted.
     #[tokio::test]
     async fn a_refused_close_leaves_the_dial_running() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -18280,14 +18287,14 @@ mod tests {
         std::fs::create_dir_all(&staged).unwrap();
         let svc = CommanderService::new(tmp.join("config"), Arc::new(NativeLocalFs::new()));
         let dialing = svc.clone();
-        // Two seconds, because this case judges what the dial reports at the end of
-        // its own wait: the point is that it reports its timeout rather than a
+        // Three seconds, because this case judges what the dial reports at the end
+        // of its own wait: the point is that it reports its timeout rather than a
         // cancellation, and that has to be reached rather than merely asserted.
         let opened = tokio::spawn(async move {
             dialing.dispatch_async(ApiEnvelope {
                 method: "POST".into(),
                 path: "/api/tabs/open".into(),
-                body: json!({"connect_timeout": 2, "session": {"protocol": "ftp", "host": "127.0.0.1",
+                body: json!({"connect_timeout": 3, "session": {"protocol": "ftp", "host": "127.0.0.1",
                     "port": port, "username": "testuser", "password": "testpass",
                     "local_dir": local, "initial_dir": "/"}}),
             }).await
@@ -18299,6 +18306,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
         let id = reserved.expect("the dial never reserved its tab");
+        // Measured from the reservation rather than from the close below, so that
+        // whatever time passes between the two is inside the interval being judged
+        // instead of being subtracted from its margin.
+        let reserved_at = std::time::Instant::now();
         svc.state.lock().unwrap().external_edits.insert(
             format!("ext-{id}"),
             ExternalEditSession {
@@ -18322,20 +18333,39 @@ mod tests {
             path: "/api/tabs/close".into(),
             body: json!({"tab": id}),
         }).await;
+        let waited = reserved_at.elapsed();
         assert_eq!(refused.status, 409, "{}", refused.payload);
         assert!(refused.payload["error"].as_str().unwrap().contains("remote external editor"),
             "{}", refused.payload);
-        // The tab is still open and its dial is still owned by the dial: the
-        // refusal did not take the connection attempt down behind it.
-        let state = svc.state.lock().unwrap();
-        assert!(state.tabs.contains_key(&id), "a refused close removed the tab");
-        assert!(state.pending_connections.contains(&id), "a refused close released the dial's reservation");
-        assert!(state.dial_cancels.contains_key(&id), "a refused close took the dial's cancellation handle");
-        drop(state);
+        // What the refusal costs, which is the point of it: the close waited out
+        // the dial instead of cutting it short. It has to - the close cannot hold
+        // the exclusive permit until the dial releases its shared one, and this
+        // dial was deliberately not told to stop - so this is the same wait the
+        // cancellation exists to remove, kept on purpose for the one close that
+        // must not cancel. A lower bound, and deliberately below the dial's three
+        // seconds: a close that had cancelled would answer in milliseconds, so two
+        // seconds separates the two outcomes without asking a loaded runner to hit
+        // the dial's own deadline exactly.
+        assert!(waited >= std::time::Duration::from_secs(2),
+            "the close answered {waited:?} after the reservation, which is not a wait for a three-second dial");
+        // The dial ran to its own end rather than being cancelled, which is the
+        // half the guard exists for, and the staged edit it was refused for is
+        // still there.
         let response = opened.await.unwrap();
         assert_eq!(response.status, 400, "{}", response.payload);
         let error = response.payload["error"].as_str().unwrap().to_string();
-        assert!(error.contains("timed out"), "a refused close cancelled the dial: {error}");
+        assert!(error.contains("timed out"), "the dial did not run to its timeout: {error}");
+        assert!(!error.to_ascii_lowercase().contains("cancelled"), "a refused close cancelled the dial: {error}");
+        let state = svc.state.lock().unwrap();
+        assert!(state.external_edits.values().any(|edit| edit.tab_id == Some(id)),
+            "the refused close dropped the staged edit it was refused for");
+        // A dial that finished on its own terms leaves nothing behind. There is no
+        // tab to check for survival: `open_tab_async` inserts into `state.tabs`
+        // only when its dial connects, so a fresh open that fails was never in it.
+        // A reconnecting tab, which is what this guards in the product, is.
+        assert!(!state.pending_connections.contains(&id), "the dial left its reservation behind");
+        assert!(!state.dial_cancels.contains_key(&id), "the dial left its cancellation handle behind");
+        drop(state);
         silent.abort();
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -18346,9 +18376,13 @@ mod tests {
     /// `config_dispatch_error` after the exclusive permit has been taken, which is
     /// after the signal had to be sent: asking for the permit first is the deadlock
     /// this change removes. So such a close cancels the dial it never got to make
-    /// room for. The tab stays open reporting the cancellation and the user dials
-    /// again, which was judged narrower than a freeze lasting a whole connection
-    /// timeout with every other request in the application queued behind it.
+    /// room for. For a tab that was open - which is what this costs in the product
+    /// - the tab stays there reporting a cancellation the user did not get, and the
+    /// way back is to dial again; that was judged narrower than a freeze lasting a
+    /// whole connection timeout with every other request in the application queued
+    /// behind it. What this case can observe is the close's status and the dial's
+    /// answer, because it constructs a fresh open, and a tab whose dial never
+    /// connected is not in `state.tabs` for the refusal to leave behind.
     #[tokio::test]
     async fn a_close_refused_for_the_configuration_still_cancels_the_dial() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -18388,20 +18422,25 @@ mod tests {
         // Set after the dial is parked, because the gate refuses dispatches rather
         // than dials, and it is the close that has to meet it.
         svc.recovery_gate.store(true, std::sync::atomic::Ordering::Release);
+        let started = std::time::Instant::now();
         let refused = svc.dispatch_async(ApiEnvelope {
             method: "POST".into(),
             path: "/api/tabs/close".into(),
             body: json!({"tab": id}),
         }).await;
+        let waited = started.elapsed();
         assert_eq!(refused.status, 503, "{}", refused.payload);
+        // The signal went out before the refusal was evaluated, so the refusal is
+        // prompt even though the dial it cancelled had fifteen seconds left to run.
+        assert!(waited < std::time::Duration::from_secs(5),
+            "the close waited {waited:?} for a dial whose own timeout is 15 seconds");
         svc.recovery_gate.store(false, std::sync::atomic::Ordering::Release);
-        // The close never ran, so the tab it was refused for is still there - but
-        // the dial it signalled on the way in is not, and says so.
+        // The close never ran, but the dial it signalled on the way in did stop,
+        // and says so rather than reporting its timeout.
         let response = opened.await.unwrap();
         assert_eq!(response.status, 400, "{}", response.payload);
         assert!(response.payload["error"].as_str().unwrap().contains("cancelled"), "{}", response.payload);
         let state = svc.state.lock().unwrap();
-        assert!(state.tabs.contains_key(&id), "a close that never ran removed the tab");
         assert!(!state.pending_connections.contains(&id), "the dial left its reservation behind");
         assert!(!state.dial_cancels.contains_key(&id), "the dial left its cancellation handle behind");
         drop(state);

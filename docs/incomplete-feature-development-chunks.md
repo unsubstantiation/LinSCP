@@ -190,16 +190,31 @@ still pending. Only the first can be settled from the state lock `cancel_dial`
 already holds, so it asks that question through `remote_edit_open_for_tab` — the
 same predicate the close itself uses, now shared rather than duplicated — and
 leaves the dial alone when the answer is yes. `a_refused_close_leaves_the_dial_running`
-pins it: a two-second dial, a remote edit opened on that tab, then a close that
-must answer 409 while the tab, its reservation and its cancel handle all survive
-and the dial goes on to report its own timeout rather than a cancellation. The
-second refusal cannot be checked without the permit, and taking the permit before
+pins it: a three-second dial, a remote edit opened on that tab, then a close that
+must answer 409 — and must take the dial's three seconds to do it, because a
+close that was not allowed to cancel still has to wait for the shared permit the
+dial holds — while the dial goes on to report its own timeout rather than a
+cancellation and the staged edit the refusal protects is still there. The second
+refusal cannot be checked without the permit, and taking the permit before
 signalling is the deadlock this chunk removes, so that close does cancel: it is
-answered 503, the tab stays open reporting a cancellation, and the user dials
-again. A freeze lasting a whole connection timeout, holding every other request
-in the application with it, was judged the worse of the two;
+answered 503 promptly, having already torn down a connection it never got to
+close, and in the product the tab stays open reporting a cancellation nobody
+asked for. A freeze lasting a whole connection timeout, holding every other
+request in the application with it, was judged the worse of the two;
 `a_close_refused_for_the_configuration_still_cancels_the_dial` records that
 choice as behaviour instead of leaving it as prose.
+
+Both cases construct a fresh open, and that bounds what they can see:
+`open_tab_async` inserts into `state.tabs` only when its dial connects, so a tab
+whose dial was cancelled or timed out was never in it, and neither case can
+assert that a refused close left the tab open behind it. The tab this guard
+matters for in the product is a reconnecting one, which is in `state.tabs` and
+does stay there. What the cases judge instead is the dial's own answer — timed
+out, or cancelled — which is the half that separates "left alone" from "torn
+down", and the close's status and latency. The first version of these two cases
+asserted a surviving tab, reservation and cancel handle as well; all three are
+gone by the time a refused close can be answered, because the refusal is what
+lets the dial run to its end and clean up after itself.
 
 Still unproven. Nothing here was compiled, so whether the live case is green is
 for the Debian job's live step to say — it is the only judge, and it runs only
