@@ -7,7 +7,8 @@ The binary is copied into a disposable writable portable application directory.
 import os, subprocess, time, sys, tempfile, shutil
 from pathlib import Path
 import pyatspi
-root = Path(tempfile.mkdtemp(prefix='linscp-atspi-', dir=os.environ.get('RUNNER_TEMP')))
+from native_chooser import select_existing_file
+root = Path(tempfile.mkdtemp(prefix='linscp-atspi-', dir=os.environ.get('RUNNER_TEMP'))).resolve()
 home = root / 'home'; home.mkdir(exist_ok=True)
 appdir = root / 'app'; appdir.mkdir(exist_ok=True)
 config = root / 'config'; config.mkdir(exist_ok=True)
@@ -118,25 +119,30 @@ try:
     after=(appdir / 'linscp.dat').read_bytes()
     subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
     click('Options'); click('Full application backup…'); time.sleep(1)
-    click('Backup file (restore):'); time.sleep(3)
-    subprocess.run(['xdotool', 'key', 'ctrl+l'], check=True)
-    subprocess.run(['xdotool', 'type', '--clearmodifiers', str(backup)], check=True)
-    subprocess.run(['xdotool', 'key', 'Return'], check=True); time.sleep(2)
-    if find('Select File', 'file chooser'): click('Open')
-    for attempt in (1, 2):
-        try:
-            wait_for(lambda: not find('Select File', 'file chooser'), 'file chooser close')
-            break
-        except RuntimeError:
-            # One bounded retry: the chooser's timing under Weston is one
-            # budget wide (27f5bfa), and a flake should cost a notice and a
-            # second look rather than a red master. The first attempt's dump
-            # already titled what timed out; a real refusal still raises on
-            # the second attempt.
-            if attempt == 2: raise
-            print('::notice::file chooser close timed out on attempt 1; one bounded retry', flush=True)
-            subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
-            if find('Select File', 'file chooser'): click('Open')
+    def open_restore_chooser():
+        click('Backup file (restore):')
+        wait_for(lambda: find('Select File', 'file chooser'), 'file chooser open')
+
+    def enter_restore_path(value):
+        subprocess.run(['xdotool', 'key', 'ctrl+l'], check=True)
+        subprocess.run(['xdotool', 'type', '--clearmodifiers', value], check=True)
+        subprocess.run(['xdotool', 'key', 'Return'], check=True)
+
+    def dismiss_restore_chooser():
+        # Cancel the entire chooser, not just a nested GTK error dialogue.
+        # Reopening and re-entering the file is required: closing a chooser
+        # alone says nothing about whether the page received a selected file.
+        for _ in range(3):
+            if not find('Select File', 'file chooser'): break
+            subprocess.run(['xdotool', 'key', 'Escape'], check=True)
+            time.sleep(1)
+        wait_for(lambda: not find('Select File', 'file chooser'), 'chooser dismissal')
+
+    select_existing_file(
+        backup, open_chooser=open_restore_chooser, enter_path=enter_restore_path,
+        wait_closed=lambda: wait_for(lambda: not find('Select File', 'file chooser'), 'file chooser close'),
+        dismiss=dismiss_restore_chooser,
+        notice=lambda message: print('::notice title=Native chooser retry::'+message, flush=True))
     click('Replace saved sessions, vault SSH keys and settings on this device')
     settext('Backup password:', 'incorrect backup password')
     click('Restore backup')
@@ -223,6 +229,10 @@ try:
     print('::notice title=Portable move::Moved executable and vault reopened with saved site using a new configuration directory', flush=True)
 
 except Exception as exc:
+    print(f'::notice title=Native paths::root={root} exists={root.is_dir()}; '
+          f'home={home} exists={home.is_dir()}; cwd={Path.cwd()}', flush=True)
+    if 'backup' in locals():
+        print(f'::notice title=Native backup path::path={backup} exists={backup.is_file()}', flush=True)
     import traceback
     print("::error title=Native automation::" + traceback.format_exc().replace("\n", "%0A"), flush=True)
     raise

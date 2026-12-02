@@ -58,6 +58,8 @@ jobs:
           # rather than by reading a failure.
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_gui_distribution.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_desktop_uri_smoke.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_native_chooser.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_attribution.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_native_listeners.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_listeners.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py

@@ -1,5 +1,10 @@
 # Incomplete features and the development they need
 
+**Later review:** See the [2026-12-02 baseline review and development chunks](incomplete-feature-review-2026-12-02.md)
+for current-source corrections, remaining limitations, a new S3 marker race
+candidate, and separately attributed master CI failures. The historical status
+updates below retain their original commit and branch context.
+
 **Base commit:** `c2b47ce2dd02209f07ee9d287ed24cc6753e025d` (master, the merge of
 PR #170). **Written:** 2026-11-20.
 

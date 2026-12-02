@@ -504,9 +504,9 @@ class ReleaseLaunchCheckTests(unittest.TestCase):
         """
         script = self.check()
         self.assertIn('foreign_sockets=$((foreign_sockets + 1))', script)
-        self.assertIn('if [[ $foreign_sockets -gt 0 ]]; then', script)
+        self.assertIn('if [[ $foreign_sockets -gt 0 && $ro_debuggable == 1 ]]; then', script)
         self.assertIn('this image gives a WebView host such a socket', script)
-        self.assertIn('no other live process on this device has such a row', script)
+        self.assertIn('artifact-only cause remains unproven', script)
         # The two branches have to end differently, or the discriminator is
         # prose: the image branch sets the verdict sentence and falls through to
         # the success line, and the branch where this build is the only process
@@ -517,7 +517,7 @@ class ReleaseLaunchCheckTests(unittest.TestCase):
             script.index('other live process(es) on this device expose the same'),
             script.index(image_branch),
             'the report has to name the other processes before it may excuse the row')
-        alone = script.index('no other live process on this device has such a row')
+        alone = script.index('artifact-only cause remains unproven')
         self.assertLess(script.index(image_branch), alone)
         self.assertIn('exit 1', script[alone:],
                       'a row nothing else explains is still a refusal')
