@@ -1,0 +1,630 @@
+# Incomplete features and the development they need
+
+**Base commit:** `c2b47ce2dd02209f07ee9d287ed24cc6753e025d` (master, the merge of
+PR #170). **Written:** 2026-11-20.
+
+This is the current audit of what is unfinished and what kind of work each item
+needs. It replaces the prioritization in
+[incomplete-feature-audit-2026-11-20.md](incomplete-feature-audit-2026-11-20.md),
+which is kept as a historical record of the tree before PR #168, and it reads
+the row-by-row classifications in
+[feature-development-triage.md](feature-development-triage.md) rather than
+repeating them.
+
+**Method.** Three sources, in this order of weight: the results master's own
+workflows reported for `7c603a7` and for `c2b47ce` (read through the check-run
+annotations, because Actions logs are not reachable from this environment); a
+fresh read of the paths those results implicate; and the parity ledger's 47
+non-verified rows. **No Rust was compiled or run to produce this document** —
+there is no toolchain in the workspace it was written in — so every statement
+about Rust behaviour is either a CI observation with a run id, or a reading of
+source with a file and line. `python3 tools/check_upstream_parity.py`,
+`tools/check_ci_test_execution.py`, `tools/check_repo_hygiene.py`,
+`tools/check_shared_frontend.py`, `tools/check_platform_conversion.py`,
+`tools/compile_translations.py --check`, `tools/build_unified_locales.py` and
+`python3 -m unittest discover -s tools/tests` (292 passed, 12 skipped) all pass
+at this commit; they are consistency and hygiene gates, not feature tests.
+
+**Status since this audit was written.** The two P0 items in §1.1 are fixed on
+branch `arena/faa925e8-linscp`, in test code only, and neither fix has been
+compiled: there is still no Rust toolchain here, so CI is what will judge them.
+The sealed-store case now asserts that the file *is* sealed, that neither secret
+nor the reference appears in its bytes, and that the reference survives in the
+text read back through the vault (`SessionStore::read_ini_text`, the idiom
+`lib.rs:20831` already uses). The destination-guard case is split by platform:
+the existing arm is `#[cfg(not(windows))]`, and a Windows arm provokes the guard
+with a name the platform refuses (`ERROR_INVALID_NAME`, which is not `NotFound`)
+and then records the `ENOTDIR` shape as the blind spot §1.1(b) describes,
+asserting only that the copy fails, publishes nothing and leaves its source
+alone. One assumption in that arm could not be checked here — that Windows
+answers an invalid name with anything other than `NotFound` — and its assertion
+message says what to do if that is wrong. The attribute count in §2 is the base
+commit's; the split adds one, so this branch has 731.
+
+The rest of the document is an audit of `c2b47ce` and its wording stays that
+way: it records what the runs said, not what this branch has since changed.
+
+**What "needs development" means here.** Section 1 is red CI: something is
+broken or unproven today. Section 2 is code that has to be written or changed.
+Section 3 is behaviour that exists and only lacks evidence. Section 4 is scope
+somebody already decided against. Those are different work, and only the first
+two are a backlog.
+
+---
+
+## 1. Master is red, and what each red step says
+
+At `c2b47ce` **four of the five workflows are red** — Windows, Debian (both of
+its jobs) and Android — and the fifth, X2Go KDrive integration, was **cancelled**
+after 30m21s without reporting a verdict. At the previous master, `7c603a7`,
+three were red for different reasons. Cross-OS backup portability passed at both
+commits.
+
+| Commit | Workflow | Result | Failing step |
+| --- | --- | --- | --- |
+| `7c603a7` | Debian build / Linux checks & unit tests | failure (run 46635063027) | Exercise live protocol integration tests |
+| `7c603a7` | Debian build / Debian package (.deb) | failure (run 46635063027) | Build and smoke test a custom-prefix Make install |
+| `7c603a7` | Android build / Signed Android release APK | failure (run 46635062964) | Exercise the WebView, Rust IPC and WebDAV transfers, then the signed APK |
+| `7c603a7` | Windows build | success (run 46635063053) | — |
+| `c2b47ce` | Windows build | **failure** (run 46793820607) | Run the Rust workspace unit tests |
+| `c2b47ce` | Debian build / Linux checks & unit tests | **failure** (run 46793820600) | Exercise offline workspace unit tests |
+| `c2b47ce` | Debian build / Debian package (.deb) | **failure** (run 46793820600) | Build the binary package |
+| `c2b47ce` | Android build / Signed Android release APK | **failure** (run 46793820738) | Exercise the Rust workspace test suites |
+| `c2b47ce` | Cross-OS backup portability | success (run 46793820772) | — |
+| `c2b47ce` | X2Go KDrive integration | **cancelled** (run 46793820659) | no verdict: cancelled at 30m21s |
+
+### 1.1 Two cases PR #170 added: one fails on all four platforms, one only on Windows
+
+`cargo test -p linscp-service --lib` reported **238 passed, 2 failed** on Windows
+(job 143162766174), **244 passed, 1 failed** on Linux (job 143162768290) and on
+Android (job 143162766541, 14 filtered out on both), and **258 passed, 1
+failed** inside the Debian package build (job 143162768238). Both failures are
+cases this repository gained in PR #170, whose body said plainly that nothing in
+it had been compiled. The workspace itself built everywhere — every test binary
+ran — so this is not a build break. One of the two is platform-independent and
+is the reason four workflows are red; the other is Windows-only.
+
+**(a) `tests::a_stored_session_can_be_pointed_at_a_vault_key_without_losing_its_secrets`
+panicked at `crates/linscp-service/src/lib.rs:20305`,** which is
+
+```rust
+assert!(raw.contains(reference.as_str()), "{raw}");
+```
+
+The assertion demands that the `vaultkey://…` reference appear in the bytes of
+`sessions.ini`. It cannot: when the vault is unlocked the whole file is sealed,
+and two neighbouring cases already assert exactly that —
+`lib.rs:20421` and `lib.rs:20830` both require the file to start with
+`LSCP-SESSION-VAULT-1$` (`VAULT_STORE_PREFIX`,
+`crates/linscp-engine/src/session_store.rs:10`). The panic message in the
+annotation is that sealed blob, which is why a CI annotation now carries a
+fixture's ciphertext.
+
+This is a **bad assertion, not a product defect**, and CI has now confirmed the
+platform-independence rather than leaving it inferred: the same case fails at the
+same line on Windows, Linux, Android and inside the Debian package build. The two
+assertions before it
+(`!raw.contains("stored session password")`, `!raw.contains("stored key
+passphrase")`) pass for the wrong reason — nothing plaintext is in a sealed file
+— so they are vacuous as written. *Development:* assert the file **is** sealed
+(the prefix), keep the reference assertion on the site the store loads (already
+made at `lib.rs:20295`), and drop the raw-bytes containment check.
+
+**(b) `queue::transfer_safety_tests::local_copy_refuses_a_destination_it_cannot_check`
+panicked at `crates/linscp-service/src/queue.rs:2925`** with
+
+```
+Ask: Filesystem error: Cannot create a file when that file already exists. (os error 183)
+```
+
+The case provokes "a destination that cannot be checked" by putting a regular
+file where a directory has to be (`blocker/target.txt`, `queue.rs:2914-2916`)
+and requires the refusal `destination_state` produces for a non-`NotFound` stat
+error (`queue.rs:2380-2392`). On Linux that stat is `ENOTDIR`; on Windows the
+same shape answers `ERROR_PATH_NOT_FOUND`, which Rust maps to
+`io::ErrorKind::NotFound`, so `destination_state` returns `Missing`, the guard
+never fires, and the copy fails later with a raw OS message.
+
+The case passed on Linux and on Android and failed only on Windows, which
+confirms the diagnosis above instead of leaving it argued. Two consequences, and
+the second is the one that matters:
+
+- The case's stand-in is POSIX-only. A runner cannot be made to refuse a
+  permission, so `ENOTDIR` stood in for "there but unreadable" — and that
+  stand-in does not travel.
+- **The guard's `Unknown` arm is unreachable for this shape on Windows.** The
+  safety property still holds by accident (the copy fails, so a move never
+  reaches the deletion of its source), but the user gets
+  `Cannot create a file when that file already exists.` instead of an
+  explanation, and any future caller that treats a failed copy as "nothing to
+  do" would be one step from losing data. The narrower question — what Windows
+  answers for a destination that exists but cannot be *read* — is unmeasured;
+  `GetFileAttributesW` normally succeeds with only traversal rights, so that
+  case probably reaches `Present` and is fine, but nobody has run it.
+
+*Development:* provoke a non-`NotFound` stat error per platform (a Windows shape
+that is not `ERROR_PATH_NOT_FOUND`, or a case that asserts the platform's own
+answer), and record in the ledger's queue-destination rows that the refusal's
+reachability differs by OS.
+
+### 1.2 Linux at `7c603a7`: a close during a dial reports a timeout, not a cancellation
+
+`tests::live_ftp_reconnect_close_race` failed; the other thirteen `live_` cases
+passed (job 142599274155). The panic is at `lib.rs:17677` **as of `7c603a7`**
+(line numbers moved at `c2b47ce`):
+
+```
+assertion failed: response.payload["error"].as_str().unwrap().contains("cancelled")
+{"error":"Connection timed out after 30 seconds.","success":false}
+```
+
+The case parks an FTP dial at the login gate
+(`LSCP_TEST_FTP_LOGIN_GATE`), closes the tab, releases the gate and requires the
+reconnect to answer 400 `Connection was cancelled.` PR #169 added that
+assertion and argued it could not fail: `connect_tab` re-reads
+`pending_connections` under the state lock after the dial returns
+(`lib.rs:1270`) and `handle_tabs_close` clears the reservation
+(`lib.rs:7324`). Both are true in the source, so the observed reply means the
+dial had already finished — by its own 30-second timeout (`lib.rs:1215-1217`) —
+**before the close took effect**. The status assertion on the line above passed,
+so this is the reconnect's own reply, not a dispatch error.
+
+The leading candidate is visible in the close path: `handle_tabs_close` takes
+`session_key_lock` and the `state` mutex (`lib.rs:7305-7306`), then performs
+vault-backed file I/O — `auto_reconnect::load`/`save`, which call
+`vault.read_protected_file` (`crates/linscp-service/src/auto_reconnect.rs:61-65`)
+— and only **afterwards** removes the tab and the reservation
+(`lib.rs:7322-7324`). If anything the parked dial holds is needed by that vault
+call, the close waits for the dial's timeout, and the guarantee the case asserts
+is exactly what the wait destroys. This is a hypothesis, not a finding: the
+mechanism was not established, and the log that would establish it is not
+reachable from here.
+
+*Development:* make the cancellation independent of anything a dial holds —
+clear the reservation (and the tab) before the vault and viewer work, or move
+that work out of the locks — and add a case that measures the close's latency
+while a dial is parked rather than only asserting the eventual reply. Until
+then, the user-visible behaviour is: closing a tab that is still connecting can
+take as long as the connection timeout, and the reason reported is a timeout
+rather than the cancellation the user performed.
+
+### 1.3 Debian packaging at `7c603a7`: the scheme handler is not selected
+
+```
+[make] the desktop selected '' for x-scheme-handler/sftp, not linscp.desktop
+```
+
+The failure is at `tools/desktop_uri_smoke.sh:99`, in the step at
+`.github/workflows/debian-build.yml:328`. What makes it specific: every
+assertion before it passed. `update-desktop-database` wrote a `mimeinfo.cache`
+that lists `linscp.desktop` for the scheme (`:88-94`), and
+`xdg-mime default linscp.desktop x-scheme-handler/sftp` exited 0 (`:95`) — it is
+the **query** half that came back empty (`:97`). So the entry is installed and
+discoverable, the default was accepted, and the desktop's own answer to "who
+handles this scheme" is nothing. That points at the query path's environment
+(which backend `xdg-mime` picks with no `XDG_CURRENT_DESKTOP`, whether `gio` is
+present, where the default was written) rather than at the package.
+
+Because the step exits non-zero, the **CMake twin at
+`.github/workflows/debian-build.yml:341-355` has never executed in any
+workflow.** Three ledger rows still say the prefix smokes "have not run in a
+workflow yet" (`desktop.scheme-handler`, `platform.make-linux`,
+`platform.cmake-linux` in
+[feature-development-triage.md](feature-development-triage.md)); as of
+`7c603a7` the make one has run and failed, and the cmake one is still blocked
+behind it.
+
+*Development:* make the failure diagnosable from an annotation — print the
+backend `xdg-mime` chose, whether `$XDG_CONFIG_HOME/mimeapps.list` was written
+and what it says, and whether `gio mime x-scheme-handler/sftp` agrees — and
+consider asserting on `mimeapps.list` plus `gio` rather than on `xdg-mime query`
+alone. Then let the cmake step run even when the make step fails, so one
+environment problem does not hide the other installer.
+
+### 1.4 Android at `7c603a7`: the release check convicts the wrong build
+
+```
+com.fairuniversal.linscp exposes a WebView DevTools socket in its release build
+```
+
+`tools/android_release_launch_check.sh:74` failed, at the check on `:73`, which
+greps `/proc/net/unix` for `webview_devtools_remote_<pid>\b` using the release
+process's own pid. The debuggable check on `:64-66` passed, so the installed
+package is not debuggable.
+
+Nothing in this tree can enable that socket in a release build:
+`tools/prepare_android_project.py:189-190` injects
+`if (BuildConfig.DEBUG) android.webkit.WebView.setWebContentsDebuggingEnabled(true)`,
+`crates/linscp-tauri/Cargo.toml` enables no `devtools` feature for tauri or wry,
+and no other `setWebContentsDebuggingEnabled` call exists in any `.kt`, `.java`
+or `.rs` file. What the step's own ordering supplies instead is a confounder:
+the same step runs `tools/android_emulator_smoke.sh` **twice** immediately
+beforehand (`.github/workflows/android-build.yml:282-285`), and that script
+opens `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` at
+`:67` and `:86` and **never removes it** — while its sibling
+`tools/android_saf_smoke.sh:91` removes the same forward in an EXIT trap. A
+forward adbd still holds, plus a pid freed by the smoke's final
+`am force-stop` (`:392`) and reused by the freshly installed release process,
+is enough to convict the release build of a socket the debug build opened.
+
+*Development:* remove the forward in `android_emulator_smoke.sh` the way
+`android_saf_smoke.sh` does, and attribute the socket to a live owner instead of
+to a name — read `/proc/<pid>/fd` or re-check after `adb forward --remove-all`.
+Until that is done, this step's verdict is not evidence about the shipped
+artifact in either direction, and the older claim that the packaged Android app
+is measured to own no listening socket while idle rests on the listener check
+(`:80-83`), which is a different assertion.
+
+### 1.5 What `c2b47ce` has now proven, and what is still unproven
+
+Cross-OS backup portability passed at `c2b47ce` (run 46793820772). That
+workflow runs three targeted cases
+(`.github/workflows/backup-portability.yml:29`, `:32`, `:71`), which build
+`linscp-engine --lib` and `linscp-service --lib` **as test targets**. So the
+code PR #170 merged does compile, including `queue.rs`'s 14 cases and
+`vault_material.rs`'s four, and the non-test bodies of `terminal.rs`'s
+`LostRecord` channel and `s3.rs`'s sidecar mirroring compiled as dependencies.
+
+The Windows job answered the question PR #170 could not. Its single `cargo test`
+invocation built and ran every target in order — `linscp-crypto`, `linscp-engine`
+and its six integration tests, `linscp-i18n`, **`linscp-platform`'s lib tests and
+`signal_handling.rs`**, **`linscp-proto`'s lib tests and its five integration
+tests including `webdav_and_s3.rs`** — and the only binary that failed was the
+last one, `linscp-service --lib`. Cargo stops at the first failing test binary,
+so everything before it passed: PR #170's new platform and proto cases compile
+and pass on Windows, including `lost_record_tests`
+(`crates/linscp-platform/src/terminal.rs:1610`), the S3 sidecar case
+(`crates/linscp-proto/src/s3.rs:2645`) and the `#[derive(Debug)]` the same PR had
+to add to `UnappliedAttribute`. None of the three carries a `cfg` gate, so this
+is a run, not a compile-out.
+
+The same holds on the other two platforms, by the shape of their steps rather
+than by a quoted result. Linux runs the eight crates as one command and the
+service crate as the next under `set -euo pipefail`
+(`.github/workflows/debian-build.yml:86-88`); Android runs `linscp-platform`,
+`-proto`, `-engine`, `-terminal` and then `-service` as five separate commands
+(`android-build.yml:203-207`), and GitHub's default `bash -e` stops a step at the
+first one that fails. Every reported failure on both is `-p linscp-service
+--lib`, so the platform and proto runs before them passed there too.
+
+What no finished run has shown: `linscp-service`'s **live** cases, which the
+offline steps skip and the Debian live step never reached (§1.2); and whatever
+`cargo test --workspace --all-targets` inside the package build
+(`debian/rules:14`) would have run after the case that stopped it.
+
+**One failing case is currently hiding three known-red checks.** The Debian
+package build runs the whole workspace's tests inside `debian/rules binary`
+(`debian/rules:14`), so the sealed-store assertion took the package build with it —
+`dpkg-buildpackage: error: debian/rules binary subprocess returned exit status 2`
+— and the job never reached the scheme-handler smoke at
+`.github/workflows/debian-build.yml:328`. The Linux checks job failed at the
+offline step (`:84`) and never reached the live protocol step (`:104`) where
+`live_ftp_reconnect_close_race` failed at `7c603a7`. The Android job failed at
+its workspace test step (`android-build.yml:201`) and never reached the emulator
+and release step (`:274`) where the DevTools socket failed. So §1.2, §1.3 and
+§1.4 describe `7c603a7`, and at `c2b47ce` all three are **unmeasured** — not
+fixed. Fixing the one assertion in §1.1(a) is what makes them visible again, and
+until it is fixed this repository has no signal on any of them.
+
+One structural risk in that step is worth recording now: line 87 runs eight
+crates (`linscp-platform`, `-types`, `-i18n`, `-crypto`, `-proto`, `-engine`,
+`-terminal`, `-tauri`) with cargo's **default parallelism**, while line 88 runs
+`linscp-service` with `--test-threads=1`. The reporting channels PR #170 and its
+predecessors added are process-global slots (`LOST_RECORDS` and
+`UNAPPLIED_ATTRIBUTES` in `crates/linscp-platform/src/terminal.rs`,
+`UNWIPED_MATERIAL` in `crates/linscp-engine/src/vault_material.rs`). Today each
+slot has exactly one case, so parallelism is survivable; a second case per slot
+in any of those eight crates will be a race that only CI can show.
+
+---
+
+## 2. Features that need code
+
+Ordered by what a user loses today. Items marked **(ledger)** are rows whose own
+triage already says development, not just evidence.
+
+### P0 — the two red cases PR #170 added (§1.1)
+
+Both fixes are inside test code and both are small, and they are the only thing
+standing between this repository and a readable CI signal:
+
+- the sealed-store assertion (`lib.rs:20305`) fails on **all four platforms** and
+  takes the `.deb` build with it, because `debian/rules binary` runs the
+  workspace tests;
+- the destination-guard case (`queue.rs:2925`) fails **only on Windows**, because
+  its `ENOTDIR` stand-in is `NotFound` there.
+
+Until both land, four workflows are red and the three known-red checks in §1.2,
+§1.3 and §1.4 stay masked behind them (§1.5). This is the cheapest item on the
+list and it gates every other one.
+
+### P0 — cancellation of an in-flight dial (§1.2)
+
+A user who closes a tab that is still connecting waits out the connection
+timeout and is told it timed out. The fix direction is named above; the
+guarantee PR #169 wrote into the case is the right one and the product does not
+meet it yet.
+
+### P1 — `newer_only` stops filtering when a timestamp cannot be read
+
+Four sites implement "only transfer if newer" as
+`if let (Ok(src), Ok(dst)) = (stat, stat) { compare }` — so when **either** stat
+fails, the comparison is skipped and the file transfers anyway:
+
+| Site | Path | Both sides |
+| --- | --- | --- |
+| `queue.rs:414` | local → remote, ASCII-converting upload | `stat_extended` + `session.stat` |
+| `queue.rs:1288` | remote → Android granted folder | `local_fs.stat` |
+| `queue.rs:1338` | remote → OS path with ASCII staging | `stat_extended` |
+| `queue.rs:1981` | local → local recursive copy | `stat_extended` twice |
+
+A user who asked for "newer files only" silently gets "every file", which on a
+large tree is a transfer they did not authorize and, on a metered link, a cost.
+This is the same class PR #170 spent six commits on — a discarded result that
+decides what an operation does — and the fix pattern is already in the tree:
+`DestinationState::Unknown(reason)` at `queue.rs:2374-2392` refuses, and the
+reporting slots in `terminal.rs` and `vault_material.rs` say what could not be
+checked. *Development:* decide per site whether an unreadable timestamp means
+"skip this file and report it" or "refuse the item", then apply it; the two
+download sites have a wrinkle the others do not, because a granted folder's
+bridge cannot distinguish "not there" from "cannot read" at all.
+
+### P1 — a shipped conflict pre-flight with no production caller **(decision)**
+
+`check_local_conflicts_and_overlap` (`queue.rs:1678`) and its `LocalConflictError`
+(`queue.rs:59`) are called from exactly two places, `queue.rs:2942` and
+`queue.rs:2994`, and both are inside `mod transfer_safety_tests`
+(`queue.rs:2722`). The function checks a destination for conflicts and overlap
+before a transfer and returns a structured error the UI could ask a question
+from. Nothing in the product calls it: the live guards are the per-item
+`destination_state` / `local_destination_state` checks PR #170 added
+(`queue.rs:2380`, `queue.rs:1759`). *Development:* either wire it into the queue
+as the pre-flight the `Ask` policy is supposed to raise a dialogue from, or
+delete it and keep the per-item guards as the only answer. Leaving a tested
+function that no caller reaches means its tests keep passing while the behaviour
+they describe does not happen.
+
+### P1 — desktop scheme handling **(ledger: `desktop.scheme-handler`)**
+
+Red in CI (§1.3), and the ledger row already classifies it as development plus
+evidence. What is missing beyond the fix: a session's own defaults, Android deep
+links, untrusted-URL validation, and Windows registration, which stays opt-in.
+
+### P2 — three parallel implementations of features that ship elsewhere
+
+`crates/linscp-service/src/ops.rs` is inside a crate-level
+`#![allow(unused_variables, unused_imports, dead_code, clippy::all)]` (`ops.rs:1`;
+the same line exists in `lib.rs`, `queue.rs` and `tabs.rs`), so the compiler
+cannot report any of this. Nine public functions in those four modules have no
+other mention anywhere in `crates/`, `ui/` or `source/gui/web/index.html`:
+
+| Function | Ships instead as |
+| --- | --- |
+| `ops.rs:495` `read_remote_text_file` | `lib.rs:4688` `remote_edit_read_async` |
+| `ops.rs:1218` `compute_remote_checksum` | `lib.rs:2974` `checksum_remote_async` → `session.checksum` |
+| `ops.rs:1254` `run_ssh_copyid` | `crates/linscp-engine/src/script.rs` `cmd_copyid`, which the vault-key install route uses |
+| `ops.rs:349` `read_local_text_file_via_fs` | the `_encoded` twin at `ops.rs:357` (`lib.rs:6134`, `lib.rs:6207`) |
+| `ops.rs:440` `write_local_text_file_via_fs` | the `_encoded` twin at `ops.rs:449` (`lib.rs:8207`) |
+| `ops.rs:609` `search_remote_bounded` | `_with_encoding` at `ops.rs:662` (`lib.rs:3141`) |
+| `ops.rs:842` `search_local_bounded` | `_with_encoding` at `ops.rs:852` (`lib.rs:8113`) |
+| `queue.rs:764` `is_paused` | the pause flag `snapshot()` already returns (`queue.rs:754`) |
+| `tabs.rs:158` `load_existing_master_key` | direct `vault.load_master_key` calls (`backup.rs:42`, `auto_reconnect.rs:77`) |
+
+The four `_encoded`/`_with_encoding` pairs and the last two are harmless
+duplicates. The first three are **second implementations of shipping features**,
+and they matter for two reasons: they rot silently under `allow(dead_code)`, and
+a reader — or a ledger citation — can mistake them for the shipped path.
+`tabs.rs:158` also carries a latent panic (`arr.copy_from_slice(&*bytes)` on a
+vault answer that is not 32 bytes) that nothing can reach today.
+*Development:* delete the seven that are superseded, keep or wire
+`check_local_conflicts_and_overlap` per the item above, and narrow the four
+crate-level `allow` attributes so dead code becomes visible again — the allows
+are why this accumulated without a warning. (`crates/linscp-platform/src/gui_os.rs:232`
+shows the drift: its `#[allow(dead_code)]` sits on `find_program_on_path`, which
+has three live callers at `:293`, `:313` and `:342`.)
+
+### P2 — transfer resume **(ledger: `transfer.filepart-resume`)**
+
+The row is development plus evidence and the restrictions are unchanged: GUI
+upload resume, ASCII resume and verified resume to granted folders are refused;
+FTP/SFTP download resume needs explicit best-effort consent because neither pins
+an atomic source snapshot. PR #170 added one thing here worth naming: when an S3
+multipart resume record cannot be kept, the transfer now succeeds and the loss is
+reported (`crates/linscp-proto/src/s3.rs` sidecar mirroring, `terminal.rs`'s
+`LostRecord` channel, `lib.rs:624` `report_lost_records`) — so an interrupted
+upload of the same object starts over, and an upload already under way can no
+longer be resumed or aborted from here. *Development:* decide whether
+guarded-upload resume and provider resume are worth building, and make the
+sidecar's durability a property of the vault-backed store rather than of a file
+beside it.
+
+### P2 — Kerberos and tunnels **(ledger: `security.gssapi-and-tunnels`)**
+
+Linux isolated-KDC authentication and opt-in delegation pass and are cited as
+`engine-kerberos`. Missing: Windows SSPI (no fixture exists), cross-realm and
+expired credentials, Android system GSSAPI, GSSAPI key exchange, jump-host
+delegation, and an independent review of delegation itself. The row's `unit`,
+`live-sftp` and `live-tunnel` citations point at suites no workflow runs.
+
+### P2 — remote desktop **(ledger: `desktop.remote`)**
+
+X2Go is experimental and the external RDP/VNC/SPICE launches are partial: saved
+RDP passwords are not passed to viewers, and tunneled SPICE with a separate TLS
+port is refused. Rendering, wire encoding, input and lifecycle are asserted
+against synthetic frames by nine `ui-*` suites in every job, so what is missing
+is a server, not a case — plus the supported-combination decision and a security
+review of the unauthenticated loopback forwards.
+
+### P2 — Debian packaging **(ledger: `platform.debian-package`)**
+
+Synthetic same-payload upgrade and removal pass on ubuntu-24.04 only. There is
+no historical migration input because the repository publishes no releases and
+keeps no `.deb` artifact, and the scheme-handler smoke is red (§1.3).
+*Development:* publish an artifact to upgrade from, or record that upgrade
+testing is impossible by choice.
+
+### P2 — Android sharing **(ledger: `platform.android-share`)**
+
+Incoming share staging is bounded and host-tested, and the emulator covers one
+real `ACTION_SEND`, a blocked manifest retried, and the offer readable after a
+force-stop. Missing: a multiple-document share (`am start` builds neither the
+parcelable `ArrayList` extra nor ClipData, so it needs the app's own chooser or a
+sender APK), outgoing-share receiver/permission/lifecycle coverage, exact-once
+delivery across crashes, and a device.
+
+### P3 — the queue's event channel has no subscriber **(decision)**
+
+`QueueManager` is constructed with the receiver half of a broadcast channel
+dropped in the creating expression (`lib.rs:299`), and `event_sender`
+(`lib.rs:4675-4685`) documents that every send answers `Err(SendError)` because
+there is nobody to lose a message to. The page polls instead. That is a recorded
+decision, not an oversight — but it is unfinished product: either push is worth
+wiring (and then `RecvError::Lagged` has to be handled and said), or the sender
+and its documentation should go.
+
+### P3 — the ledger cannot cite 235 of this repository's Rust cases **(tooling)**
+
+730 Rust test attributes live in 88 files. 495 of them are in the 37 files a
+ledger row can cite, because `CASE_SOURCES` in
+`tools/check_upstream_parity.py` maps 71 suite keys to specific paths; **235
+cases in 51 files have no key at all**, including `queue.rs` (14),
+`terminal.rs`, `vault_material.rs` and `crates/linscp-proto/src/s3.rs`. Those
+cases run in CI and cannot appear in a row's `checks`, so they are recorded in
+`notes` prose instead — which means the ledger understates real coverage, and a
+reader cannot tell a row with no cited case from a row with an uncitable one.
+*Development:* add suite keys for the modules whose cases matter (satisfying the
+citation validation at `check_upstream_parity.py:784`), or make the generated
+plan say how many uncited cases each crate has.
+
+Ten citations still point at suites that run nowhere: `live-sftp` (4), `unit`
+(3), `live-dav` (2), `live-tunnel` (1). No row relies on them alone — 104 rows
+cite only runnable suites and 8 mix — but each is a pointer to evidence that
+does not exist, and `automation/test_psmodule.py` and `automation/test_dotnet.py`
+are absent from the tree entirely.
+
+### P3 — refusal wording is duplicated and inconsistent
+
+`crates/linscp-service/src/lib.rs` carries 21 refusal strings for unsupported
+operations, 19 distinct sentences. "Verified resume is not supported for granted
+folders" appears three times, once without a terminating period, and "Wildcard
+SSH host keys are not supported" twice, also once without. Users see the same
+refusal worded two ways. *Development:* one constant per refusal.
+
+---
+
+## 3. Features that need evidence, not code
+
+28 of the 47 non-verified rows are classified Evidence in
+[feature-development-triage.md](feature-development-triage.md): the
+implementation exists and the acceptance needs a device, a third-party server, a
+real desktop session or a KDC that no runner here can supply. The generated
+[remaining-parity-plan.md](remaining-parity-plan.md) lists each row's acceptance
+criteria. By area, the 40 partial rows cluster as: Packaging/platforms 12,
+Sessions/configuration 5, Transfers 4, Security/authentication 4, GUI 4, Desktop
+integration 3, Synchronization 2, Editing/search 2, Automation 2, SCP 1,
+Localization 1.
+
+Three of those clusters are where evidence is most load-bearing:
+
+- **Packaging/platforms (12 rows).** Headless runners are not desktop sessions.
+  `desktop.wayland-session` has two scripted surfaces (headless Weston, Xvfb plus
+  openbox) and needs a real compositor, input method and scaling;
+  `platform.linux-file-events` has never spent a runner's watch budget;
+  `gui.local-symlink`'s Windows probe **has now run** and reports success (run
+  46635063053 annotation: "this Windows runner created a directory symbolic link
+  in a plain directory"), which the triage row does not yet reflect.
+- **Sessions/configuration and Security (9 rows).** Physical Android Keystore
+  variants and tamper/lifecycle behaviour, a real SOCKS5 and HTTP CONNECT proxy
+  against a third-party server, and a real SSH server sampled through the server
+  monitor on a host with and without a vendor GPU CLI.
+- **Android SAF (4 rows).** Every provider tested so far is the emulator's, and
+  a granted folder's bridge cannot distinguish a missing document from an
+  unreadable one — a contract, not a bug, recorded at `queue.rs:2367-2373` and in
+  the ledger's queue-destination rows.
+
+Also unfinished in the "evidence" sense: `editing.encoding-policy` has no Windows
+line-ending case because the editor double there is a shell command, and
+`sessions.rawsettings` asserts families rather than naming every setting, so a
+dropped name would not fail a suite.
+
+---
+
+## 4. Recorded scope decisions — not a backlog
+
+Seven ledger rows are `missing` and all seven are decisions: the retired CLI's
+percentage line (`transfer.curl-progress`), its interpreter and literal-command
+interfaces (`automation.command-interpreter`, `automation.literal-gui-command`),
+its .NET and PowerShell surfaces (`automation.dotnet`, `automation.powershell`),
+and the two prefix-lookup rows that assumed a separate core beside a running
+binary (`desktop.launcher-prefix`, `platform.prefix-lookup`). None has checks,
+and none should.
+
+Seven more rows are classified Out of scope, Scope decision, Scope + evidence,
+Optional parity or Optional expansion in the triage — among them
+`security.gui-account` (a single-user native app; multi-user isolation only if a
+server deployment becomes a goal), `scp.curl-file-transfer` (recursive `D`/`E`
+wire streams deferred until a safe-stream design exists) and
+`locale.translations` (four languages ship; more need maintainers and human
+review). These need a product decision, not development, and this audit does not
+treat them as unfinished.
+
+---
+
+## 5. What the product refuses today
+
+These are the answers a user actually gets, from
+`crates/linscp-service/src/lib.rs`. They are recorded here because "refused with
+an explanation" and "broken" look the same from a bug report, and because three
+of them read as bugs:
+
+- **Moves.** Remote directory moves; cross-server and non-WebDAV directory
+  moves; same-session moves on some protocols; file masks for moves and for
+  remote moves; overwriting a destination ("Moves require a new destination");
+  safe directory creation on some protocols; and moving from an Android granted
+  folder to a remote session — which tells the user to copy, verify and delete
+  by hand.
+- **Resume.** Verified resume to granted folders, and append there.
+- **Drops and transfers.** Native path drops into granted folders (use a byte
+  drop or a local pane); remote transfers whose source or destination protocol
+  has no path; dropped names with leading or trailing whitespace; imported
+  labels with control characters.
+- **Credentials and hosts.** Saving S3 session tokens (supply the token when
+  connecting); wildcard SSH host keys; SSH jump forwarding for external X11 or
+  Waypipe viewers.
+- **Cleanup.** An unknown cleanup target removes nothing and says so.
+
+The three most likely to be reported as defects: the granted-folder move (it
+asks for manual work in a product whose job is moving files), verified resume to
+granted folders (it is a contract of the bridge, and no message can make that
+feel like anything but a missing feature), and the unauthenticated-viewer
+forwarding refusal, which arrives as "not supported" without naming the security
+reason.
+
+---
+
+## 6. What this audit could not check
+
+- Actions **logs** are unreachable from here; every CI statement above comes
+  from a check-run annotation, so a step that failed without annotating is
+  invisible, and an annotation is an excerpt — the Windows job's per-target
+  `test result` lines mostly did not survive it, which is why §1.5 argues from
+  cargo's stop-at-first-failure order instead of quoting a pass count. All five
+  runs for `c2b47ce` have finished, but the X2Go one was cancelled, so it
+  reported nothing either way.
+- No Rust was compiled or run while writing this, so nothing here is a claim
+  that a fix works. The two diagnoses in §1.1 rest on the annotation text, on
+  `session_store.rs:10` and on two existing assertions (`lib.rs:20421`,
+  `lib.rs:20830`) — and CI has since reproduced the first one on four platforms,
+  which is evidence about the failure, not about the proposed fix.
+- The §1.2 mechanism is a hypothesis. Distinguishing it needs a run that times
+  the close while a dial is parked.
+- The §1.4 attribution is a hypothesis in the other direction: no code path in
+  this tree enables the socket in a release build, but only a device can prove
+  which build opened it.
+- No physical Android device, no third-party provider or server, no KDC, no
+  desktop session and no packaged window were involved. `ui-*` and `gui`
+  citations describe behaviour against synthetic frames and a stubbed IPC, and a
+  Rust service case is not the packaged application.
+- A green gate in the list at the top is a consistency check. None of them is a
+  parity certification, and neither this document nor the ledger establishes
+  that an unlisted feature is complete or secure.
