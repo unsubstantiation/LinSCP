@@ -643,8 +643,13 @@ the native-window smoke names its window, pid and seconds, the Wayland smoke
 names the three protocol counts its claim rests on, and the launch check names
 its census on success and, on either refusal after the force-stop probe, the
 branch that decided, which is chunk 8's second item folded into the same line.
-Also still open: the
-user-build Android run the launch check still owes. And this workspace has no adb,
+Also still open, and now scheduled
+rather than owed: the user-build Android run. A third job, `user-build`, boots a
+`google_apis_playstore` image, downloads the APK the signed job uploaded and drives
+it through the same check, rebuilding nothing and reporting the APK's digest first;
+and the check reads `ro.debuggable` before its socket branch instead of inside it, so
+the run that finds no socket — the confirming one — says which kind of image found
+none, which that path did not say before. No such run has happened. And this workspace has no adb,
 no emulator, no xvfb-run and no `xdg-mime`, so what is verified here is the stub
 gates that read these five scripts — not one of the checks running on a runner.
 
@@ -988,7 +993,7 @@ better fails a case; the other three are `Scope decision`, `Optional parity` and
 | --- | --- | --- | --- |
 | D1 | The repository commits no `Cargo.lock`, so every job re-resolves the graph — `tauri = "2.1"` floated to 2.13.0 and wry with it | chunk 3's *Still open* | a lock file is committed and CI uses `--locked`, or the reason it is not is recorded in the audit |
 | D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything — and at `3729d1e` the two libraries also differed in **size** by 232 and 208 bytes with no compiled source changed, which the fixed-width stamp cannot explain | chunk 3's *Still open*; **on this branch** the Android, Debian and Windows bundle-building steps export `SOURCE_DATE_EPOCH=$(git show -s --format=%ct)` | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps. `buildStamp()` (`ui/scripts/build.mjs:15-24`) already honours it, but it tests only `configured === undefined` and then **throws** on anything that is not a positive whole number of seconds — so an exported empty string becomes `Number('')`, which is 0, and fails the frontend build rather than falling back to the clock. Whatever exports it has to export the commit's epoch |
-| D3 | The release-socket finding rests on images with `ro.debuggable=1`; the device-side branch passed once at `3729d1e`, but on such an image, and no run has observed it on a user build | chunk 3's *Still open*; audit §2 | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` |
+| D3 | The release-socket finding rests on images with `ro.debuggable=1`; the device-side branch passed once at `3729d1e`, but on such an image, and no run has observed it on a user build | chunk 3's *Still open*; audit §2 — **producible on this branch, still unobserved** | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` — the `user-build` job boots that image against the signed job's own uploaded APK, and the check now reads `ro.debuggable` before its socket branch rather than inside it, so the run that finds no socket says which kind of image found none; what is left is a master run |
 | D4 | Nine public functions in four `#![allow(dead_code)]` modules have no caller, three of them second implementations of shipping features, and `tabs.rs:158` panics on a vault answer that is not 32 bytes | chunk 4; audit §2 — **closed on this branch** for the nine, the pre-flight and the allows | each is deleted, wired or documented, and the four crate-level allows are narrowed so dead code warns again — met, except the census of what the narrowed headers now surface in `lib.rs`, which needs a toolchain |
 | D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 — **the hazard is closed on this branch; the conflict list is not reachable and says why** | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer — its two shape-independent decisions (`local_directory_into_itself`, `canonical_write_root`) are shared with `execute_local_item_with_flags`, so a directory copied into itself and a source landing on itself now refuse in the product; the conflict list keeps its many-sources-into-a-directory shape, which `QueueJob::LocalCopyOrMove` does not have, and forcing it there would refuse a legitimate `merge_directories` copy. Refusal stays the queue's answer until an `Ask` dialogue exists |
 | D6 | 242 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has |
@@ -1020,7 +1025,11 @@ choose.
    nothing under `crates/` or `ui/` — so this is no longer a hypothetical. D2 is
    closed on this branch; D1 still needs a toolchain this workspace is not.
 2. **D3 next**, because it is one workflow run and it is the only outstanding
-   question about a finding this process already retracted once.
+   question about a finding this process already retracted once. That run is now
+   producible on this branch — the `user-build` job boots a `google_apis_playstore`
+   image against the signed job's own uploaded APK — and the check reports
+   `ro.debuggable` on the path that finds no socket, which is the only path that
+   confirms anything; what remains is a master run to observe it.
 3. **Then the decisions** — D4, D5, D8 and the three product decisions in group A —
    which are cheap to make and expensive to leave, since each one keeps a tested
    surface alive that no user reaches.

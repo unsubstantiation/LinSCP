@@ -426,3 +426,84 @@ jobs:
             adb shell pm clear "$(python3 tools/android_application_id.py)"
             LINSCP_BACKUP_ONLY=1 python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh'
             run_with_retry "release launch check" python3 tools/run_cargo_ci.py bash tools/android_release_launch_check.sh
+
+  user-build:
+    name: Signed release APK on a user-build image
+    # Every socket verdict this workflow has produced came from a `google_apis`
+    # image, whose `ro.debuggable` is 1 - and on such an image a process that
+    # hosts a WebView gets a DevTools socket whether its own code asked for one
+    # or not, which is why the launch check reports a foreign row instead of
+    # charging it to the build. A `google_apis_playstore` image is a user build,
+    # where `ro.debuggable` is 0, so "no socket there" is the one fact the other
+    # image cannot supply (D3).
+    #
+    # This job rebuilds nothing: it downloads the APK the signed job already
+    # uploaded, so its verdict is about the artifact that job produced rather
+    # than a second build that could differ, and it leaves that job's image
+    # alone - the WebView, Rust IPC, WebDAV and backup suites' evidence comes
+    # from it. No secrets and no `environment`, because it signs nothing.
+    if: github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download the signed release APK
+        uses: actions/download-artifact@v7
+        with:
+          # `archive: false` on the upload makes the file's own name the
+          # artifact name, so this is `linscp-android-release.apk` and not a
+          # ZIP envelope to unpack.
+          name: linscp-android-release.apk
+          path: android-artifacts
+
+      - name: Report which artifact this run drives
+        run: |
+          # The verdict is evidence about the APK the signed job built, so the
+          # run record names it by digest instead of by a path two jobs happen
+          # to share: a reader can then tie this image's answer to that build.
+          apk=android-artifacts/linscp-android-release.apk
+          if [ ! -f "$apk" ]; then
+            echo "::error title=Release launch check on a user build::the signed job's artifact did not download to $apk"
+            exit 1
+          fi
+          digest=$(sha256sum "$apk" | cut -d' ' -f1)
+          echo "::notice title=Release launch check on a user build::driving the signed job's APK, sha256 $digest"
+
+      - name: Install the user-build system image
+        run: |
+          # Installed here rather than left to the emulator action, so the run
+          # record names the image the verdict comes from: a Play Store image is
+          # a user build, and it is the only kind on this runner where
+          # ro.debuggable is 0. Licences are accepted first because the runner's
+          # sdkmanager refuses an unlicensed package non-interactively.
+          sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" \
+            "system-images;android-35;google_apis_playstore;x86_64" "platform-tools" "emulator"
+
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Exercise the signed APK on a user-build image
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis_playstore
+          disable-animations: true
+          script: |
+            run_with_retry() {
+              label="$1"; shift
+              for attempt in 1 2; do
+                echo "attempt $attempt: $label"
+                if "$@"; then return 0; fi
+                if [ "$attempt" = 2 ]; then return 1; fi
+                echo "::notice::retried after $label refused on attempt $attempt"
+              done
+            }
+            run_with_retry "release launch check on a user build" python3 tools/run_cargo_ci.py bash tools/android_release_launch_check.sh

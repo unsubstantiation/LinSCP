@@ -75,6 +75,13 @@ found_socket=0
 # What the last line may claim about sockets. Empty means none was found; the
 # other value is set only where a row was found and the device explains it.
 socket_verdict=''
+# Read before the branch rather than inside it, because the run that confirms
+# anything about the artifact is the one that finds no socket at all - and that
+# path used to print nothing about the image it found nothing on. `ro.debuggable`
+# says whether this emulator hands a WebView host such a socket whether the build
+# asked or not, so a verdict without it cannot be told apart from the same
+# verdict on an image where the socket would have appeared anyway (D3).
+ro_debuggable=$(adb shell getprop ro.debuggable 2>/dev/null | tr -d '\r' || true)
 if [[ -n "$sockets" ]]; then
   found_socket=1
   echo "$application exposes a WebView DevTools socket in its release build:" >&2
@@ -143,7 +150,6 @@ if [[ -n "$sockets" ]]; then
   # runner's own build tree, so a report that omits them leaves the two causes
   # looking the same.
   echo "  what the device itself could enable it with:" >&2
-  ro_debuggable=$(adb shell getprop ro.debuggable 2>/dev/null | tr -d '\r' || true)
   echo "    ro.debuggable: ${ro_debuggable:-unreadable}" >&2
   for flags in /data/local/tmp/webview-command-line /data/local/tmp/chrome-command-line; do
     echo "    $flags: $(adb shell "cat $flags 2>/dev/null || echo absent" | tr -d '\r')" >&2
@@ -216,5 +222,9 @@ if [[ $found_socket == 1 ]]; then
     exit 1
   fi
 fi
-echo "::notice title=Release launch check::$application: not debuggable, no TCP listener of its own; socket rows matched for pid $pid: $found_socket$socket_verdict" >&2
-echo "Signed release APK installs and runs as $application ($data_dir), not debuggable, with no TCP listener$socket_verdict"
+# The image is named on the success path as well, and not only where a socket was
+# found: "no socket" means something different on a user build than it does on an
+# image that gives every WebView host one, and the run record has to say which of
+# the two it saw (D3).
+echo "::notice title=Release launch check::$application: not debuggable, no TCP listener of its own; socket rows matched for pid $pid: $found_socket, ro.debuggable ${ro_debuggable:-unreadable}$socket_verdict" >&2
+echo "Signed release APK installs and runs as $application ($data_dir), not debuggable, with no TCP listener$socket_verdict, on an image whose ro.debuggable is ${ro_debuggable:-unreadable}"

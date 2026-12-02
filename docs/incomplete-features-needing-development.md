@@ -632,7 +632,9 @@ ships.
 
 What is still not proven: that a user-build image (`ro.debuggable=0`) shows no such
 socket for this app, which is the confirming run and needs a `google_apis_playstore`
-target rather than `google_apis`; the resolved wry version as a fact of the run
+target rather than `google_apis` — on this branch a third Android job, `user-build`,
+boots that image and drives the signed job's own uploaded APK through the same
+check, so the run is scheduled and still unobserved; the resolved wry version as a fact of the run
 rather than of the tag read here, which the next run reports now that the probe fits
 inside the annotation budget; and that the foreign process the discriminator names is
 itself not debuggable, which the check reports by name rather than tests — a reader
@@ -1057,19 +1059,26 @@ built tree, the packaged jniLibs and the APK entry - so the step charged nothing
 the artifact. Step 23 then **passed on the new branch**: the image had a foreign
 row, the check reported it instead of refusing, and the job went green.
 
-*Development, still open:* two things. Run the release check against a user-build
-image (`google_apis_playstore`, `ro.debuggable=0`) at least once, so that "no
-socket" is observed on a device that does not hand one to every WebView host;
-until then the artifact-side refusal in the build step is what protects the
-shipped library, and the device-side check is what protects against this build
-being the only process on the device that asked. And give the check one notice on
-success: it has **no `::notice::` site at all**, and `tools/run_cargo_ci.py`
-annotates only a nonzero exit, so the passing run published nothing about how many
-foreign rows were live, which process held them, what `ro.debuggable` said, or
-whether the control row at 47821 appeared — all of that is in a job log this
-environment cannot read. A check that names its cause when it fails and says
-nothing when it passes cannot be audited from its annotations, which is the
-standard the rest of this section holds itself to.
+*Development:* one thing still open, one closed. Open: the release check has never
+run against a user-build image (`google_apis_playstore`, `ro.debuggable=0`), so "no
+socket" has not been observed on a device that does not hand one to every WebView
+host; until it is, the artifact-side refusal in the build step is what protects the
+shipped library, and the device-side check is what protects against this build being
+the only process on the device that asked. On this branch that run is scheduled
+rather than merely wanted: a third job, `user-build`, boots a Play Store image,
+downloads the signed job's own uploaded APK and reports its digest before driving it
+through the same check, rebuilding nothing, so the verdict is about the artifact that
+job shipped and that job's image is left alone. It has not run, and this workspace
+has no adb and no emulator to run it in. Closed: the check has a notice on success.
+It used to have **no `::notice::` site at all**, and `tools/run_cargo_ci.py` annotates
+only a nonzero exit, so a passing run published nothing about how many foreign rows
+were live, which process held them, what `ro.debuggable` said, or whether the control
+row at 47821 appeared — all of that sat in a job log this environment cannot read. The
+notice now names the package, the pid, how many rows matched that pid, `ro.debuggable`
+and the verdict, and the line beside it names the data directory; `ro.debuggable` is
+read before the socket branch rather than inside it, because the run that confirms
+anything is the one that finds no socket, and that path used to print nothing about
+the image it found none on.
 
 *Cannot prove here:* no toolchain, no adb and no emulator in this workspace, so no
 image can be booted and no library can be inspected directly. What §1.4 quotes is
@@ -1433,7 +1442,8 @@ reason.
   runtime, and the device-side discriminator has been exercised here only against a
   synthetic fixture. No user-build image (`google_apis_playstore`,
   `ro.debuggable=0`) has been used, so "no socket" has never been observed on a
-  device that does not hand one to every host.
+  device that does not hand one to every host; this branch schedules such a run as
+  the Android workflow's `user-build` job, and no run of it exists yet.
 - No physical Android device, no third-party provider or server, no KDC, no
   desktop session and no packaged window were involved. `ui-*` and `gui`
   citations describe behaviour against synthetic frames and a stubbed IPC, and a
