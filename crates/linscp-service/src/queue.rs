@@ -3377,7 +3377,13 @@ mod transfer_safety_tests {
                 ),
                 "a local destination at {at} was not left alone"
             );
-            let remote = Ok(Some(remote_entry(at, false)));
+            // The error type has to be named. An `Ok` says nothing about it and
+            // `newer_only_remote_destination` is generic over anything displayable,
+            // so there is nothing for inference to hold on to - two of these
+            // bindings failed to compile for exactly that reason (E0282) once a
+            // toolchain looked at them. `ProtoError` is what the ASCII upload path
+            // passes in production, so this is the instantiation that matters.
+            let remote: Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> = Ok(Some(remote_entry(at, false)));
             assert!(
                 matches!(
                     newer_only_decision(
@@ -3411,7 +3417,7 @@ mod transfer_safety_tests {
             ),
             "an older local destination was skipped"
         );
-        let older_remote = Ok(Some(remote_entry(500, false)));
+        let older_remote: Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> = Ok(Some(remote_entry(500, false)));
         assert!(
             matches!(
                 newer_only_decision(
@@ -3477,7 +3483,7 @@ mod transfer_safety_tests {
             ),
             "a directory destination was compared against a file"
         );
-        let remote_directory = Ok(Some(remote_entry(9_000, true)));
+        let remote_directory: Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> = Ok(Some(remote_entry(9_000, true)));
         assert!(
             matches!(
                 newer_only_decision(
@@ -3499,7 +3505,7 @@ mod transfer_safety_tests {
             ),
             "a source with no usable timestamp was refused"
         );
-        let zero_remote = Ok(Some(remote_entry(0, false)));
+        let zero_remote: Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> = Ok(Some(remote_entry(0, false)));
         assert!(
             matches!(
                 newer_only_decision(

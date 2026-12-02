@@ -107,6 +107,24 @@ whose notes this touches (`gui.local-to-local`, `transfer.ascii-automatic`,
 `platform.android-saf-session-transfers`) record all of it in prose rather than
 in `checks`, since no suite can cite a case that lives in `queue.rs`.
 
+*After the merge.* "Not compiled" turned out to be load-bearing. PR #172 landed as
+`9d2c62f` and the first toolchain to look at these cases rejected two of them:
+`error[E0282]: type annotations needed` at `queue.rs:3385` and `:3485`. The cause
+is the generic `E: Display` on `newer_only_remote_destination` meeting a binding
+of the form `let remote = Ok(Some(remote_entry(...)))` — an `Ok` says nothing
+about the error type, so inference has nothing to hold. The library target
+compiled; only the test target failed, and it took four workflows down with it
+(Debian's offline step and its `.deb` build, Windows' `cargo test --workspace`,
+and Cross-OS backup portability, all reporting the same two errors), which is why
+the live step that was meant to judge chunk 2 never ran. All six bindings of that
+shape in the test module now name
+`Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError>` — the two that
+failed, the two identical ones this run happened not to report, and the two that
+were already annotated — so nothing depends on which of them a given rustc
+chooses to name. The generic parameter itself stays: production passes the
+`ProtoError` that `RemoteSession::stat` returns, and the bound is what lets the
+classifier format a reason out of any protocol's error type.
+
 ---
 
 ## Chunk 2 — Let a close cancel a dial that is still parked
@@ -250,6 +268,17 @@ after dumping one `Pixel Launcher isn't responding` dialog's coordinates five
 times, which tells a reader nothing about what timed out or why. Audit §2, and
 the two "Development:" lines in §1.3 and §1.4.
 
+A fifth confounder is in no script. The repository commits no `Cargo.lock`: it is
+neither tracked nor ignored, and the only mention of one anywhere in the tree is
+`docs/license-change-review.md:26`, which tells a reviewer to consult it. Every
+job therefore re-resolves the whole graph from crates.io — the Windows log at
+`9d2c62f` opens with "Updating crates.io index / Locking 635 packages to highest
+compatible versions" and goes on to compile two `sha2` majors side by side — so
+the same commit can resolve differently on two runs, and a dependency release can
+move master with nothing in the tree changed. That is the same class of problem as
+a forwarded port that makes one socket check report two different things, only
+wider, and it is invisible in every annotation because nothing fails.
+
 **Work:** Bash and Python only, which is why this chunk can be verified where the
 Rust chunks cannot. Remove the forward in a trap, and make the release socket
 check attribute a socket to a live owner rather than to a name — printing the
@@ -265,11 +294,14 @@ already read these scripts — `tools/tests/test_android_release_signing.py`,
 `test_android_saf_smoke.py`, `test_desktop_uri_smoke.py`, and the two that read
 `android_emulator_smoke.sh` without pinning its dialog wait,
 `test_android_application_id.py` and `test_android_pause_during_restore.py` — are
-the gates, and they run here.
+the gates, and they run here. Committing a `Cargo.lock` is the one item in this
+chunk that cannot be done here: it takes a single `cargo generate-lockfile` on any
+machine that has a toolchain, and this workspace has none, so writing one by hand
+would mean inventing 635 checksums.
 
 **Done when:** Each of the four checks either passes or fails with an annotation
-that names its cause, and the CMake prefix smoke has executed at least once in a
-workflow.
+that names its cause, the CMake prefix smoke has executed at least once in a
+workflow, and two runs of one commit resolve the same dependency graph.
 
 **Cannot prove:** A headless runner is not a desktop session and an emulator is
 not a device. Passing the scheme smoke on a runner still does not establish that
@@ -313,6 +345,28 @@ function produces a warning.
 What it cannot show is that nothing outside the workspace — a downstream build, a
 feature-gated path — reached those functions; the search covered `crates/`, `ui/`
 and the page.
+
+*Evidence from the `9d2c62f` logs.* That caveat now has an instance, in a warning
+rather than in a hypothetical. Windows' `cargo test --workspace` reports
+`enqueue_launch_url` (`crates/linscp-tauri/src/lib.rs:95`) as never used, and in
+that configuration it is not used: its callers at `:630` and `:765` sit inside
+`#[cfg(feature = "native-shell")] fn build_native_app_with_bridge`, `native-shell`
+is not in `default = []`, and the same job's release step
+(`windows-build.yml:87`) builds with the feature and calls it. Deleting a function
+because a warning named it is exactly how a gated path gets removed, so this one
+wants an `allow` that says where it is called rather than a deletion — and it is a
+reminder that the nine in `ops.rs`, `tabs.rs` and `queue.rs` were searched in the
+default configuration too. Beside it, two warnings are plain hygiene:
+`container_file.rs:7` imports `OpenOptions` at module level while only the
+`#[cfg(unix)] create_owner_file` uses it, the Windows variant delegating to
+`crate::windows::create_container_private_file`, so the import belongs inside that
+function; and `scp_engine_cases.rs:423` binds a callback parameter it never reads.
+Eight deprecated `filetime` calls in the engine's tests — seven in
+`sftp_live_cases.rs`, one at `scp_engine_cases.rs:743` — name their own
+replacements in the warning text (`std::fs::set_times` with
+`FileTimes::set_modified`, and `std::fs::Metadata::modified`). None of these
+failed a build; they are what the same logs showed beside the two errors this
+branch fixes.
 
 ---
 
