@@ -2,6 +2,12 @@
 
 This is an audit of the 47 non-verified capability rows in [upstream-parity.json](upstream-parity.json), not new runtime evidence or a parity certification. Statuses and platform citations remain in the ledger. “Evidence” means implementation exists but the stated acceptance still needs proof; it does not guarantee no bugs. “Development + evidence” identifies a plausible implementation or policy gap that still needs inspection. Optional and scope-decision items are not commitments to add features.
 
+The classifications below are read against the tree at `c2b47ce` by
+[incomplete features needing development](incomplete-features-needing-development.md),
+which adds what master's own workflows reported for `7c603a7` and `c2b47ce` and
+names the code each unfinished feature still needs; where a row here says a step
+"has not run in a workflow yet", that document records what the run since said.
+
 Historical CLI-dependent suites and generic all-platform criteria in the generated plan may not apply to this GUI-only product. Use supported GUI/service harnesses and platform-specific acceptance instead; keep historical comparisons visible. FTP/SFTP resume without an atomic source snapshot remains refused by default, with explicit best-effort consent where offered. See [transfer resume safety](transfer-resume-safety.md) for protocol limitations and the trusted-directory requirement.
 
 ## Capability triage

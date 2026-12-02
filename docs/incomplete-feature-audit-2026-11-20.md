@@ -15,7 +15,10 @@ own document, and the packaged Android app is measured to own no listening
 socket while idle; and the legacy selective-merge stores have a recovery
 journal. What this document still describes accurately is everything that needs
 a device, a third-party provider or server, a real desktop, a KDC or an
-independent reviewer. For the current audit and the remaining sequence, see
+independent reviewer. For the audit of the tree at `c2b47ce` - what is red in
+master's own workflows and what code each unfinished feature still needs - see
+[incomplete features needing development](incomplete-features-needing-development.md);
+for the remaining sequence and the decisions behind it, see
 [feature-development chunks](feature-development-chunks.md).
 
 ## Scope and method
