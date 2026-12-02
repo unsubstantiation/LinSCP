@@ -83,10 +83,32 @@ impl MultipartResumeStore {
     }
 
     pub fn with_sidecar_file(path: PathBuf) -> Arc<Self> {
-        let initial = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|txt| serde_json::from_str::<HashMap<String, MultipartCheckpoint>>(&txt).ok())
-            .unwrap_or_default();
+        // A sidecar that is not there yet is the ordinary first run. One that is
+        // there and cannot be read or parsed is a loss the user has to hear
+        // about: every upload it recorded is now orphaned, and this client can
+        // neither resume nor abort any of them.
+        let initial = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<HashMap<String, MultipartCheckpoint>>(&text) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    linscp_platform::terminal::note_lost_record(
+                        &path,
+                        "S3 multipart resume, reading it back",
+                        &error.to_string(),
+                    );
+                    HashMap::new()
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(error) => {
+                linscp_platform::terminal::note_lost_record(
+                    &path,
+                    "S3 multipart resume, reading it back",
+                    &error.to_string(),
+                );
+                HashMap::new()
+            }
+        };
         Arc::new(Self {
             entries: Mutex::new(initial),
             sidecar_path: Some(path),
@@ -99,6 +121,31 @@ impl MultipartResumeStore {
     /// JSON sidecar and all reads/writes fail closed while locked.
     pub fn with_vault(root: PathBuf, vault: Arc<dyn linscp_platform::SecretVault>) -> Arc<Self> {
         Arc::new(Self { entries: Mutex::new(HashMap::new()), sidecar_path: None, vault: Some((root, vault)), upload_lock: Mutex::new(()) })
+    }
+
+    /// Writes the in-memory map to the sidecar, recording a refusal instead of
+    /// returning one.
+    ///
+    /// The upload this checkpoint belongs to is not made wrong by a sidecar that
+    /// could not be written - the object still lands - so returning the failure
+    /// would fail a transfer that succeeded. The vault-backed branch above does
+    /// return it, and that is not an inconsistency: a vault that refuses a write
+    /// is locked or gone, so nothing else about that upload can be trusted
+    /// either, while a sidecar that refuses one is a file this process could not
+    /// write. What the loss costs is the resume - an upload interrupted after
+    /// this point starts again from the beginning, and the upload id this one
+    /// initiated can no longer be aborted from here - which is worth a line in
+    /// the application log and not worth a failed transfer. The service drains
+    /// the slot on the next call the page makes.
+    fn mirror_sidecar(path: &Path, entries: &HashMap<String, MultipartCheckpoint>) {
+        let mirrored = serde_json::to_vec_pretty(entries)
+            .map_err(|error| error.to_string())
+            .and_then(|json| {
+                linscp_platform::write_private_file_atomic(path, &json).map_err(|error| error.to_string())
+            });
+        if let Err(reason) = mirrored {
+            linscp_platform::terminal::note_lost_record(path, "S3 multipart resume", &reason);
+        }
     }
 
     fn vault_path(root: &Path, target_id: &str) -> (PathBuf, String) {
@@ -130,9 +177,7 @@ impl MultipartResumeStore {
         let mut guard = self.entries.lock().await;
         guard.insert(target_id, cp);
         if let Some(path) = &self.sidecar_path {
-            if let Ok(json) = serde_json::to_vec_pretty(&*guard) {
-                let _ = linscp_platform::write_private_file_atomic(path, &json);
-            }
+            Self::mirror_sidecar(path, &*guard);
         }
         Ok(())
     }
@@ -148,9 +193,7 @@ impl MultipartResumeStore {
         let mut guard = self.entries.lock().await;
         guard.remove(target_id);
         if let Some(path) = &self.sidecar_path {
-            if let Ok(json) = serde_json::to_vec_pretty(&*guard) {
-                let _ = linscp_platform::write_private_file_atomic(path, &json);
-            }
+            Self::mirror_sidecar(path, &*guard);
         }
         Ok(())
     }
@@ -2590,6 +2633,77 @@ mod cleanup_sampling_tests {
         assert_eq!(second.get("target").await.unwrap(), Some(checkpoint));
         second.remove("target").await.unwrap();
         assert_eq!(first.get("target").await.unwrap(), None);
+    }
+
+    /// A resume sidecar this process cannot keep is recorded for the host to say,
+    /// and never returned: the upload it belongs to is not made wrong by it, and
+    /// failing the transfer would cost the user an object that arrived.
+    ///
+    /// One case covers both directions and the benign one, because the slot is
+    /// process-wide and two cases recording into it would drain each other.
+    #[tokio::test]
+    async fn a_resume_sidecar_that_cannot_be_kept_is_recorded_and_never_fails_the_upload() {
+        let root = tempfile::tempdir().unwrap();
+        // A sidecar that is not there yet is the ordinary first run, not a loss.
+        let missing = root.path().join("config").join("s3_multipart_resume.json");
+        let _ = linscp_platform::terminal::take_lost_records();
+        let _ = super::MultipartResumeStore::with_sidecar_file(missing.clone());
+        assert!(
+            !linscp_platform::terminal::take_lost_records().0.iter().any(|item| item.path == missing),
+            "a first run with no sidecar yet was reported as a loss"
+        );
+
+        // A sidecar that cannot be written. The path is under a regular file
+        // because a runner cannot make a directory read-only, and `ENOTDIR` is
+        // not `NotFound`.
+        let blocker = root.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let unwritable = blocker.join("s3_multipart_resume.json");
+        let store = super::MultipartResumeStore::with_sidecar_file(unwritable.clone());
+        let checkpoint = super::MultipartCheckpoint {
+            bucket: "private-bucket".into(),
+            key: "private-key".into(),
+            upload_id: "upload-secret".into(),
+            total_size: 42,
+            part_size: 8,
+            completed_parts: Default::default(),
+            completed_part_sha256: Default::default(),
+        };
+        store
+            .upsert("target".into(), checkpoint.clone())
+            .await
+            .expect("an unwritable sidecar failed the upload it was checkpointing");
+        // The in-memory map is still the authority for this attempt, so the
+        // upload in front of it can still resume within this process.
+        assert_eq!(store.get("target").await.unwrap(), Some(checkpoint.clone()));
+        let (examples, total) = linscp_platform::terminal::take_lost_records();
+        assert!(total >= 1, "{examples:?}");
+        assert!(
+            examples.iter().any(|item| item.path == unwritable
+                && item.kind == "S3 multipart resume"
+                && !item.reason.is_empty()),
+            "{examples:?}"
+        );
+        // Clearing the record after a completed upload loses it the same way.
+        store.remove("target").await.expect("an unwritable sidecar failed the cleanup");
+        let (examples, total) = linscp_platform::terminal::take_lost_records();
+        assert!(total >= 1, "{examples:?}");
+        assert!(examples.iter().any(|item| item.path == unwritable), "{examples:?}");
+
+        // A sidecar that is there and cannot be read back orphans every upload it
+        // recorded, which is the same loss from the other direction. A directory
+        // is the one thing `read_to_string` refuses on every host without needing
+        // another user's permissions, and it is not `NotFound`.
+        let stuck = root.path().join("stuck.json");
+        std::fs::create_dir(&stuck).unwrap();
+        let _ = super::MultipartResumeStore::with_sidecar_file(stuck.clone());
+        let (examples, _) = linscp_platform::terminal::take_lost_records();
+        assert!(
+            examples.iter().any(|item| item.path == stuck
+                && item.kind.contains("reading it back")
+                && !item.reason.is_empty()),
+            "{examples:?}"
+        );
     }
 
     #[test]

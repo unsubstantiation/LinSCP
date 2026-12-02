@@ -778,6 +778,7 @@ pub fn set_local_file_times(path: &Path, atime: i64, mtime: i64) -> Result<(), P
 /// as one would send the user to fetch a file they already have - so the refusal
 /// is recorded here instead of being returned as an error, and the host says it
 /// as a warning in whatever channel the user actually reads.
+#[derive(Debug)]
 pub struct UnappliedAttribute {
     pub path: PathBuf,
     /// What was asked for, as the caller asked for it: `permissions 0600`,
@@ -865,6 +866,78 @@ pub fn apply_local_file_times(path: &Path, atime: i64, mtime: i64) {
     if let Err(error) = set_local_file_times(path, atime, mtime) {
         note_unapplied_attribute(path, "modification time", &error.to_string());
     }
+}
+
+/// One durable record this process could not keep: a write that was refused, or
+/// a file that could not be read back.
+///
+/// The operation the record belonged to still did what the user asked - an S3
+/// multipart upload whose checkpoint sidecar could not be written uploads its
+/// object anyway - so what is lost is what the record was *for*: resuming that
+/// upload after an interruption, or aborting it by its id. That loss is not this
+/// operation's outcome, and returning it as an error would fail a transfer that
+/// succeeded. Recorded here instead, for the host to say in whatever channel the
+/// user actually reads - and since the application log has only info, success and
+/// error, it lands as an error line about a transfer that worked, which is what
+/// the wording has to make unmistakable.
+///
+/// A record that is simply not there yet is not a loss and is never recorded:
+/// `NotFound` is the ordinary first answer, and reporting it would put a line in
+/// the log for every connection that has not uploaded anything yet.
+///
+/// Kept apart from [`UnappliedAttribute`] because the two reports promise
+/// different things: that one says the file is complete and only an attribute is
+/// missing, this one says the operation is complete and only its recovery record
+/// is.
+#[derive(Debug)]
+pub struct LostRecord {
+    pub path: PathBuf,
+    /// What the record was for and which way it was lost, as the caller named
+    /// it: `S3 multipart resume`, `S3 multipart resume, reading it back`.
+    pub kind: String,
+    /// The operating system's own reason, or the encoder's.
+    pub reason: String,
+}
+
+/// How many losses one report names; the reasoning is `UNAPPLIED_EXAMPLE_LIMIT`'s.
+const LOST_RECORD_EXAMPLE_LIMIT: usize = 4;
+
+/// Losses this process has not reported yet, and how many there were in all.
+///
+/// Process-wide for the reason the attribute slot is: the write happens inside a
+/// protocol crate's transfer loop, many frames from anything that can show a
+/// message, and that crate has no channel to the host's log.
+static LOST_RECORDS: Mutex<(Vec<LostRecord>, usize)> = Mutex::new((Vec::new(), 0));
+
+/// Records a durable record that could not be kept.
+///
+/// Public because the callers are in the protocol crates, which cannot reach a
+/// host log and must not fail an operation that succeeded. Callers decide what
+/// counts as a loss, which is why `NotFound` is not filtered here: only the
+/// caller knows whether the record was expected to exist.
+pub fn note_lost_record(path: &Path, kind: &str, reason: &str) {
+    let mut slot = LOST_RECORDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    slot.1 += 1;
+    if slot.0.len() < LOST_RECORD_EXAMPLE_LIMIT {
+        slot.0.push(LostRecord {
+            path: path.to_path_buf(),
+            kind: kind.to_string(),
+            reason: reason.to_string(),
+        });
+    }
+}
+
+/// Takes every recorded loss with the total count, and empties the slot.
+///
+/// The count can be larger than the list, for `UNAPPLIED_EXAMPLE_LIMIT`'s reason.
+pub fn take_lost_records() -> (Vec<LostRecord>, usize) {
+    std::mem::take(
+        &mut *LOST_RECORDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
 }
 
 fn civil_from_days(z: i64) -> (i32, u32, u32) {
@@ -1529,6 +1602,47 @@ mod attribute_reporting_tests {
         );
         // Taking the record is what keeps the report to one line per batch.
         let (_, total_after) = super::take_unapplied_attributes();
+        assert_eq!(total_after, 0, "taking the slot did not empty it");
+    }
+}
+
+#[cfg(test)]
+mod lost_record_tests {
+    /// A record kept for a later resume is not the operation it belongs to, so a
+    /// write that fails is recorded with what the record was for and drained by
+    /// the host - never returned, which would fail a transfer that succeeded.
+    #[test]
+    fn a_record_that_cannot_be_kept_is_recorded_counted_and_drained() {
+        // This case is the only recorder of these in this test binary, so the
+        // counts are its own; draining first keeps a leftover out of them.
+        super::take_lost_records();
+        let sidecar = std::env::temp_dir()
+            .join(format!("linscp-lost-record-{}", std::process::id()))
+            .join("s3_multipart_resume.json");
+        // A transfer that checkpoints every part records the same path once per
+        // part, and the application log is a ring.
+        for _ in 0..6 {
+            super::note_lost_record(&sidecar, "S3 multipart resume", "Read-only file system (os error 30)");
+        }
+        let other = sidecar.with_file_name("other.json");
+        super::note_lost_record(&other, "S3 multipart resume", "No space left on device (os error 28)");
+        // The read side loses the same record a different way, and the kind is
+        // what tells the two apart in the report.
+        super::note_lost_record(&other, "S3 multipart resume, reading it back", "Permission denied (os error 13)");
+
+        let (examples, total) = super::take_lost_records();
+        assert_eq!(total, 8, "{examples:?}");
+        assert_eq!(examples.len(), super::LOST_RECORD_EXAMPLE_LIMIT, "{examples:?}");
+        assert!(
+            examples.iter().all(|item| item.kind.starts_with("S3 multipart resume") && !item.reason.is_empty()),
+            "{examples:?}"
+        );
+        assert!(
+            examples.iter().any(|item| item.path == sidecar),
+            "the path the record was going to is not named: {examples:?}"
+        );
+        // Taking the record is what keeps the report to one line per batch.
+        let (_, total_after) = super::take_lost_records();
         assert_eq!(total_after, 0, "taking the slot did not empty it");
     }
 }

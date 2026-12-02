@@ -611,6 +611,45 @@ impl CommanderService {
         );
     }
 
+    /// Says that a record kept for a later resume could not be kept.
+    ///
+    /// The transfer the record belonged to is not being called a failure here and
+    /// must not be: an S3 multipart upload whose checkpoint sidecar could not be
+    /// written uploaded its object anyway, and the protocol crate records the loss
+    /// rather than returning it for exactly that reason. What the user has to hear
+    /// is what the record was for. The app resumes an interrupted upload from it
+    /// and aborts an unfinished one with the upload id in it, so without it the
+    /// next attempt starts from the beginning and the parts already handed to the
+    /// server stay there with nothing here able to clear them.
+    fn report_lost_records(&self) {
+        let (examples, total) = linscp_platform::terminal::take_lost_records();
+        if total == 0 {
+            return;
+        }
+        let named = examples
+            .iter()
+            .map(|item| format!("'{}' ({}): {}", item.path.display(), item.kind, item.reason))
+            .collect::<Vec<String>>()
+            .join("; ");
+        let detail = if total > examples.len() {
+            format!("{named}; and {} more", total - examples.len())
+        } else {
+            named
+        };
+        let times = if total == 1 { "time" } else { "times" };
+        self.add_log(
+            &format!(
+                "A record kept for resuming a transfer could not be kept, {total} {times}: \
+                 {detail}. The transfers themselves are not being reported as failures - what \
+                 they were asked to move arrived. What is lost is the resume: an interrupted \
+                 upload of the same object now starts again from the beginning, and an upload \
+                 already under way can no longer be resumed or aborted from here, so the parts \
+                 it sent stay on the server."
+            ),
+            "error",
+        );
+    }
+
     /// Declares that the caller can show a viewer window on this machine, so
     /// `/api/desktop/launch` may start it instead of writing a ticket file.
     ///
@@ -776,6 +815,7 @@ impl CommanderService {
         self.report_unwiped_secret_material();
         self.report_unapplied_attributes();
         self.report_unrecorded_key_metadata();
+        self.report_lost_records();
         let method = req.method.to_ascii_uppercase();
         let (raw_path, query_str) = match req.path.split_once('?') {
             Some((p, q)) => (p, q),
@@ -950,6 +990,7 @@ impl CommanderService {
         self.report_unwiped_secret_material();
         self.report_unapplied_attributes();
         self.report_unrecorded_key_metadata();
+        self.report_lost_records();
         let (method, raw_path) = {
             let m = req.method.to_ascii_uppercase();
             let p = req.path.split('?').next().unwrap_or(&req.path).to_string();
@@ -24374,6 +24415,61 @@ mod tests {
         assert!(!text.contains("tree-5"), "{text}");
         // The files are not called a failure: the user has them.
         assert!(text.contains("complete"), "{text}");
+        // One line per batch, not one per call the page makes.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
+        assert_eq!(reports().len(), 1, "{:?}", reports());
+    }
+
+    /// A record kept for a later resume is not the transfer it belongs to, so the
+    /// report says the transfer arrived, names what the record was for, and counts
+    /// what it bounded - one line per batch, not one per checkpoint.
+    #[test]
+    fn a_resume_record_that_could_not_be_kept_is_reported_once_with_a_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
+        let request = |method: &str, path: &str, body: Value| ApiEnvelope { method: method.into(), path: path.into(), body };
+        let marker = "linscp-lost-record-marker";
+        let reports = || {
+            svc.dispatch(request("GET", "/api/logs", json!({}))).payload["logs"]
+                .as_array().cloned().unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry["text"].as_str().is_some_and(|text| text.contains(marker)))
+                .collect::<Vec<Value>>()
+        };
+        // Drained first so this case's own batch is what the report names: the slot
+        // is process-wide and the service's cases run in parallel.
+        let _ = linscp_platform::terminal::take_lost_records();
+        let sidecar = tmp.path().join(marker).join("s3_multipart_resume.json");
+        linscp_platform::terminal::note_lost_record(
+            &sidecar,
+            "S3 multipart resume",
+            "Read-only file system (os error 30)",
+        );
+        for index in 0..6 {
+            linscp_platform::terminal::note_lost_record(
+                &tmp.path().join(marker).join(format!("part-{index}.json")),
+                "S3 multipart resume",
+                "No space left on device (os error 28)",
+            );
+        }
+        // Any call at all drains it, so a page that is polling anything says it.
+        assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
+        let reported = reports();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0]["level"] == json!("error"), "{reported:?}");
+        let text = reported[0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("s3_multipart_resume.json"), "{text}");
+        assert!(text.contains("S3 multipart resume"), "{text}");
+        assert!(text.contains("Read-only file system"), "{text}");
+        // Named examples are bounded and the rest are counted.
+        assert!(text.contains("more"), "{text}");
+        assert!(!text.contains("part-5"), "{text}");
+        // The transfer is not called a failure: its bytes arrived, and saying
+        // otherwise would send the user to fetch an object that is there.
+        assert!(text.contains("not being reported as failures"), "{text}");
+        // What the loss costs is the reason to say anything at all.
+        assert!(text.contains("resumed or aborted"), "{text}");
         // One line per batch, not one per call the page makes.
         assert_eq!(svc.dispatch(request("GET", "/api/status", json!({}))).status, 200);
         assert_eq!(svc.dispatch(request("GET", "/api/transfers", json!({}))).status, 200);
