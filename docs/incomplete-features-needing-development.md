@@ -63,8 +63,28 @@ two cases were masking — §1.2's reconnect race and §1.3's scheme selection �
 reproducing verbatim now that they are unmasked, while §1.4's Android release
 DevTools socket did not reproduce at all.
 
+**Status at `3729d1e` (master, the merge of PR #178).** §1 stays as it was
+written: it is the record of what red CI said at `7c603a7`, `c2b47ce`,
+`4629b65`, `7254497` and `6872e35`, and its wording is deliberately not updated
+to today's tree. §2 is not that kind of record — it is the work list — so each of
+its items now carries a status (**landed**, **open** or **unverified**) and its
+numbers are re-derived from this tree rather than carried over from the base
+commit: 739 Rust test attributes in 88 files with 241 of them uncitable by a
+ledger row, 20 refusal literals for 17 distinct sentences, and the ledger's own
+47 non-verified capability rows. Every gate passes here — `check_upstream_parity`,
+`check_ci_test_execution` ("All 9 crates with tests have a Debian step of their
+own (739 test attributes)"), `check_repo_hygiene`, `check_shared_frontend`,
+`check_platform_conversion`, `check_wayland_compatibility`,
+`compile_translations --check` and `build_unified_locales` ("459 cli + 1797 gui
+messages") — and `python3 -m unittest discover -s tools/tests` reports **312
+tests, OK, 12 skipped**.
+
 The rest of the document is an audit of `c2b47ce` and its wording stays that
-way: it records what the runs said, not what this branch has since changed.
+way: it records what the runs said, not what this branch has since changed. The
+one-row-per-item index of everything unfinished — the 47 ledger rows in three
+groups, plus the nine unfinished things no ledger row carries — is the closing
+index of
+[development chunks for this audit](incomplete-feature-development-chunks.md).
 
 **What "needs development" means here.** Section 1 is red CI: something is
 broken or unproven today. Section 2 is code that has to be written or changed.
@@ -255,7 +275,7 @@ present, where the default was written) rather than at the package.
 Because the step exits non-zero, the **CMake twin at
 `.github/workflows/debian-build.yml:341-355` has never executed in any
 workflow.** Three ledger rows still say the prefix smokes "have not run in a
-workflow yet" (`desktop.scheme-handler`, `platform.make-linux`,
+workflow yet" (`desktop.scheme-handlers`, `platform.make-linux`,
 `platform.cmake-linux` in
 [feature-development-triage.md](feature-development-triage.md)); as of
 `7c603a7` the make one has run and failed, and the cmake one is still blocked
@@ -726,9 +746,9 @@ every run since `4629b65`, so it has never produced a verdict: it is
 `tools/desktop_wayland_smoke.sh` now, run through the same wrapper, with each refusal
 naming itself and the three requests that make a toplevel a window — `set_title`,
 `ack_configure`, `commit` — counted so a timeout says which never arrived
-(`:345-353`). And the custom-prefix Make install, which §1.3 records as skipped
+(`debian-build.yml:355-365`). And the custom-prefix Make install, which §1.3 records as skipped
 behind this step, gets the `if: ${{ always() }}` its CMake twin already had
-(`:387-388`): a skipped smoke is no evidence either way, and at `7254497` the scheme
+(`:397-398`): a skipped smoke is no evidence either way, and at `7254497` the scheme
 fix was confirmed for one prefix and unverified for the other.
 
 ---
@@ -738,29 +758,43 @@ fix was confirmed for one prefix and unverified for the other.
 Ordered by what a user loses today. Items marked **(ledger)** are rows whose own
 triage already says development, not just evidence.
 
-### P0 — the two red cases PR #170 added (§1.1)
+Each heading now carries a status. **Landed** means the code is in master and the
+entry stays as the record of the decision it asked for; **open** means the work
+is still to do; **unverified** means the code is in master but nothing this
+workspace can run has exercised it. A one-row-per-item index of everything
+unfinished — including the 47 ledger rows this section does not repeat — is the
+chunk file's closing index, and its counts come from
+`tools/check_upstream_parity.py`.
 
-Both fixes are inside test code and both are small, and they are the only thing
-standing between this repository and a readable CI signal:
+### P0 — the two red cases PR #170 added (§1.1) — **landed at `656179b`**
 
-- the sealed-store assertion (`lib.rs:20305`) fails on **all four platforms** and
-  takes the `.deb` build with it, because `debian/rules binary` runs the
+Both fixes were inside test code and both were small, and they were the only
+thing standing between this repository and a readable CI signal:
+
+- the sealed-store assertion (`lib.rs:20305`) failed on **all four platforms** and
+  took the `.deb` build with it, because `debian/rules binary` runs the
   workspace tests;
-- the destination-guard case (`queue.rs:2925`) fails **only on Windows**, because
+- the destination-guard case (`queue.rs:2925`) failed **only on Windows**, because
   its `ENOTDIR` stand-in is `NotFound` there.
 
-Until both land, four workflows are red and the three known-red checks in §1.2,
-§1.3 and §1.4 stay masked behind them (§1.5). This is the cheapest item on the
-list and it gates every other one.
+PR #171 landed both. Windows went green on the first run after it (run
+`46801025045`, chunk file's run table) and no workflow has been red for a
+compilation or an assertion since, which is what unmasked the three checks in
+§1.2, §1.3 and §1.4 and let each of them be diagnosed in turn.
 
-### P0 — cancellation of an in-flight dial (§1.2)
+### P0 — cancellation of an in-flight dial (§1.2) — **landed at `9d2c62f`**
 
-A user who closes a tab that is still connecting waits out the connection
-timeout and is told it timed out. The fix direction is named above; the
-guarantee PR #169 wrote into the case is the right one and the product does not
-meet it yet.
+A user who closed a tab that was still connecting waited out the connection
+timeout and was told it timed out. PR #172 gave each tab its own `Arc<Notify>`
+in `InnerState.dial_cancels`, made the parked dial a `biased select!` with a
+`DialCancellation` drop guard, and had the cancel arm answer
+`api_error(400, …)` instead of a timeout — the guarantee PR #169 wrote into the
+case, which the product did not meet until then. One trade-off is pinned in the
+code and stays visible: a close refused with 503 cancels a dial that never got
+room, and `cancel_dial` early-returns unless the dial is still pending **and**
+the tab has no remote edit open (409 otherwise).
 
-### P1 — `newer_only` stops filtering when a timestamp cannot be read
+### P1 — `newer_only` stops filtering when a timestamp cannot be read — **landed at `9d2c62f`, typed at `ff34541`**
 
 Four sites implement "only transfer if newer" as
 `if let (Ok(src), Ok(dst)) = (stat, stat) { compare }` — so when **either** stat
@@ -773,16 +807,32 @@ fails, the comparison is skipped and the file transfers anyway:
 | `queue.rs:1338` | remote → OS path with ASCII staging | `stat_extended` |
 | `queue.rs:1981` | local → local recursive copy | `stat_extended` twice |
 
-A user who asked for "newer files only" silently gets "every file", which on a
+A user who asked for "newer files only" silently got "every file", which on a
 large tree is a transfer they did not authorize and, on a metered link, a cost.
 This is the same class PR #170 spent six commits on — a discarded result that
-decides what an operation does — and the fix pattern is already in the tree:
+decides what an operation does — and the fix pattern was already in the tree:
 `DestinationState::Unknown(reason)` at `queue.rs:2374-2392` refuses, and the
 reporting slots in `terminal.rs` and `vault_material.rs` say what could not be
-checked. *Development:* decide per site whether an unreadable timestamp means
-"skip this file and report it" or "refuse the item", then apply it; the two
-download sites have a wrinkle the others do not, because a granted folder's
-bridge cannot distinguish "not there" from "cannot read" at all.
+checked.
+
+*The decision this entry asked for, as PR #172 made it:* an unreadable timestamp
+means **refuse the item and say which side could not be read**. `NewerSide`
+(`queue.rs:2439`) carries `Mtime(secs)`, `NotComparable` and `Unreadable(reason)`;
+`newer_only_decision` (`queue.rs:2523-2535`) returns `Refuse` for an unreadable
+side, `Transfer` for a side whose mtime is absent or zero, and otherwise compares
+— read per side by `newer_only_local_destination` (`queue.rs:2478`) and
+`newer_only_remote_destination` (`queue.rs:2499`), so the three OS-path sites
+(`queue.rs:417`, `:1350`, `:2000`) now answer
+`Cannot check whether '<name>' is newer than its destination: <reason>`
+(`unchecked_newer_only`, `queue.rs:2537`). The wrinkle the entry predicted is
+real and was resolved the other way on purpose: the granted-folder site
+(`queue.rs:1288-1304`) stays **permissive** on a refused read, because the
+bridge answers a document that is not there and one it cannot read identically,
+so refusing would fail the first download into every folder that has nothing in
+it yet. That trade-off is written in a comment at the site rather than in a
+ledger row, and it is the one place where "only if newer" can still transfer a
+file it could not compare. *Unverified:* no toolchain here, so the four sites and
+their cases have been compiled and run only by CI.
 
 ### P1 — a shipped conflict pre-flight with no production caller **(decision)**
 
@@ -799,16 +849,22 @@ delete it and keep the per-item guards as the only answer. Leaving a tested
 function that no caller reaches means its tests keep passing while the behaviour
 they describe does not happen.
 
-### P1 — desktop scheme handling **(ledger: `desktop.scheme-handler`)**
+### P1 — desktop scheme handling **(ledger: `desktop.scheme-handlers`)** — **delivered on both prefix paths; the session default is still untested**
 
-Red in CI (§1.3), and the ledger row already classifies it as development plus
-evidence. At `4629b65` the notices showed the entry, the prefix's cache row and
-`gio mime`'s resolution all naming `linscp.desktop`, with only `xdg-mime query
-default` answering nothing in a search path the smoke itself had emptied, so the
-smoke's claim moved to the registration row and `gio`'s answer (§1.3) and the next
-run's verdict is the first one that tests the delivery rather than one witness's
-opinion of it. What is missing beyond that: a session's own defaults, Android deep
-links, untrusted-URL validation, and Windows registration, which stays opt-in.
+No longer red: the smoke passed at `7254497` on the CMake prefix path (its first
+verdict ever) and at `6872e35` on **both** prefix paths — step 17 (Make) and step
+18 (CMake) — and the `.deb` job that contains them was fully green there, with
+every one of its four historically-silent steps executing. At `4629b65` the
+notices had shown the entry, the prefix's cache row and `gio mime`'s resolution
+all naming `linscp.desktop`, with only `xdg-mime query default` answering nothing
+in a search path the smoke itself had emptied; the claim therefore moved to the
+registration row and `gio`'s answer (§1.3), and that is what now passes.
+
+What is still missing, and none of it is what the smoke tests: a session's own
+defaults (the smoke installs into a custom prefix, so no session default is ever
+consulted), Android deep links, untrusted-URL validation, and Windows
+registration, which stays opt-in. The ledger row keeps its `Development +
+evidence` classification for that reason.
 
 ### P2 — the release socket check convicted the emulator image, not the artifact (§1.4)
 
@@ -826,9 +882,12 @@ process, and refuses only when this build is the only one on the device with a r
 (`tools/android_release_launch_check.sh:115-131`, `:202-215`); and the artifact-side
 assertion moved to the build step, which scans every library it packages for
 `setWebContentsDebuggingEnabled` and refuses the build when a release one carries it
-(`.github/workflows/android-build.yml:299-365`). The probe fits inside a step's
-ten-annotation budget now, which is why the resolved wry version was missing from the
-last run's report.
+(`.github/workflows/android-build.yml:299-365`). GitHub publishes at most ten
+annotations of one level per step, and the first two versions of this probe
+emitted eleven notices, so `resolved wry` — the one fact the dependency reading
+turns on — was dropped twice; the probe now skips byte-identical
+`target/**/build/<crate>-<hash>/out/` twins and folds the three resolved versions
+into a single notice, which is what the run at `3729d1e` tests.
 
 *Development, still open:* run the release check against a user-build image
 (`google_apis_playstore`, `ro.debuggable=0`) at least once, so that "no socket" is
@@ -907,13 +966,28 @@ against synthetic frames by nine `ui-*` suites in every job, so what is missing
 is a server, not a case — plus the supported-combination decision and a security
 review of the unauthenticated loopback forwards.
 
-### P2 — Debian packaging **(ledger: `platform.debian-package`)**
+### P2 — Debian packaging **(ledger: `platform.debian-package`)** — **the build is green; nothing to upgrade from**
 
-Synthetic same-payload upgrade and removal pass on ubuntu-24.04 only. There is
-no historical migration input because the repository publishes no releases and
-keeps no `.deb` artifact, and the scheme-handler smoke is red (§1.3).
-*Development:* publish an artifact to upgrade from, or record that upgrade
-testing is impossible by choice.
+Synthetic same-payload upgrade and removal pass on ubuntu-24.04 only, and the
+scheme-handler smoke is no longer the red part of this row (§1.3, §2 above). At
+`6872e35` (run `46847073206`) **all 21 steps of the `.deb` job succeeded** — the
+build (8), the contents check (9), the install smoke (10), the native-window
+smoke (11), the same smoke on headless Weston (14), the per-user vault setup
+(15), both custom-prefix installs (17, 18), the file-manager actions (19) and the
+upgrade/removal exercise (20) — which is the first run in which the four steps
+that had never reported a verdict all did.
+
+There is still no historical migration input, because the repository publishes no
+releases and keeps no `.deb` artifact: every upgrade the job tests is an upgrade
+from a package the same job built minutes earlier. *Development:* publish an
+artifact to upgrade from, or record that upgrade testing is impossible by choice
+— and if it is published, note that the build is not reproducible today, so two
+packages of one commit do not compare byte for byte (chunk 3's *Still open*).
+
+(The run at `3729d1e`, which is the first to exercise the extracted
+`tools/desktop_wayland_smoke.sh` and the two-stage window claim, was still
+building when this paragraph was written; its verdict is recorded in the chunk
+file's run table.)
 
 ### P2 — Android sharing **(ledger: `platform.android-share`)**
 
@@ -934,33 +1008,58 @@ decision, not an oversight — but it is unfinished product: either push is wort
 wiring (and then `RecvError::Lagged` has to be handled and said), or the sender
 and its documentation should go.
 
-### P3 — the ledger cannot cite 235 of this repository's Rust cases **(tooling)**
+### P3 — the ledger cannot cite 241 of this repository's Rust cases **(tooling)**
 
-730 Rust test attributes live in 88 files. 495 of them are in the 37 files a
-ledger row can cite, because `CASE_SOURCES` in
-`tools/check_upstream_parity.py` maps 71 suite keys to specific paths; **235
-cases in 51 files have no key at all**, including `queue.rs` (14),
-`terminal.rs`, `vault_material.rs` and `crates/linscp-proto/src/s3.rs`. Those
-cases run in CI and cannot appear in a row's `checks`, so they are recorded in
-`notes` prose instead — which means the ledger understates real coverage, and a
-reader cannot tell a row with no cited case from a row with an uncitable one.
-*Development:* add suite keys for the modules whose cases matter (satisfying the
-citation validation at `check_upstream_parity.py:784`), or make the generated
-plan say how many uncited cases each crate has.
+739 Rust test attributes live in 88 files — the count
+`tools/check_ci_test_execution.py:46`'s own regex produces. 498 of them are in
+the 37 files a ledger row can cite, because `CASE_SOURCES` in
+`tools/check_upstream_parity.py` maps 71 suite keys to specific paths; **241
+cases in 51 files have no key at all**, including `queue.rs` (20),
+`terminal.rs` (5), `vault_material.rs` (4) and `crates/linscp-proto/src/s3.rs`
+(7). By crate the uncitable cases are: proto 73, engine 70, platform 35, service
+33, crypto 14, tauri 7, i18n 6, types 3. Those cases run in CI and cannot appear
+in a row's `checks`, so they are recorded in `notes` prose instead — which means
+the ledger understates real coverage, and a reader cannot tell a row with no
+cited case from a row with an uncitable one. *Development:* add suite keys for
+the modules whose cases matter (satisfying the citation validation at
+`check_upstream_parity.py:784`), or make the generated plan say how many uncited
+cases each crate has.
 
-Ten citations still point at suites that run nowhere: `live-sftp` (4), `unit`
-(3), `live-dav` (2), `live-tunnel` (1). No row relies on them alone — 104 rows
-cite only runnable suites and 8 mix — but each is a pointer to evidence that
-does not exist, and `automation/test_psmodule.py` and `automation/test_dotnet.py`
-are absent from the tree entirely.
+Fourteen citations point at suites the ledger itself flags as not runnable on
+**all three** platforms: `live-sftp` (4), `unit` (4), `live-dav` (3),
+`live-tunnel` (1), `live-s3` (1) and `script` (1). The recorded reasons are two:
+the `live-*` and `script` suites are argv-driven and need a `linscp` binary, but
+`crates/linscp-cli` does not exist and `test_gui_distribution.py` forbids it, and
+`unit` has no build target at all because `CMakeLists.txt` declares
+`LANGUAGES NONE` with neither libssh nor PathUtil headers vendored. No
+*capability* row relies on those suites alone, but two entries do —
+`lock / unlock / property` (citing `live-dav` and `unit`) and `S3 object
+versions` (citing `live-s3`), both `partial` — so their evidence is prose only.
+Beside them, two suite keys map to files absent from the tree, `dotnet`
+(`automation/test_dotnet.py`) and `powershell` (`automation/test_psmodule.py`);
+no row cites either, and the rows that describe those surfaces are the four
+out-of-scope `automation.*` entries in the chunk file's index group C.
 
 ### P3 — refusal wording is duplicated and inconsistent
 
-`crates/linscp-service/src/lib.rs` carries 21 refusal strings for unsupported
-operations, 19 distinct sentences. "Verified resume is not supported for granted
-folders" appears three times, once without a terminating period, and "Wildcard
-SSH host keys are not supported" twice, also once without. Users see the same
-refusal worded two ways. *Development:* one constant per refusal.
+`crates/linscp-service` carries **20 refusal literals** for unsupported
+operations — 17 in `lib.rs`, 2 in `queue.rs`, 1 in `tabs.rs` — of which 18 are
+byte-distinct and **17 are distinct sentences** once case and a trailing period
+are ignored. The count excludes three literals that are not refusals: two test
+assertions (`lib.rs:23542`, `lib.rs:14568`) and `monitor.rs:633`, which parses a
+*server's* `not supported` value out of a monitor reply. An earlier reading of
+this row reported 21 strings and 19 sentences, and its "appears three times"
+counted one of those assertions as a refusal.
+
+| Sentence | Sites | How they differ |
+| --- | --- | --- |
+| "Wildcard SSH host keys are not supported" | `lib.rs:1169`, `lib.rs:13357` | one is `api_error(400, …)` with no period, the other `Err(…)` with one |
+| "Verified resume is not supported for granted folders; append is also unsupported." | `lib.rs:5663`, `queue.rs:1289` | byte-identical, in two modules; a shorter sibling without the append clause is at `lib.rs:2247` |
+| "Dropped names with leading or trailing whitespace are not supported." | `lib.rs:9267`, `lib.rs:9280` | byte-identical, thirteen lines apart |
+| "File masks are not supported for remote moves." / "File masks are not supported for moves." | `lib.rs` | the same refusal worded two ways, which no period rule catches |
+
+Users see the same refusal worded two ways, and a case or a translation that
+matches one spelling misses the other. *Development:* one constant per refusal.
 
 ---
 
@@ -998,6 +1097,14 @@ Also unfinished in the "evidence" sense: `editing.encoding-policy` has no Window
 line-ending case because the editor double there is a shell command, and
 `sessions.rawsettings` asserts families rather than naming every setting, so a
 dropped name would not fail a suite.
+
+The 28 counted here are the rows whose triage column says `Evidence` and nothing
+else. The chunk file's index group B counts 32, because it also carries the four
+rows whose triage adds a qualifier — `Evidence + scope`
+(`platform.posix-runtime-services`, `platform.terminal-and-console`),
+`Evidence + audit` (`security.gui-api-token`) and `Scope + evidence`
+(`platform.conversion-completeness`) — and its group C carries the ten that are
+decisions rather than work. 5 + 32 + 10 = 47.
 
 ---
 
