@@ -69,6 +69,9 @@ jobs:
 
       - name: Build and test the UI
         run: |
+          # The UI test script builds the bundle the APK embeds, so pin its
+          # stamp to the commit's instant (index D2).
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct)"
           npm ci --prefix ui --no-audit --no-fund
           python3 tools/run_cargo_ci.py npm --prefix ui test
 
@@ -204,6 +207,9 @@ jobs:
 
       - name: Build and test the UI
         run: |
+          # The UI test script builds the bundle the APK embeds, so pin its
+          # stamp to the commit's instant (index D2).
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct)"
           npm ci --prefix ui --no-audit --no-fund
           python3 tools/run_cargo_ci.py npm --prefix ui test
 

@@ -908,6 +908,13 @@ code and stays visible: a close refused with 503 cancels a dial that never got
 room, and `cancel_dial` early-returns unless the dial is still pending **and**
 the tab has no remote edit open (409 otherwise).
 
+*Since:* the live case is green in the checks job's live step in every run that
+reached it after the fix — `46826014708`, `46847073206`, `46856498662`,
+`46866201580`, `46872928604` — and the offline timing case
+`tabs_close_does_not_wait_for_a_parked_dial` runs in the service suite of every
+run at all; `7254497` is the only run that never reached the live step, having
+stopped at step 7 for an unrelated reason.
+
 ### P1 — `newer_only` stops filtering when a timestamp cannot be read — **landed at `9d2c62f`, typed at `ff34541`**
 
 Four sites implement "only transfer if newer" as

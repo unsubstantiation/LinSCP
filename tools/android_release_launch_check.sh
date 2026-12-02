@@ -185,6 +185,7 @@ if [[ $found_socket == 1 ]]; then
     echo "  the row SURVIVED force-stopping $application (pid $pid), so it is not this" >&2
     echo "  process's socket, and a socket named for a pid that is gone is a leftover:" >&2
     echo "$survivors" | sed 's/^/    /' >&2
+    echo "::notice title=Release launch check::refused: the socket row named for $application (pid $pid) survived the app's own force-stop, so it is a leftover named for a reused pid" >&2
     exit 1
   fi
   echo "  the row went when $application (pid $pid) was force-stopped, so the release" >&2
@@ -200,6 +201,7 @@ if [[ $found_socket == 1 ]]; then
   # carries it, because the string is present exactly when wry's call is compiled
   # in. This script reports the device; it no longer convicts the build for it.
   if [[ $foreign_sockets -gt 0 ]]; then
+    echo "::notice title=Release launch check::the release process's socket row died with it, but $foreign_sockets other live process(es) hold the same kind of row (first $foreign_first, ro.debuggable ${ro_debuggable:-unreadable}): reported as the image's, not charged to this build" >&2
     echo "  $foreign_sockets other live process(es) on this device expose the same kind of" >&2
     echo "  row, the first being $foreign_first, with ro.debuggable ${ro_debuggable:-unreadable}:" >&2
     echo "  this image gives a WebView host such a socket whether its own code asked or" >&2
@@ -210,7 +212,9 @@ if [[ $found_socket == 1 ]]; then
     echo "  no other live process on this device has such a row, so nothing but this" >&2
     echo "  build explains it, and a signed release build must not be inspectable by" >&2
     echo "  whatever can reach the device" >&2
+    echo "::notice title=Release launch check::refused: the release process opened a listening WebView DevTools socket and no other live process holds one (ro.debuggable ${ro_debuggable:-unreadable}), so nothing but this build explains it" >&2
     exit 1
   fi
 fi
+echo "::notice title=Release launch check::$application: not debuggable, no TCP listener of its own; socket rows matched for pid $pid: $found_socket$socket_verdict" >&2
 echo "Signed release APK installs and runs as $application ($data_dir), not debuggable, with no TCP listener$socket_verdict"

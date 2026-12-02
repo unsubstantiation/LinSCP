@@ -100,6 +100,9 @@ for i in $(seq 1 120); do
   if [ "$title" -gt 0 ] && [ "$ack" -gt 0 ] && [ "$commit" -gt 0 ]; then
     python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR"
     echo "Native LinSCP Wayland toplevel configured and committed under headless Weston"
+    # A pass publishes what it saw, so a green run is readable (D10): the three
+    # protocol requests the claim rests on, counted.
+    echo "::notice::wayland smoke passed: set_title=$title ack_configure=$ack commit=$commit on $WAYLAND_DISPLAY; listener check clean" >&2
     exit 0
   fi
   sleep 1

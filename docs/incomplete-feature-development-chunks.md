@@ -260,6 +260,18 @@ asserted a surviving tab, reservation and cancel handle as well; all three are
 gone by the time a refused close can be answered, because the refusal is what
 lets the dial run to its end and clean up after itself.
 
+*Closing the chunk.* Every clause of *Done when* now carries evidence. The
+timing case and the two refusal cases merged at `9d2c62f` and run in the offline
+service suite in every run since. `live_ftp_reconnect_close_race` is green in
+the checks job's live step (step 13) in every run that reached it after the fix —
+`46826014708` (`4629b65`), `46847073206` (`6872e35`), `46856498662`
+(`3729d1e`), `46866201580` (`ff5e3ff`), `46872928604` (`27f5bfa`) — and the one
+run that did not reach it, `7254497`, stopped at step 7 for an unrelated
+reason. The latency half of the timing case — a close answered in under five
+seconds against a fifteen-second dial — is what settles the mechanism: the wait
+lived in the permit queue, and removing the queue removed the wait as an
+observation, not only as a reading of `dispatch_async`.
+
 Still unproven. Nothing here was compiled, so whether the live case is green is
 for the Debian job's live step to say — it is the only judge, and it runs only
 there. No case exercises a cancelled SSH or TLS dial, where abandoning the future
@@ -621,13 +633,17 @@ The failure path was made loud by this chunk; the success path is still silent, 
 a green run cannot be told from a green run that saw something worth reading.
 
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
-has a toolchain, and which the size delta above now has a number attached to;
-`SOURCE_DATE_EPOCH`, which takes one exported variable in two workflows and is what
-makes this chunk's "two runs of one commit resolve the same dependency graph"
-checkable from the artifacts rather than only from the resolved-version notices —
-the stamp that breaks byte-comparability already honours it, and neither build sets
-it; one notice from each of the three checks that pass silently, saying what they
-saw, which costs one line each and nine free annotation slots; and the
+has a toolchain, and which the size delta above now has a number attached to.
+Closed on this branch: `SOURCE_DATE_EPOCH`, which took one exported variable in
+the workflows — the Android, Debian and Windows steps that build the bundle now
+export the commit's own epoch before they build it, so two builds of one commit
+stamp the same string and a digest comparison can mean something — and one
+notice from each of the three checks that passed silently, saying what they saw:
+the native-window smoke names its window, pid and seconds, the Wayland smoke
+names the three protocol counts its claim rests on, and the launch check names
+its census on success and, on either refusal after the force-stop probe, the
+branch that decided, which is chunk 8's second item folded into the same line.
+Also still open: the
 user-build Android run the launch check still owes. And this workspace has no adb,
 no emulator, no xvfb-run and no `xdg-mime`, so what is verified here is the stub
 gates that read these five scripts — not one of the checks running on a runner.
@@ -812,7 +828,9 @@ and echo each command before it runs, so a hang names itself. (2) In
 `tools/android_release_launch_check.sh`, publish one `::notice::` after the
 force-stop probe naming which branch decided — survived row, own row with no
 foreign peer, or pass on the foreign-row branch — so a refusal and a pass both
-say what they saw; this closes D10's first row and is D3's companion. (3) In
+say what they saw; this closes D10's first row and is D3's companion. Landed on
+this branch with D10: the script now emits exactly one notice on each of those
+four outcomes. (3) In
 `tools/desktop_vault_lifecycle_smoke.py`, give the chooser-close wait one
 bounded retry with a fresh dump instead of a single budget, and title the
 notice with the wait that failed — the dump already exists, and the title is
@@ -917,14 +935,14 @@ better fails a case; the other three are `Scope decision`, `Optional parity` and
 | # | What is unfinished | Where it is scheduled | Done when |
 | --- | --- | --- | --- |
 | D1 | The repository commits no `Cargo.lock`, so every job re-resolves the graph — `tauri = "2.1"` floated to 2.13.0 and wry with it | chunk 3's *Still open* | a lock file is committed and CI uses `--locked`, or the reason it is not is recorded in the audit |
-| D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything — and at `3729d1e` the two libraries also differed in **size** by 232 and 208 bytes with no compiled source changed, which the fixed-width stamp cannot explain | chunk 3's *Still open* | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps. `buildStamp()` (`ui/scripts/build.mjs:15-24`) already honours it, but it tests only `configured === undefined` and then **throws** on anything that is not a positive whole number of seconds — so an exported empty string becomes `Number('')`, which is 0, and fails the frontend build rather than falling back to the clock. Whatever exports it has to export the commit's epoch |
+| D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything — and at `3729d1e` the two libraries also differed in **size** by 232 and 208 bytes with no compiled source changed, which the fixed-width stamp cannot explain | chunk 3's *Still open*; **on this branch** the Android, Debian and Windows bundle-building steps export `SOURCE_DATE_EPOCH=$(git show -s --format=%ct)` | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps. `buildStamp()` (`ui/scripts/build.mjs:15-24`) already honours it, but it tests only `configured === undefined` and then **throws** on anything that is not a positive whole number of seconds — so an exported empty string becomes `Number('')`, which is 0, and fails the frontend build rather than falling back to the clock. Whatever exports it has to export the commit's epoch |
 | D3 | The release-socket finding rests on images with `ro.debuggable=1`; the device-side branch passed once at `3729d1e`, but on such an image, and no run has observed it on a user build | chunk 3's *Still open*; audit §2 | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` |
 | D4 | Nine public functions in four `#![allow(dead_code)]` modules have no caller, three of them second implementations of shipping features, and `tabs.rs:158` panics on a vault answer that is not 32 bytes | chunk 4; audit §2 | each is deleted, wired or documented, and the four crate-level allows are narrowed so dead code warns again |
 | D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer |
 | D6 | 242 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has |
 | D7 | `crates/linscp-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 | one constant per refusal |
 | D8 | Two broadcast channels exist and neither has a receiver: the queue's is dropped at `lib.rs:321` (so `queue.rs:1021`'s `receiver_count() > 0` guard skips building progress events) and `event_sender`'s at `lib.rs:4772`; wiring one does not fix the other, and the page polls instead | audit §2, P3 | both get a receiver and `RecvError::Lagged` is handled and said, or both senders and their documentation go |
-| D10 | Three checks pass silently: `tools/android_release_launch_check.sh` has no `::notice::` site at all, and the five sites in `tools/desktop_wayland_smoke.sh:49-53` and the five in `debian-build.yml:271-275` sit inside the dump each prints when it refuses, while `tools/run_cargo_ci.py` annotates only a nonzero exit — so a green run publishes nothing about what any of them saw | chunk 3's *Still open*; audit §1.6 and §2 | each of the three emits one notice on success saying what it decided, inside the ten-per-step budget a passing step leaves almost entirely free |
+| D10 | Three checks pass silently: `tools/android_release_launch_check.sh` has no `::notice::` site at all, and the five sites in `tools/desktop_wayland_smoke.sh:49-53` and the five in `debian-build.yml:271-275` sit inside the dump each prints when it refuses, while `tools/run_cargo_ci.py` annotates only a nonzero exit — so a green run publishes nothing about what any of them saw | chunk 3's *Still open*; audit §1.6 and §2; **on this branch** each of the three emits one success notice saying what it decided, and the launch check names its refusal branch too | each of the three emits one notice on success saying what it decided, inside the ten-per-step budget a passing step leaves almost entirely free |
 | D11 | Three live suites refused on docs-only commits where the code is identical to the green runs around them — the X2Go fixture install at `ff5e3ff` (twelve-minute timeout, no output of its own), the Android launch check at `ff5e3ff` (socket census branch, unrecoverable which), the Debian vault-lifecycle smoke at `27f5bfa` (chooser-close budget) — and nothing retries or reruns them, so each refusal left master red until the next push | chunk 8; audit §1.7 | three consecutive master runs in which every absorbed refusal carries a notice naming step, command and branch — or three clean runs |
 | D9 | **Closed by reading this tree.** Two findings carried over from an older audit: the site form's FTPS selector sends `explicit`/`implicit`/`""` where the engine stores numeric modes, and `currentSiteForm` sends TLS field names the parser's allowlist supposedly did not accept | [native-feature-audit-followup-2026-11-20.md](native-feature-audit-followup-2026-11-20.md) lines 15 and 21 — a file whose own header already says it describes the tree as it was, not the implementation now | Nothing. `tabs.rs:796-807` translates `explicit`/`implicit`/`""` to `3`/`1`/removed and answers `Invalid FTPS mode '<mode>'` for anything else, under a comment that says never let an unknown value downgrade to plaintext; `tabs.rs:808-810` renames `pinned_pubkey`; the allowlist at `tabs.rs:665-742` carries both TLS spellings; and `gui_ftps_and_tls_fields_are_translated_and_fail_closed` (`tabs.rs:1520-1537`) sends the GUI's own spelling and asserts both the translation and the refusal |
 
@@ -947,7 +965,8 @@ choose.
    comparable: a re-resolved graph means two runs can exercise different code, and
    a build stamp means two runs of the same code produce different bytes. `3729d1e`
    measured it — 232 and 208 bytes of difference between two commits that changed
-   nothing under `crates/` or `ui/` — so this is no longer a hypothetical.
+   nothing under `crates/` or `ui/` — so this is no longer a hypothetical. D2 is
+   closed on this branch; D1 still needs a toolchain this workspace is not.
 2. **D3 next**, because it is one workflow run and it is the only outstanding
    question about a finding this process already retracted once.
 3. **Then the decisions** — D4, D5, D8 and the three product decisions in group A —
@@ -958,6 +977,8 @@ choose.
 5. **Beside all of it, D10**, which is three lines and changes no behaviour: a
    check that cannot say what it saw when it passes will keep producing green runs
    that nobody can audit, which is the failure this whole file started from.
+   Landed on this branch, together with the launch check's refusal-branch notice
+   from chunk 8.
 6. **Beside D10, D11 and chunk 8**, because a suite that refuses on unchanged
    code and then says nothing is the same hole seen from the other end: the run
    record stops being auditable in both directions. Chunk 8's notices are a line
