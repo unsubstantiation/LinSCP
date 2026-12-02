@@ -412,13 +412,15 @@ async fn upload_staged_or_binary_file(
     }
     if !flags.append && wants_ascii_conversion(flags.transfer_mode, &leaf) {
         if flags.newer_only {
-            if let (Ok(ext), Ok(Some(remote_stat))) = (
-                linscp_platform::gui_os::stat_extended(local_src),
-                session.stat(remote_dest).await,
+            let local_stat = linscp_platform::gui_os::stat_extended(local_src);
+            let remote_stat = session.stat(remote_dest).await;
+            match newer_only_decision(
+                newer_only_source(&local_stat),
+                newer_only_remote_destination(&remote_stat),
             ) {
-                if !remote_stat.is_dir && remote_stat.mtime >= ext.mtime_secs && ext.mtime_secs > 0 {
-                    return Ok(false);
-                }
+                NewerCheck::Transfer => {}
+                NewerCheck::Skip => return Ok(false),
+                NewerCheck::Refuse(reason) => return Err(unchecked_newer_only(&leaf, &reason)),
             }
         }
         let raw = std::fs::read(local_src)
@@ -1286,6 +1288,14 @@ impl QueueManager {
                     let transferred = if saf_dest {
                         if f.resume || f.append { return Err("Verified resume is not supported for granted folders; append is also unsupported.".to_string()); }
                         if f.newer_only {
+                            // Permissive on a refused read, and it stays that way
+                            // for the reason `destination_state`'s granted-folder
+                            // arm gives: the bridge answers a document that is not
+                            // there and one it cannot read identically, so refusing
+                            // here would fail the first download into every folder
+                            // that has nothing in it yet. The three OS-path sites
+                            // beside this one do refuse, through
+                            // `newer_only_decision`.
                             if let Ok(existing) = self.local_fs.stat(&local_dest.to_string_lossy()) {
                                 if !existing.is_dir && entry.mtime > 0 && existing.mtime >= entry.mtime {
                                     return Ok(());
@@ -1336,9 +1346,15 @@ impl QueueManager {
                         sf.no_clobber = true;
                         sf.cleanup_download_stage = true;
                         if sf.newer_only {
-                            if let Ok(ext) = linscp_platform::gui_os::stat_extended(local_dest) {
-                                if !ext.is_dir && entry.mtime > 0 && ext.mtime_secs >= entry.mtime {
-                                    return Ok(());
+                            let local_stat = linscp_platform::gui_os::stat_extended(local_dest);
+                            match newer_only_decision(
+                                newer_only_entry_side(&entry),
+                                newer_only_local_destination(&local_stat),
+                            ) {
+                                NewerCheck::Transfer => {}
+                                NewerCheck::Skip => return Ok(()),
+                                NewerCheck::Refuse(reason) => {
+                                    return Err(unchecked_newer_only(leaf, &reason));
                                 }
                             }
                         }
@@ -1979,12 +1995,20 @@ fn local_copy_recursive_with_flags(
         return Ok(());
     }
     if flags.newer_only {
-        if let (Ok(src_ext), Ok(dst_ext)) = (
-            linscp_platform::gui_os::stat_extended(source),
-            linscp_platform::gui_os::stat_extended(target),
+        let source_stat = linscp_platform::gui_os::stat_extended(source);
+        let target_stat = linscp_platform::gui_os::stat_extended(target);
+        match newer_only_decision(
+            newer_only_source(&source_stat),
+            newer_only_local_destination(&target_stat),
         ) {
-            if !dst_ext.is_dir && src_ext.mtime_secs > 0 && dst_ext.mtime_secs >= src_ext.mtime_secs {
-                return Ok(());
+            NewerCheck::Transfer => {}
+            NewerCheck::Skip => return Ok(()),
+            NewerCheck::Refuse(reason) => {
+                let name = source.file_name().map(|s| s.to_string_lossy().into_owned());
+                return Err(unchecked_newer_only(
+                    name.unwrap_or_else(|| source.to_string_lossy().into_owned()),
+                    &reason,
+                ));
             }
         }
     }
@@ -2393,6 +2417,125 @@ fn destination_state(fs: &dyn LocalFs, target: &str) -> DestinationState {
 /// The refusal for a destination that could not be checked.
 fn unchecked_destination(target: impl std::fmt::Display, reason: &str) -> String {
     format!("Cannot check whether '{target}' already exists: {reason}")
+}
+
+/// One side of an "only if newer" comparison, read.
+///
+/// The filter compares the source's modification time with the destination's and
+/// leaves the file alone when the destination is at least as new. Three of the
+/// four places it is applied wrapped both reads in
+/// `if let (Ok(source), Ok(destination))`, so a timestamp that could not be read
+/// made the comparison vanish and the file transferred: "only if newer" became
+/// "every file", silently, on a tree of any size. This is the doctrine
+/// [`destination_state`] already applies to an overwrite check - a check that
+/// could not be made is not an answer, and proceeding on it applies a policy
+/// nobody was able to evaluate - with two deliberate exceptions. A file that is
+/// not there is the copy's own error to report rather than the filter's, so
+/// `NotFound` on either side transfers and fails later on its own terms; and a
+/// timestamp of zero carries nothing to compare with, which is what an FTP
+/// server without `MDTM` and an S3 prefix answer, so it transfers too instead of
+/// refusing a working configuration.
+#[derive(Debug)]
+enum NewerSide {
+    /// Seconds since the epoch, comparable against the other side.
+    Mtime(i64),
+    /// Read, but not a value the comparison may use: a destination that is a
+    /// directory has nothing to be newer than a file, a timestamp of zero says
+    /// nothing, and a path that is not there is the copy's error to report.
+    NotComparable,
+    /// The read failed for a reason that is not "not there", with the reason.
+    Unreadable(String),
+}
+
+/// What the filter decided once both sides are known.
+#[derive(Debug)]
+enum NewerCheck {
+    /// Copy the bytes.
+    Transfer,
+    /// The destination is at least as new as the source; leave it alone.
+    Skip,
+    /// A timestamp could not be read, so the filter cannot be honoured.
+    Refuse(String),
+}
+
+/// Reads the local source of the comparison.
+fn newer_only_source(
+    local: &Result<linscp_platform::gui_os::ExtendedLocalStat, linscp_platform::PlatformError>,
+) -> NewerSide {
+    match local {
+        Ok(ext) if ext.mtime_secs > 0 => NewerSide::Mtime(ext.mtime_secs),
+        Ok(_) => NewerSide::NotComparable,
+        Err(linscp_platform::PlatformError::Io(error))
+            if error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            NewerSide::NotComparable
+        }
+        Err(error) => NewerSide::Unreadable(format!("the source timestamp could not be read: {error}")),
+    }
+}
+
+/// Reads a local destination of the comparison.
+fn newer_only_local_destination(
+    local: &Result<linscp_platform::gui_os::ExtendedLocalStat, linscp_platform::PlatformError>,
+) -> NewerSide {
+    match local {
+        Ok(ext) if ext.is_dir || ext.mtime_secs <= 0 => NewerSide::NotComparable,
+        Ok(ext) => NewerSide::Mtime(ext.mtime_secs),
+        Err(linscp_platform::PlatformError::Io(error))
+            if error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            NewerSide::NotComparable
+        }
+        Err(error) => {
+            NewerSide::Unreadable(format!("the destination timestamp could not be read: {error}"))
+        }
+    }
+}
+
+/// Reads a remote destination of the comparison. Every protocol answers a path
+/// that is not there with `Ok(None)` - SFTP and WebDAV from their own stat, FTP
+/// from a 550, SCP from the server's own wording, S3 from the key - so an `Err`
+/// here is a read that failed, not an absent file.
+fn newer_only_remote_destination<E: std::fmt::Display>(
+    remote: &Result<Option<linscp_types::FileEntry>, E>,
+) -> NewerSide {
+    match remote {
+        Ok(Some(entry)) => newer_only_entry_side(entry),
+        Ok(None) => NewerSide::NotComparable,
+        Err(error) => {
+            NewerSide::Unreadable(format!("the destination timestamp could not be read: {error}"))
+        }
+    }
+}
+
+/// Reads the side of the comparison that a listing already answered. A directory
+/// has nothing to be newer than a file, and a timestamp of zero says nothing -
+/// which is what an FTP server without `MDTM` and an S3 prefix report.
+fn newer_only_entry_side(entry: &linscp_types::FileEntry) -> NewerSide {
+    if entry.is_dir || entry.mtime <= 0 {
+        NewerSide::NotComparable
+    } else {
+        NewerSide::Mtime(entry.mtime)
+    }
+}
+
+/// Decides the filter from both sides.
+fn newer_only_decision(source: NewerSide, destination: NewerSide) -> NewerCheck {
+    let source = match source {
+        NewerSide::Mtime(secs) => secs,
+        NewerSide::NotComparable => return NewerCheck::Transfer,
+        NewerSide::Unreadable(reason) => return NewerCheck::Refuse(reason),
+    };
+    match destination {
+        NewerSide::Mtime(secs) if secs >= source => NewerCheck::Skip,
+        NewerSide::Mtime(_) | NewerSide::NotComparable => NewerCheck::Transfer,
+        NewerSide::Unreadable(reason) => NewerCheck::Refuse(reason),
+    }
+}
+
+/// The refusal for a filter that could not be applied.
+fn unchecked_newer_only(name: impl std::fmt::Display, reason: &str) -> String {
+    format!("Cannot check whether '{name}' is newer than its destination: {reason}")
 }
 
 fn local_copy_recursive_fs(
@@ -3111,5 +3254,328 @@ mod transfer_safety_tests {
         let dir_filtered = filter_excluded_sync_items(filtered, &dir_excluded);
         let dir_rels: Vec<&str> = dir_filtered.iter().map(|i| i.rel_path.as_str()).collect();
         assert_eq!(dir_rels, vec!["same.txt", "clash.txt", "old/remove.txt"]);
+    }
+
+    fn extended_stat(mtime_secs: i64, is_dir: bool) -> linscp_platform::gui_os::ExtendedLocalStat {
+        linscp_platform::gui_os::ExtendedLocalStat {
+            size: 12,
+            mtime_secs,
+            mtime_ns: mtime_secs as i128 * 1_000_000_000,
+            is_dir,
+            is_symlink: false,
+            broken_link: false,
+            permissions: "-rw-r--r--".to_string(),
+            mode: 0o644,
+            owner: "1000".to_string(),
+            group: "1000".to_string(),
+            link_target: None,
+            date: String::new(),
+        }
+    }
+
+    fn remote_entry(mtime: i64, is_dir: bool) -> linscp_types::FileEntry {
+        linscp_types::FileEntry {
+            name: "notes.txt".to_string(),
+            size: 12,
+            is_dir,
+            is_symlink: false,
+            broken_link: false,
+            date: String::new(),
+            mtime,
+            permissions: "-rw-r--r--".to_string(),
+            owner: None,
+            group: None,
+        }
+    }
+
+    fn unreadable_local() -> Result<linscp_platform::gui_os::ExtendedLocalStat, linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "simulated refusal",
+        )))
+    }
+
+    fn missing_local() -> Result<linscp_platform::gui_os::ExtendedLocalStat, linscp_platform::PlatformError> {
+        Err(linscp_platform::PlatformError::Io(std::io::Error::from(
+            std::io::ErrorKind::NotFound,
+        )))
+    }
+
+    /// "Only if newer" wrapped both of its timestamps in `if let (Ok(..), Ok(..))`
+    /// at three of the four sites that apply it, so a read the operating system
+    /// refused made the comparison vanish and the file transferred: the filter
+    /// became "every file" exactly when it could not be evaluated. These drive the
+    /// decision those three sites now share. The two remote sites need a session
+    /// double to reach and this module has none - the doubles live in the service
+    /// crate's own - so what is covered here is the classification, and the wiring
+    /// at each site is a reading of the source.
+    #[test]
+    fn newer_only_refuses_a_timestamp_it_could_not_read() {
+        let readable = Ok(extended_stat(1_000, false));
+        let source_reason = match newer_only_decision(
+            newer_only_source(&unreadable_local()),
+            newer_only_local_destination(&readable),
+        ) {
+            NewerCheck::Refuse(reason) => reason,
+            other => panic!("an unreadable source did not refuse the filter: {other:?}"),
+        };
+        assert!(source_reason.contains("source timestamp"), "{source_reason}");
+        assert!(source_reason.contains("simulated refusal"), "{source_reason}");
+        match newer_only_decision(
+            newer_only_source(&readable),
+            newer_only_local_destination(&unreadable_local()),
+        ) {
+            NewerCheck::Refuse(reason) => {
+                assert!(reason.contains("destination timestamp"), "{reason}");
+                assert!(reason.contains("simulated refusal"), "{reason}");
+            }
+            other => panic!("an unreadable destination did not refuse the filter: {other:?}"),
+        }
+        // The remote side refuses the same way, whatever the protocol called the
+        // failure: a poisoned control connection is the shape FTP reports.
+        let poisoned: Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> = Err(
+            linscp_proto::ProtoError::Transport(
+                "FTP control connection is unusable after an interrupted transfer; reconnect."
+                    .to_string(),
+            ),
+        );
+        match newer_only_decision(
+            newer_only_source(&readable),
+            newer_only_remote_destination(&poisoned),
+        ) {
+            NewerCheck::Refuse(reason) => {
+                assert!(reason.contains("destination timestamp"), "{reason}");
+                assert!(reason.contains("reconnect"), "{reason}");
+            }
+            other => panic!("a poisoned control connection did not refuse the filter: {other:?}"),
+        }
+        // The sentence a user gets names the file and the operating system's
+        // reason, and nothing else.
+        let message = unchecked_newer_only("notes.txt", &source_reason);
+        assert!(
+            message.contains("Cannot check whether 'notes.txt' is newer than its destination"),
+            "{message}"
+        );
+        assert!(message.contains(source_reason.as_str()), "{message}");
+    }
+
+    /// The refusal above is only honest if the filter still filters: a destination
+    /// that is at least as new as the source is left alone, which is what a second
+    /// run over an unchanged tree is for, and one that is older still copies.
+    #[test]
+    fn newer_only_still_skips_a_destination_that_is_up_to_date() {
+        let source = Ok(extended_stat(1_000, false));
+        for at in [1_000i64, 2_000] {
+            let local = Ok(extended_stat(at, false));
+            assert!(
+                matches!(
+                    newer_only_decision(
+                        newer_only_source(&source),
+                        newer_only_local_destination(&local)
+                    ),
+                    NewerCheck::Skip
+                ),
+                "a local destination at {at} was not left alone"
+            );
+            let remote = Ok(Some(remote_entry(at, false)));
+            assert!(
+                matches!(
+                    newer_only_decision(
+                        newer_only_source(&source),
+                        newer_only_remote_destination(&remote)
+                    ),
+                    NewerCheck::Skip
+                ),
+                "a remote destination at {at} was not left alone"
+            );
+        }
+        // A download's pairing: the listing answers the source side and the local
+        // filesystem the destination.
+        let entry = remote_entry(1_000, false);
+        let local = Ok(extended_stat(1_000, false));
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_entry_side(&entry),
+                    newer_only_local_destination(&local)
+                ),
+                NewerCheck::Skip
+            ),
+            "a download did not leave a local file of the same age alone"
+        );
+        let older = Ok(extended_stat(500, false));
+        assert!(
+            matches!(
+                newer_only_decision(newer_only_source(&source), newer_only_local_destination(&older)),
+                NewerCheck::Transfer
+            ),
+            "an older local destination was skipped"
+        );
+        let older_remote = Ok(Some(remote_entry(500, false)));
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_source(&source),
+                    newer_only_remote_destination(&older_remote)
+                ),
+                NewerCheck::Transfer
+            ),
+            "an older remote destination was skipped"
+        );
+    }
+
+    /// And the shapes that are not a refusal: a destination that is not there, a
+    /// directory, and a timestamp of zero all still transfer. Zero is what an FTP
+    /// server without `MDTM` and an S3 prefix answer for a file they do have, and
+    /// what `stat_extended` answers when a filesystem will not date a file, so
+    /// reading it as "older" would skip files that have to be copied and reading
+    /// it as a failure would refuse a working configuration.
+    #[test]
+    fn newer_only_transfers_when_there_is_nothing_to_compare() {
+        let source = Ok(extended_stat(1_000, false));
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_source(&source),
+                    newer_only_local_destination(&missing_local())
+                ),
+                NewerCheck::Transfer
+            ),
+            "a destination that is not there was refused"
+        );
+        let absent: Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> = Ok(None);
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_source(&source),
+                    newer_only_remote_destination(&absent)
+                ),
+                NewerCheck::Transfer
+            ),
+            "a remote destination that is not there was refused"
+        );
+        // A source that is not there transfers too, so the copy fails on its own
+        // terms rather than blaming a filter it never reached.
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_source(&missing_local()),
+                    newer_only_local_destination(&source)
+                ),
+                NewerCheck::Transfer
+            ),
+            "a missing source was reported as a filter failure"
+        );
+        let directory = Ok(extended_stat(9_000, true));
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_source(&source),
+                    newer_only_local_destination(&directory)
+                ),
+                NewerCheck::Transfer
+            ),
+            "a directory destination was compared against a file"
+        );
+        let remote_directory = Ok(Some(remote_entry(9_000, true)));
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_source(&source),
+                    newer_only_remote_destination(&remote_directory)
+                ),
+                NewerCheck::Transfer
+            ),
+            "a remote directory destination was compared against a file"
+        );
+        let undated = Ok(extended_stat(0, false));
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_source(&undated),
+                    newer_only_local_destination(&directory)
+                ),
+                NewerCheck::Transfer
+            ),
+            "a source with no usable timestamp was refused"
+        );
+        let zero_remote = Ok(Some(remote_entry(0, false)));
+        assert!(
+            matches!(
+                newer_only_decision(
+                    newer_only_source(&source),
+                    newer_only_remote_destination(&zero_remote)
+                ),
+                NewerCheck::Transfer
+            ),
+            "a remote timestamp of zero was refused"
+        );
+    }
+
+    /// The classifier above is the policy; this is a site that applies it. A
+    /// local-to-local copy with the filter set asks for both timestamps, and a
+    /// destination under a regular file answers `ENOTDIR` on this platform, which
+    /// is not "not there": the copy used to transfer anyway.
+    #[test]
+    #[cfg(not(windows))]
+    fn local_copy_with_newer_only_refuses_a_destination_it_cannot_check() {
+        let dir = std::env::temp_dir().join(format!("linscp-newer-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.txt");
+        std::fs::write(&source, b"payload").unwrap();
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let target = blocker.join("target.txt");
+        let mut flags = TransferFlags::default();
+        flags.newer_only = true;
+        let cancel = AtomicBool::new(false);
+        let progress = |_: u64, _: u64| {};
+        let mut copied = 0u64;
+        let error = local_copy_recursive_with_flags(
+            &source, &target, ConflictPolicy::Ask, &flags, &cancel, &mut copied, 1, &progress,
+        )
+        .expect_err("a copy applied a filter it could not evaluate");
+        assert!(
+            error.contains("Cannot check whether 'source.txt' is newer than its destination"),
+            "{error}"
+        );
+        assert_eq!(copied, 0, "the copy moved bytes after refusing the filter");
+        assert!(!target.exists(), "the copy published a file under a regular file");
+        assert_eq!(std::fs::read(&source).unwrap(), b"payload");
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"not a directory");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Windows shape of the same site. A destination under a regular file
+    /// answers `ERROR_PATH_NOT_FOUND` here, so that shape stays the blind spot it
+    /// is for every other check on this platform; an invalid name is the one
+    /// destination Windows answers with something else, which is the same bet the
+    /// destination-guard case above makes and shares its risk.
+    #[test]
+    #[cfg(windows)]
+    fn local_copy_with_newer_only_refuses_a_destination_it_cannot_check() {
+        let dir = std::env::temp_dir().join(format!("linscp-newer-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.txt");
+        std::fs::write(&source, b"payload").unwrap();
+        let target = dir.join("target<invalid>.txt");
+        let mut flags = TransferFlags::default();
+        flags.newer_only = true;
+        let cancel = AtomicBool::new(false);
+        let progress = |_: u64, _: u64| {};
+        let mut copied = 0u64;
+        let error = local_copy_recursive_with_flags(
+            &source, &target, ConflictPolicy::Ask, &flags, &cancel, &mut copied, 1, &progress,
+        )
+        .expect_err("a copy applied a filter it could not evaluate");
+        assert!(
+            error.contains("Cannot check whether 'source.txt' is newer than its destination"),
+            "{error}"
+        );
+        assert_eq!(copied, 0, "the copy moved bytes after refusing the filter");
+        assert_eq!(std::fs::read(&source).unwrap(), b"payload");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

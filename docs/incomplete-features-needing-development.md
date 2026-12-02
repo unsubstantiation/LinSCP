@@ -41,6 +41,21 @@ answers an invalid name with anything other than `NotFound` — and its assertio
 message says what to do if that is wrong. The attribute count in §2 is the base
 commit's; the split adds one, so this branch has 731.
 
+**Status since those fixes merged.** They merged as `656179b` (PR #171), and the
+first P1 item in §2 is implemented on branch `arena/8c708cc9-linscp`, in
+`crates/linscp-service/src/queue.rs` alone and also uncompiled. Three of
+`newer_only`'s four sites now refuse an item whose timestamps could not be
+compared, naming the file, the side that failed and the operating system's
+reason; the granted-folder download at `queue.rs:1288` keeps reading a refused
+stat as a document that is not there, for the contract reason §2 gives. A
+destination that is not there, a directory destination and a timestamp of zero
+all still transfer, so an FTP server without `MDTM` and an S3 prefix are not
+refused. Four cases in the queue worker's own test module cover the refusal, the
+skip that still happens, the shapes that still transfer and the local copy's own
+site, and no ledger suite can cite them; that branch has 736 test attributes. The
+per-site decision, and the six chunks that follow it, are recorded in
+[development chunks for this audit](incomplete-feature-development-chunks.md).
+
 The rest of the document is an audit of `c2b47ce` and its wording stays that
 way: it records what the runs said, not what this branch has since changed.
 

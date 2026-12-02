@@ -44,12 +44,14 @@ where.
 ## Chunk 1 — Make "only if newer" mean what it says
 
 **Why:** The transfer filter a user sets to leave up-to-date files alone is
-implemented at four sites as `if let (Ok(source), Ok(destination)) = (stat, stat)
-{ compare }`, so when either timestamp cannot be read the comparison is skipped
-and the file transfers anyway: `queue.rs:414` (local to remote through the ASCII
-path), `queue.rs:1288` (download into a granted folder), `queue.rs:1338`
-(download into an OS path with ASCII staging) and `queue.rs:1981` (local to
-local). "Only if newer" silently becomes "every file", which on a large tree is a
+implemented at four sites, each of which wrapped the reads the comparison needs
+in an `if let` that only ran when every one of them succeeded, so a timestamp
+that could not be read skipped the comparison and transferred the file anyway:
+`queue.rs:414` (local to remote through the ASCII path, both sides read),
+`queue.rs:1288` (download into a granted folder, the destination read and the
+source taken from the listing), `queue.rs:1338` (download into an OS path with
+ASCII staging, the same pairing) and `queue.rs:1981` (local to local, both sides
+read). "Only if newer" silently becomes "every file", which on a large tree is a
 transfer nobody authorized and, on a metered link, a cost. Nothing in the queue's
 own test module mentioned `newer_only` at all before this chunk. Audit §2, first
 P1 item.
@@ -74,7 +76,29 @@ every platform rather than depending on a POSIX error number.
 **Cannot prove:** The refusal at the two remote sites (the ASCII upload and the
 ASCII download) has no case, because provoking it needs a session double and the
 queue's test module has none — the doubles live in the service crate's. What is
-covered is the classification the three OS sites share with them.
+covered is the classification the three OS sites share with them, and the wiring
+at each of the three sites is a reading of the source rather than a run.
+
+**Progress:** Implemented on this branch in `crates/linscp-service/src/queue.rs`
+alone. One verdict type (`NewerCheck`) and four readers (`newer_only_source`,
+`newer_only_local_destination`, `newer_only_remote_destination`,
+`newer_only_entry_side`) sit beside `destination_state`, and
+`newer_only_decision` combines them; the three OS-path sites route through it and
+the granted-folder download keeps its permissive reading with the contract now
+written at the site. Two shapes stay transfers rather than becoming refusals,
+both because they are not a check that failed: a path that is not there, so a
+first copy into an empty folder still works and a missing source still fails on
+the copy's own wording, and a timestamp of zero, which is what an FTP server
+without `MDTM`, an S3 prefix and a filesystem that will not date a file all
+answer. Four cases run on any one platform — the refusal, the skip that still
+happens, the shapes that still transfer, and the local copy's own site, which has
+a Windows arm and a non-Windows arm — and no ledger suite can cite them, because
+`CASE_SOURCES` has no key for `queue.rs`. Not compiled: the Windows arm repeats
+the bet PR #171's destination-guard case made, that Windows answers an invalid
+name with something other than `NotFound`, and the three rows whose notes this
+touches (`gui.local-to-local`, `transfer.ascii-automatic`,
+`platform.android-saf-session-transfers`) say so in prose rather than in
+`checks`.
 
 ---
 
@@ -142,11 +166,17 @@ socket check still does not establish what a rooted device exposes.
 
 ## Chunk 4 — Decide what the unreachable surface is
 
-**Why:** Nine public functions in the four service modules whose crate-level
-`#![allow(dead_code)]` hides them have no caller anywhere: three are second
-implementations of features that ship elsewhere (`read_remote_text_file`,
-`compute_remote_checksum`, `run_ssh_copyid`), four are wrappers superseded by
-encoding-aware twins, and two are redundant accessors. Beside them,
+**Why:** Nine public functions in the three service modules that open with
+`#![allow(unused_variables, unused_imports, dead_code, clippy::all)]` — `ops.rs`,
+`tabs.rs` and `queue.rs` — have no caller anywhere in `crates/`, `ui/` or
+`tools/`. Three are second implementations of features that ship elsewhere
+(`read_remote_text_file` at `ops.rs:495`, `compute_remote_checksum` at
+`ops.rs:1218`, `run_ssh_copyid` at `ops.rs:1254`); four are wrappers whose
+encoding-aware twins are what `lib.rs` actually calls
+(`read_local_text_file_via_fs`, `write_local_text_file_via_fs`,
+`search_remote_bounded`, `search_local_bounded`); one is an accessor nothing
+reads (`is_paused` at `queue.rs:766`); and one is a key loader that panics if the
+vault's bytes are not 32 long (`load_existing_master_key` at `tabs.rs:158`). Beside them,
 `check_local_conflicts_and_overlap` and its `LocalConflictError` are called only
 from inside a test module, so a conflict pre-flight the `Ask` policy was written
 around never runs (§2, P1 and P2).
@@ -154,12 +184,12 @@ around never runs (§2, P1 and P2).
 **Work:** Delete the seven that are superseded, keep or delete
 `check_local_conflicts_and_overlap` according to whether the queue wants a
 pre-flight at all — and if it does, wire it where an `Ask` policy is about to be
-applied, which is the only place its structured error means anything. Then narrow
-the four crate-level `allow` attributes far enough that dead code becomes visible
-again, and drop the `#[allow(dead_code)]` at `gui_os.rs:232`, which sits on a
-function with three live callers.
+applied, which is the only place its structured error means anything. Then narrow those
+three module-level `allow` attributes far enough that dead code becomes visible
+again, and drop the `#[allow(dead_code)]` at `gui_os.rs:232`, which sits on
+`find_program_on_path` and its three live callers.
 
-**Done when:** No public function in those four modules lacks a caller outside
+**Done when:** No public function in those three modules lacks a caller outside
 its own test module, the pre-flight either has one or is gone, and a new dead
 function produces a warning.
 
