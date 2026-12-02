@@ -547,18 +547,77 @@ one reported something true for the first time, and the fourth has not run since
 complaint: the run resolved tauri 2.13.0 because nothing pins it, and a dependency
 release can change what a release artifact is capable of without a commit here.
 
+**Result at `3729d1e`** (the merge of PR #178; runs `46856498662` and
+`46856498629`). **All five workflows are green**, and every check this chunk
+restructured ran and passed: the `.deb` job's 21 steps all succeeded, with the
+native-window smoke (11) passing on the two-stage claim's first run, the
+headless-Weston step (14) passing on the extracted `tools/desktop_wayland_smoke.sh`'s
+first run — so the script reproduces the pass the inline body produced at
+`6872e35` — and **both** custom-prefix installs (17 Make, 18 CMake) running under
+the `if: ${{ always() }}` that made 17 unconditional, which is what "both prefixes
+get a verdict from one commit" meant. Android's step 16 published **nine notices,
+one under a step's cap of ten**, so the folded `resolved wry 0.58.2,
+tauri-runtime-wry 2.13.0, tauri 2.13.0` line survived for the first time in three
+runs, and its six digest notices agree three ways per ABI — x86_64
+`94c1364a0d34111e` at 44755472 bytes and arm64 `d67384edfb44f265` at 44059376,
+each identical across the built tree, the packaged jniLibs and the APK entry, and
+each with **no `setWebContentsDebuggingEnabled`** in it, so the step raised no
+`::error::`. Step 23 then passed on the branch this chunk added: the image handed
+the same kind of socket row to another live process, and the check reported that
+instead of charging it to this build.
+
+Two things this run showed that no earlier run could show.
+
+*The shipped library changed size between two commits that changed no compiled
+source.* `gh api …/compare/6872e35...3729d1e` lists eight files — two workflows,
+two tools, two test modules and two documents — and nothing under `crates/` or
+`ui/`. The two libraries are nonetheless 44755472 and 44059376 bytes against
+44755240 and 44059168 at `6872e35`: **232 and 208 bytes larger**, with the same
+three resolved versions reported both times. The build stamp cannot explain a
+size delta, because `buildStamp()` writes a fixed-width `VYYYY-MM-DD-HH-MM`. So
+something below the three versions the probe reports moved — a crate in the rest
+of the graph, or the toolchain or cache state — and nothing in the run can say
+which. That is `Cargo.lock` and `SOURCE_DATE_EPOCH` measured rather than argued
+for: the artifact this repository ships is not the same bytes twice, and the
+difference is now visible in a number, not only in a digest.
+
+*A passing check publishes nothing.* `tools/android_release_launch_check.sh`
+contains **no workflow command at all** — zero `::notice::` sites — and it runs
+through `tools/run_cargo_ci.py`, which turns output into an annotation only on a
+nonzero exit. The five notice sites in `tools/desktop_wayland_smoke.sh:49-53` and
+the five in `debian-build.yml:271-275` are all inside the dump those checks print
+when they refuse, so a pass emits none of them either; the only five notices the
+whole `.deb` job published came from step 13's vault-lifecycle script. Everything
+step 23 learned on its way to passing — how many foreign rows were live, which
+process held them, `ro.debuggable`, the WebView provider, the control row at
+47821 — is therefore in the job log, which is unreachable from this environment.
+The failure path was made loud by this chunk; the success path is still silent, so
+a green run cannot be told from a green run that saw something worth reading.
+
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
-has a toolchain; and `SOURCE_DATE_EPOCH`, which takes one exported variable in two
-workflows and is what makes this chunk's "two runs of one commit resolve the same
-dependency graph" checkable from the artifacts rather than only from the
-resolved-version notices — the stamp that breaks byte-comparability already honours
-it, and neither build sets it. And this workspace has no adb, no emulator, no xvfb-run and no
-`xdg-mime`, so what is verified here is the stub gates that read these five
-scripts — not one of the checks running on a runner.
+has a toolchain, and which the size delta above now has a number attached to;
+`SOURCE_DATE_EPOCH`, which takes one exported variable in two workflows and is what
+makes this chunk's "two runs of one commit resolve the same dependency graph"
+checkable from the artifacts rather than only from the resolved-version notices —
+the stamp that breaks byte-comparability already honours it, and neither build sets
+it; one notice from each of the three checks that pass silently, saying what they
+saw, which costs one line each and nine free annotation slots; and the
+user-build Android run the launch check still owes. And this workspace has no adb,
+no emulator, no xvfb-run and no `xdg-mime`, so what is verified here is the stub
+gates that read these five scripts — not one of the checks running on a runner.
 
 **Done when:** Each of the four checks either passes or fails with an annotation
 that names its cause, the CMake prefix smoke has executed at least once in a
 workflow, and two runs of one commit resolve the same dependency graph.
+
+**Where that stands at `3729d1e`:** all four checks pass, and each of them has now
+produced a verdict at least once with its current wording — 11 and 14 for the first
+time, 17 and 18 for the second. The CMake prefix smoke has executed and passed
+twice. The third clause is **not met and is now measurably not met**: two commits
+57 minutes apart, with no change under `crates/` or `ui/` between them, produced
+libraries 232 and 208 bytes different in size. Neither "passes" nor "names its
+cause" is satisfied on a success path, because a passing 11, 14 or 23 emits no
+workflow command at all.
 
 **Cannot prove:** A headless runner is not a desktop session and an emulator is
 not a device. Passing the scheme smoke on a runner still does not establish that
@@ -792,13 +851,14 @@ better fails a case; the other three are `Scope decision`, `Optional parity` and
 | # | What is unfinished | Where it is scheduled | Done when |
 | --- | --- | --- | --- |
 | D1 | The repository commits no `Cargo.lock`, so every job re-resolves the graph — `tauri = "2.1"` floated to 2.13.0 and wry with it | chunk 3's *Still open* | a lock file is committed and CI uses `--locked`, or the reason it is not is recorded in the audit |
-| D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything | chunk 3's *Still open* | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps. `buildStamp()` (`ui/scripts/build.mjs:15-24`) already honours it, but it tests only `configured === undefined` and then **throws** on anything that is not a positive whole number of seconds — so an exported empty string becomes `Number('')`, which is 0, and fails the frontend build rather than falling back to the clock. Whatever exports it has to export the commit's epoch |
-| D3 | The release-socket finding rests on images with `ro.debuggable=1`; no run has observed the device side on a user build | chunk 3's *Still open*; audit §2 | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` |
+| D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything — and at `3729d1e` the two libraries also differed in **size** by 232 and 208 bytes with no compiled source changed, which the fixed-width stamp cannot explain | chunk 3's *Still open* | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps. `buildStamp()` (`ui/scripts/build.mjs:15-24`) already honours it, but it tests only `configured === undefined` and then **throws** on anything that is not a positive whole number of seconds — so an exported empty string becomes `Number('')`, which is 0, and fails the frontend build rather than falling back to the clock. Whatever exports it has to export the commit's epoch |
+| D3 | The release-socket finding rests on images with `ro.debuggable=1`; the device-side branch passed once at `3729d1e`, but on such an image, and no run has observed it on a user build | chunk 3's *Still open*; audit §2 | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` |
 | D4 | Nine public functions in four `#![allow(dead_code)]` modules have no caller, three of them second implementations of shipping features, and `tabs.rs:158` panics on a vault answer that is not 32 bytes | chunk 4; audit §2 | each is deleted, wired or documented, and the four crate-level allows are narrowed so dead code warns again |
 | D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer |
 | D6 | 241 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has |
 | D7 | `crates/linscp-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 | one constant per refusal |
 | D8 | Two broadcast channels exist and neither has a receiver: the queue's is dropped at `lib.rs:321` (so `queue.rs:1021`'s `receiver_count() > 0` guard skips building progress events) and `event_sender`'s at `lib.rs:4772`; wiring one does not fix the other, and the page polls instead | audit §2, P3 | both get a receiver and `RecvError::Lagged` is handled and said, or both senders and their documentation go |
+| D10 | Three checks pass silently: `tools/android_release_launch_check.sh` has no `::notice::` site at all, and the five sites in `tools/desktop_wayland_smoke.sh:49-53` and the five in `debian-build.yml:271-275` sit inside the dump each prints when it refuses, while `tools/run_cargo_ci.py` annotates only a nonzero exit — so a green run publishes nothing about what any of them saw | chunk 3's *Still open*; audit §1.6 and §2 | each of the three emits one notice on success saying what it decided, inside the ten-per-step budget a passing step leaves almost entirely free |
 | D9 | **Closed by reading this tree.** Two findings carried over from an older audit: the site form's FTPS selector sends `explicit`/`implicit`/`""` where the engine stores numeric modes, and `currentSiteForm` sends TLS field names the parser's allowlist supposedly did not accept | [native-feature-audit-followup-2026-11-20.md](native-feature-audit-followup-2026-11-20.md) lines 15 and 21 — a file whose own header already says it describes the tree as it was, not the implementation now | Nothing. `tabs.rs:796-807` translates `explicit`/`implicit`/`""` to `3`/`1`/removed and answers `Invalid FTPS mode '<mode>'` for anything else, under a comment that says never let an unknown value downgrade to plaintext; `tabs.rs:808-810` renames `pinned_pubkey`; the allowlist at `tabs.rs:665-742` carries both TLS spellings; and `gui_ftps_and_tls_fields_are_translated_and_fail_closed` (`tabs.rs:1520-1537`) sends the GUI's own spelling and asserts both the translation and the refusal |
 
 D9 is the only row this index closes instead of scheduling, and it is worth
@@ -808,14 +868,18 @@ it is dated and nothing re-read it. It is closed by reading, not by running — 
 toolchain here compiles `tabs.rs` — so what it establishes is that the code and a
 case for it exist, not that the case passes.
 
-The other eight rows are open, and D1 to D3 are the three that a single workflow
-run or a single exported variable would settle.
+The other nine rows are open. D2 and D10 are the cheapest: one exported variable
+and three notice lines, neither of which needs a toolchain, a device or a decision.
+D1 and D3 need a machine this workspace is not, and D4, D5 and D8 need somebody to
+choose.
 
 ### E — the order, and why
 
 1. **D1 and D2 first**, because until they land no other item's evidence is
    comparable: a re-resolved graph means two runs can exercise different code, and
-   a build stamp means two runs of the same code produce different bytes.
+   a build stamp means two runs of the same code produce different bytes. `3729d1e`
+   measured it — 232 and 208 bytes of difference between two commits that changed
+   nothing under `crates/` or `ui/` — so this is no longer a hypothetical.
 2. **D3 next**, because it is one workflow run and it is the only outstanding
    question about a finding this process already retracted once.
 3. **Then the decisions** — D4, D5, D8 and the three product decisions in group A —
@@ -823,7 +887,10 @@ run or a single exported variable would settle.
    surface alive that no user reaches.
 4. **Then the tooling** — D6 and D7 — which changes no behaviour but decides
    whether the ledger can be trusted to say what runs.
-5. **Last, the evidence**: chunk 7's two writable cases now, and group B's other
+5. **Beside all of it, D10**, which is three lines and changes no behaviour: a
+   check that cannot say what it saw when it passes will keep producing green runs
+   that nobody can audit, which is the failure this whole file started from.
+6. **Last, the evidence**: chunk 7's two writable cases now, and group B's other
    thirty whenever a device, a server or a session exists.
 
 What no step in that order can do is make a hosted runner into a desktop session

@@ -82,7 +82,8 @@ tests, OK, 12 skipped**.
 The rest of the document is an audit of `c2b47ce` and its wording stays that
 way: it records what the runs said, not what this branch has since changed. The
 one-row-per-item index of everything unfinished — the 47 ledger rows in three
-groups, plus the nine unfinished things no ledger row carries — is the closing
+groups, plus the ten things no ledger row carries, nine of them open and one
+closed by reading the tree — is the closing
 index of
 [development chunks for this audit](incomplete-feature-development-chunks.md).
 
@@ -132,6 +133,12 @@ commits.
 | `6872e35` | Debian build / Linux checks & unit tests | success (run 46847073206) | 7 Check GUI distribution, workflow triggers, and X2Go — green again, so the runner-dependent case PR #177 removed was the cause |
 | `6872e35` | Debian build / Debian package (.deb) | success (run 46847073206) | 11 the native window, 14 headless Weston, 17 the Make prefix and 18 the CMake prefix all green — the first run in which all four executed |
 | `6872e35` | Android build / Signed Android release APK | **failure** (run 46847072484) | 23 the release launch check, on the same foreign row it refused at `7254497` |
+| `3729d1e` | Windows build | success (run 46856498685) | — |
+| `3729d1e` | Cross-OS backup portability | success (run 46856498815) | — |
+| `3729d1e` | X2Go KDrive integration | success (run 46856498636) | — |
+| `3729d1e` | Debian build / Linux checks & unit tests | success (run 46856498662) | 7 green for the second run, so the runner-dependent case #177 removed stays removed |
+| `3729d1e` | Debian build / Debian package (.deb) | success (run 46856498662) | **all 21 steps**, with 11 the two-stage window claim, 14 the extracted Weston script and 17 both prefixes passing on their first run under `if: ${{ always() }}` |
+| `3729d1e` | Android build / Signed Android release APK | success (run 46856498629) | 16 the library scan, publishing nine notices with `resolved wry 0.58.2` folded in at last; 23 the launch check on its foreign-row branch, passing without publishing anything |
 
 At `4629b65` the `.deb` job's steps 12-17 were skipped behind step 11, so the Make
 prefix's scheme smoke did not run and every scheme notice in §1.3 is the CMake
@@ -139,6 +146,14 @@ prefix's; step 18 ran anyway because it carries `if: ${{ always() }}`. The Andro
 job's sibling, `Android unsigned check`, was skipped. `f41d953`, the commit between
 the two tables, is not listed here: its results are in the *Result* paragraphs of
 §1.3 and §1.4, which quote them.
+
+`3729d1e` is the first commit in this table with **all five workflows green**, and
+the second consecutive run in which the `.deb` job executed every step. It is also
+the first run in which a green step in this table published nothing about what it
+decided: the launch check has no `::notice::` site at all, and the window and
+Weston smokes keep theirs inside the dump they print when they refuse, so the only
+annotations the whole `.deb` job produced were five from a step that was already
+green (§1.6, and the chunk file's *Result at `3729d1e`*).
 
 ### 1.1 Two cases PR #170 added: one fails on all four platforms, one only on Windows
 
@@ -751,6 +766,20 @@ behind this step, gets the `if: ${{ always() }}` its CMake twin already had
 (`:397-398`): a skipped smoke is no evidence either way, and at `7254497` the scheme
 fix was confirmed for one prefix and unverified for the other.
 
+*At `3729d1e` all three ran and passed* (run `46856498662`, job `143374331831`;
+all 21 steps of the job succeeded). The two-stage claim therefore passed on its
+first run, the extracted Weston script reproduced the pass its inline body had
+produced once at `6872e35`, and both prefix smokes reported from one commit — which
+is what making 17 unconditional was for. One caveat belongs beside that, because it
+is the same defect on the other branch: a pass here publishes nothing. This step's
+five notice sites (`debian-build.yml:271-275`) and the Weston script's five
+(`tools/desktop_wayland_smoke.sh:49-53`) all sit inside the dump each prints when it
+refuses, and `tools/run_cargo_ci.py` annotates only a nonzero exit, so the run's only
+five `.deb` notices came from step 13's vault-lifecycle script. Nothing in the
+annotations says whether the window the claim accepted carried a `_NET_WM_PID` at
+all, or which of the three Wayland requests arrived first — the two facts these
+restructurings were built to surface.
+
 ---
 
 ## 2. Features that need code
@@ -889,17 +918,59 @@ turns on — was dropped twice; the probe now skips byte-identical
 `target/**/build/<crate>-<hash>/out/` twins and folds the three resolved versions
 into a single notice, which is what the run at `3729d1e` tests.
 
-*Development, still open:* run the release check against a user-build image
-(`google_apis_playstore`, `ro.debuggable=0`) at least once, so that "no socket" is
-observed on a device that does not hand one to every WebView host. Until then the
-artifact-side refusal in the build step is what protects the shipped library, and the
-device-side check is what protects against this build being the only process on the
-device that asked.
+*What the first run of both fixes said* (`3729d1e`, run `46856498629`, job
+`143374331969`): step 16 passed publishing **nine notices, one under the
+ten-per-step cap**, so the folded `resolved wry 0.58.2, tauri-runtime-wry 2.13.0,
+tauri 2.13.0` line appeared for the first time in three runs, and all six digest
+notices read `no setWebContentsDebuggingEnabled` — x86_64 `94c1364a0d34111e` at
+44755472 bytes and arm64 `d67384edfb44f265` at 44059376, each identical across the
+built tree, the packaged jniLibs and the APK entry - so the step charged nothing to
+the artifact. Step 23 then **passed on the new branch**: the image had a foreign
+row, the check reported it instead of refusing, and the job went green.
+
+*Development, still open:* two things. Run the release check against a user-build
+image (`google_apis_playstore`, `ro.debuggable=0`) at least once, so that "no
+socket" is observed on a device that does not hand one to every WebView host;
+until then the artifact-side refusal in the build step is what protects the
+shipped library, and the device-side check is what protects against this build
+being the only process on the device that asked. And give the check one notice on
+success: it has **no `::notice::` site at all**, and `tools/run_cargo_ci.py`
+annotates only a nonzero exit, so the passing run published nothing about how many
+foreign rows were live, which process held them, what `ro.debuggable` said, or
+whether the control row at 47821 appeared — all of that is in a job log this
+environment cannot read. A check that names its cause when it fails and says
+nothing when it passes cannot be audited from its annotations, which is the
+standard the rest of this section holds itself to.
 
 *Cannot prove here:* no toolchain, no adb and no emulator in this workspace, so no
 image can be booted and no library can be inspected directly. What §1.4 quotes is
 quoted from the run's own annotations.
 
+
+### P2 — the shipped artifact is not the same bytes twice, and that is now measurable
+
+The repository commits no `Cargo.lock` and the frontend bundle carries a
+minute-precision build stamp, so no two builds of one commit could be compared. At
+`3729d1e` that stopped being an argument and became a number: the compare between
+`6872e35` and `3729d1e` lists eight files — two workflows, two tools, two test
+modules and two documents — and nothing under `crates/` or `ui/`, yet the two
+Android libraries are 44755472 and 44059376 bytes against 44755240 and 44059168,
+**232 and 208 bytes larger**, with the same three resolved versions reported both
+times (`wry 0.58.2`, `tauri-runtime-wry 2.13.0`, `tauri 2.13.0`). The stamp cannot
+explain a size delta, because `buildStamp()` (`ui/scripts/build.mjs:15-24`) writes a
+fixed-width `VYYYY-MM-DD-HH-MM`. So something below the three versions the probe
+reports moved — a crate in the rest of a graph the Windows log at `9d2c62f` counted
+at 635 packages, or the toolchain, or the cache state — and no annotation in the run
+can say which.
+
+*Development:* commit a `Cargo.lock` and build with `--locked`, and export
+`SOURCE_DATE_EPOCH` in the two build steps. The second is one exported variable and
+the stamp already honours it, with one trap worth writing down where somebody will
+meet it: `buildStamp()` tests only `configured === undefined` and then throws on
+anything that is not a positive whole number of seconds, so exporting an empty
+string fails the frontend build rather than falling back to the clock. *Cannot prove
+here:* with no toolchain no lock file can be generated and no build can be repeated
+in this workspace, so what the two runs supplied is the measurement, not the fix.
 
 ### P2 — three parallel implementations of features that ship elsewhere
 
@@ -984,10 +1055,12 @@ artifact to upgrade from, or record that upgrade testing is impossible by choice
 — and if it is published, note that the build is not reproducible today, so two
 packages of one commit do not compare byte for byte (chunk 3's *Still open*).
 
-(The run at `3729d1e`, which is the first to exercise the extracted
-`tools/desktop_wayland_smoke.sh` and the two-stage window claim, was still
-building when this paragraph was written; its verdict is recorded in the chunk
-file's run table.)
+The run at `3729d1e` — the first to exercise the extracted
+`tools/desktop_wayland_smoke.sh` and the two-stage window claim — repeated it:
+**all 21 steps succeeded again**, so the job is green on two consecutive commits
+and the four steps that had never reported a verdict have now each reported one
+twice. That is the last thing this row needed from CI; what it still needs is a
+published artifact.
 
 ### P2 — Android sharing **(ledger: `platform.android-share`)**
 
