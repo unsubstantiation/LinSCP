@@ -948,6 +948,20 @@ ledger row, and it is the one place where "only if newer" can still transfer a
 file it could not compare. *Unverified:* no toolchain here, so the four sites and
 their cases have been compiled and run only by CI.
 
+*After the audit refresh (`0f42bca`):* the upload site is now executed rather
+than read. `ascii_upload_with_newer_only_reaches_the_remote_site` (in
+`mod transfer_safety_tests`) drives `upload_staged_or_binary_file` against a new
+`StatOnlySession` double — `stat` answers from a preset, the other fourteen
+required trait methods panic — through both an unreadable remote timestamp
+(refusal, naming the leaf and the protocol's reason) and a destination newer
+than the source (skip, with the double's `upload` panicking if a byte moves).
+The download site's arm (`:1350`) stays a reading of the source: it sits inline
+inside `execute_task`, so reaching it would mean building the queue's task
+harness rather than writing a case. The Windows-arm bet this entry's split case
+repeated is confirmed six times over: every Windows run from `ff34541` through
+`27f5bfa` (46826014746, 46837217422, 46847072265, 46856498685, 46866201497,
+46872928580) ran the workspace suite that contains it.
+
 ### P1 — a shipped conflict pre-flight with no production caller **(decision)**
 
 `check_local_conflicts_and_overlap` (`queue.rs:1678`) and its `LocalConflictError`
@@ -1183,16 +1197,16 @@ product: either push is worth wiring (and then both channels need a receiver, an
 `RecvError::Lagged` has to be handled and said, which the same comment names), or
 both senders and their documentation should go.
 
-### P3 — the ledger cannot cite 241 of this repository's Rust cases **(tooling)**
+### P3 — the ledger cannot cite 242 of this repository's Rust cases **(tooling)**
 
-739 Rust test attributes live in 88 files — the count
+740 Rust test attributes live in 88 files — the count
 `tools/check_ci_test_execution.py:46`'s own regex produces. 498 of them are in
 the 37 files a ledger row can cite, because `CASE_SOURCES` in
-`tools/check_upstream_parity.py` maps 71 suite keys to specific paths; **241
-cases in 51 files have no key at all**, including `queue.rs` (20),
+`tools/check_upstream_parity.py` maps 71 suite keys to specific paths; **242
+cases in 51 files have no key at all**, including `queue.rs` (21),
 `terminal.rs` (5), `vault_material.rs` (4) and `crates/linscp-proto/src/s3.rs`
 (7). By crate the uncitable cases are: proto 73, engine 70, platform 35, service
-33, crypto 14, tauri 7, i18n 6, types 3. Those cases run in CI and cannot appear
+34, crypto 14, tauri 7, i18n 6, types 3. Those cases run in CI and cannot appear
 in a row's `checks`, so they are recorded in `notes` prose instead — which means
 the ledger understates real coverage, and a reader cannot tell a row with no
 cited case from a row with an uncitable one. *Development:* add suite keys for

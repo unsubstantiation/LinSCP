@@ -89,11 +89,13 @@ transfers, and a source timestamp of zero still transfers; and the classificatio
 cases run on every platform, the site case being split into two arms because a
 POSIX platform and Windows fail a stat for different reasons.
 
-**Cannot prove:** The refusal at the two remote sites (the ASCII upload and the
-ASCII download) has no case, because provoking it needs a session double and the
-queue's test module has none — the doubles live in the service crate's. What is
-covered is the classification the three OS sites share with them, and the wiring
-at each of the three sites is a reading of the source rather than a run.
+**Cannot prove:** The ASCII download site's wiring still has no case: its check
+sits inline inside `execute_task`, so reaching it means building a
+`QueuedTransferTask` and the queue around it — a harness, not a case. The ASCII
+upload site's wiring now runs: `ascii_upload_with_newer_only_reaches_the_remote_site`
+drives it against `StatOnlySession`, a double this module added whose `stat`
+answers from a preset and whose other required methods panic. What remains a
+reading of the source is one match arm, not two.
 
 **Progress:** Implemented on this branch in `crates/linscp-service/src/queue.rs`
 alone. One verdict type (`NewerCheck`) and four readers (`newer_only_source`,
@@ -106,10 +108,11 @@ both because they are not a check that failed: a path that is not there, so a
 first copy into an empty folder still works and a missing source still fails on
 the copy's own wording, and a timestamp of zero, which is what an FTP server
 without `MDTM`, an S3 prefix and a filesystem that will not date a file all
-answer. Four cases run on any one platform — the refusal, the skip that still
-happens, the shapes that still transfer, and the local copy's own site, which has
-a Windows arm and a non-Windows arm — and no ledger suite can cite them, because
-`CASE_SOURCES` has no key for `queue.rs`. Not compiled. The Windows arm repeats
+answer. Five cases run on any one platform — the refusal, the skip that still
+happens, the shapes that still transfer, the local copy's own site, which has a
+Windows arm and a non-Windows arm, and the upload site end to end against a
+session double — and no ledger suite can cite them, because `CASE_SOURCES` has
+no key for `queue.rs`. Not compiled. The Windows arm repeats
 the bet PR #171's destination-guard case made — that Windows answers an invalid
 name with something other than `NotFound` — which the green Windows run at
 `656179b` confirmed for that case and cannot confirm for this one. The three rows
@@ -134,6 +137,19 @@ were already annotated — so nothing depends on which of them a given rustc
 chooses to name. The generic parameter itself stays: production passes the
 `ProtoError` that `RemoteSession::stat` returns, and the bound is what lets the
 classifier format a reason out of any protocol's error type.
+
+*After the audit refresh (`0f42bca`).* Two of this chunk's open ends closed
+without touching production code. The Windows arm's bet — that Windows answers
+an invalid name with something other than `NotFound` — is now confirmed six
+times over, by every Windows run from `ff34541` through `27f5bfa`
+(46826014746, 46837217422, 46847072265, 46856498685, 46866201497,
+46872928580), each of which ran the workspace suite containing the split site
+case. And the upload site's wiring is executed rather than read:
+`ascii_upload_with_newer_only_reaches_the_remote_site` and its `StatOnlySession`
+double drive `upload_staged_or_binary_file` through the refusal and the skip,
+with every other required trait method panicking so a leaked transfer fails the
+case instead of transferring. The download site's arm stays a reading of
+`execute_task`, for the reason the *Cannot prove* paragraph gives.
 
 ---
 
@@ -698,12 +714,12 @@ branch fixes.
 
 ## Chunk 5 — Let the ledger cite what actually runs
 
-**Why:** 241 of the tree's 739 Rust test attributes sit in files no ledger row can
+**Why:** 242 of the tree's 740 Rust test attributes sit in files no ledger row can
 cite, because `CASE_SOURCES` maps 71 suite keys to specific paths and 51 test
-files have no key — including `queue.rs` (20), `terminal.rs` (5),
+files have no key — including `queue.rs` (21), `terminal.rs` (5),
 `vault_material.rs` (4) and `linscp-proto/src/s3.rs` (7), which is where the last
 three chunks' cases landed; by crate the uncitable cases are proto 73, engine 70,
-platform 35, service 33, crypto 14, tauri 7, i18n 6, types 3. Fourteen citations
+platform 35, service 34, crypto 14, tauri 7, i18n 6, types 3. Fourteen citations
 point at suites the ledger itself flags as not runnable on all three platforms, and
 two entries cite nothing else (§2, P3). Every one of those cases is therefore
 recorded in prose, and a reader cannot distinguish a row with no evidence from a
@@ -905,7 +921,7 @@ better fails a case; the other three are `Scope decision`, `Optional parity` and
 | D3 | The release-socket finding rests on images with `ro.debuggable=1`; the device-side branch passed once at `3729d1e`, but on such an image, and no run has observed it on a user build | chunk 3's *Still open*; audit §2 | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` |
 | D4 | Nine public functions in four `#![allow(dead_code)]` modules have no caller, three of them second implementations of shipping features, and `tabs.rs:158` panics on a vault answer that is not 32 bytes | chunk 4; audit §2 | each is deleted, wired or documented, and the four crate-level allows are narrowed so dead code warns again |
 | D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer |
-| D6 | 241 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has |
+| D6 | 242 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has |
 | D7 | `crates/linscp-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 | one constant per refusal |
 | D8 | Two broadcast channels exist and neither has a receiver: the queue's is dropped at `lib.rs:321` (so `queue.rs:1021`'s `receiver_count() > 0` guard skips building progress events) and `event_sender`'s at `lib.rs:4772`; wiring one does not fix the other, and the page polls instead | audit §2, P3 | both get a receiver and `RecvError::Lagged` is handled and said, or both senders and their documentation go |
 | D10 | Three checks pass silently: `tools/android_release_launch_check.sh` has no `::notice::` site at all, and the five sites in `tools/desktop_wayland_smoke.sh:49-53` and the five in `debian-build.yml:271-275` sit inside the dump each prints when it refuses, while `tools/run_cargo_ci.py` annotates only a nonzero exit — so a green run publishes nothing about what any of them saw | chunk 3's *Still open*; audit §1.6 and §2 | each of the three emits one notice on success saying what it decided, inside the ten-per-step budget a passing step leaves almost entirely free |

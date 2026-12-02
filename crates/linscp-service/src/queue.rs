@@ -3584,4 +3584,135 @@ mod transfer_safety_tests {
         assert_eq!(std::fs::read(&source).unwrap(), b"payload");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Chunk 1 left the wiring at the two remote sites as a reading of the
+    /// source, because reaching them needs a session double and this module
+    /// had none. The upload site decides its newer check from `stat` alone, so
+    /// the smallest honest double does reach it: `stat` answers from a preset
+    /// and every other method panics, which turns "the case touched something
+    /// it should not" into a test failure rather than a transfer.
+    struct StatOnlySession {
+        stat: Mutex<Result<Option<linscp_types::FileEntry>, String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl RemoteSession for StatOnlySession {
+        fn scheme(&self) -> ProtocolScheme {
+            ProtocolScheme::Ftp
+        }
+        async fn pwd(&self) -> Result<String, linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not ask a session for its directory")
+        }
+        async fn stat(&self, _remote_path: &str) -> Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> {
+            self.stat.lock().expect("m").clone().map_err(linscp_proto::ProtoError::Transport)
+        }
+        async fn list_dir(&self, _remote_path: &str) -> Result<Vec<linscp_types::FileEntry>, linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not list a directory")
+        }
+        async fn mkdir(&self, _remote_path: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not create a directory")
+        }
+        async fn remove_file(&self, _remote_path: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not remove a file")
+        }
+        async fn remove_dir(&self, _remote_path: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not remove a directory")
+        }
+        async fn rename(&self, _from: &str, _to: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not rename")
+        }
+        async fn copy_file(&self, _from: &str, _to: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not copy")
+        }
+        async fn symlink(&self, _target: &str, _link_path: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not symlink")
+        }
+        async fn chmod(&self, _remote_path: &str, _mode: u32) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not chmod")
+        }
+        async fn set_mtime(&self, _remote_path: &str, _mtime: i64) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not set a timestamp")
+        }
+        async fn checksum(&self, _algorithm: &str, _remote_path: &str) -> Result<String, linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not checksum")
+        }
+        async fn download(
+            &self,
+            _remote_path: &str,
+            _opts: linscp_proto::TransferRequest,
+            _sink: &mut (dyn tokio::io::AsyncWrite + Unpin + Send),
+            _progress: Option<&ProgressCallback>,
+        ) -> Result<u64, linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not download")
+        }
+        async fn upload(
+            &self,
+            _remote_path: &str,
+            _opts: linscp_proto::TransferRequest,
+            _source: &mut (dyn tokio::io::AsyncRead + Unpin + Send),
+            _total_size: Option<u64>,
+            _progress: Option<&ProgressCallback>,
+        ) -> Result<u64, linscp_proto::ProtoError> {
+            panic!("a skipped or refused upload still uploaded")
+        }
+    }
+
+    /// The upload site's newer check, end to end: a control connection the
+    /// protocol cannot read a remote timestamp through is not an answer, so
+    /// the site refuses and names the leaf and the protocol's reason; and the
+    /// same wiring still filters, skipping a destination at least as new as
+    /// the source without asking the session for a single byte — the double's
+    /// `upload` panics if that skip ever leaks into a transfer.
+    #[test]
+    fn ascii_upload_with_newer_only_reaches_the_remote_site() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("notes.txt");
+        std::fs::write(&source, b"payload\n").unwrap();
+        let flags = TransferFlags {
+            newer_only: true,
+            transfer_mode: TransferMode::Ascii,
+            ..Default::default()
+        };
+        let mut logger = SessionLogger::open(None, 0, false, None, None, false, "newer-only").unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let session = StatOnlySession {
+            stat: Mutex::new(Err(
+                "FTP control connection is unusable after an interrupted transfer; reconnect."
+                    .to_string(),
+            )),
+        };
+        let error = runtime
+            .block_on(upload_staged_or_binary_file(
+                &session,
+                &source,
+                "/remote/notes.txt",
+                &flags,
+                &mut logger,
+                None,
+            ))
+            .expect_err("an unreadable remote timestamp transferred instead of refusing");
+        assert!(
+            error.contains("Cannot check whether 'notes.txt' is newer than its destination"),
+            "{error}"
+        );
+        assert!(error.contains("reconnect"), "{error}");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let session = StatOnlySession {
+            stat: Mutex::new(Ok(Some(remote_entry(now + 60, false)))),
+        };
+        let skipped = runtime
+            .block_on(upload_staged_or_binary_file(
+                &session,
+                &source,
+                "/remote/notes.txt",
+                &flags,
+                &mut logger,
+                None,
+            ))
+            .expect("a destination newer than the source did not answer at all");
+        assert!(!skipped, "an up-to-date destination transferred anyway");
+    }
 }
