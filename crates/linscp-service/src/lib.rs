@@ -1166,7 +1166,7 @@ impl CommanderService {
             }
         }
         if spec.session.hostkey.trim() == "*" || spec.session.tunnel.as_ref().is_some_and(|t| t.hostkey.trim() == "*") {
-            return api_error(400, "Wildcard SSH host keys are not supported");
+            return api_error(400, WILDCARD_SSH_HOST_KEYS_UNSUPPORTED);
         }
         if let Some(object) = clean.as_object_mut() {
             for key in ["proxy_password", "passphrase", "key_passphrase", "password", "tunnel_password", "tunnel_passphrase", "clear_key_passphrase", "keep_password", "keep_key_passphrase", "keep_tunnel_password", "keep_tunnel_passphrase"] { object.remove(key); }
@@ -1935,7 +1935,7 @@ impl CommanderService {
         // user excluded, so the move keeps refusing it.
         let mask = body.get("filemask").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !mask.is_empty() && move_item {
-            return api_error(400, "File masks are not supported for remote moves.");
+            return api_error(400, FILE_MASKS_UNSUPPORTED_FOR_MOVES);
         }
         let directory = body.get("directory").and_then(Value::as_str).unwrap_or("");
         if !directory.starts_with('/') || directory.contains("//") || directory.chars().any(char::is_control) || directory.contains('\\') || directory.split('/').any(|part| part == "." || part == "..") {
@@ -2244,7 +2244,7 @@ impl CommanderService {
         };
         let resume = body.get("resume").and_then(Value::as_bool).unwrap_or(false);
         if resume && is_saf_path(&local_dest.to_string_lossy()) {
-            return api_error(400, "Verified resume is not supported for granted folders.");
+            return api_error(400, VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS);
         }
         if resume && exists {
             return api_error(400, "Verified resume requires a new local destination; choose another name or start a fresh download.");
@@ -5502,7 +5502,7 @@ impl CommanderService {
             };
             let mask_raw = body.get("filemask").and_then(Value::as_str).unwrap_or("").trim();
             if !mask_raw.is_empty() && move_item {
-                return api_error(400, "File masks are not supported for moves.");
+                return api_error(400, FILE_MASKS_UNSUPPORTED_FOR_MOVES);
             }
             let parsed_mask = if mask_raw.is_empty() {
                 if !move_item {
@@ -5660,7 +5660,7 @@ impl CommanderService {
                 return api_error(400, "Moving from an Android granted folder to a remote session is unsupported; copy the file and delete it manually after verifying it.");
             }
             if (resume || append) && is_dir { return api_error(400, "Resume and append are supported only for individual files."); }
-            if (resume || append) && is_saf_path(&local.to_string_lossy()) { return api_error(400, "Verified resume is not supported for granted folders; append is also unsupported."); }
+            if (resume || append) && is_saf_path(&local.to_string_lossy()) { return api_error(400, VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS); }
             if move_item && !tab.is_local && is_dir { return api_error(400, "Remote directory moves are not supported."); }
             if is_dir && !move_item {
                 let scheme = session.as_ref().map(|s| s.scheme());
@@ -9264,7 +9264,7 @@ impl CommanderService {
             }
             let leaf = parsed.leaf_name();
             if leaf != leaf.trim() {
-                return Err("Dropped names with leading or trailing whitespace are not supported.".to_string());
+                return Err(DROPPED_NAMES_WITH_WHITESPACE_UNSUPPORTED.to_string());
             }
             return Ok((parsed.parent_uri(), leaf));
         }
@@ -9277,7 +9277,7 @@ impl CommanderService {
         // Transfer name validation currently normalizes surrounding whitespace.
         // Reject rather than silently copying/uploading under a different name.
         if leaf != leaf.trim() {
-            return Err("Dropped names with leading or trailing whitespace are not supported.".to_string());
+            return Err(DROPPED_NAMES_WITH_WHITESPACE_UNSUPPORTED.to_string());
         }
         let parent = path
             .parent()
@@ -12022,6 +12022,26 @@ fn open_key_session_backup(
 
 // Reserved label prefix for standalone private keys; the source ID makes
 // labels unique, while the suffix preserves the user-visible key name.
+// One wording per refusal. Each of these answers existed as two spellings, or as
+// one spelling written out in two modules, so a test or a translation that matched
+// one of them missed the other and a reader could not tell whether two messages
+// were one decision. The punctuation is settled here and every site uses the
+// constant. Two of them stay separate on purpose: the granted-folder resume
+// refusal has a short form for an endpoint that offers `resume` alone and a long
+// form for the two sites that also take `append`, and the file-mask refusal is one
+// sentence shared by the remote endpoint and the queue, because both refuse a mask
+// on a move and the queue's moves are not only remote ones.
+pub(crate) const WILDCARD_SSH_HOST_KEYS_UNSUPPORTED: &str =
+    "Wildcard SSH host keys are not supported.";
+pub(crate) const FILE_MASKS_UNSUPPORTED_FOR_MOVES: &str =
+    "File masks are not supported for moves.";
+pub(crate) const VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS: &str =
+    "Verified resume is not supported for granted folders.";
+pub(crate) const VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS: &str =
+    "Verified resume is not supported for granted folders; append is also unsupported.";
+pub(crate) const DROPPED_NAMES_WITH_WHITESPACE_UNSUPPORTED: &str =
+    "Dropped names with leading or trailing whitespace are not supported.";
+
 const OFFLINEOTP_VAULT_KEY_PREFIX: &str = "LinSCP vault key v1:";
 const OFFLINEOTP_SESSION_JSON: &str = "linscp_session_json";
 const LOCAL_VAULT_KEY_PREFIX: &str = "vaultkey://";
@@ -13354,7 +13374,7 @@ fn validate_imported_site(site: &StoredSite) -> Result<(), String> {
     if site.hostkey.as_deref().is_some_and(|hk| hk.trim() == "*")
         || site.tunnel.hostkey.trim() == "*"
     {
-        return Err("Wildcard SSH host keys are not supported.".to_string());
+        return Err(WILDCARD_SSH_HOST_KEYS_UNSUPPORTED.to_string());
     }
     for (key, value) in &site.extra_fields {
         if key.is_empty() || key.len() > 128

@@ -70,7 +70,8 @@ to today's tree. §2 is not that kind of record — it is the work list — so e
 its items now carries a status (**landed**, **open** or **unverified**) and its
 numbers are re-derived from this tree rather than carried over from the base
 commit: 740 Rust test attributes in 88 files with 221 of them uncitable by a
-ledger row, 20 refusal literals for 17 distinct sentences, and the ledger's own
+ledger row, 20 refusal literals for 17 distinct sentences whose four duplicate
+groups are now five constants, and the ledger's own
 47 non-verified capability rows. Every gate passes here — `check_upstream_parity`,
 `check_ci_test_execution` ("All 9 crates with tests have a Debian step of their
 own (740 test attributes)"), `check_repo_hygiene`, `check_shared_frontend`,
@@ -1320,20 +1321,57 @@ out-of-scope `automation.*` entries in the chunk file's index group C.
 operations — 17 in `lib.rs`, 2 in `queue.rs`, 1 in `tabs.rs` — of which 18 are
 byte-distinct and **17 are distinct sentences** once case and a trailing period
 are ignored. The count excludes three literals that are not refusals: two test
-assertions (`lib.rs:23542`, `lib.rs:14568`) and `monitor.rs:633`, which parses a
+assertions (`lib.rs:23562`, `lib.rs:14588`) and `monitor.rs:633`, which parses a
 *server's* `not supported` value out of a monitor reply. An earlier reading of
 this row reported 21 strings and 19 sentences, and its "appears three times"
 counted one of those assertions as a refusal.
 
 | Sentence | Sites | How they differ |
 | --- | --- | --- |
-| "Wildcard SSH host keys are not supported" | `lib.rs:1169`, `lib.rs:13357` | one is `api_error(400, …)` with no period, the other `Err(…)` with one |
-| "Verified resume is not supported for granted folders; append is also unsupported." | `lib.rs:5663`, `queue.rs:1289` | byte-identical, in two modules; a shorter sibling without the append clause is at `lib.rs:2247` |
+| "Wildcard SSH host keys are not supported" | `lib.rs:1169`, `lib.rs:13377` | one is `api_error(400, …)` with no period, the other `Err(…)` with one |
+| "Verified resume is not supported for granted folders; append is also unsupported." | `lib.rs:5663`, `queue.rs:1285` | byte-identical, in two modules; a shorter sibling without the append clause is at `lib.rs:2247` |
 | "Dropped names with leading or trailing whitespace are not supported." | `lib.rs:9267`, `lib.rs:9280` | byte-identical, thirteen lines apart |
-| "File masks are not supported for remote moves." / "File masks are not supported for moves." | `lib.rs` | the same refusal worded two ways, which no period rule catches |
+| "File masks are not supported for remote moves." / "File masks are not supported for moves." | `lib.rs:1938`, `lib.rs:5505` | the same refusal worded two ways, which no period rule catches |
 
 Users see the same refusal worded two ways, and a case or a translation that
-matches one spelling misses the other. *Development:* one constant per refusal.
+matches one spelling misses the other.
+
+**The four groups above are settled on this branch** into five `pub(crate)`
+constants at `lib.rs:12025-12043`, used at the nine sites those rows name, so
+each distinct refusal now exists once and every site agrees byte for byte. Two
+groups turned out to be two refusals rather than one wording written twice, and
+the constants keep them apart on purpose:
+
+- The granted-folder resume refusal's **short** form sits in
+  `s3_version_download_async` (`lib.rs:2247`), which reads `resume` and has no
+  `append` to refuse, while the **long** form sits in `queue_transfer_async`
+  (`lib.rs:5663`) and in the queue worker's `execute_task` (`queue.rs:1285`),
+  both of which test `resume || append`. Collapsing them would have either named
+  an option the first endpoint does not take or dropped the append clause where
+  append is what was asked for. The long form is now one constant shared by the
+  two modules, which is the duplication that was real.
+- The file-mask refusal is **one** sentence shared by `remote_transfer_async`
+  (`lib.rs:1938`) and `queue_transfer_async` (`lib.rs:5505`): both refuse a mask
+  on a move, and the queue's moves are not only remote ones, so the general
+  wording is the true one at both and the remote endpoint's narrower spelling is
+  what changed.
+
+The done-when's second clause is **vacuous for these four**: none of the four
+sentences appears in any of the four locale files (`locales/de.json`, `en.json`,
+`es.json`, `fr.json`), which do carry other refusals such as "Directories are not
+supported without recursive mode." These four are returned as API error text and
+never enter the translation layer, so there is no per-spelling locale entry to
+collapse. Nothing asserts them either — no test, page or locale file quotes the
+two strings whose text changed, which is why the settlement was safe and also why
+nothing yet pins it.
+
+*Development, still open:* the crate's other refusal wording. A broad pattern
+(`api_error(…)` or `Err(…)` whose text says not supported, unsupported, cannot or
+not available) finds **49 literals** in the three files this row counts — 42 in
+`lib.rs`, 6 in `queue.rs`, 1 in `tabs.rs` — of which the 20 above are the
+"unsupported operation" subset; one constant per refusal across all of them is a
+larger job than these four groups, and a test that fails a second spelling of any
+of them does not exist yet.
 
 ---
 

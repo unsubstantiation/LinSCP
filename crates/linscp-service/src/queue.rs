@@ -1282,7 +1282,7 @@ impl QueueManager {
                     let leaf = remote_path.rsplit('/').next().unwrap_or(remote_path);
                     let ascii_conv = wants_ascii_conversion(f.transfer_mode, leaf);
                     let transferred = if saf_dest {
-                        if f.resume || f.append { return Err("Verified resume is not supported for granted folders; append is also unsupported.".to_string()); }
+                        if f.resume || f.append { return Err(crate::VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS.to_string()); }
                         if f.newer_only {
                             // Permissive on a refused read, and it stays that way
                             // for the reason `destination_state`'s granted-folder
