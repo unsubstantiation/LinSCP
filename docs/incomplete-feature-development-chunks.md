@@ -63,8 +63,8 @@ P1 item.
 
 **Work:** Give the filter the doctrine the destination guards already have —
 a check that could not be made is not an answer, and proceeding on it applies a
-policy nobody was able to evaluate — by adding one verdict type and two
-classifiers beside `destination_state`, and routing three of the four sites
+policy nobody was able to evaluate — by adding a side type, a verdict type and
+four readers beside `destination_state`, and routing three of the four sites
 through them. The fourth, the granted-folder download, keeps its permissive
 reading and says why at the site, because a bridge that answers a missing
 document and an unreadable one identically cannot support a refusal without
@@ -75,8 +75,9 @@ be compared, naming the file and the operating system's reason; the granted-fold
 site still transfers and carries the contract in a comment; the ordinary
 behaviour is unchanged and covered — a destination that is up to date is still
 skipped, one that is missing still transfers, a directory destination still
-transfers, and a source timestamp of zero still transfers; and the cases run on
-every platform rather than depending on a POSIX error number.
+transfers, and a source timestamp of zero still transfers; and the classification
+cases run on every platform, the site case being split into two arms because a
+POSIX platform and Windows fail a stat for different reasons.
 
 **Cannot prove:** The refusal at the two remote sites (the ASCII upload and the
 ASCII download) has no case, because provoking it needs a session double and the
@@ -98,12 +99,13 @@ without `MDTM`, an S3 prefix and a filesystem that will not date a file all
 answer. Four cases run on any one platform — the refusal, the skip that still
 happens, the shapes that still transfer, and the local copy's own site, which has
 a Windows arm and a non-Windows arm — and no ledger suite can cite them, because
-`CASE_SOURCES` has no key for `queue.rs`. Not compiled: the Windows arm repeats
-the bet PR #171's destination-guard case made, that Windows answers an invalid
-name with something other than `NotFound`, and the three rows whose notes this
-touches (`gui.local-to-local`, `transfer.ascii-automatic`,
-`platform.android-saf-session-transfers`) say so in prose rather than in
-`checks`.
+`CASE_SOURCES` has no key for `queue.rs`. Not compiled. The Windows arm repeats
+the bet PR #171's destination-guard case made — that Windows answers an invalid
+name with something other than `NotFound` — which the green Windows run at
+`656179b` confirmed for that case and cannot confirm for this one. The three rows
+whose notes this touches (`gui.local-to-local`, `transfer.ascii-automatic`,
+`platform.android-saf-session-transfers`) record all of it in prose rather than
+in `checks`, since no suite can cite a case that lives in `queue.rs`.
 
 ---
 
