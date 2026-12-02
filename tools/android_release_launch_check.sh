@@ -15,6 +15,15 @@ if [[ ! -f "$apk" ]]; then
   echo "Missing $apk; run tools/verify_android_apk.py --build-type release first" >&2
   exit 1
 fi
+# Record identity and environment on every attempt, including early failures.
+echo "::notice title=Release APK identity::sha256 $(sha256sum "$apk" | cut -d' ' -f1)"
+ro_debuggable=$(adb shell getprop ro.debuggable 2>/dev/null | tr -d '\r' || true)
+echo "::notice title=Release device::ro.debuggable ${ro_debuggable:-unreadable}; fingerprint $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
+adb shell dumpsys webviewupdate || true
+if [[ ${LINSCP_REQUIRE_USER_BUILD:-0} == 1 && $ro_debuggable != 0 ]]; then
+  echo "::error title=Release user-image check::expected ro.debuggable=0, got ${ro_debuggable:-unreadable}; refusing an invalid test environment" >&2
+  exit 1
+fi
 # Android refuses to replace an install whose signing key changed, and the debug
 # APK the smoke test used is signed with the development key.
 adb uninstall "$application" >/dev/null 2>&1 || true
@@ -196,17 +205,13 @@ if [[ $found_socket == 1 ]]; then
   fi
   echo "  the row went when $application (pid $pid) was force-stopped, so the release" >&2
   echo "  process itself opened it: this is the app, not a leftover from the smoke" >&2
-  # "This process opened it" is not "this artifact asked for it", and at 7254497
-  # the check treated the first as the second. On an image whose ro.debuggable is
-  # 1 a process that hosts a WebView gets such a socket whether its own code
-  # asked or not, so another live process holding one makes this row a fact about
-  # the image. The question that decides anything about the artifact - can the
-  # library it ships even make this call? - is answered where the library is: the
-  # Android build step scans every .so it packages for
-  # setWebContentsDebuggingEnabled and refuses the build when a release one
-  # carries it, because the string is present exactly when wry's call is compiled
-  # in. This script reports the device; it no longer convicts the build for it.
-  if [[ $foreign_sockets -gt 0 ]]; then
+  # Process attribution does not establish artifact-only causation. Keep the
+  # existing confounded-image report only on a debuggable image with a foreign
+  # row; never excuse a user-image socket because another process has one.
+  # The independent user-build job drives this exact APK even if this check
+  # refuses. The static native-library scan is complementary, not a proof
+  # that no Java/plugin/provider path can enable debugging.
+  if [[ $foreign_sockets -gt 0 && $ro_debuggable == 1 ]]; then
     echo "::notice title=Release launch check::the release process's socket row died with it, but $foreign_sockets other live process(es) hold the same kind of row (first $foreign_first, ro.debuggable ${ro_debuggable:-unreadable}): reported as the image's, not charged to this build" >&2
     echo "  $foreign_sockets other live process(es) on this device expose the same kind of" >&2
     echo "  row, the first being $foreign_first, with ro.debuggable ${ro_debuggable:-unreadable}:" >&2
@@ -215,10 +220,10 @@ if [[ $found_socket == 1 ]]; then
     echo "  shipped library can ask is decided by the build step's scan of the .so." >&2
     socket_verdict=", and the WebView socket this image gives every host was reported rather than charged to this build"
   else
-    echo "  no other live process on this device has such a row, so nothing but this" >&2
-    echo "  build explains it, and a signed release build must not be inspectable by" >&2
-    echo "  whatever can reach the device" >&2
-    echo "::notice title=Release launch check::refused: the release process opened a listening WebView DevTools socket and no other live process holds one (ro.debuggable ${ro_debuggable:-unreadable}), so nothing but this build explains it" >&2
+    echo "  a process-owned socket is not acceptable evidence of a secure release." >&2
+    echo "  No inference that only the artifact caused it is justified by the" >&2
+    echo "  absence of a foreign row; compare the same APK on a user image." >&2
+    echo "::notice title=Release launch check::refused: release-process WebView socket; foreign rows $foreign_sockets, ro.debuggable ${ro_debuggable:-unreadable}; artifact-only cause remains unproven on a debuggable image" >&2
     exit 1
   fi
 fi
