@@ -4,6 +4,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import android_emulator_ci
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -102,16 +108,75 @@ exit 0
         self.assertIn('always() && !cancelled()', job)
         self.assertIn("needs.build.outputs.release-artifact-id != ''", job)
         self.assertIn('artifact-ids: ${{ needs.build.outputs.release-artifact-id }}', job)
-        self.assertIn('LINSCP_REQUIRE_USER_BUILD=1 run_with_retry', job)
+        self.assertIn('python3 tools/android_emulator_ci.py user-release', job)
         self.assertIn('target: google_apis_playstore', job)
         self.assertIn('release-artifact-id: ${{ steps.release-apk.outputs.artifact-id }}', workflow)
         self.assertIn('id: release-apk', workflow)
         self.assertNotIn('tauri -- android build', job)
 
-    def test_nested_smoke_stops_at_first_failure(self):
+    def test_action_inputs_execute_as_independent_sh_commands(self):
+        # reactivecircus runs each nonempty input line as /bin/sh -c, NOT one
+        # multiline shell program. A function/continued quote must fail here.
         workflow = (ROOT / '.github/workflows/android-build.yml').read_text()
-        self.assertEqual(workflow.count('"Android emulator smoke" bash -ec'), 2)
-        self.assertNotIn('"Android emulator smoke" bash -c ', workflow)
+        blocks = re.findall(r'          script: \|\n((?:            .*\n|\n)*)', workflow)
+        self.assertEqual(len(blocks), 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            python = root / 'python3'
+            python.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$COMMAND_LOG"\n')
+            python.chmod(0o755)
+            log = root / 'commands'
+            for block in blocks:
+                for line in block.splitlines():
+                    if not line.strip():
+                        continue
+                    result = subprocess.run(['/bin/sh', '-c', line.strip()],
+                                            env=dict(os.environ, PATH=tmp+os.pathsep+os.environ['PATH'],
+                                                     COMMAND_LOG=str(log)),
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(log.read_text().splitlines(), [
+                'tools/android_emulator_ci.py smoke',
+                'tools/android_emulator_ci.py smoke',
+                'tools/android_emulator_ci.py release',
+                'tools/android_emulator_ci.py user-release'])
+
+    def test_retry_stops_sequence_and_preserves_second_failure(self):
+        calls = []
+        def fail(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 7)
+        with patch('builtins.print'):
+            rc = android_emulator_ci.run_with_retry('fixture', [['first'], ['never']], run=fail)
+        self.assertEqual(rc, 7)
+        self.assertEqual(calls, [['first'], ['first']])
+
+    def test_retry_restarts_whole_sequence_once(self):
+        calls = []
+        codes = iter([0, 8, 0, 0])
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, next(codes))
+        with patch('builtins.print'):
+            rc = android_emulator_ci.run_with_retry('fixture', [['first'], ['second']], run=run)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [['first'], ['second'], ['first'], ['second']])
+
+    def test_wrapper_modes_keep_environment_and_command_order(self):
+        for mode in ('smoke', 'release', 'user-release'):
+            with self.subTest(mode=mode), patch.dict(os.environ, {}, clear=True):
+                with patch.object(android_emulator_ci, 'run_with_retry', return_value=0) as run:
+                    self.assertEqual(android_emulator_ci.main([mode]), 0)
+                args, kwargs = run.call_args
+                commands = args[1]
+                if mode == 'smoke':
+                    self.assertEqual(len(commands), 3)
+                    self.assertEqual(commands[1][:4], ['adb', 'shell', 'pm', 'clear'])
+                    self.assertEqual(commands[2][:2], ['env', 'LINSCP_BACKUP_ONLY=1'])
+                else:
+                    self.assertEqual(commands[0][-1], 'tools/android_release_launch_check.sh')
+                self.assertEqual(kwargs['env'].get('LINSCP_REQUIRE_USER_BUILD'),
+                                 '1' if mode == 'user-release' else None)
 
 
 if __name__ == '__main__':

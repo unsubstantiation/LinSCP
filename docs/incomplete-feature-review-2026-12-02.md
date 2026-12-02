@@ -176,6 +176,25 @@ Branch Android dispatch runs the unsigned check, not the master-only signed
 producer/user-image jobs. The signed artifact comparison still requires a
 permitted master run after review/merge; no release guard was bypassed here.
 
+### Emulator action command-boundary correction
+
+A subsequent user-supplied run failed before any smoke executed:
+`/usr/bin/sh -c run_with_retry() {` → unexpected EOF, expecting `}`.
+The inline retry functions were incompatible with the emulator action, which
+runs each nonempty `script` input line separately through a shell. The earlier
+syntax/tests did not model that action boundary; their passing result did not
+validate the workflow input.
+
+All three emulator steps now invoke `tools/android_emulator_ci.py` with complete
+single-line commands. The helper owns the two-attempt retry, command reporting,
+first-failure stop, backup-only pass and user-image environment requirement.
+A regression test executes each workflow input line independently with
+`/bin/sh -c`; helper tests cover retry exhaustion, whole-sequence restart and
+mode/environment wiring. These tests also run in both Android configuration
+check steps, before costly builds. Full suite: **330 tests, OK (12 skipped)**.
+Repository hygiene and whitespace checks passed. This fixes the reported shell
+syntax failure; native/emulator runtime acceptance is still not claimed.
+
 ## 6. Checks run in this review
 
 Passed at baseline: `check_upstream_parity.py`, `check_ci_test_execution.py`,

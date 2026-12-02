@@ -98,6 +98,7 @@ jobs:
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_select_saf_folder.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_biometrics.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_release_signing.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_attribution.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_saf_smoke.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
           echo "applicationId: $(python3 tools/android_application_id.py)"
@@ -143,19 +144,7 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            run_with_retry() {
-              label="$1"; shift
-              for attempt in 1 2; do
-                echo "attempt $attempt: $label"
-                printf 'command: '; printf '%q ' "$@"; printf '\n'
-                if "$@"; then return 0; fi
-                if [ "$attempt" = 2 ]; then return 1; fi
-                echo "::notice::retried after $label refused on attempt $attempt"
-              done
-            }
-            run_with_retry "Android emulator smoke" bash -ec 'python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
-            adb shell pm clear "$(python3 tools/android_application_id.py)"
-            LINSCP_BACKUP_ONLY=1 python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh'
+            python3 tools/android_emulator_ci.py smoke
 
   build:
     name: Signed Android release APK
@@ -248,6 +237,7 @@ jobs:
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_select_saf_folder.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_biometrics.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_release_signing.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_attribution.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_saf_smoke.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
           echo "applicationId: $(python3 tools/android_application_id.py)"
@@ -417,20 +407,8 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            run_with_retry() {
-              label="$1"; shift
-              for attempt in 1 2; do
-                echo "attempt $attempt: $label"
-                printf 'command: '; printf '%q ' "$@"; printf '\n'
-                if "$@"; then return 0; fi
-                if [ "$attempt" = 2 ]; then return 1; fi
-                echo "::notice::retried after $label refused on attempt $attempt"
-              done
-            }
-            run_with_retry "Android emulator smoke" bash -ec 'python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
-            adb shell pm clear "$(python3 tools/android_application_id.py)"
-            LINSCP_BACKUP_ONLY=1 python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh'
-            run_with_retry "release launch check" python3 tools/run_cargo_ci.py bash tools/android_release_launch_check.sh
+            python3 tools/android_emulator_ci.py smoke
+            python3 tools/android_emulator_ci.py release
 
   user-build:
     name: Signed release APK on a user-build image
@@ -492,14 +470,4 @@ jobs:
           target: google_apis_playstore
           disable-animations: true
           script: |
-            run_with_retry() {
-              label="$1"; shift
-              for attempt in 1 2; do
-                echo "attempt $attempt: $label"
-                printf 'command: '; printf '%q ' "$@"; printf '\n'
-                if "$@"; then return 0; fi
-                if [ "$attempt" = 2 ]; then return 1; fi
-                echo "::notice::retried after $label refused on attempt $attempt"
-              done
-            }
-            LINSCP_REQUIRE_USER_BUILD=1 run_with_retry "release launch check on a user build" python3 tools/run_cargo_ci.py bash tools/android_release_launch_check.sh
+            python3 tools/android_emulator_ci.py user-release
