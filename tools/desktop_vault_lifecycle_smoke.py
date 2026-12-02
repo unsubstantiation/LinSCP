@@ -123,7 +123,20 @@ try:
     subprocess.run(['xdotool', 'type', '--clearmodifiers', str(backup)], check=True)
     subprocess.run(['xdotool', 'key', 'Return'], check=True); time.sleep(2)
     if find('Select File', 'file chooser'): click('Open')
-    wait_for(lambda: not find('Select File', 'file chooser'), 'file chooser close')
+    for attempt in (1, 2):
+        try:
+            wait_for(lambda: not find('Select File', 'file chooser'), 'file chooser close')
+            break
+        except RuntimeError:
+            # One bounded retry: the chooser's timing under Weston is one
+            # budget wide (27f5bfa), and a flake should cost a notice and a
+            # second look rather than a red master. The first attempt's dump
+            # already titled what timed out; a real refusal still raises on
+            # the second attempt.
+            if attempt == 2: raise
+            print('::notice::file chooser close timed out on attempt 1; one bounded retry', flush=True)
+            subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
+            if find('Select File', 'file chooser'): click('Open')
     click('Replace saved sessions, vault SSH keys and settings on this device')
     settext('Backup password:', 'incorrect backup password')
     click('Restore backup')

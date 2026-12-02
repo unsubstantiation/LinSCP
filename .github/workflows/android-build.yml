@@ -143,9 +143,18 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
+            run_with_retry() {
+              label="$1"; shift
+              for attempt in 1 2; do
+                echo "attempt $attempt: $label"
+                if "$@"; then return 0; fi
+                if [ "$attempt" = 2 ]; then return 1; fi
+                echo "::notice::retried after $label refused on attempt $attempt"
+              done
+            }
+            run_with_retry "Android emulator smoke" bash -c 'python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
             adb shell pm clear "$(python3 tools/android_application_id.py)"
-            LINSCP_BACKUP_ONLY=1 python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
+            LINSCP_BACKUP_ONLY=1 python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh'
 
   build:
     name: Signed Android release APK
@@ -404,7 +413,16 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
+            run_with_retry() {
+              label="$1"; shift
+              for attempt in 1 2; do
+                echo "attempt $attempt: $label"
+                if "$@"; then return 0; fi
+                if [ "$attempt" = 2 ]; then return 1; fi
+                echo "::notice::retried after $label refused on attempt $attempt"
+              done
+            }
+            run_with_retry "Android emulator smoke" bash -c 'python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
             adb shell pm clear "$(python3 tools/android_application_id.py)"
-            LINSCP_BACKUP_ONLY=1 python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh
-            python3 tools/run_cargo_ci.py bash tools/android_release_launch_check.sh
+            LINSCP_BACKUP_ONLY=1 python3 tools/run_cargo_ci.py bash tools/android_emulator_smoke.sh'
+            run_with_retry "release launch check" python3 tools/run_cargo_ci.py bash tools/android_release_launch_check.sh

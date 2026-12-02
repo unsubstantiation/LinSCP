@@ -847,6 +847,20 @@ row closes with it.
 deterministic suite. The emulator and the compositor keep their own schedules,
 and a green run under them is still a statement about a runner (audit §6).
 
+*On this branch.* Items (1), (3) and (4) have landed. The X2Go fixture install
+is three steps now — apt index (4 min), packages (10 min), account and sshd
+(2 min) — so a hang names itself, and the first two carry one bounded retry
+each, as does the exercise step. The Debian vault-lifecycle step and both
+Android emulator scripts wrap their flaky halves in the same one-retry loop
+(a `run_with_retry` shell function inside the emulator-runner scripts), and the
+chooser-close wait in `tools/desktop_vault_lifecycle_smoke.py` takes one bounded
+retry with a fresh dump. Every retry publishes
+`::notice::retried after <step> refused on attempt 1`, so an absorbed flake
+names itself in the run's annotations while a real regression still refuses
+twice. What remains of the chunk is its Done-when: three consecutive master
+runs to judge whether the retries absorb anything, and whether the notices
+name a branch every time a launch check refuses.
+
 ---
 
 ## The index — every unfinished thing, one row each
@@ -943,7 +957,7 @@ better fails a case; the other three are `Scope decision`, `Optional parity` and
 | D7 | `crates/linscp-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 | one constant per refusal |
 | D8 | Two broadcast channels exist and neither has a receiver: the queue's is dropped at `lib.rs:321` (so `queue.rs:1021`'s `receiver_count() > 0` guard skips building progress events) and `event_sender`'s at `lib.rs:4772`; wiring one does not fix the other, and the page polls instead | audit §2, P3 | both get a receiver and `RecvError::Lagged` is handled and said, or both senders and their documentation go |
 | D10 | Three checks pass silently: `tools/android_release_launch_check.sh` has no `::notice::` site at all, and the five sites in `tools/desktop_wayland_smoke.sh:49-53` and the five in `debian-build.yml:271-275` sit inside the dump each prints when it refuses, while `tools/run_cargo_ci.py` annotates only a nonzero exit — so a green run publishes nothing about what any of them saw | chunk 3's *Still open*; audit §1.6 and §2; **on this branch** each of the three emits one success notice saying what it decided, and the launch check names its refusal branch too | each of the three emits one notice on success saying what it decided, inside the ten-per-step budget a passing step leaves almost entirely free |
-| D11 | Three live suites refused on docs-only commits where the code is identical to the green runs around them — the X2Go fixture install at `ff5e3ff` (twelve-minute timeout, no output of its own), the Android launch check at `ff5e3ff` (socket census branch, unrecoverable which), the Debian vault-lifecycle smoke at `27f5bfa` (chooser-close budget) — and nothing retries or reruns them, so each refusal left master red until the next push | chunk 8; audit §1.7 | three consecutive master runs in which every absorbed refusal carries a notice naming step, command and branch — or three clean runs |
+| D11 | Three live suites refused on docs-only commits where the code is identical to the green runs around them — the X2Go fixture install at `ff5e3ff` (twelve-minute timeout, no output of its own), the Android launch check at `ff5e3ff` (socket census branch, unrecoverable which), the Debian vault-lifecycle smoke at `27f5bfa` (chooser-close budget) — and nothing retries or reruns them, so each refusal left master red until the next push | chunk 8; audit §1.7; **on this branch** the three suites carry one bounded retry each with a notice naming what was retried | three consecutive master runs in which every absorbed refusal carries a notice naming step, command and branch — or three clean runs |
 | D9 | **Closed by reading this tree.** Two findings carried over from an older audit: the site form's FTPS selector sends `explicit`/`implicit`/`""` where the engine stores numeric modes, and `currentSiteForm` sends TLS field names the parser's allowlist supposedly did not accept | [native-feature-audit-followup-2026-11-20.md](native-feature-audit-followup-2026-11-20.md) lines 15 and 21 — a file whose own header already says it describes the tree as it was, not the implementation now | Nothing. `tabs.rs:796-807` translates `explicit`/`implicit`/`""` to `3`/`1`/removed and answers `Invalid FTPS mode '<mode>'` for anything else, under a comment that says never let an unknown value downgrade to plaintext; `tabs.rs:808-810` renames `pinned_pubkey`; the allowlist at `tabs.rs:665-742` carries both TLS spellings; and `gui_ftps_and_tls_fields_are_translated_and_fail_closed` (`tabs.rs:1520-1537`) sends the GUI's own spelling and asserts both the translation and the refusal |
 
 D9 is the only row this index closes instead of scheduling, and it is worth

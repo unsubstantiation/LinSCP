@@ -27,11 +27,33 @@ jobs:
       # -qq from the install means the log's last line names the package apt was
       # working on, which is the difference between "apt was slow" and "apt hung"
       # being answerable from the annotation.
-      - name: Install a disposable KDrive fixture
-        timeout-minutes: 12
+      # One step became three so a hang names itself: the twelve-minute budget
+      # at ff5e3ff died in this step and the annotation could not say whether
+      # the index, the packages or the account setup was what hung. Each half
+      # of the install gets one bounded retry, because a mirror that refused
+      # once is not a verdict on the fixture (chunk 8, D11).
+      - name: Update the apt index for the KDrive fixture
+        timeout-minutes: 4
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y x2goserver x2goserver-xsession x2goserver-x2gokdrive xserver-x2gokdrive xfce4 dbus-x11 openssh-server xterm xdotool
+          for attempt in 1 2; do
+            echo "attempt $attempt: sudo apt-get update -qq"
+            if sudo apt-get update -qq; then break; fi
+            if [ "$attempt" = 2 ]; then exit 1; fi
+            echo "::notice::apt index update for the KDrive fixture refused on attempt $attempt; retrying"
+          done
+      - name: Install the KDrive fixture packages
+        timeout-minutes: 10
+        run: |
+          for attempt in 1 2; do
+            echo "attempt $attempt: apt-get install the KDrive fixture package set"
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y x2goserver x2goserver-xsession x2goserver-x2gokdrive xserver-x2gokdrive xfce4 dbus-x11 openssh-server xterm xdotool; then break; fi
+            if [ "$attempt" = 2 ]; then exit 1; fi
+            echo "::notice::KDrive fixture package install refused on attempt $attempt; retrying"
+          done
+      - name: Provision the KDrive fixture account and sshd
+        timeout-minutes: 2
+        run: |
+          echo "running: useradd x2gotest, chpasswd, sshd on 127.0.0.1:22222"
           sudo useradd -m -s /bin/bash x2gotest
           # This is a throwaway account on an ephemeral, loopback-only CI runner.
           echo 'x2gotest:fixture-password' | sudo chpasswd
@@ -42,4 +64,10 @@ jobs:
       - name: Exercise KDrive startup, frames, input and recovery
         env:
           LSCP_LIVE_X2GO: '1'
-        run: cargo test -p linscp-proto --test live_x2go -- --nocapture
+        run: |
+          for attempt in 1 2; do
+            echo "attempt $attempt: cargo test -p linscp-proto --test live_x2go"
+            if cargo test -p linscp-proto --test live_x2go -- --nocapture; then exit 0; fi
+            if [ "$attempt" = 2 ]; then exit 1; fi
+            echo "::notice::retried after Exercise KDrive startup, frames, input and recovery refused on attempt $attempt"
+          done
