@@ -107,6 +107,24 @@ whose notes this touches (`gui.local-to-local`, `transfer.ascii-automatic`,
 `platform.android-saf-session-transfers`) record all of it in prose rather than
 in `checks`, since no suite can cite a case that lives in `queue.rs`.
 
+*After the merge.* "Not compiled" turned out to be load-bearing. PR #172 landed as
+`9d2c62f` and the first toolchain to look at these cases rejected two of them:
+`error[E0282]: type annotations needed` at `queue.rs:3385` and `:3485`. The cause
+is the generic `E: Display` on `newer_only_remote_destination` meeting a binding
+of the form `let remote = Ok(Some(remote_entry(...)))` — an `Ok` says nothing
+about the error type, so inference has nothing to hold. The library target
+compiled; only the test target failed, and it took four workflows down with it
+(Debian's offline step and its `.deb` build, Windows' `cargo test --workspace`,
+and Cross-OS backup portability, all reporting the same two errors), which is why
+the live step that was meant to judge chunk 2 never ran. All six bindings of that
+shape in the test module now name
+`Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError>` — the two that
+failed, the two identical ones this run happened not to report, and the two that
+were already annotated — so nothing depends on which of them a given rustc
+chooses to name. The generic parameter itself stays: production passes the
+`ProtoError` that `RemoteSession::stat` returns, and the bound is what lets the
+classifier format a reason out of any protocol's error type.
+
 ---
 
 ## Chunk 2 — Let a close cancel a dial that is still parked
