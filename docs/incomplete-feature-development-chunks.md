@@ -1,0 +1,399 @@
+# Development chunks for the incomplete-feature audit
+
+Baseline: `656179b70c88cbeff897a6a18ef27bf20adbeaf2` (PR #171, which merged the
+audit and the two test fixes that had made master red on four platforms). The
+audit this plan implements is
+[incomplete features needing development](incomplete-features-needing-development.md);
+its section numbers are cited below so a chunk can be read against the evidence
+that produced it.
+
+These chunks are numbered from 1 and are **not** the thirteen chunks in
+[feature-development chunks](feature-development-chunks.md). That document
+planned the work from the `fe75acd` baseline and its sequence is complete; this
+one plans what the `c2b47ce` audit found, which is a different set: less missing
+evidence, more code that is present and wrong, unreachable, or unmeasured.
+
+Each chunk is independently reviewable and states what it cannot prove. No Rust
+toolchain exists in the workspace these are written in, so no chunk's Rust is
+compiled before it merges, and every chunk says which of its claims rest on a
+reading of source instead of a run. The Python gates run for every chunk:
+`check_upstream_parity` with and without `--write-report`,
+`check_ci_test_execution`, `check_repo_hygiene`, `check_shared_frontend`,
+`check_platform_conversion`, `compile_translations --check`,
+`build_unified_locales` and `python3 -m unittest discover -s tools/tests`.
+
+## Before any chunk: what master's own runs said
+
+The baseline's five runs have now finished. Master at `656179b` is three green
+and two red, where `c2b47ce` was one green, four red and one cancelled without a
+verdict:
+
+| Run | Workflow | Verdict | What it settled |
+| --- | --- | --- | --- |
+| 46801025045 | Windows build | **success** | First green Windows run since `7c603a7`. PR #171's sealed-store fix passes, and so does its `#[cfg(windows)]` destination-guard arm — the bet that Windows answers an invalid name with something other than `NotFound` held. |
+| 46801025164 | X2Go KDrive | **success** | A verdict at last, in 3m25s, after the 30m21s cancellation at `c2b47ce`. |
+| 46801025071 | Backup portability | **success** | Green at every commit since `7c603a7`. |
+| 46801025140 | Debian build | **failure** | The offline workspace tests (step 10) and CTest (step 16) pass, so the `.deb` builds again. Two checks the failures were masking both reproduce: the live protocol step (13) fails with `live_ftp_reconnect_close_race` FAILED and exit 101 while its thirteen neighbours pass, and the custom-prefix Make install (17) fails with `[make] the desktop selected '' for x-scheme-handler/sftp, not linscp.desktop`. Steps 18 to 21 — the CMake twin, the file-manager actions, upgrade and removal, the portable upload — are **skipped**, so the CMake prefix install has still never executed anywhere. |
+| 46801025028 | Android build | **failure** | The Rust workspace suites (step 10) pass and so does the release APK check (step 17), which is where the DevTools socket failure at `7c603a7` came from: **it did not reproduce**. The job is red one step later, at the emulator smoke (23), whose own assertions all passed — the log reports the smoke test passed and that the packaged app owns no TCP listener — and then dumps the same `Pixel Launcher isn't responding` dialog coordinates five times before exiting 1. |
+
+Two consequences for the chunks below. Chunk 2 is no longer waiting on anything:
+the live step ran, and the case PR #169 rewrote still fails at the merge commit,
+so the close really does not cancel the parked dial. And chunk 3's Android item
+changed shape — the release socket check has now passed once with no change to
+anything that could have caused it, which makes the confounder theory in §1.4
+untested rather than supported, and the emulator smoke's tail is a new red that
+attributes nothing.
+
+---
+
+## Chunk 1 — Make "only if newer" mean what it says
+
+**Why:** The transfer filter a user sets to leave up-to-date files alone is
+implemented at four sites, each of which wrapped the reads the comparison needs
+in an `if let` that only ran when every one of them succeeded, so a timestamp
+that could not be read skipped the comparison and transferred the file anyway:
+`queue.rs:414` (local to remote through the ASCII path, both sides read),
+`queue.rs:1288` (download into a granted folder, the destination read and the
+source taken from the listing), `queue.rs:1338` (download into an OS path with
+ASCII staging, the same pairing) and `queue.rs:1981` (local to local, both sides
+read). "Only if newer" silently becomes "every file", which on a large tree is a
+transfer nobody authorized and, on a metered link, a cost. Nothing in the queue's
+own test module mentioned `newer_only` at all before this chunk. Audit §2, first
+P1 item.
+
+**Work:** Give the filter the doctrine the destination guards already have —
+a check that could not be made is not an answer, and proceeding on it applies a
+policy nobody was able to evaluate — by adding a side type, a verdict type and
+four readers beside `destination_state`, and routing three of the four sites
+through them. The fourth, the granted-folder download, keeps its permissive
+reading and says why at the site, because a bridge that answers a missing
+document and an unreadable one identically cannot support a refusal without
+failing the first download into every empty folder.
+
+**Done when:** All three OS-path sites refuse an item whose timestamps could not
+be compared, naming the file and the operating system's reason; the granted-folder
+site still transfers and carries the contract in a comment; the ordinary
+behaviour is unchanged and covered — a destination that is up to date is still
+skipped, one that is missing still transfers, a directory destination still
+transfers, and a source timestamp of zero still transfers; and the classification
+cases run on every platform, the site case being split into two arms because a
+POSIX platform and Windows fail a stat for different reasons.
+
+**Cannot prove:** The refusal at the two remote sites (the ASCII upload and the
+ASCII download) has no case, because provoking it needs a session double and the
+queue's test module has none — the doubles live in the service crate's. What is
+covered is the classification the three OS sites share with them, and the wiring
+at each of the three sites is a reading of the source rather than a run.
+
+**Progress:** Implemented on this branch in `crates/linscp-service/src/queue.rs`
+alone. One verdict type (`NewerCheck`) and four readers (`newer_only_source`,
+`newer_only_local_destination`, `newer_only_remote_destination`,
+`newer_only_entry_side`) sit beside `destination_state`, and
+`newer_only_decision` combines them; the three OS-path sites route through it and
+the granted-folder download keeps its permissive reading with the contract now
+written at the site. Two shapes stay transfers rather than becoming refusals,
+both because they are not a check that failed: a path that is not there, so a
+first copy into an empty folder still works and a missing source still fails on
+the copy's own wording, and a timestamp of zero, which is what an FTP server
+without `MDTM`, an S3 prefix and a filesystem that will not date a file all
+answer. Four cases run on any one platform — the refusal, the skip that still
+happens, the shapes that still transfer, and the local copy's own site, which has
+a Windows arm and a non-Windows arm — and no ledger suite can cite them, because
+`CASE_SOURCES` has no key for `queue.rs`. Not compiled. The Windows arm repeats
+the bet PR #171's destination-guard case made — that Windows answers an invalid
+name with something other than `NotFound` — which the green Windows run at
+`656179b` confirmed for that case and cannot confirm for this one. The three rows
+whose notes this touches (`gui.local-to-local`, `transfer.ascii-automatic`,
+`platform.android-saf-session-transfers`) record all of it in prose rather than
+in `checks`, since no suite can cite a case that lives in `queue.rs`.
+
+---
+
+## Chunk 2 — Let a close cancel a dial that is still parked
+
+**Why:** Master's own live case says a tab closed while its dial waits at a
+server's login answers 400 `Connection timed out after 30 seconds.` where the
+guarantee PR #169 wrote into the case is `Connection was cancelled.` (§1.2). The
+user waits out a connection timeout for a cancellation they already performed,
+and is told the wrong reason. Audit §2, second P0 item.
+
+**Work:** Measure before changing anything. The audit's mechanism is a
+hypothesis: `handle_tabs_close` takes `session_key_lock` and the `state` mutex,
+performs vault-backed file I/O through `auto_reconnect::load`, and only then
+clears the reservation, while `connect_tab` needs the same `state` mutex after
+its dial. The first deliverable is a case that times a close against a parked
+dial and fails if the close waits for the dial, so the fix has something to
+answer to and a future regression has something to trip. Only then move the
+cancellation ahead of the I/O — clear the tab and its reservations first, or
+persist the auto-reconnect change outside the locks.
+
+**Done when:** The timing case exists and passes, `live_ftp_reconnect_close_race`
+is green in the Debian job's live step, and the close's latency no longer depends
+on a dial's timeout.
+
+**Cannot prove:** The mechanism. The live step ran at `656179b` (run 46801025140)
+and reported the failure, so the symptom is confirmed and unmasked, but an
+annotation is an excerpt: what the close was doing while the dial waited is still
+a reading of `lib.rs:7305-7324` rather than an observation, and only the timing
+case this chunk adds can settle it.
+
+**Progress:** Implemented on this branch in `crates/linscp-service/src/lib.rs`
+alone — and the mechanism is not the one §1.2 hypothesised. The vault I/O under
+`handle_tabs_close`'s locks never runs for this tab, which was opened from an
+inline session and so has no saved site to clear an intention for. What makes a
+close wait is `config_activity`: `dispatch_async` takes a shared permit for every
+ordinary request and an exclusive one for the requests
+`needs_exclusive_config_activity` names — `/api/tabs/close` among them — and
+holds it for the whole dispatch. A dialing dispatch therefore owns a shared
+permit for as long as it dials and a close queues behind it; and because a
+waiting writer blocks new readers, every other request in the application queues
+behind that close. The dial answers at `timeout_secs`, thirty by default, while
+its reservation is still in place, so `connect_tab` reports `Connection timed out
+after 30 seconds.` and only then lets the close through. That is the annotation
+the live case produced at `7c603a7` and again at `656179b`, and it means the wait
+was the cause of the wrong reason rather than a second symptom of it.
+
+What changed: `InnerState` gained `dial_cancels`, a `tokio::sync::Notify`
+registered wherever a connection is reserved (`open_tab_async`,
+`reconnect_tab_async`, which is also the pair `auto_reconnect_tick` dials
+through) and again before the host-key verification dial in `verify_tab_async`,
+which dials under the reservation the challenged dial left in place and would
+otherwise be the one dial a close still cannot reach. The handle is removed by a
+`DialCancellation` guard when `connect_tab` returns, however it returns, so a
+signal cannot outlive the dial it was meant for. `connect_tab` races the dial
+against that notify in a `biased` `select!` and, when the notify wins, clears the
+reservations it owns and answers
+400 `Connection was cancelled.` — the wording the two existing cancellation
+checks already use. `cancel_dial` sends the signal, from two places:
+`dispatch_async`, before it asks for the exclusive permit, because asking first
+is what deadlocks it; and `handle_tabs_close` itself, for the callers that
+dispatch synchronously and so never ask for a permit. The teardown still runs
+under the permit, so what a close is exclusive against is unchanged.
+
+The timing case is `tabs_close_does_not_wait_for_a_parked_dial`. A
+`tokio::net::TcpListener` that accepts a connection and then says nothing parks
+an FTP dial opened with `connect_timeout: 15` exactly as the login gate does, so
+the case needs no server, no `LSCP_LIVE_FTP` and no POSIX error number, and it runs
+in the offline service suite that the Debian, Windows and both Android jobs run
+(`--skip live_` in three of those four steps, and this case is not a `live_`
+case). It asserts that the close
+returns 200 in under five seconds, that the dial then answers 400 with
+"cancelled" in it, and that no reservation, pending site, tab or cancel handle
+survives. Before this change it fails in both halves at once: the close takes the
+dial's fifteen seconds, and the dial reports its timeout.
+
+What the signal must not do is cancel a dial whose close is going to be refused.
+`handle_tabs_close` refuses a close for a remote external editor still holding
+staged changes, and `dispatch_async` refuses one earlier still, through
+`config_dispatch_error`, for a vault that failed to open or a restore recovery
+still pending. Only the first can be settled from the state lock `cancel_dial`
+already holds, so it asks that question through `remote_edit_open_for_tab` — the
+same predicate the close itself uses, now shared rather than duplicated — and
+leaves the dial alone when the answer is yes. `a_refused_close_leaves_the_dial_running`
+pins it: a three-second dial, a remote edit opened on that tab, then a close that
+must answer 409 — and must take the dial's three seconds to do it, because a
+close that was not allowed to cancel still has to wait for the shared permit the
+dial holds — while the dial goes on to report its own timeout rather than a
+cancellation and the staged edit the refusal protects is still there. The second
+refusal cannot be checked without the permit, and taking the permit before
+signalling is the deadlock this chunk removes, so that close does cancel: it is
+answered 503 promptly, having already torn down a connection it never got to
+close, and in the product the tab stays open reporting a cancellation nobody
+asked for. A freeze lasting a whole connection timeout, holding every other
+request in the application with it, was judged the worse of the two;
+`a_close_refused_for_the_configuration_still_cancels_the_dial` records that
+choice as behaviour instead of leaving it as prose.
+
+Both cases construct a fresh open, and that bounds what they can see:
+`open_tab_async` inserts into `state.tabs` only when its dial connects, so a tab
+whose dial was cancelled or timed out was never in it, and neither case can
+assert that a refused close left the tab open behind it. The tab this guard
+matters for in the product is a reconnecting one, which is in `state.tabs` and
+does stay there. What the cases judge instead is the dial's own answer — timed
+out, or cancelled — which is the half that separates "left alone" from "torn
+down", and the close's status and latency. The first version of these two cases
+asserted a surviving tab, reservation and cancel handle as well; all three are
+gone by the time a refused close can be answered, because the refusal is what
+lets the dial run to its end and clean up after itself.
+
+Still unproven. Nothing here was compiled, so whether the live case is green is
+for the Debian job's live step to say — it is the only judge, and it runs only
+there. No case exercises a cancelled SSH or TLS dial, where abandoning the future
+mid-handshake could leave a client library holding a thread or a socket; the
+argument that it costs nothing new is that the timeout path already abandons the
+same future, which is a reading and not a run. And the other requests that need
+the exclusive permit — `/api/cleanup`, `/api/vault/lock`, `/api/backup/import`,
+`/api/editor/external/close` — still queue behind a parked dial, because whether
+a vault lock or a cleanup should cancel a connection somebody else started is a
+decision this chunk did not make.
+
+---
+
+## Chunk 3 — Remove the confounders so the masked checks report something true
+
+**Why:** Two of the three masked checks failed for reasons that may not be the
+product, and the third has now passed once without anything changing that could
+explain it. The Android release check ran at `656179b` and reported no DevTools
+socket; at `7c603a7` it reported one. Nothing in the tree enables a socket in a
+release build (`prepare_android_project.py:189-190` gates on `BuildConfig.DEBUG`
+and `crates/linscp-tauri/Cargo.toml` has no `devtools` feature), so one of the
+two observations was about something other than the app — the confounder named in
+§1.4 is the emulator smoke's `adb forward tcp:9222`, opened twice and never
+removed, while its sibling `android_saf_smoke.sh:91` traps the same forward on
+EXIT. The Debian scheme smoke reproduced verbatim at `656179b`: it fails at the
+`xdg-mime query default` half after the cache and the default both succeeded, and
+prints nothing that separates its causes — and because its step exits non-zero,
+the CMake twin at `debian-build.yml:341` was **skipped** again, as it has been in
+every run since it was written. Beside those, the Android job's new red is the
+emulator smoke's tail: every assertion in it passed, and the step then failed
+after dumping one `Pixel Launcher isn't responding` dialog's coordinates five
+times, which tells a reader nothing about what timed out or why. Audit §2, and
+the two "Development:" lines in §1.3 and §1.4.
+
+**Work:** Bash and Python only, which is why this chunk can be verified where the
+Rust chunks cannot. Remove the forward in a trap, and make the release socket
+check attribute a socket to a live owner rather than to a name — printing the
+pid, the socket inode and whether `/proc/<pid>/fd` references it — so that a
+second observation either names the app or names what else was listening. Make
+the scheme smoke print the backend `xdg-mime` chose, whether `mimeapps.list` was
+written and what it says, and whether `gio mime` agrees. Let the CMake smoke run
+even when the Make one fails, so one environment problem cannot hide the other
+installer. And make the emulator smoke say what it was waiting for when a dialog
+it cannot dismiss ends the run, instead of printing the dialog's coordinates
+until the step's own timeout. The stubs that
+already read these scripts — `tools/tests/test_android_release_signing.py`,
+`test_android_saf_smoke.py`, `test_desktop_uri_smoke.py`, and the two that read
+`android_emulator_smoke.sh` without pinning its dialog wait,
+`test_android_application_id.py` and `test_android_pause_during_restore.py` — are
+the gates, and they run here.
+
+**Done when:** Each of the four checks either passes or fails with an annotation
+that names its cause, and the CMake prefix smoke has executed at least once in a
+workflow.
+
+**Cannot prove:** A headless runner is not a desktop session and an emulator is
+not a device. Passing the scheme smoke on a runner still does not establish that
+a user's file manager or session default picks the entry, and a clean release
+socket check still does not establish what a rooted device exposes — nor, after
+one pass and one failure at different commits, which of those two observations
+was about the app.
+
+---
+
+## Chunk 4 — Decide what the unreachable surface is
+
+**Why:** Nine public functions in the three service modules that open with
+`#![allow(unused_variables, unused_imports, dead_code, clippy::all)]` — `ops.rs`,
+`tabs.rs` and `queue.rs` — have no caller anywhere in `crates/`, `ui/` or
+`tools/`. Three are second implementations of features that ship elsewhere
+(`read_remote_text_file` at `ops.rs:495`, `compute_remote_checksum` at
+`ops.rs:1218`, `run_ssh_copyid` at `ops.rs:1254`); four are wrappers whose
+encoding-aware twins are what `lib.rs` actually calls
+(`read_local_text_file_via_fs`, `write_local_text_file_via_fs`,
+`search_remote_bounded`, `search_local_bounded`); one is an accessor nothing
+reads (`is_paused` at `queue.rs:766`); and one is a key loader that panics if the
+vault's bytes are not 32 long (`load_existing_master_key` at `tabs.rs:158`). Beside them,
+`check_local_conflicts_and_overlap` and its `LocalConflictError` are called only
+from inside a test module, so a conflict pre-flight the `Ask` policy was written
+around never runs (§2, P1 and P2).
+
+**Work:** Delete the seven that are superseded, keep or delete
+`check_local_conflicts_and_overlap` according to whether the queue wants a
+pre-flight at all — and if it does, wire it where an `Ask` policy is about to be
+applied, which is the only place its structured error means anything. Then narrow those
+three module-level `allow` attributes far enough that dead code becomes visible
+again, and drop the `#[allow(dead_code)]` at `gui_os.rs:232`, which sits on
+`find_program_on_path` and its three live callers.
+
+**Done when:** No public function in those three modules lacks a caller outside
+its own test module, the pre-flight either has one or is gone, and a new dead
+function produces a warning.
+
+**Cannot prove:** Deletion is not behaviour change, and this chunk claims none.
+What it cannot show is that nothing outside the workspace — a downstream build, a
+feature-gated path — reached those functions; the search covered `crates/`, `ui/`
+and the page.
+
+---
+
+## Chunk 5 — Let the ledger cite what actually runs
+
+**Why:** 235 of the base commit's 730 Rust cases sit in files no ledger row can
+cite, because `CASE_SOURCES` maps 71 suite keys to specific paths and 51 test
+files have no key — including `queue.rs`, `terminal.rs`, `vault_material.rs` and
+`linscp-proto/src/s3.rs`, which is where the last three chunks' cases landed. Ten
+citations still point at suites no workflow runs (§2, P3). Every one of those
+cases is therefore recorded in prose, and a reader cannot distinguish a row with
+no evidence from a row whose evidence is uncitable.
+
+**Work:** Add suite keys for the modules whose cases carry ledger claims, one at a
+time, satisfying the citation validation at `check_upstream_parity.py:784` and the
+generated links that consume the mapping; move the prose records into `checks`
+where a row's claim now rests on them; and either retire the ten dead-suite
+citations or mark them in the row's own text as pointers to a suite that runs
+nowhere.
+
+**Done when:** No case this plan's chunks added is recorded only in prose, and no
+row cites a suite that no workflow runs without saying so.
+
+**Cannot prove:** A citation is not a run. Rows that move evidence from prose into
+`checks` are not thereby more verified, and the two generated reports have to be
+regenerated for the anchors rather than for any change of status.
+
+---
+
+## Chunk 6 — One wording per refusal
+
+**Why:** The service dispatch layer carries 21 refusal strings for unsupported
+operations, 19 distinct sentences: "verified resume is not supported for granted
+folders" appears three times, one of them without a terminating period, and
+"wildcard SSH host keys are not supported" twice, also once without (§2, P3).
+Users see the same refusal worded two ways, and a translation or a test that
+matches one misses the other.
+
+**Work:** One constant per refusal, used at every site, with the punctuation
+settled once. No behaviour changes and no message is reworded beyond the
+duplicates agreeing with each other.
+
+**Done when:** Each distinct refusal exists once, and the four locales carry one
+entry per refusal rather than one per spelling.
+
+**Cannot prove:** Nothing about whether a refusal is the right answer. §5 of the
+audit lists the three most likely to be reported as defects, and changing those is
+a product decision this chunk does not make.
+
+---
+
+## Chunk 7 — Produce the evidence that can be produced here
+
+**Why:** 28 rows need evidence rather than code, and most of it needs a device, a
+third-party server or a desktop session. Not all of it does. Two named gaps are
+writable in this repository: `editing.encoding-policy` has no Windows line-ending
+case because the editor double there is a shell command, and `sessions.rawsettings`
+asserts its accepted set family by family rather than naming every setting, so a
+dropped name would not fail a suite (§3).
+
+**Work:** Add a Windows line-ending case that needs no shell, and turn the
+raw-settings families into named lists so a dropped setting fails. Then re-read
+the 28 rows for anything else whose stated blocker is a harness rather than a
+device, and write those down as they are found rather than scheduling them here.
+
+**Done when:** Those two rows cite a runnable case for the part that was missing,
+and the remaining evidence gaps in the triage name a device, a server or a session
+rather than a case nobody wrote.
+
+**Cannot prove:** A case that runs on a hosted runner is not the packaged
+application, and `ui-*` and `gui` citations describe behaviour against synthetic
+frames and a stubbed IPC.
+
+---
+
+## What no chunk schedules
+
+The audit's §4 is a list of decisions, not work: seven `missing` rows describing
+the retired CLI's surfaces, and seven more classified Out of scope, Scope
+decision, Optional parity or Optional expansion. Nothing here restores a
+standalone CLI, a .NET or PowerShell interface, a separate core to locate beside
+a running binary, a multi-user server deployment, recursive SCP `D`/`E` wire
+streams or a fifth language. If one of those becomes a goal it needs a product
+decision first, and then a chunk of its own.
