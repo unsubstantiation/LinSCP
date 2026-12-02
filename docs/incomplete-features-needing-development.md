@@ -110,6 +110,7 @@ commits.
 | `6872e35` | Cross-OS backup portability | success (run 46847072158) | — |
 | `6872e35` | X2Go KDrive integration | success (run 46847072183) | — |
 | `6872e35` | Debian build / Linux checks & unit tests | success (run 46847073206) | 7 Check GUI distribution, workflow triggers, and X2Go — green again, so the runner-dependent case PR #177 removed was the cause |
+| `6872e35` | Debian build / Debian package (.deb) | success (run 46847073206) | 11 the native window, 14 headless Weston, 17 the Make prefix and 18 the CMake prefix all green — the first run in which all four executed |
 | `6872e35` | Android build / Signed Android release APK | **failure** (run 46847072484) | 23 the release launch check, on the same foreign row it refused at `7254497` |
 
 At `4629b65` the `.deb` job's steps 12-17 were skipped behind step 11, so the Make
@@ -328,6 +329,17 @@ citation still points at a case that exists and now tests the resolver instead o
 the query. What the move does not buy: it does not make a user's file manager or
 session default pick the entry, and if the next run fails it will fail on
 `gio mime` or on the window, with the same notices beside it.
+
+*Result: both deliveries now confirm it.* The custom-prefix CMake install passed at
+`7254497` (run 46837217409, step 18) — the first time that step had ever executed in
+a run this audit could read, since it had been skipped behind the native-window
+failure at every commit before it — and the custom-prefix Make install passed at
+`6872e35` (run 46847073206, step 17), which had never executed at all. Four commits
+of red on this check were the check's fault, and the scheme registration, the
+resolver's answer and the delivery through `gio open` are now green on both prefix
+paths, from a package install and from a per-user install. The `.deb` job as a whole
+passed at `6872e35`, with steps 11, 14, 17 and 18 all green: the first run in which
+all four of them ran.
 
 ### 1.4 Android at `7c603a7`: the release check convicts the wrong build
 
@@ -701,7 +713,12 @@ the worst of the combinations available: it invites a retry rather than a fix. T
 is the argument for the dump carrying a pid, a map state and a title per window
 rather than a name per window, and for the wrapper carrying the paths that emit no
 command. The pass also ran steps 12-20 for the first time in these three commits,
-including the headless-Weston step and the Make prefix twin below.
+including the headless-Weston step and the Make prefix twin below — and all four of
+them passed, so the whole `.deb` job was green for the first time in these three
+commits. That is the baseline the restructured versions have to reproduce: the
+Weston step had never produced a verdict in any run this audit could read, and its
+four exits carried no workflow command, so a pass is the only evidence there was
+that the inline body worked at all.
 
 Two more steps in this job had the same defect. The headless-Weston step had four
 `exit 1` paths and no workflow command on any of them, and it has been skipped in
