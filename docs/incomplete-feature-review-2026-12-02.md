@@ -153,6 +153,29 @@ run was performed here. Canonical paths and corrected retry control flow do not
 prove the missing-home chooser failure is resolved; the same-artifact user-image
 socket verdict and first-attempt/retry results remain CI acceptance work.
 
+### Chunk 1 continuation: executable verdict tests and CI handoff
+
+The full Android launch script now has executable fixture tests for no socket,
+user-image process sockets (including a foreign row), a solitary process socket
+on a debuggable image, the existing confounded-image report, and a stale row
+surviving force-stop. These test shell decisions with fake adb responses; they
+are not device-security evidence. Full Python suite: **327 tests, OK (12 skipped)**.
+
+Implementation was committed and pushed as `8019cea` on this review's branch.
+Dispatching `debian-build.yml` for that branch failed with GitHub HTTP 403,
+`Resource not accessible by integration`. The chained Android dispatch did not
+execute, and the subsequent branch run listing was empty. No CI success is
+claimed. An authorized Actions operator can start validation with:
+
+```sh
+gh workflow run debian-build.yml --ref arena/28ec0f2c-linscp
+gh workflow run android-build.yml --ref arena/28ec0f2c-linscp
+```
+
+Branch Android dispatch runs the unsigned check, not the master-only signed
+producer/user-image jobs. The signed artifact comparison still requires a
+permitted master run after review/merge; no release guard was bypassed here.
+
 ## 6. Checks run in this review
 
 Passed at baseline: `check_upstream_parity.py`, `check_ci_test_execution.py`,
