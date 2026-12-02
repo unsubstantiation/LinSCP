@@ -129,6 +129,113 @@ class RepoHygieneTests(unittest.TestCase):
         findings = hygiene.collect(self.root)
         self.assertIn('brand-reference', self.names(findings))
 
+    def test_a_refusal_worded_two_ways_is_rejected(self):
+        """The shape D7 found: one answer, a period's difference between sites."""
+        self.write(
+            'crates/linscp-service/src/lib.rs',
+            'pub fn open() -> Result<(), String> {\n'
+            '    Err("Wildcard SSH host keys are not supported".to_string())\n'
+            '}\n'
+            'pub fn validate() -> Result<(), String> {\n'
+            '    Err("Wildcard SSH host keys are not supported.".to_string())\n'
+            '}\n',
+        )
+        findings = hygiene.check_refusal_wording(self.root)
+        self.assertEqual(self.names(findings), ['refusal-two-spellings'] * 2)
+
+    def test_a_refusal_written_beside_its_constant_is_rejected(self):
+        """Settling a refusal means the constant is the only place it is written."""
+        self.write(
+            'crates/linscp-service/src/lib.rs',
+            'pub(crate) const WILDCARD_SSH_HOST_KEYS_UNSUPPORTED: &str =\n'
+            '    "Wildcard SSH host keys are not supported.";\n'
+            'pub fn open() -> Result<(), String> {\n'
+            '    Err(WILDCARD_SSH_HOST_KEYS_UNSUPPORTED.to_string())\n'
+            '}\n'
+            'pub fn validate() -> Result<(), String> {\n'
+            '    Err("Wildcard SSH host keys are not supported.".to_string())\n'
+            '}\n',
+        )
+        findings = hygiene.check_refusal_wording(self.root)
+        self.assertEqual(self.names(findings), ['refusal-written-beside-its-constant'])
+        self.assertEqual(findings[0][1], 7, 'the finding names the site, not the constant')
+
+    def test_a_refusal_only_its_constant_words_passes(self):
+        """Uses by name, a quotation in a comment and an assertion are not sites."""
+        self.write(
+            'crates/linscp-service/src/lib.rs',
+            '/// Refuses a wildcard host key with\n'
+            '/// "Wildcard SSH host keys are not supported." so the answer is one sentence.\n'
+            'pub(crate) const WILDCARD_SSH_HOST_KEYS_UNSUPPORTED: &str =\n'
+            '    "Wildcard SSH host keys are not supported.";\n'
+            'pub fn open() -> Result<(), String> {\n'
+            '    Err(WILDCARD_SSH_HOST_KEYS_UNSUPPORTED.to_string())\n'
+            '}\n'
+            'pub fn validate() -> Result<(), String> {\n'
+            '    Err(WILDCARD_SSH_HOST_KEYS_UNSUPPORTED.to_string())\n'
+            '}\n'
+            '#[cfg(test)]\n'
+            'mod tests {\n'
+            '    #[test]\n'
+            '    fn one_spelling() {\n'
+            '        assert!("Wildcard SSH host keys are not supported.".len() > 0);\n'
+            '    }\n'
+            '}\n',
+        )
+        self.assertEqual(hygiene.check_refusal_wording(self.root), [])
+
+    def test_a_server_reply_and_an_assertion_are_not_refusal_sites(self):
+        """`monitor.rs` parses a server's words; that is a comparison, not an answer."""
+        self.write(
+            'crates/linscp-service/src/monitor.rs',
+            'pub fn parses(reply: &str) -> bool {\n'
+            '    reply.to_ascii_lowercase().starts_with("not supported")\n'
+            '}\n'
+            'pub fn reports(reply: &str) -> bool {\n'
+            '    reply.contains("the server cannot accept that command")\n'
+            '}\n',
+        )
+        self.assertEqual(hygiene.check_refusal_wording(self.root), [])
+
+    def test_two_refusals_that_differ_by_more_than_punctuation_are_left_alone(self):
+        """The granted-folder resume refusal is two answers, not one spelled twice.
+
+        The short form belongs to an endpoint that takes `resume` and has no append
+        to refuse; the long form belongs to the two sites that take both. A rule
+        that collapsed them would make one of the two say something false.
+        """
+        self.write(
+            'crates/linscp-service/src/lib.rs',
+            'pub(crate) const VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS: &str =\n'
+            '    "Verified resume is not supported for granted folders.";\n'
+            'pub(crate) const VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS: &str =\n'
+            '    "Verified resume is not supported for granted folders; append is also unsupported.";\n'
+            'pub fn download() -> Result<(), String> {\n'
+            '    Err(VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS.to_string())\n'
+            '}\n'
+            'pub fn queue() -> Result<(), String> {\n'
+            '    Err(VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS.to_string())\n'
+            '}\n',
+        )
+        self.assertEqual(hygiene.check_refusal_wording(self.root), [])
+
+    def test_the_refusal_wording_rule_covers_the_whole_service_crate(self):
+        """A duplicate in any module of the crate is a finding, not only lib.rs."""
+        self.write(
+            'crates/linscp-service/src/queue.rs',
+            'pub fn worker() -> Result<(), String> {\n'
+            '    Err("Refusing to transfer a remote symlink.".to_string())\n'
+            '}\n',
+        )
+        self.write(
+            'crates/linscp-service/src/tabs.rs',
+            'pub fn tab() -> Result<(), String> {\n'
+            '    Err("Refusing to transfer a remote symlink".to_string())\n'
+            '}\n',
+        )
+        findings = hygiene.check_refusal_wording(self.root)
+        self.assertEqual(self.names(findings), ['refusal-two-spellings'] * 2)
+        self.assertEqual({str(path.name) for path, *_ in findings}, {'queue.rs', 'tabs.rs'})
 
 if __name__ == '__main__':
     unittest.main()

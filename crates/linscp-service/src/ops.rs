@@ -1,4 +1,4 @@
-#![allow(unused_variables, unused_imports, dead_code, clippy::all)]
+#![allow(unused_variables, unused_imports, clippy::all)]
 //! Filesystem, editor, bounded UTF-8 search, custom-command, `command/exec`,
 //! checksum, `copyid`, cleanup, and shell-upload manifest operations for `CommanderService`.
 
@@ -75,7 +75,7 @@ pub fn decode_editor_bytes(
         || raw_enc.eq_ignore_ascii_case("utf8");
     if is_utf8 {
         if bytes.contains(&0) {
-            return Err("Refusing to edit binary file containing NUL bytes.".to_string());
+            return Err(crate::BINARY_FILE_EDIT_REFUSED.to_string());
         }
         let eol = linscp_engine::text_mode::detect_eol_style(bytes)
             .name()
@@ -88,11 +88,11 @@ pub fn decode_editor_bytes(
         || raw_enc.eq_ignore_ascii_case("utf-16be")
         || raw_enc.eq_ignore_ascii_case("utf-16");
     if !is_utf16 && bytes.contains(&0) {
-        return Err("Refusing to edit binary file containing NUL bytes.".to_string());
+        return Err(crate::BINARY_FILE_EDIT_REFUSED.to_string());
     }
     let (text, had_bom) = linscp_engine::text_mode::decode_to_utf8_strict(bytes, raw_enc)?;
     if text.contains('\0') {
-        return Err("Refusing to edit binary file containing NUL bytes.".to_string());
+        return Err(crate::BINARY_FILE_EDIT_REFUSED.to_string());
     }
     let eol = linscp_engine::text_mode::detect_eol_style(text.as_bytes())
         .name()
@@ -191,7 +191,7 @@ pub fn read_local_text_file_encoded(
 ) -> Result<(String, Value), String> {
     let info = stat_extended(path).map_err(|e| format!("Cannot read '{}': {e}", path.display()))?;
     if info.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
+        return Err(crate::DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED.to_string());
     }
     if info.size > max_bytes {
         return Err(format!(
@@ -271,10 +271,10 @@ pub fn write_local_text_file_encoded(
     };
     if let Some(ref info) = existing {
         if info.is_symlink {
-            return Err("Refusing to overwrite a symbolic link from the editor.".to_string());
+            return Err(crate::EDITOR_SYMLINK_OVERWRITE_REFUSED.to_string());
         }
         if info.is_dir {
-            return Err("Cannot overwrite a directory.".to_string());
+            return Err(crate::OVERWRITE_A_DIRECTORY_UNSUPPORTED.to_string());
         }
         if let Some(exp) = expected_mtime_ns {
             if exp > 0 && info.mtime_ns != exp {
@@ -342,18 +342,6 @@ pub fn write_local_text_file_encoded(
     }))
 }
 
-/// Reads a UTF-8 text file through `LocalFs` for the Commander editor: the
-/// same caps and checks as `read_local_text_file`, but the bytes come from
-/// the granted-folder bridge when the path is a `content://` URI. The
-/// bridge reports whole seconds, so `mtime_ns` is seconds precision.
-pub fn read_local_text_file_via_fs(
-    fs: &dyn LocalFs,
-    path: &str,
-    max_bytes: u64,
-) -> Result<(String, Value), String> {
-    read_local_text_file_via_fs_encoded(fs, path, max_bytes, None)
-}
-
 pub fn read_local_text_file_via_fs_encoded(
     fs: &dyn LocalFs,
     path: &str,
@@ -364,7 +352,7 @@ pub fn read_local_text_file_via_fs_encoded(
         .stat(path)
         .map_err(|e| format!("Cannot read '{path}': {e}"))?;
     if info.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
+        return Err(crate::DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED.to_string());
     }
     if info.size > max_bytes {
         return Err(format!(
@@ -398,7 +386,7 @@ pub fn read_local_text_file_via_fs_encoded(
 pub fn stat_local_text_file(path: &Path) -> Result<Value, String> {
     let info = stat_extended(path).map_err(|e| format!("Cannot read '{}': {e}", path.display()))?;
     if info.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
+        return Err(crate::DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED.to_string());
     }
     Ok(json!({
         "size": info.size,
@@ -413,7 +401,7 @@ pub fn stat_local_text_file(path: &Path) -> Result<Value, String> {
 pub fn stat_local_text_file_via_fs(fs: &dyn LocalFs, path: &str) -> Result<Value, String> {
     let info = fs.stat(path).map_err(|e| format!("Cannot read '{path}': {e}"))?;
     if info.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
+        return Err(crate::DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED.to_string());
     }
     let mtime_ns = (info.mtime as i128) * 1_000_000_000;
     Ok(json!({
@@ -423,27 +411,6 @@ pub fn stat_local_text_file_via_fs(fs: &dyn LocalFs, path: &str) -> Result<Value
         "mtime_ns_num": mtime_ns as i64,
         "permissions": info.permissions,
     }))
-}
-
-/// Saves edited UTF-8 text through `LocalFs`, mirroring
-/// `write_local_text_file`: symlinks and directories are refused, and a
-/// stale `expected_mtime_ns` is refused at the bridge's seconds precision
-/// (the same granularity remote saves use). A stat failure proceeds to the
-/// write instead of failing: the bridge cannot distinguish a missing
-/// document from an unreadable one, and its write creates-or-replaces, so a
-/// genuinely broken write still surfaces its own error. The cost is that the
-/// symlink, directory and changed-while-open refusals above are skipped with
-/// it, so a document that cannot be inspected is replaced rather than
-/// refused - which is why the direct-path save, which can tell a missing file
-/// from an unreadable one, fails closed instead. Permission bits are not
-/// copied: a granted folder has no modes to preserve.
-pub fn write_local_text_file_via_fs(
-    fs: &dyn LocalFs,
-    path: &str,
-    content: &str,
-    expected_mtime_ns: Option<i128>,
-) -> Result<Value, String> {
-    write_local_text_file_via_fs_encoded(fs, path, content, expected_mtime_ns, None, None, None)
 }
 
 pub fn write_local_text_file_via_fs_encoded(
@@ -464,10 +431,10 @@ pub fn write_local_text_file_via_fs_encoded(
     }
     if let Ok(info) = fs.stat(path) {
         if info.is_symlink {
-            return Err("Refusing to overwrite a symbolic link from the editor.".to_string());
+            return Err(crate::EDITOR_SYMLINK_OVERWRITE_REFUSED.to_string());
         }
         if info.is_dir {
-            return Err("Cannot overwrite a directory.".to_string());
+            return Err(crate::OVERWRITE_A_DIRECTORY_UNSUPPORTED.to_string());
         }
         if let Some(exp) = expected_mtime_ns {
             if exp > 0 && (info.mtime as i128) * 1_000_000_000 != exp {
@@ -489,42 +456,6 @@ pub fn write_local_text_file_via_fs_encoded(
         "mtime_ns_num": mtime_ns as i64,
         "permissions": saved.permissions,
     }))
-}
-
-/// Reads a remote UTF-8 text file via `<config_root>/edit-tmp` (`0700`) for editing.
-pub async fn read_remote_text_file(
-    session: &dyn RemoteSession,
-    remote_path: &str,
-    config_root: &Path,
-) -> Result<(String, Value), String> {
-    let entry = session
-        .stat(remote_path)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("Remote file '{remote_path}' does not exist."))?;
-    if entry.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
-    }
-    if entry.size > MAX_GUI_EDIT_BYTES {
-        return Err(format!(
-            "Remote file is too large for the built-in editor ({} bytes; maximum {} bytes).",
-            entry.size, MAX_GUI_EDIT_BYTES
-        ));
-    }
-    let edit_tmp = config_root.join("edit-tmp");
-    create_private_dir(&edit_tmp).map_err(|e| e.to_string())?;
-    let bytes = download_bounded(session, remote_path, MAX_GUI_EDIT_BYTES as usize).await?;
-    if bytes.contains(&0) {
-        return Err("Refusing to edit binary file containing NUL bytes.".to_string());
-    }
-    let content = String::from_utf8(bytes)
-        .map_err(|_| "Remote file is not valid UTF-8 text.".to_string())?;
-    let info = json!({
-        "size": entry.size,
-        "mtime": entry.mtime,
-        "permissions": entry.permissions,
-    });
-    Ok((content, info))
 }
 
 /// Legacy helper: only exclusive creation is safe without an ETag-bound read.
@@ -603,27 +534,6 @@ fn find_text_line(content: &str, needle: &str, case_sensitive: bool) -> Option<(
         }
     }
     None
-}
-
-/// Bounded recursive remote search supporting filename mask AND optional content substring.
-pub async fn search_remote_bounded(
-    session: &dyn RemoteSession,
-    root_dir: &str,
-    mask: &FileMask,
-    text_query: Option<&str>,
-    case_sensitive: bool,
-    max_results: usize,
-) -> Result<SearchStats, String> {
-    search_remote_bounded_with_encoding(
-        session,
-        root_dir,
-        mask,
-        text_query,
-        case_sensitive,
-        None,
-        max_results,
-    )
-    .await
 }
 
 fn directory_matches_search_mask(
@@ -836,17 +746,6 @@ async fn search_remote_walk(
         }
     }
     Ok(())
-}
-
-/// Bounded recursive local search used when `/api/remote/search` runs on a local-to-local tab.
-pub fn search_local_bounded(
-    root_dir: &Path,
-    mask: &FileMask,
-    text_query: Option<&str>,
-    case_sensitive: bool,
-    max_results: usize,
-) -> Result<SearchStats, String> {
-    search_local_bounded_with_encoding(root_dir, mask, text_query, case_sensitive, None, max_results)
 }
 
 pub fn search_local_bounded_with_encoding(
@@ -1214,33 +1113,6 @@ fn search_saf_walk(
     Ok(())
 }
 
-/// Computes a remote file digest via SFTP `check-file-name` extension or streaming download fallback.
-pub async fn compute_remote_checksum(
-    session: &dyn RemoteSession,
-    remote_path: &str,
-    algorithm: &str,
-) -> Result<(String, String), String> {
-    let alg = algorithm.trim().to_ascii_lowercase();
-    let canonical = match alg.as_str() {
-        "" | "sha-256" | "sha256" => "sha-256",
-        "sha-1" | "sha1" => "sha-1",
-        "sha-512" | "sha512" => "sha-512",
-        "md5" => "md5",
-        "crc32" => "crc32",
-        other => return Err(format!("Unsupported checksum algorithm '{other}'.")),
-    };
-
-    if let Ok(hex) = session.checksum(canonical, remote_path).await {
-        return Ok((canonical.to_string(), hex));
-    }
-
-    let bytes = download_bytes(session, remote_path, TransferRequest::default())
-        .await
-        .map_err(|e| e.to_string())?;
-    let digest = compute_bytes_digest(canonical, &bytes);
-    Ok((canonical.to_string(), digest))
-}
-
 pub fn compute_bytes_digest(canonical_alg: &str, bytes: &[u8]) -> String {
     match canonical_alg {
         "sha-1" | "sha1" => sha1_hex(bytes),
@@ -1248,48 +1120,6 @@ pub fn compute_bytes_digest(canonical_alg: &str, bytes: &[u8]) -> String {
         "crc32" => crc32_hex(bytes),
         _ => sha256_hex(bytes),
     }
-}
-
-/// Appends the session's SSH public key to `~/.ssh/authorized_keys` (`0700` dir, `0600` file, idempotent).
-pub async fn run_ssh_copyid(
-    session: &dyn RemoteSession,
-    pubkey_input: Option<&str>,
-    keyfile_fallback: Option<&str>,
-) -> Result<String, String> {
-    let ssh = session
-        .ssh_connection()
-        .ok_or_else(|| "Public-key installation requires an active SSH/SFTP/SCP session.".to_string())?;
-
-    let raw_key_material = if let Some(pk) = pubkey_input.map(str::trim).filter(|s| !s.is_empty()) {
-        pk.to_string()
-    } else if let Some(path) = keyfile_fallback.map(str::trim).filter(|s| !s.is_empty()) {
-        let pub_candidate = format!("{path}.pub");
-        if let Ok(text) = std::fs::read_to_string(&pub_candidate) {
-            text
-        } else {
-            std::fs::read_to_string(path)
-                .map_err(|e| format!("Cannot read SSH key file '{path}': {e}"))?
-        }
-    } else {
-        return Err("Provide a public key or configure an SSH key file on this session.".to_string());
-    };
-
-    let pub_line = extract_openssh_public_key_line(&raw_key_material, None)
-        .map_err(|e| e.to_string())?;
-    let escaped = pub_line.replace('\'', "'\\''");
-    let script = format!(
-        "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF '{escaped}' ~/.ssh/authorized_keys || printf '%s\\n' '{escaped}' >> ~/.ssh/authorized_keys)"
-    );
-    let out = ssh.exec_command(&script).await.map_err(|e| e.to_string())?;
-    if out.exit_code.unwrap_or(0) != 0 {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if err.is_empty() {
-            "Remote authorized_keys update failed.".to_string()
-        } else {
-            err
-        });
-    }
-    Ok("Public key installed in ~/.ssh/authorized_keys.".to_string())
 }
 
 // ---------------------------------------------------------------------------

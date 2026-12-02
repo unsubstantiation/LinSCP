@@ -165,7 +165,7 @@ impl CommanderService {
                 let snapshot = linscp_engine::backup::open_container_backup(&decoded, password).map_err(|error| api_error(400, error))?;
                 self.execute_container_backup_restore(&snapshot)
             } else {
-                if self.secret_vault.supports_session_material_transactions() { return Err(api_error(400, "Legacy full backups cannot be restored to the desktop container; use key/session import instead.")); }
+                if self.secret_vault.supports_session_material_transactions() { return Err(api_error(400, crate::LEGACY_FULL_BACKUP_RESTORE_UNSUPPORTED)); }
                 let bundle = linscp_engine::backup::open_encrypted_backup(&decoded, password).map_err(|error| api_error(400, error))?;
                 self.execute_full_backup_restore(&bundle)
             }
@@ -218,7 +218,7 @@ impl CommanderService {
                 Err(error) => return reply_err(format!("Cannot restore backup from '{}': {error}", tokens[2])),
             }
         } else {
-            if self.secret_vault.supports_session_material_transactions() { return reply_err("Legacy full backups cannot be restored to the desktop container; use key/session import instead.".into()); }
+            if self.secret_vault.supports_session_material_transactions() { return reply_err(crate::LEGACY_FULL_BACKUP_RESTORE_UNSUPPORTED.into()); }
             let bundle = match linscp_engine::backup::open_encrypted_backup(&bytes, &password) {
                 Ok(bundle) => bundle,
                 Err(error) => return reply_err(format!("Cannot restore backup from '{}': {error}", tokens[2])),

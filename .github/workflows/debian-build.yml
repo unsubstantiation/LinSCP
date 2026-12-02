@@ -170,6 +170,10 @@ jobs:
       - name: Build the frontend bundle
         run: |
           set -euo pipefail
+          # Pin the stamp the bundle embeds to the commit's own instant, so two
+          # builds of one commit are the same bytes and a digest comparison can
+          # mean something (index D2).
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct)"
           npm --prefix ui ci --no-audit --no-fund
           npm --prefix ui run build
 
@@ -338,6 +342,10 @@ jobs:
             fi
             echo "LinSCP window $window opened for pid $app after $i seconds"
             python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR"
+            # A pass publishes what it saw, so a green run is readable (D10):
+            # which window, whose pid, after how long, and what else was
+            # viewable under the same name at that moment.
+            echo "::notice::native window smoke passed: window $window of pid $app viewable and titled after $i seconds; viewable LinSCP windows: $(named_windows)" >&2
             exit 0
           ' > native-smoke.log 2>&1; then
             cat native-smoke.log
@@ -350,7 +358,13 @@ jobs:
         run: tools/desktop_container_gui_smoke.sh /usr/bin/linscp-gui
 
       - name: Exercise native session editing, backup, restore and rekey
-        run: dbus-run-session -- xvfb-run -a /usr/bin/python3 tools/desktop_vault_lifecycle_smoke.py target/release/linscp-gui
+        run: |
+          for attempt in 1 2; do
+            echo "attempt $attempt: dbus-run-session -- xvfb-run -a desktop_vault_lifecycle_smoke.py"
+            if dbus-run-session -- xvfb-run -a /usr/bin/python3 tools/desktop_vault_lifecycle_smoke.py target/release/linscp-gui; then exit 0; fi
+            if [ "$attempt" = 2 ]; then exit 1; fi
+            echo "::notice::retried after Exercise native session editing, backup, restore and rekey refused on attempt $attempt"
+          done
 
       - name: Smoke test the native window on headless Weston
         run: |

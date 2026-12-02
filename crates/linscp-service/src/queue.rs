@@ -1,4 +1,4 @@
-#![allow(unused_variables, unused_imports, dead_code, clippy::all)]
+#![allow(unused_variables, unused_imports, clippy::all)]
 //! Priority transfer queue (`QueueManager`) with background Tokio worker,
 //! pause/resume/cancel/retry/prioritize/clear, remote upload/download/move,
 //! local-to-local copy/move (`ask`/`overwrite`/`skip`/`rename`), remote-to-remote
@@ -301,7 +301,7 @@ async fn download_staged_remote_tree(
     for item in entries {
         if item.name == "." || item.name == ".." { continue; }
         safe_tree_name(&item.name)?;
-        if item.is_symlink { return Err("Refusing to transfer a remote symlink.".to_string()); }
+        if item.is_symlink { return Err(crate::REMOTE_SYMLINK_TRANSFER_REFUSED.to_string()); }
         let from = join_remote_path(remote, &item.name);
         let to = local.join(&item.name);
         let is_dav = matches!(session.scheme(), ProtocolScheme::Dav | ProtocolScheme::Davs | ProtocolScheme::Webdav | ProtocolScheme::Webdavs);
@@ -316,7 +316,7 @@ async fn download_staged_remote_tree(
         } else {
             (session.stat(&from).await.map_err(|e| e.to_string())?.ok_or("Remote entry disappeared.")?, None)
         };
-        if current.is_symlink { return Err("Refusing to transfer a remote symlink.".to_string()); }
+        if current.is_symlink { return Err(crate::REMOTE_SYMLINK_TRANSFER_REFUSED.to_string()); }
         if !flags.file_mask.is_empty()
             && !flags.file_mask.accepts(
                 &item.name,
@@ -761,10 +761,6 @@ impl QueueManager {
     /// configuration restore while background transfers can touch files.
     pub fn has_unfinished_work(&self) -> bool {
         self.inner.lock().map(|g| g.worker_active || g.tasks.iter().any(|task| matches!(task.status.as_str(), "queued" | "running"))).unwrap_or(true)
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.inner.lock().map(|g| g.paused).unwrap_or(false)
     }
 
     pub fn enqueue(
@@ -1282,11 +1278,11 @@ impl QueueManager {
                         }
                     }
                 } else {
-                    if entry.is_symlink { return Err("Refusing to transfer a remote symlink.".to_string()); }
+                    if entry.is_symlink { return Err(crate::REMOTE_SYMLINK_TRANSFER_REFUSED.to_string()); }
                     let leaf = remote_path.rsplit('/').next().unwrap_or(remote_path);
                     let ascii_conv = wants_ascii_conversion(f.transfer_mode, leaf);
                     let transferred = if saf_dest {
-                        if f.resume || f.append { return Err("Verified resume is not supported for granted folders; append is also unsupported.".to_string()); }
+                        if f.resume || f.append { return Err(crate::VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS.to_string()); }
                         if f.newer_only {
                             // Permissive on a refused read, and it stays that way
                             // for the reason `destination_state`'s granted-folder
@@ -1419,7 +1415,7 @@ impl QueueManager {
                 // Refuse before staging or publishing rather than delete a
                 // document that may have changed during upload.
                 if saf_source && *delete_source {
-                    return Err("Moving from an Android granted folder to a remote session is unsupported; copy the file and delete it manually after verifying it.".to_string());
+                    return Err(crate::GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED.to_string());
                 }
                 let upload_stage = if saf_source {
                     let fs = self.local_fs.clone();
@@ -1691,6 +1687,39 @@ impl QueueManager {
     }
 }
 
+/// The hazard a per-destination existence check cannot see: a directory that
+/// would be copied or moved into itself or into one of its own subdirectories,
+/// which the copy would follow into its own output until cancelled.
+/// `canon_dest` is the canonicalized path the operation writes into, so the
+/// comparison is by identity and not by spelling.
+fn local_directory_into_itself(source: &Path, canon_dest: &Path) -> bool {
+    match std::fs::canonicalize(source) {
+        Ok(canon_src) => canon_src.is_dir() && canon_dest.starts_with(&canon_src),
+        // A source this process cannot resolve is the copy's own problem to
+        // report; inventing an overlap from an unresolved path would refuse
+        // copies that are fine.
+        Err(_) => false,
+    }
+}
+
+/// Where an operation writing `path` will really write, canonicalized: `path`
+/// itself when it exists, otherwise the nearest ancestor that does. A
+/// destination that is not there yet still has to be compared against the
+/// source, and the only part of it that can be resolved is the directory it
+/// would be created in.
+fn canonical_write_root(path: &Path) -> PathBuf {
+    let mut probe: &Path = path;
+    loop {
+        if let Ok(canon) = std::fs::canonicalize(probe) {
+            return canon;
+        }
+        match probe.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => probe = parent,
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 pub fn check_local_conflicts_and_overlap(
     sources: &[PathBuf],
     dest_dir: &Path,
@@ -1715,15 +1744,13 @@ pub fn check_local_conflicts_and_overlap(
                 conflicts: Vec::new(),
             });
         }
-        if let Ok(canon_src) = std::fs::canonicalize(src) {
-            if canon_src.is_dir() && canon_dest.starts_with(&canon_src) {
-                return Err(LocalConflictError {
-                    message: format!(
-                        "Cannot copy or move directory '{name}' into itself or one of its subdirectories."
-                    ),
-                    conflicts: Vec::new(),
-                });
-            }
+        if local_directory_into_itself(src, &canon_dest) {
+            return Err(LocalConflictError {
+                message: format!(
+                    "Cannot copy or move directory '{name}' into itself or one of its subdirectories."
+                ),
+                conflicts: Vec::new(),
+            });
         }
 
         if policy == ConflictPolicy::Ask {
@@ -1893,6 +1920,38 @@ fn execute_local_item_with_flags(
         LocalDestinationState::Unknown(reason) => {
             return Err(unchecked_destination(effective_target.display(), &reason));
         }
+    }
+
+    // The per-item guard above answers whether this one destination may be
+    // written. Two decisions it cannot make are made here, before the first
+    // byte moves, and until now nothing outside a test module could reach
+    // either (D5): a source that would land on itself, which an `Overwrite`
+    // copy would truncate in place, and a directory copied or moved into itself
+    // or one of its own subdirectories, which
+    // `local_copy_recursive_with_flags` has no guard against and would follow
+    // into its own output until cancelled.
+    //
+    // Both are `check_local_conflicts_and_overlap`'s decisions, shared with it
+    // rather than duplicated. That function's third decision - the list of
+    // destination items that already exist - is not called here, and cannot be:
+    // it is written for many sources landing in one destination *directory*,
+    // while `QueueJob::LocalCopyOrMove` carries one source and that source's
+    // full destination path. Handing it that path would make it join the
+    // source's name onto a file and ask about a location nothing writes to,
+    // which under `Ask` refuses a legitimate `merge_directories` copy whose
+    // destination tree already holds an entry named like the source. Existence
+    // is the guard's answer above, in all five policy arms.
+    let item_name = source
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| source.display().to_string());
+    if source == effective_target.as_path() {
+        return Err(format!("Source and destination are identical ('{item_name}')."));
+    }
+    if local_directory_into_itself(source, &canonical_write_root(&effective_target)) {
+        return Err(format!(
+            "Cannot copy or move directory '{item_name}' into itself or one of its subdirectories."
+        ));
     }
 
     let mut copied = 0u64;
@@ -2138,7 +2197,7 @@ fn local_copy_recursive(
             match policy {
                 ConflictPolicy::Skip => return Ok(()),
                 ConflictPolicy::Overwrite if existing.is_file() && !existing.file_type().is_symlink() => {},
-                ConflictPolicy::Overwrite => return Err("Refusing to overwrite a symlink or non-file.".to_string()),
+                ConflictPolicy::Overwrite => return Err(crate::SYMLINK_OR_NON_FILE_OVERWRITE_REFUSED.to_string()),
                 ConflictPolicy::Rename => {
                     let alt = unique_local_target(target);
                     return local_copy_recursive(source, &alt, policy, cancel, copied, total, progress);
@@ -2602,7 +2661,7 @@ fn local_copy_recursive_fs(
             match policy {
                 ConflictPolicy::Skip => return Ok(()),
                 ConflictPolicy::Overwrite if !existing.is_dir && !existing.is_symlink => {}
-                ConflictPolicy::Overwrite => return Err("Refusing to overwrite a symlink or non-file.".to_string()),
+                ConflictPolicy::Overwrite => return Err(crate::SYMLINK_OR_NON_FILE_OVERWRITE_REFUSED.to_string()),
                 ConflictPolicy::Rename => {
                     let alt = unique_fs_target(fs, target);
                     return local_copy_recursive_fs(fs, source, &alt, policy, cancel, copied, total, progress);
@@ -3583,5 +3642,136 @@ mod transfer_safety_tests {
         assert_eq!(copied, 0, "the copy moved bytes after refusing the filter");
         assert_eq!(std::fs::read(&source).unwrap(), b"payload");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Chunk 1 left the wiring at the two remote sites as a reading of the
+    /// source, because reaching them needs a session double and this module
+    /// had none. The upload site decides its newer check from `stat` alone, so
+    /// the smallest honest double does reach it: `stat` answers from a preset
+    /// and every other method panics, which turns "the case touched something
+    /// it should not" into a test failure rather than a transfer.
+    struct StatOnlySession {
+        stat: Mutex<Result<Option<linscp_types::FileEntry>, String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl RemoteSession for StatOnlySession {
+        fn scheme(&self) -> ProtocolScheme {
+            ProtocolScheme::Ftp
+        }
+        async fn pwd(&self) -> Result<String, linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not ask a session for its directory")
+        }
+        async fn stat(&self, _remote_path: &str) -> Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> {
+            self.stat.lock().expect("m").clone().map_err(linscp_proto::ProtoError::Transport)
+        }
+        async fn list_dir(&self, _remote_path: &str) -> Result<Vec<linscp_types::FileEntry>, linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not list a directory")
+        }
+        async fn mkdir(&self, _remote_path: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not create a directory")
+        }
+        async fn remove_file(&self, _remote_path: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not remove a file")
+        }
+        async fn remove_dir(&self, _remote_path: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not remove a directory")
+        }
+        async fn rename(&self, _from: &str, _to: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not rename")
+        }
+        async fn copy_file(&self, _from: &str, _to: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not copy")
+        }
+        async fn symlink(&self, _target: &str, _link_path: &str) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not symlink")
+        }
+        async fn chmod(&self, _remote_path: &str, _mode: u32) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not chmod")
+        }
+        async fn set_mtime(&self, _remote_path: &str, _mtime: i64) -> Result<(), linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not set a timestamp")
+        }
+        async fn checksum(&self, _algorithm: &str, _remote_path: &str) -> Result<String, linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not checksum")
+        }
+        async fn download(
+            &self,
+            _remote_path: &str,
+            _opts: linscp_proto::TransferRequest,
+            _sink: &mut (dyn tokio::io::AsyncWrite + Unpin + Send),
+            _progress: Option<&ProgressCallback>,
+        ) -> Result<u64, linscp_proto::ProtoError> {
+            panic!("the newer-only cases must not download")
+        }
+        async fn upload(
+            &self,
+            _remote_path: &str,
+            _opts: linscp_proto::TransferRequest,
+            _source: &mut (dyn tokio::io::AsyncRead + Unpin + Send),
+            _total_size: Option<u64>,
+            _progress: Option<&ProgressCallback>,
+        ) -> Result<u64, linscp_proto::ProtoError> {
+            panic!("a skipped or refused upload still uploaded")
+        }
+    }
+
+    /// The upload site's newer check, end to end: a control connection the
+    /// protocol cannot read a remote timestamp through is not an answer, so
+    /// the site refuses and names the leaf and the protocol's reason; and the
+    /// same wiring still filters, skipping a destination at least as new as
+    /// the source without asking the session for a single byte — the double's
+    /// `upload` panics if that skip ever leaks into a transfer.
+    #[test]
+    fn ascii_upload_with_newer_only_reaches_the_remote_site() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("notes.txt");
+        std::fs::write(&source, b"payload\n").unwrap();
+        let flags = TransferFlags {
+            newer_only: true,
+            transfer_mode: TransferMode::Ascii,
+            ..Default::default()
+        };
+        let mut logger = SessionLogger::open(None, 0, false, None, None, false, "newer-only").unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let session = StatOnlySession {
+            stat: Mutex::new(Err(
+                "FTP control connection is unusable after an interrupted transfer; reconnect."
+                    .to_string(),
+            )),
+        };
+        let error = runtime
+            .block_on(upload_staged_or_binary_file(
+                &session,
+                &source,
+                "/remote/notes.txt",
+                &flags,
+                &mut logger,
+                None,
+            ))
+            .expect_err("an unreadable remote timestamp transferred instead of refusing");
+        assert!(
+            error.contains("Cannot check whether 'notes.txt' is newer than its destination"),
+            "{error}"
+        );
+        assert!(error.contains("reconnect"), "{error}");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let session = StatOnlySession {
+            stat: Mutex::new(Ok(Some(remote_entry(now + 60, false)))),
+        };
+        let skipped = runtime
+            .block_on(upload_staged_or_binary_file(
+                &session,
+                &source,
+                "/remote/notes.txt",
+                &flags,
+                &mut logger,
+                None,
+            ))
+            .expect("a destination newer than the source did not answer at all");
+        assert!(!skipped, "an up-to-date destination transferred anyway");
     }
 }

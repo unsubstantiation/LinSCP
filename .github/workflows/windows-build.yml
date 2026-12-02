@@ -35,7 +35,9 @@ jobs:
       - name: Build the TypeScript UI
         working-directory: ui
         shell: bash
-        run: npm run build
+        run: |
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct)"
+          npm run build
 
       - name: Test the TypeScript UI
         working-directory: ui

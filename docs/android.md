@@ -219,6 +219,20 @@ the running release exposes no `webview_devtools_remote` inspection socket and
 owns no listening TCP socket, loopback or routable, while it is idle. It does
 not create an AAB.
 
+A third job, `user-build`, runs that same check on a different image and rebuilds
+nothing. Every verdict above comes from a `google_apis` emulator, whose
+`ro.debuggable` is 1, and on such an image a process that hosts a WebView is
+given a DevTools socket whether its own code asked for one or not - which is why
+the check reports a foreign row instead of charging it to the build.
+`user-build` boots a `google_apis_playstore` image, where `ro.debuggable` is 0,
+downloads the APK the signed job uploaded (named for the file itself, because
+`archive: false` makes the file's name the artifact's) and drives it through
+`tools/android_release_launch_check.sh`, reporting the APK's digest first so the
+verdict is tied to that build rather than to a second one that could differ. It
+needs no secrets and no `environment`, because it signs nothing, and it leaves
+the signed job's image alone: the WebView, Rust IPC, WebDAV and backup suites'
+evidence comes from that one.
+
 ### What a granted folder is not
 
 A Storage Access Framework tree is not a directory, and the difference is not

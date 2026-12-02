@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments)]
-#![allow(unused_variables, unused_imports, dead_code, unused_mut, clippy::all)]
+#![allow(unused_variables, unused_imports, unused_mut, clippy::all)]
 //! Transport-neutral Commander backend service (`CommanderService`).
 //!
 //! `linscp-tauri` (native Linux, Windows, and Android shell) routes every UI
@@ -1166,7 +1166,7 @@ impl CommanderService {
             }
         }
         if spec.session.hostkey.trim() == "*" || spec.session.tunnel.as_ref().is_some_and(|t| t.hostkey.trim() == "*") {
-            return api_error(400, "Wildcard SSH host keys are not supported");
+            return api_error(400, WILDCARD_SSH_HOST_KEYS_UNSUPPORTED);
         }
         if let Some(object) = clean.as_object_mut() {
             for key in ["proxy_password", "passphrase", "key_passphrase", "password", "tunnel_password", "tunnel_passphrase", "clear_key_passphrase", "keep_password", "keep_key_passphrase", "keep_tunnel_password", "keep_tunnel_passphrase"] { object.remove(key); }
@@ -1935,7 +1935,7 @@ impl CommanderService {
         // user excluded, so the move keeps refusing it.
         let mask = body.get("filemask").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !mask.is_empty() && move_item {
-            return api_error(400, "File masks are not supported for remote moves.");
+            return api_error(400, FILE_MASKS_UNSUPPORTED_FOR_MOVES);
         }
         let directory = body.get("directory").and_then(Value::as_str).unwrap_or("");
         if !directory.starts_with('/') || directory.contains("//") || directory.chars().any(char::is_control) || directory.contains('\\') || directory.split('/').any(|part| part == "." || part == "..") {
@@ -2244,7 +2244,7 @@ impl CommanderService {
         };
         let resume = body.get("resume").and_then(Value::as_bool).unwrap_or(false);
         if resume && is_saf_path(&local_dest.to_string_lossy()) {
-            return api_error(400, "Verified resume is not supported for granted folders.");
+            return api_error(400, VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS);
         }
         if resume && exists {
             return api_error(400, "Verified resume requires a new local destination; choose another name or start a fresh download.");
@@ -3072,7 +3072,7 @@ impl CommanderService {
         let session = match tab.remote { Some(session) => session, None => return api_error(400, "Not connected") };
         let algorithm = match checksum_algorithm(body.get("algorithm").and_then(Value::as_str).unwrap_or("sha-256")) {
             Some(algorithm) => algorithm,
-            None => return api_error(400, "Unsupported checksum algorithm; use sha-256, sha-384, sha-512, sha-1, md5 or crc32."),
+            None => return api_error(400, UNSUPPORTED_CHECKSUM_ALGORITHM),
         };
         let names = remote_names(&body);
         if names.is_empty() { return api_error(400, "Select at least one file") }
@@ -3542,7 +3542,7 @@ impl CommanderService {
             "automatic" | "auto" => linscp_types::TransferMode::Automatic,
             _ => {
                 return Err(
-                    "Unsupported transfer mode (expected binary, ascii, or automatic)."
+                    UNSUPPORTED_TRANSFER_MODE
                         .to_string(),
                 );
             }
@@ -4792,7 +4792,7 @@ impl CommanderService {
             Ok(None) => return api_error(400, "The file does not exist."),
             Err(error) => return api_error(400, error.to_string()),
         };
-        if entry.is_dir { return api_error(400, "Cannot open a directory in the text editor.") }
+        if entry.is_dir { return api_error(400, DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED) }
         if entry.is_symlink { return api_error(400, "Refusing to edit a symbolic link.") }
         let etag = if editor_conditional_protocol(session.as_ref()) {
             match editor_etag(session.as_ref(), &path).await { Ok(tag) => Some(tag), Err(error) => return api_error(409, error) }
@@ -4885,8 +4885,8 @@ impl CommanderService {
             Err(error) => return api_error(400, error.to_string()),
         };
         if let Some(entry) = existing.as_ref() {
-            if entry.is_dir { return api_error(400, "Cannot overwrite a directory.") }
-            if entry.is_symlink { return api_error(400, "Refusing to overwrite a symbolic link from the editor.") }
+            if entry.is_dir { return api_error(400, OVERWRITE_A_DIRECTORY_UNSUPPORTED) }
+            if entry.is_symlink { return api_error(400, EDITOR_SYMLINK_OVERWRITE_REFUSED) }
             if create_only {
                 let tag = match editor_etag(session.as_ref(), &path).await {
                     Ok(tag) => tag,
@@ -4909,7 +4909,7 @@ impl CommanderService {
         let base_etag = body.get("base_etag").and_then(Value::as_str);
         if !create_only {
             if !editor_conditional_protocol(session.as_ref()) {
-                return api_error(409, "This protocol cannot safely replace an existing remote file. Save to a new name instead.");
+                return api_error(409, UNSAFE_REMOTE_REPLACE_UNSUPPORTED);
             }
             if !base_etag.is_some_and(editor_strong_etag) {
                 return api_error(409, "A strong version from the original file is required; reload before saving.");
@@ -5498,11 +5498,11 @@ impl CommanderService {
                 "binary" => linscp_types::TransferMode::Binary,
                 "ascii" => linscp_types::TransferMode::Ascii,
                 "automatic" | "auto" => linscp_types::TransferMode::Automatic,
-                _ => return api_error(400, "Unsupported transfer mode (expected binary, ascii, or automatic)."),
+                _ => return api_error(400, UNSUPPORTED_TRANSFER_MODE),
             };
             let mask_raw = body.get("filemask").and_then(Value::as_str).unwrap_or("").trim();
             if !mask_raw.is_empty() && move_item {
-                return api_error(400, "File masks are not supported for moves.");
+                return api_error(400, FILE_MASKS_UNSUPPORTED_FOR_MOVES);
             }
             let parsed_mask = if mask_raw.is_empty() {
                 if !move_item {
@@ -5657,10 +5657,10 @@ impl CommanderService {
                 continue;
             }
             if move_item && upload && !tab.is_local && is_saf_path(&local.to_string_lossy()) {
-                return api_error(400, "Moving from an Android granted folder to a remote session is unsupported; copy the file and delete it manually after verifying it.");
+                return api_error(400, GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED);
             }
             if (resume || append) && is_dir { return api_error(400, "Resume and append are supported only for individual files."); }
-            if (resume || append) && is_saf_path(&local.to_string_lossy()) { return api_error(400, "Verified resume is not supported for granted folders; append is also unsupported."); }
+            if (resume || append) && is_saf_path(&local.to_string_lossy()) { return api_error(400, VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS); }
             if move_item && !tab.is_local && is_dir { return api_error(400, "Remote directory moves are not supported."); }
             if is_dir && !move_item {
                 let scheme = session.as_ref().map(|s| s.scheme());
@@ -6033,7 +6033,7 @@ impl CommanderService {
                         .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
                         .map(PathBuf::from);
                     let Some(home) = home else {
-                        return api_error(400, "Cannot determine the home directory.");
+                        return api_error(400, HOME_DIRECTORY_UNDETERMINED);
                     };
                     let kh_path = home.join(".ssh").join("known_hosts");
                     let meta = match std::fs::symlink_metadata(&kh_path) {
@@ -8106,10 +8106,10 @@ impl CommanderService {
         if is_saf_path(target) {
             let entry = self.local_fs.stat(target).map_err(|e| e.to_string())?;
             if entry.is_dir {
-                return Err("Cannot compute a checksum of a directory.".to_string());
+                return Err(CHECKSUM_OF_A_DIRECTORY_UNSUPPORTED.to_string());
             }
             if entry.is_symlink {
-                return Err("Cannot compute a checksum of a symbolic link.".to_string());
+                return Err(CHECKSUM_OF_A_SYMBOLIC_LINK_UNSUPPORTED.to_string());
             }
             let bytes = self.local_fs.read_bytes(target).map_err(|e| e.to_string())?;
             let mut hasher = linscp_crypto::digests::StreamingHasher::new(alg);
@@ -8118,10 +8118,10 @@ impl CommanderService {
         }
         let meta = std::fs::symlink_metadata(target).map_err(|e| e.to_string())?;
         if meta.is_dir() {
-            return Err("Cannot compute a checksum of a directory.".to_string());
+            return Err(CHECKSUM_OF_A_DIRECTORY_UNSUPPORTED.to_string());
         }
         if meta.file_type().is_symlink() {
-            return Err("Cannot compute a checksum of a symbolic link.".to_string());
+            return Err(CHECKSUM_OF_A_SYMBOLIC_LINK_UNSUPPORTED.to_string());
         }
         let mut file = std::fs::File::open(target).map_err(|e| e.to_string())?;
         let mut hasher = linscp_crypto::digests::StreamingHasher::new(alg);
@@ -8144,13 +8144,13 @@ impl CommanderService {
         let Some(algorithm) = checksum_algorithm(raw_alg) else {
             return api_error(
                 400,
-                "Unsupported checksum algorithm; use sha-256, sha-384, sha-512, sha-1, md5 or crc32.",
+                UNSUPPORTED_CHECKSUM_ALGORITHM,
             );
         };
         let Some(alg) = linscp_crypto::digests::DigestAlgorithm::parse(&algorithm) else {
             return api_error(
                 400,
-                "Unsupported checksum algorithm; use sha-256, sha-384, sha-512, sha-1, md5 or crc32.",
+                UNSUPPORTED_CHECKSUM_ALGORITHM,
             );
         };
         let names = remote_names(body);
@@ -9264,7 +9264,7 @@ impl CommanderService {
             }
             let leaf = parsed.leaf_name();
             if leaf != leaf.trim() {
-                return Err("Dropped names with leading or trailing whitespace are not supported.".to_string());
+                return Err(DROPPED_NAMES_WITH_WHITESPACE_UNSUPPORTED.to_string());
             }
             return Ok((parsed.parent_uri(), leaf));
         }
@@ -9277,7 +9277,7 @@ impl CommanderService {
         // Transfer name validation currently normalizes surrounding whitespace.
         // Reject rather than silently copying/uploading under a different name.
         if leaf != leaf.trim() {
-            return Err("Dropped names with leading or trailing whitespace are not supported.".to_string());
+            return Err(DROPPED_NAMES_WITH_WHITESPACE_UNSUPPORTED.to_string());
         }
         let parent = path
             .parent()
@@ -11735,7 +11735,7 @@ fn read_session_import(source: &str, raw_path: &str) -> Result<(PathBuf, linscp_
         .or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty())).map(PathBuf::from);
     let path = if raw_path.trim().is_empty() {
         match source {
-            "openssh" => home.as_ref().ok_or("Cannot determine the home directory.")?.join(".ssh").join("config"),
+            "openssh" => home.as_ref().ok_or(HOME_DIRECTORY_UNDETERMINED)?.join(".ssh").join("config"),
             "filezilla" => {
                 let base = std::env::var_os(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" })
                     .filter(|value| !value.is_empty()).map(PathBuf::from)
@@ -12022,6 +12022,62 @@ fn open_key_session_backup(
 
 // Reserved label prefix for standalone private keys; the source ID makes
 // labels unique, while the suffix preserves the user-visible key name.
+// One wording per refusal. Each of these answers existed as two spellings, or as
+// one spelling written out in two modules, so a test or a translation that matched
+// one of them missed the other and a reader could not tell whether two messages
+// were one decision. The punctuation is settled here and every site uses the
+// constant. Two of them stay separate on purpose: the granted-folder resume
+// refusal has a short form for an endpoint that offers `resume` alone and a long
+// form for the two sites that also take `append`, and the file-mask refusal is one
+// sentence shared by the remote endpoint and the queue, because both refuse a mask
+// on a move and the queue's moves are not only remote ones.
+pub(crate) const WILDCARD_SSH_HOST_KEYS_UNSUPPORTED: &str =
+    "Wildcard SSH host keys are not supported.";
+pub(crate) const FILE_MASKS_UNSUPPORTED_FOR_MOVES: &str =
+    "File masks are not supported for moves.";
+pub(crate) const VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS: &str =
+    "Verified resume is not supported for granted folders.";
+pub(crate) const VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS: &str =
+    "Verified resume is not supported for granted folders; append is also unsupported.";
+pub(crate) const DROPPED_NAMES_WITH_WHITESPACE_UNSUPPORTED: &str =
+    "Dropped names with leading or trailing whitespace are not supported.";
+
+// The refusals that were written out at more than one site with one spelling. Each
+// is one answer, so each is one constant: a site that spelled it out again would
+// be a second home for the same sentence, which `check_repo_hygiene.py` fails.
+pub(crate) const BINARY_FILE_EDIT_REFUSED: &str =
+    "Refusing to edit binary file containing NUL bytes.";
+pub(crate) const CHECKSUM_OF_A_DIRECTORY_UNSUPPORTED: &str =
+    "Cannot compute a checksum of a directory.";
+pub(crate) const CHECKSUM_OF_A_SYMBOLIC_LINK_UNSUPPORTED: &str =
+    "Cannot compute a checksum of a symbolic link.";
+pub(crate) const DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED: &str =
+    "Cannot open a directory in the text editor.";
+pub(crate) const EDITOR_SYMLINK_OVERWRITE_REFUSED: &str =
+    "Refusing to overwrite a symbolic link from the editor.";
+pub(crate) const GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED: &str =
+    "Moving from an Android granted folder to a remote session is unsupported; copy the file and delete it manually after verifying it.";
+pub(crate) const HOME_DIRECTORY_UNDETERMINED: &str =
+    "Cannot determine the home directory.";
+pub(crate) const LEGACY_FULL_BACKUP_RESTORE_UNSUPPORTED: &str =
+    "Legacy full backups cannot be restored to the desktop container; use key/session import instead.";
+pub(crate) const OVERWRITE_A_DIRECTORY_UNSUPPORTED: &str =
+    "Cannot overwrite a directory.";
+pub(crate) const REMOTE_SYMLINK_TRANSFER_REFUSED: &str =
+    "Refusing to transfer a remote symlink.";
+pub(crate) const RESTORE_WITHOUT_THE_WRAPPED_VAULT_KEY_UNRECOVERABLE: &str =
+    "Cannot recover restore: the existing password-wrapped vault key is missing or unavailable.";
+pub(crate) const SYMLINK_OR_NON_FILE_OVERWRITE_REFUSED: &str =
+    "Refusing to overwrite a symlink or non-file.";
+pub(crate) const UNIQUE_ENCRYPTED_SSH_KEY_FILE_UNAVAILABLE: &str =
+    "Cannot allocate a unique encrypted SSH key file.";
+pub(crate) const UNSAFE_REMOTE_REPLACE_UNSUPPORTED: &str =
+    "This protocol cannot safely replace an existing remote file. Save to a new name instead.";
+pub(crate) const UNSUPPORTED_CHECKSUM_ALGORITHM: &str =
+    "Unsupported checksum algorithm; use sha-256, sha-384, sha-512, sha-1, md5 or crc32.";
+pub(crate) const UNSUPPORTED_TRANSFER_MODE: &str =
+    "Unsupported transfer mode (expected binary, ascii, or automatic).";
+
 const OFFLINEOTP_VAULT_KEY_PREFIX: &str = "LinSCP vault key v1:";
 const OFFLINEOTP_SESSION_JSON: &str = "linscp_session_json";
 const LOCAL_VAULT_KEY_PREFIX: &str = "vaultkey://";
@@ -13354,7 +13410,7 @@ fn validate_imported_site(site: &StoredSite) -> Result<(), String> {
     if site.hostkey.as_deref().is_some_and(|hk| hk.trim() == "*")
         || site.tunnel.hostkey.trim() == "*"
     {
-        return Err("Wildcard SSH host keys are not supported.".to_string());
+        return Err(WILDCARD_SSH_HOST_KEYS_UNSUPPORTED.to_string());
     }
     for (key, value) in &site.extra_fields {
         if key.is_empty() || key.len() > 128
@@ -13549,7 +13605,7 @@ fn protect_one_ssh_key(
         }
         return Ok(format!("{LOCAL_VAULT_KEY_PREFIX}{id}"));
     }
-    Err("Cannot allocate a unique encrypted SSH key file.".to_string())
+    Err(UNIQUE_ENCRYPTED_SSH_KEY_FILE_UNAVAILABLE.to_string())
 }
 
 fn find_existing_vault_tls_id(
@@ -13774,7 +13830,7 @@ async fn editor_etag(session: &dyn linscp_proto::RemoteSession, path: &str) -> R
             tag
         }
         linscp_types::ProtocolScheme::S3 => session.s3_get_etag(path).await.map_err(|e| e.to_string())?,
-        _ => return Err("This protocol cannot safely replace an existing remote file. Save to a new name instead.".into()),
+        _ => return Err(UNSAFE_REMOTE_REPLACE_UNSUPPORTED.into()),
     };
     tag.filter(|tag| editor_strong_etag(tag)).ok_or_else(|| "The server did not provide a strong ETag; safe editing of this remote file is unavailable.".into())
 }

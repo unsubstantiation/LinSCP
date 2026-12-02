@@ -69,11 +69,12 @@ written: it is the record of what red CI said at `7c603a7`, `c2b47ce`,
 to today's tree. §2 is not that kind of record — it is the work list — so each of
 its items now carries a status (**landed**, **open** or **unverified**) and its
 numbers are re-derived from this tree rather than carried over from the base
-commit: 739 Rust test attributes in 88 files with 241 of them uncitable by a
-ledger row, 20 refusal literals for 17 distinct sentences, and the ledger's own
+commit: 740 Rust test attributes in 88 files with 221 of them uncitable by a
+ledger row, 20 refusal literals for 17 distinct sentences whose four duplicate
+groups are now five constants, and the ledger's own
 47 non-verified capability rows. Every gate passes here — `check_upstream_parity`,
 `check_ci_test_execution` ("All 9 crates with tests have a Debian step of their
-own (739 test attributes)"), `check_repo_hygiene`, `check_shared_frontend`,
+own (740 test attributes)"), `check_repo_hygiene`, `check_shared_frontend`,
 `check_platform_conversion`, `check_wayland_compatibility`,
 `compile_translations --check` and `build_unified_locales` ("459 cli + 1797 gui
 messages") — and `python3 -m unittest discover -s tools/tests` reports **312
@@ -632,7 +633,9 @@ ships.
 
 What is still not proven: that a user-build image (`ro.debuggable=0`) shows no such
 socket for this app, which is the confirming run and needs a `google_apis_playstore`
-target rather than `google_apis`; the resolved wry version as a fact of the run
+target rather than `google_apis` — on this branch a third Android job, `user-build`,
+boots that image and drives the signed job's own uploaded APK through the same
+check, so the run is scheduled and still unobserved; the resolved wry version as a fact of the run
 rather than of the tag read here, which the next run reports now that the probe fits
 inside the annotation budget; and that the foreign process the discriminator names is
 itself not debuggable, which the check reports by name rather than tests — a reader
@@ -908,6 +911,13 @@ code and stays visible: a close refused with 503 cancels a dial that never got
 room, and `cancel_dial` early-returns unless the dial is still pending **and**
 the tab has no remote edit open (409 otherwise).
 
+*Since:* the live case is green in the checks job's live step in every run that
+reached it after the fix — `46826014708`, `46847073206`, `46856498662`,
+`46866201580`, `46872928604` — and the offline timing case
+`tabs_close_does_not_wait_for_a_parked_dial` runs in the service suite of every
+run at all; `7254497` is the only run that never reached the live step, having
+stopped at step 7 for an unrelated reason.
+
 ### P1 — `newer_only` stops filtering when a timestamp cannot be read — **landed at `9d2c62f`, typed at `ff34541`**
 
 Four sites implement "only transfer if newer" as
@@ -948,6 +958,20 @@ ledger row, and it is the one place where "only if newer" can still transfer a
 file it could not compare. *Unverified:* no toolchain here, so the four sites and
 their cases have been compiled and run only by CI.
 
+*After the audit refresh (`0f42bca`):* the upload site is now executed rather
+than read. `ascii_upload_with_newer_only_reaches_the_remote_site` (in
+`mod transfer_safety_tests`) drives `upload_staged_or_binary_file` against a new
+`StatOnlySession` double — `stat` answers from a preset, the other fourteen
+required trait methods panic — through both an unreadable remote timestamp
+(refusal, naming the leaf and the protocol's reason) and a destination newer
+than the source (skip, with the double's `upload` panicking if a byte moves).
+The download site's arm (`:1350`) stays a reading of the source: it sits inline
+inside `execute_task`, so reaching it would mean building the queue's task
+harness rather than writing a case. The Windows-arm bet this entry's split case
+repeated is confirmed six times over: every Windows run from `ff34541` through
+`27f5bfa` (46826014746, 46837217422, 46847072265, 46856498685, 46866201497,
+46872928580) ran the workspace suite that contains it.
+
 ### P1 — a shipped conflict pre-flight with no production caller **(decision)**
 
 `check_local_conflicts_and_overlap` (`queue.rs:1678`) and its `LocalConflictError`
@@ -962,6 +986,29 @@ as the pre-flight the `Ask` policy is supposed to raise a dialogue from, or
 delete it and keep the per-item guards as the only answer. Leaving a tested
 function that no caller reaches means its tests keep passing while the behaviour
 they describe does not happen.
+
+*On this branch:* wired where the queue's shape allows, and the part that cannot
+be wired is stated rather than forced. `QueueJob::LocalCopyOrMove` carries one
+source and that source's full destination path, while
+`check_local_conflicts_and_overlap` takes many sources and one destination
+*directory*; calling it at the item site with that path would make it join the
+source's name onto a file and ask about a location nothing writes to, which
+under `Ask` refuses a legitimate `merge_directories` copy whose destination tree
+already holds an entry named like the source. Its two shape-independent
+decisions are therefore extracted into `local_directory_into_itself` and
+`canonical_write_root`, shared by the pre-flight and by
+`execute_local_item_with_flags`, and the item path now refuses before the first
+byte moves: a source that would land on itself, which an `Overwrite` copy would
+truncate in place, and a directory copied or moved into itself or one of its own
+subdirectories — the hazard only this check saw, which
+`local_copy_recursive_with_flags` has no guard against and would have followed
+into its own output until cancelled. The conflict list stays in the pre-flight
+and still has no production caller, because existence is already answered for a
+single item by `local_destination_state` in all five policy arms; a multi-select
+local transfer into a folder would give the list its shape. The `Ask` dialogue
+the error type was written around still does not exist in the queue; refusal is
+the queue's only honest answer, and raising a dialogue from it stays a product
+decision.
 
 ### P1 — desktop scheme handling **(ledger: `desktop.scheme-handlers`)** — **delivered on both prefix paths; the session default is still untested**
 
@@ -1013,19 +1060,26 @@ built tree, the packaged jniLibs and the APK entry - so the step charged nothing
 the artifact. Step 23 then **passed on the new branch**: the image had a foreign
 row, the check reported it instead of refusing, and the job went green.
 
-*Development, still open:* two things. Run the release check against a user-build
-image (`google_apis_playstore`, `ro.debuggable=0`) at least once, so that "no
-socket" is observed on a device that does not hand one to every WebView host;
-until then the artifact-side refusal in the build step is what protects the
-shipped library, and the device-side check is what protects against this build
-being the only process on the device that asked. And give the check one notice on
-success: it has **no `::notice::` site at all**, and `tools/run_cargo_ci.py`
-annotates only a nonzero exit, so the passing run published nothing about how many
-foreign rows were live, which process held them, what `ro.debuggable` said, or
-whether the control row at 47821 appeared — all of that is in a job log this
-environment cannot read. A check that names its cause when it fails and says
-nothing when it passes cannot be audited from its annotations, which is the
-standard the rest of this section holds itself to.
+*Development:* one thing still open, one closed. Open: the release check has never
+run against a user-build image (`google_apis_playstore`, `ro.debuggable=0`), so "no
+socket" has not been observed on a device that does not hand one to every WebView
+host; until it is, the artifact-side refusal in the build step is what protects the
+shipped library, and the device-side check is what protects against this build being
+the only process on the device that asked. On this branch that run is scheduled
+rather than merely wanted: a third job, `user-build`, boots a Play Store image,
+downloads the signed job's own uploaded APK and reports its digest before driving it
+through the same check, rebuilding nothing, so the verdict is about the artifact that
+job shipped and that job's image is left alone. It has not run, and this workspace
+has no adb and no emulator to run it in. Closed: the check has a notice on success.
+It used to have **no `::notice::` site at all**, and `tools/run_cargo_ci.py` annotates
+only a nonzero exit, so a passing run published nothing about how many foreign rows
+were live, which process held them, what `ro.debuggable` said, or whether the control
+row at 47821 appeared — all of that sat in a job log this environment cannot read. The
+notice now names the package, the pid, how many rows matched that pid, `ro.debuggable`
+and the verdict, and the line beside it names the data directory; `ro.debuggable` is
+read before the socket branch rather than inside it, because the run that confirms
+anything is the one that finds no socket, and that path used to print nothing about
+the image it found none on.
 
 *Cannot prove here:* no toolchain, no adb and no emulator in this workspace, so no
 image can be booted and no library can be inspected directly. What §1.4 quotes is
@@ -1083,6 +1137,16 @@ and they matter for two reasons: they rot silently under `allow(dead_code)`, and
 a reader — or a ledger citation — can mistake them for the shipped path.
 `tabs.rs:158` also carries a latent panic (`arr.copy_from_slice(&*bytes)` on a
 vault answer that is not 32 bytes) that nothing can reach today.
+
+*On this branch:* all nine rows above are deleted from `ops.rs`, `queue.rs` and
+`tabs.rs`, each grepped caller-free as text across `crates/`, `ui/` and `tools/`
+first, so no feature-gated caller was deleted with them — the caveat chunk 4
+raised for `enqueue_launch_url` does not apply to a function with no caller at
+all. The four crate-level `allow` headers (`lib.rs:2`, `ops.rs:1`, `queue.rs:1`,
+`tabs.rs:1`) no longer carry `dead_code`, and the pointless
+`#[allow(dead_code)]` on `gui_os.rs`'s `find_program_on_path` — a function with
+live callers — is gone, so a new dead function warns again. Line numbers in the
+table are pre-deletion.
 *Development:* delete the seven that are superseded, keep or wire
 `check_local_conflicts_and_overlap` per the item above, and narrow the four
 crate-level `allow` attributes so dead code becomes visible again — the allows
@@ -1183,22 +1247,47 @@ product: either push is worth wiring (and then both channels need a receiver, an
 `RecvError::Lagged` has to be handled and said, which the same comment names), or
 both senders and their documentation should go.
 
-### P3 — the ledger cannot cite 241 of this repository's Rust cases **(tooling)**
+### P3 — the ledger cannot cite 221 of this repository's Rust cases **(tooling)**
 
-739 Rust test attributes live in 88 files — the count
-`tools/check_ci_test_execution.py:46`'s own regex produces. 498 of them are in
-the 37 files a ledger row can cite, because `CASE_SOURCES` in
-`tools/check_upstream_parity.py` maps 71 suite keys to specific paths; **241
-cases in 51 files have no key at all**, including `queue.rs` (20),
-`terminal.rs` (5), `vault_material.rs` (4) and `crates/linscp-proto/src/s3.rs`
-(7). By crate the uncitable cases are: proto 73, engine 70, platform 35, service
-33, crypto 14, tauri 7, i18n 6, types 3. Those cases run in CI and cannot appear
-in a row's `checks`, so they are recorded in `notes` prose instead — which means
-the ledger understates real coverage, and a reader cannot tell a row with no
-cited case from a row with an uncitable one. *Development:* add suite keys for
-the modules whose cases matter (satisfying the citation validation at
-`check_upstream_parity.py:784`), or make the generated plan say how many uncited
-cases each crate has.
+740 Rust test attributes live in 88 files — the count
+`tools/check_ci_test_execution.py:46`'s own regex produces. 519 of them are in
+the 38 files a ledger row can cite, because `CASE_SOURCES` in
+`tools/check_upstream_parity.py` maps 72 suite keys to specific paths; **221
+cases in 50 files have no key at all**, the largest being
+`crates/linscp-proto/src/x2go_control.rs` (13), `crates/linscp-service/src/x2go_bridge.rs`,
+`crates/linscp-platform/src/desktop.rs`, `crates/linscp-platform/src/container_file.rs`
+and `crates/linscp-engine/src/container_credentials.rs` (11 each), with
+`crates/linscp-proto/src/s3.rs` (7), `crates/linscp-platform/src/terminal.rs` (5)
+and `crates/linscp-engine/src/vault_material.rs` (4) beside them. By crate the
+uncitable cases are: proto 73, engine 70, platform 35, crypto 14, service 13,
+tauri 7, i18n 6, types 3. Those cases run in CI and cannot appear in a row's
+`checks`, so they are recorded in `notes` prose instead — which means the ledger
+understates real coverage, and a reader cannot tell a row with no cited case from
+a row with an uncitable one.
+
+**Partly closed on this branch.** `queue.rs` was the file this plan's own chunks
+kept adding cases to, and it now has a key: `service-queue` maps to
+`crates/linscp-service/src/queue.rs`, is described in all three platforms'
+`suites` and named in all three `how` fields beside the same
+`cargo test -p linscp-service` step that runs `service-monitor`, and is flagged
+not runnable nowhere. Four rows rest a claim on it — `transfer.ascii-automatic`,
+`gui.local-to-local`, `platform.android-saf-session-transfers` and
+`automation.xml-action-log` — citing fifteen of its nineteen case names, and
+`tools/tests/test_parity_inventory.py` pins the set complete: the other four are
+named in that test with the reason each is left out, so a twentieth case has to
+be cited or added to the list rather than overlooked. That took the uncitable
+count from 241 to 221 and `service`'s share from 34 to 13.
+
+The remaining 221 are still prose-only, and one class of them has no row to be
+cited by at all: the 47 cases in `tools/tests/test_android_release_signing.py`,
+which run in the Android job's check and build steps
+(`android-build.yml:100`, `:247`) and in the Windows job's `test_*.py` discovery
+(`windows-build.yml:60`), pin the release signing and the launch check's text
+rather than a product behaviour, and the ledger has no row for the release job —
+so a key for them would have nothing to cite it. *Development:* add suite keys
+for the modules whose cases carry a row's claim (satisfying the citation
+validation at `check_upstream_parity.py:784`), or make the generated plan say how
+many uncited cases each crate has.
 
 Fourteen citations point at suites the ledger itself flags as not runnable on
 **all three** platforms: `live-sftp` (4), `unit` (4), `live-dav` (3),
@@ -1207,9 +1296,20 @@ the `live-*` and `script` suites are argv-driven and need a `linscp` binary, but
 `crates/linscp-cli` does not exist and `test_gui_distribution.py` forbids it, and
 `unit` has no build target at all because `CMakeLists.txt` declares
 `LANGUAGES NONE` with neither libssh nor PathUtil headers vendored. No
-*capability* row relies on those suites alone, but two entries do —
+*capability* row relies on those suites alone. Two entries used to —
 `lock / unlock / property` (citing `live-dav` and `unit`) and `S3 object
-versions` (citing `live-s3`), both `partial` — so their evidence is prose only.
+versions` (citing `live-s3`), both `partial` — so their evidence was prose only.
+Both now also cite runnable suites: `proto-dav-s3` drives LOCK, UNLOCK, dead
+properties, `ListObjectVersions`, delete markers and `?versionId=` against a mock
+server in every job, and `proto-webdav` pins the RFC 4918 `If` header and
+lock-token XML a later request carries the token in. Every one of the fourteen
+citations is marked as a pointer in the citing row's own text, which
+`test_a_suite_that_runs_nowhere_can_only_be_a_pointer` enforces by failing a row
+that names one of the eight dead suites without saying so. What still has no
+runnable evidence is the command wiring those two entries are about: `script.rs`'s
+`cmd_lock`, `cmd_unlock`, `cmd_property` and `versions`, the `-versionid=` switch
+on `get` and `rm`, and the token a later upload, delete or move has to carry — no
+citable suite drives any of them, which is why both entries stay `partial`.
 Beside them, two suite keys map to files absent from the tree, `dotnet`
 (`automation/test_dotnet.py`) and `powershell` (`automation/test_psmodule.py`);
 no row cites either, and the rows that describe those surfaces are the four
@@ -1221,20 +1321,94 @@ out-of-scope `automation.*` entries in the chunk file's index group C.
 operations — 17 in `lib.rs`, 2 in `queue.rs`, 1 in `tabs.rs` — of which 18 are
 byte-distinct and **17 are distinct sentences** once case and a trailing period
 are ignored. The count excludes three literals that are not refusals: two test
-assertions (`lib.rs:23542`, `lib.rs:14568`) and `monitor.rs:633`, which parses a
+assertions (`lib.rs:23562`, `lib.rs:14588`) and `monitor.rs:633`, which parses a
 *server's* `not supported` value out of a monitor reply. An earlier reading of
 this row reported 21 strings and 19 sentences, and its "appears three times"
 counted one of those assertions as a refusal.
 
 | Sentence | Sites | How they differ |
 | --- | --- | --- |
-| "Wildcard SSH host keys are not supported" | `lib.rs:1169`, `lib.rs:13357` | one is `api_error(400, …)` with no period, the other `Err(…)` with one |
-| "Verified resume is not supported for granted folders; append is also unsupported." | `lib.rs:5663`, `queue.rs:1289` | byte-identical, in two modules; a shorter sibling without the append clause is at `lib.rs:2247` |
+| "Wildcard SSH host keys are not supported" | `lib.rs:1169`, `lib.rs:13377` | one is `api_error(400, …)` with no period, the other `Err(…)` with one |
+| "Verified resume is not supported for granted folders; append is also unsupported." | `lib.rs:5663`, `queue.rs:1285` | byte-identical, in two modules; a shorter sibling without the append clause is at `lib.rs:2247` |
 | "Dropped names with leading or trailing whitespace are not supported." | `lib.rs:9267`, `lib.rs:9280` | byte-identical, thirteen lines apart |
-| "File masks are not supported for remote moves." / "File masks are not supported for moves." | `lib.rs` | the same refusal worded two ways, which no period rule catches |
+| "File masks are not supported for remote moves." / "File masks are not supported for moves." | `lib.rs:1938`, `lib.rs:5505` | the same refusal worded two ways, which no period rule catches |
 
 Users see the same refusal worded two ways, and a case or a translation that
-matches one spelling misses the other. *Development:* one constant per refusal.
+matches one spelling misses the other.
+
+**The four groups above are settled on this branch** into five `pub(crate)`
+constants at `lib.rs:12025-12043`, used at the nine sites those rows name, so
+each distinct refusal now exists once and every site agrees byte for byte. Two
+groups turned out to be two refusals rather than one wording written twice, and
+the constants keep them apart on purpose:
+
+- The granted-folder resume refusal's **short** form sits in
+  `s3_version_download_async` (`lib.rs:2247`), which reads `resume` and has no
+  `append` to refuse, while the **long** form sits in `queue_transfer_async`
+  (`lib.rs:5663`) and in the queue worker's `execute_task` (`queue.rs:1285`),
+  both of which test `resume || append`. Collapsing them would have either named
+  an option the first endpoint does not take or dropped the append clause where
+  append is what was asked for. The long form is now one constant shared by the
+  two modules, which is the duplication that was real.
+- The file-mask refusal is **one** sentence shared by `remote_transfer_async`
+  (`lib.rs:1938`) and `queue_transfer_async` (`lib.rs:5505`): both refuse a mask
+  on a move, and the queue's moves are not only remote ones, so the general
+  wording is the true one at both and the remote endpoint's narrower spelling is
+  what changed.
+
+The done-when's second clause is **vacuous for these four**: none of the four
+sentences appears in any of the four locale files (`locales/de.json`, `en.json`,
+`es.json`, `fr.json`), which do carry other refusals such as "Directories are not
+supported without recursive mode." These four are returned as API error text and
+never enter the translation layer, so there is no per-spelling locale entry to
+collapse. Nothing asserts them either — no test, page or locale file quotes the
+two strings whose text changed, which is why the settlement was safe and also why
+nothing yet pins it.
+
+**The invariant is now a gate.** `check_repo_hygiene.py`'s
+`check_refusal_wording` walks every module of `crates/linscp-service/src` token by
+token — so a `//` inside a literal stays part of the literal and a quotation
+inside a comment stays part of the comment — skips `#[cfg(test)]` blocks,
+assertions and comparisons (`monitor.rs` parses a *server's* `not supported`,
+which is not a refusal of ours), and fails two things: one sentence spelled more
+than one way, and a sentence that has a constant but is still written out at a
+site. Six cases in `tools/tests/test_repo_hygiene.py` pin both failure modes, the
+exclusions, and the deliberate exception: the granted-folder resume refusal's
+short and long forms differ by more than punctuation, so collapsing them would
+make one of the two name an option its endpoint does not take.
+
+**The rest is settled too.** Measured the way the rule measures — one token walk
+per module, so a `//` inside a literal stays part of the literal and a quotation
+inside a comment stays part of the comment — the crate carried **sixteen sentences
+written out at 40 sites between them**: `cannot open a directory in the text
+editor` at five (`lib.rs` and `ops.rs`), five more at three each (`unsupported
+checksum algorithm`, `refusing to edit binary file containing NUL bytes`,
+`refusing to transfer a remote symlink`, `cannot overwrite a directory`,
+`refusing to overwrite a symbolic link from the editor`), and ten at two each
+across `lib.rs`, `ops.rs`, `queue.rs`, `vault.rs` and `backup.rs`. Each is now one
+`pub(crate)` constant beside the five above — 21 in all — and every site names it,
+from its own module or through `crate::`. The re-measured census is **61
+refusal-worded literals for 61 distinct sentences**, so no refusal in
+`crates/linscp-service` is written twice or spelled two ways, and the gate fails
+either shape if one appears again.
+
+An earlier reading of this row reported twelve sentences at 32 sites and 91
+literals for 71 sentences. Those came from a plain literal regex rather than the
+token walk: quotes inside comments desynchronize a naive scan, which lost four
+groups — `cannot determine the home directory`, `moving from an Android granted
+folder to a remote session is unsupported`, `this protocol cannot safely replace
+an existing remote file` and `unsupported transfer mode` — and counted literals a
+comment or an assertion owns. The figure of 49 before that counted only
+`api_error(…)` and `Err(…)` sites in the three files the census named.
+
+The done-when's locale clause is satisfied as far as it can be measured: no locale
+carries one refusal sentence in two spellings (`en.json`'s 189 refusal-worded
+entries normalize to 189 distinct sentences, and the German, Spanish and French
+files carry their own translations), and the refusals settled here are API error
+text that the four locale files do not carry at all. What remains open is not
+wording: nothing asserts that a refusal is the *right* answer, which §5 of the
+audit leaves as a product decision, and the 61 singly-written literals have no
+constant of their own, which the gate does not require and no reader depends on.
 
 ---
 
@@ -1268,10 +1442,30 @@ Three of those clusters are where evidence is most load-bearing:
   unreadable one — a contract, not a bug, recorded at `queue.rs:2367-2373` and in
   the ledger's queue-destination rows.
 
-Also unfinished in the "evidence" sense: `editing.encoding-policy` has no Windows
-line-ending case because the editor double there is a shell command, and
-`sessions.rawsettings` asserts families rather than naming every setting, so a
-dropped name would not fail a suite.
+Also unfinished in the "evidence" sense were two gaps that needed no device:
+`editing.encoding-policy` had no Windows line-ending case because the editor
+double there is a shell command, and `sessions.rawsettings` asserted families
+rather than naming every setting, so a dropped name would not fail a suite.
+**Both are closed on this branch.** The editor's pre-upload policy — the `-eol=`
+choice, the preserve branch that keeps the endings a file arrived with, and the
+BOM it puts back on bytes that lost one — is a function of its own now, with a
+case that spawns no editor, needs no shell and touches no server, so all three
+platforms cite it; the three end-to-end cases that drive a real editor stay
+`#[cfg(unix)]` and say so in the Windows suite registry. The raw-settings case
+names all twenty-two settings the row's notes list and finds the key each one
+lands under, so a dropped name fails a suite instead of quietly narrowing what a
+stored session can carry. Neither case reaches further than the policy and the
+parser: no Windows case drives a download, an edit and an upload as one round
+trip, and no case of the raw-settings row connects with those values in force,
+because the CA directory and the client key are read at connect time rather than
+when they are applied.
+
+Re-reading the remaining rows for a third gap of that kind found none. Of the
+non-verified rows, eight state a gap that names no device, server or session, and
+all eight are scope decisions rather than cases nobody wrote: six say the surface
+is not part of the GUI-only distribution at all, `platform.prefix-lookup` needs
+the retired CLI's separate core to locate, and `platform.conversion-completeness`'s
+guard already runs on Linux and Windows because it reads repository text.
 
 The 28 counted here are the rows whose triage column says `Evidence` and nothing
 else. The chunk file's index group B counts 32, because it also carries the four
@@ -1379,7 +1573,8 @@ reason.
   runtime, and the device-side discriminator has been exercised here only against a
   synthetic fixture. No user-build image (`google_apis_playstore`,
   `ro.debuggable=0`) has been used, so "no socket" has never been observed on a
-  device that does not hand one to every host.
+  device that does not hand one to every host; this branch schedules such a run as
+  the Android workflow's `user-build` job, and no run of it exists yet.
 - No physical Android device, no third-party provider or server, no KDC, no
   desktop session and no packaged window were involved. `ui-*` and `gui`
   citations describe behaviour against synthetic frames and a stubbed IPC, and a
