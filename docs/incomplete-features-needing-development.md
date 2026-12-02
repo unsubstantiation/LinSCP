@@ -25,6 +25,25 @@ source with a file and line. `python3 tools/check_upstream_parity.py`,
 `python3 -m unittest discover -s tools/tests` (292 passed, 12 skipped) all pass
 at this commit; they are consistency and hygiene gates, not feature tests.
 
+**Status since this audit was written.** The two P0 items in §1.1 are fixed on
+branch `arena/faa925e8-linscp`, in test code only, and neither fix has been
+compiled: there is still no Rust toolchain here, so CI is what will judge them.
+The sealed-store case now asserts that the file *is* sealed, that neither secret
+nor the reference appears in its bytes, and that the reference survives in the
+text read back through the vault (`SessionStore::read_ini_text`, the idiom
+`lib.rs:20831` already uses). The destination-guard case is split by platform:
+the existing arm is `#[cfg(not(windows))]`, and a Windows arm provokes the guard
+with a name the platform refuses (`ERROR_INVALID_NAME`, which is not `NotFound`)
+and then records the `ENOTDIR` shape as the blind spot §1.1(b) describes,
+asserting only that the copy fails, publishes nothing and leaves its source
+alone. One assumption in that arm could not be checked here — that Windows
+answers an invalid name with anything other than `NotFound` — and its assertion
+message says what to do if that is wrong. The attribute count in §2 is the base
+commit's; the split adds one, so this branch has 731.
+
+The rest of the document is an audit of `c2b47ce` and its wording stays that
+way: it records what the runs said, not what this branch has since changed.
+
 **What "needs development" means here.** Section 1 is red CI: something is
 broken or unproven today. Section 2 is code that has to be written or changed.
 Section 3 is behaviour that exists and only lacks evidence. Section 4 is scope

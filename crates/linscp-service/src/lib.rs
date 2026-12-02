@@ -20298,11 +20298,27 @@ mod tests {
         assert_eq!(site.password.as_deref(), Some("stored session password"));
         assert_eq!(site.key_passphrase.as_deref(), Some("stored key passphrase"));
         // The rewrite kept them encrypted on disk rather than leaking them into
-        // the file it just wrote.
+        // the file it just wrote. An unlocked vault seals the whole store, so
+        // nothing of this site is in those bytes: not the two secrets, and not
+        // the vault reference either. What the file holds has to be read back
+        // through the vault, which is where the reference is asserted - the
+        // bytes on disk can only say that they are sealed and that they carry
+        // nothing in the clear.
         let raw = std::fs::read_to_string(root.path().join("sessions.ini")).unwrap();
-        assert!(!raw.contains("stored session password"), "{raw}");
-        assert!(!raw.contains("stored key passphrase"), "{raw}");
-        assert!(raw.contains(reference.as_str()), "{raw}");
+        assert!(raw.starts_with("LSCP-SESSION-VAULT-1$"), "the rewritten store is not sealed");
+        assert!(!raw.contains("stored session password"), "a sealed store carried a password in the clear");
+        assert!(!raw.contains("stored key passphrase"), "a sealed store carried a passphrase in the clear");
+        assert!(!raw.contains(reference.as_str()), "a sealed store carried a vault reference in the clear");
+        // `private_key` is not a field the store encodes per field, so the
+        // reference is in the decrypted text verbatim, while both secrets are
+        // still only their ciphertext there.
+        let sealed = SessionStore::read_ini_text(root.path(), svc.secret_vault.as_ref())
+            .expect("the rewritten store could not be read back through the vault")
+            .expect("the rewritten store read back as missing");
+        let stored_reference = format!("private_key={reference}");
+        assert!(sealed.contains(stored_reference.as_str()), "the rewrite lost the vault reference");
+        assert!(!sealed.contains("stored session password"), "the rewrite stored the password in the clear");
+        assert!(!sealed.contains("stored key passphrase"), "the rewrite stored the passphrase in the clear");
 
         // Installing the same key twice is one change, and the second answer says
         // it changed nothing rather than reporting a fresh edit.

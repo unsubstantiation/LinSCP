@@ -2898,6 +2898,12 @@ mod transfer_safety_tests {
     /// to refuse a permission: a regular file where a directory has to be answers
     /// the same way, and it is not `NotFound`.
     ///
+    /// That holds on every platform but Windows, which answers the same shape
+    /// with `ERROR_PATH_NOT_FOUND` - a `NotFound` - so the shape cannot reach the
+    /// guard there and the Windows arm below provokes it with a name the platform
+    /// refuses instead. The Windows arm also records what the shape does on that
+    /// platform, because the difference is a blind spot rather than a detail.
+    ///
     /// Both copies here run over OS paths, including the `LocalFs` one, which
     /// production only reaches when a side is a `content://` path. That is the
     /// point rather than a shortcut: a granted folder's bridge answers a missing
@@ -2905,6 +2911,7 @@ mod transfer_safety_tests {
     /// to fail this check, and the refusal the `LocalFs` arms now carry is
     /// reachable only from the OS side of them.
     #[test]
+    #[cfg(not(windows))]
     fn local_copy_refuses_a_destination_it_cannot_check() {
         let dir = std::env::temp_dir().join(format!("linscp-copy-unchecked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2944,6 +2951,75 @@ mod transfer_safety_tests {
             Err(error) => assert!(error.message.contains("Cannot check whether"), "{}", error.message),
             Ok(()) => panic!("the ask passed with a destination it could not check"),
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The same guarantee on Windows, provoked with a shape Windows can answer.
+    ///
+    /// A regular file where a directory has to be is `ERROR_PATH_NOT_FOUND`
+    /// here, which is `NotFound`, so the arm the other platforms run reads that
+    /// destination as an empty one and never reaches the guard. A name the
+    /// platform will not accept at all is answered with `ERROR_INVALID_NAME`,
+    /// which is not `NotFound`, and that is the failure the guard exists for: a
+    /// destination whose existence could not be checked.
+    ///
+    /// The preflight the other arm ends on cannot be provoked here at all: it
+    /// takes a destination directory and derives every name it checks from a
+    /// real source file, so on Windows each of its stats answers `NotFound` and
+    /// it reports no conflict. That is the same blind spot, and no caller would
+    /// notice it either way - `check_local_conflicts_and_overlap` has none
+    /// outside this module.
+    #[test]
+    #[cfg(windows)]
+    fn local_copy_refuses_a_destination_it_cannot_check() {
+        let dir = std::env::temp_dir().join(format!("linscp-copy-unchecked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.txt");
+        std::fs::write(&source, b"payload").unwrap();
+        let target = dir.join("target<invalid>.txt");
+        let fs = linscp_platform::NativeLocalFs::new();
+        let cancel = AtomicBool::new(false);
+        let progress = |_: u64, _: u64| {};
+        let from = source.to_string_lossy().into_owned();
+        let to = target.to_string_lossy().into_owned();
+        for policy in [ConflictPolicy::Ask, ConflictPolicy::Overwrite, ConflictPolicy::Skip, ConflictPolicy::Rename] {
+            let error = execute_local_item_fs(&fs, &from, &to, false, policy, &cancel, &progress)
+                .expect_err("an unchecked destination was read as an empty one");
+            assert!(error.contains("Cannot check whether"), "{policy:?}: {error} - a name Windows refuses stopped answering as anything but NotFound, so this arm has to assert that the copy fails instead, and the guard's unreachability belongs in the ledger's queue-destination rows");
+        }
+        // The move is the version that costs data on both sides: it refuses
+        // before the copy starts, so the source is still there afterwards.
+        let move_error = execute_local_item_fs(&fs, &from, &to, true, ConflictPolicy::Ask, &cancel, &progress)
+            .expect_err("a move replaced a destination it could not check");
+        assert!(move_error.contains("Cannot check whether"), "{move_error}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"payload");
+        // The OS-path copy runs its own checks - `execute_local_item`'s policy
+        // gate and then `local_copy_recursive`'s file branch - and both used to
+        // read this as an empty destination.
+        let plain_error = execute_local_item(&source, &target, false, ConflictPolicy::Ask, &cancel, &progress)
+            .expect_err("an unchecked destination was read as an empty one");
+        assert!(plain_error.contains("Cannot check whether"), "{plain_error}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"payload");
+
+        // The shape the other platforms use, kept here as the blind spot it is
+        // on this one. The destination reads as missing, the guard does not
+        // fire, and the copy fails on its own instead - today with a raw
+        // `Filesystem error: Cannot create a file when that file already exists.
+        // (os error 183)` rather than an explanation. What that costs is the
+        // reason the user is given, not the data: a copy that fails never
+        // reaches the deletion of a move's source. Only that much is asserted,
+        // so this arm does not fail if Windows ever starts answering the shape
+        // the way the others do.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let under_a_file = blocker.join("target.txt").to_string_lossy().into_owned();
+        let blind = execute_local_item_fs(&fs, &from, &under_a_file, false, ConflictPolicy::Ask, &cancel, &progress)
+            .expect_err("a copy whose destination sits under a regular file succeeded");
+        assert!(!blind.is_empty(), "the copy failed without saying why");
+        assert!(!blocker.join("target.txt").exists(), "the copy published a file under a regular file");
+        assert_eq!(std::fs::read(&source).unwrap(), b"payload");
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"not a directory");
         let _ = std::fs::remove_dir_all(dir);
     }
 
