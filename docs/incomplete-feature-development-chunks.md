@@ -503,7 +503,7 @@ emulator instance: the foreign row was pid 1528 instead of 1526 and still
 1` with both command-line files absent, and the annotation cap still dropped the
 resolved `wry` line. It also showed what a digest here is not: the library bytes
 differ between the two runs at identical sizes, with no Rust source changed between
-the commits, because `ui/scripts/build.mjs:15-25` stamps the embedded frontend with
+the commits, because `ui/scripts/build.mjs:15-24` stamps the embedded frontend with
 a minute-precision build version. The stamp honours `SOURCE_DATE_EPOCH`; no workflow
 sets it.
 
@@ -738,7 +738,7 @@ repository rather than of a capability.
 | `transfer.filepart-resume` | Development + evidence | GUI upload resume, ASCII resume and verified resume to granted folders are refused, and FTP/SFTP download resume needs explicit best-effort consent because neither pins an atomic source snapshot; a lost S3 multipart record now succeeds and reports instead of failing | audit §2 |
 | `security.gssapi-and-tunnels` | Development + evidence | Windows SSPI has no fixture; cross-realm and expired credentials; Android system GSSAPI; GSSAPI key exchange; jump-host delegation; an independent review of delegation itself | audit §2 |
 | `desktop.scheme-handlers` | Development + evidence | delivery from a custom prefix now passes on both build systems (steps 17 and 18 at `6872e35`); still missing a session's own defaults, Android deep links, untrusted-URL validation and opt-in Windows registration | audit §1.3, §2 |
-| `platform.debian-package` | Investigation + evidence | the `.deb` job is green, but there is no published artifact to upgrade from, so upgrade and removal are tested same-payload on ubuntu-24.04 only | audit §2 |
+| `platform.debian-package` | Investigation + evidence | the `.deb` job went green at `6872e35`, but there is no published artifact to upgrade from, so upgrade and removal are tested same-payload on ubuntu-24.04 only | audit §2 |
 | `desktop.remote` | Development + evidence | saved RDP passwords are not passed to viewers, tunneled SPICE with a separate TLS port is refused, every file operation on a desktop session answers `UnsupportedCapability` (`crates/linscp-proto/src/remote_desktop.rs:936-947`, by design and documented at `:932`), and no real server has been used — the nine `ui-*` suites assert against synthetic frames | audit §2 |
 
 Three of the five need a product decision before code (is guarded-upload resume
@@ -760,7 +760,7 @@ The per-row next step is the triage table's third column and is not repeated her
 | Transfers (3) | `transfer.ascii-automatic`, `transfer.resume-modes`, `transfer.presets` | live servers; the `live-*` citations point at suites no workflow runs (chunk 5) |
 | Automation (2) | `automation.xml-action-log`, `automation.upstream-xml-compatibility` | upstream action-log samples |
 | Editing/search (2) | `editing.encoding-policy`, `editing.non-utf8-encodings` | `editing.encoding-policy` needs a Windows line-ending case that needs no shell — writable here (chunk 7) |
-| Security (2) | `security.proxy-isolation`, `security.gui-api-token` | an isolated proxy and an API-token audit |
+| Security/authentication (2) | `security.proxy-isolation`, `security.gui-api-token` | an isolated proxy and an API-token audit |
 | Synchronization (2) | `sync.one-way`, `sync.keepuptodate-inotify` | a device and a long-lived inotify watch |
 | Desktop integration (1) | `desktop.wayland-session` | a compositor session; the headless-Weston step now runs the smoke but is not a session (audit §1.6) |
 
@@ -792,7 +792,7 @@ better fails a case; the other three are `Scope decision`, `Optional parity` and
 | # | What is unfinished | Where it is scheduled | Done when |
 | --- | --- | --- | --- |
 | D1 | The repository commits no `Cargo.lock`, so every job re-resolves the graph — `tauri = "2.1"` floated to 2.13.0 and wry with it | chunk 3's *Still open* | a lock file is committed and CI uses `--locked`, or the reason it is not is recorded in the audit |
-| D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything | chunk 3's *Still open* | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps (`ui/scripts/build.mjs:15-25` already honours it) |
+| D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything | chunk 3's *Still open* | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps. `buildStamp()` (`ui/scripts/build.mjs:15-24`) already honours it, but it tests only `configured === undefined` and then **throws** on anything that is not a positive whole number of seconds — so an exported empty string becomes `Number('')`, which is 0, and fails the frontend build rather than falling back to the clock. Whatever exports it has to export the commit's epoch |
 | D3 | The release-socket finding rests on images with `ro.debuggable=1`; no run has observed the device side on a user build | chunk 3's *Still open*; audit §2 | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` |
 | D4 | Nine public functions in four `#![allow(dead_code)]` modules have no caller, three of them second implementations of shipping features, and `tabs.rs:158` panics on a vault answer that is not 32 bytes | chunk 4; audit §2 | each is deleted, wired or documented, and the four crate-level allows are narrowed so dead code warns again |
 | D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer |

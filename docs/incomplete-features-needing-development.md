@@ -571,7 +571,7 @@ One thing those two runs also settled is what a digest here is. The library byte
 differ between them — `ee76d4e0542e6f63` at `7254497` and `e3becdc7db4717d3` at
 `6872e35` for x86_64, `47a6dab9b69a7cbc` and `e3bfc54d7bd747c4` for arm64-v8a — at
 **identical sizes**, and no Rust source changed between the two commits. The reason
-is in this repository: `ui/scripts/build.mjs:15-25` stamps the frontend with a
+is in this repository: `ui/scripts/build.mjs:15-24` stamps the frontend with a
 minute-precision AKST build version and `:151` writes it into the bundle as
 `window.LinSCPBuildVersion`, and Tauri embeds that bundle in the library. The stamp
 honours `SOURCE_DATE_EPOCH`, which neither build workflow sets. So a digest is an
@@ -1168,6 +1168,20 @@ of them read as bugs:
   connecting); wildcard SSH host keys; SSH jump forwarding for external X11 or
   Waypipe viewers.
 - **Cleanup.** An unknown cleanup target removes nothing and says so.
+- **"Only if newer" (added since this section was written, at `9d2c62f`).** A file
+  whose timestamp cannot be read on either side is now refused rather than
+  transferred: `Cannot check whether '<name>' is newer than its destination:
+  <reason>` (`queue.rs:2537`), with the reason naming the side and the operating
+  system's own error. The granted-folder download stays permissive on a refused
+  read, for the contract reason at `queue.rs:1288-1304`, so this refusal has three
+  sites and not four.
+
+This list is `lib.rs` only, which is where the dispatch layer answers. Three more
+refusals live beside it in the same crate and are user-visible all the same:
+`Disabling TLS certificate verification is not supported.` (`tabs.rs:1121`),
+`Invalid FTPS mode '<mode>'.` (`tabs.rs:805`, which is what the site form's
+descriptive FTPS values fail closed on) and the granted-folder resume refusal
+(`queue.rs:1289`).
 
 The three most likely to be reported as defects: the granted-folder move (it
 asks for manual work in a product whose job is moving files), verified resume to
@@ -1192,15 +1206,31 @@ reason.
   `session_store.rs:10` and on two existing assertions (`lib.rs:20421`,
   `lib.rs:20830`) — and CI has since reproduced the first one on four platforms,
   which is evidence about the failure, not about the proposed fix.
-- The §1.2 mechanism is a hypothesis. Distinguishing it needs a run that times
-  the close while a dial is parked.
-- The §1.4 attribution is a hypothesis in the other direction: no code path in
-  this tree enables the socket in a release build, but only a device can prove
-  which build opened it.
+- The §1.2 mechanism was a hypothesis, and implementing the fix showed it was the
+  wrong one: the wait a close sits behind is the `config_activity` permit that
+  `dispatch_async` takes for every request, with `/api/tabs/close` among the routes
+  `needs_exclusive_config_activity` names — not the vault I/O §1.2 suspected (chunk
+  2). What still needs a run is the timing: nothing here has measured a close
+  against a parked dial, and the fix is uncompiled in this workspace.
+- The §1.4 attribution stopped being a hypothesis and became a retraction: two
+  runs on two emulator instances found a live Google-signed system process holding
+  the same kind of row on images whose `ro.debuggable` is 1, which is what such an
+  image does for any WebView host. What replaced it is weaker than it looks — the
+  build step's scan for `setWebContentsDebuggingEnabled` is a **string scan**, so it
+  proves the literal is or is not in the bytes, not that the call is reachable at
+  runtime, and the device-side discriminator has been exercised here only against a
+  synthetic fixture. No user-build image (`google_apis_playstore`,
+  `ro.debuggable=0`) has been used, so "no socket" has never been observed on a
+  device that does not hand one to every host.
 - No physical Android device, no third-party provider or server, no KDC, no
   desktop session and no packaged window were involved. `ui-*` and `gui`
   citations describe behaviour against synthetic frames and a stubbed IPC, and a
   Rust service case is not the packaged application.
+- Nothing in the chunk file's index group D was executed either. D9 is closed by
+  reading `tabs.rs`, not by running its case; D4 and D5 are counts of callers found
+  by grep, which finds no caller that reaches a function through a trait object, a
+  macro or a name built at runtime; and D2's claim about `buildStamp()` is a reading
+  of eight lines of JavaScript that no build here has run.
 - A green gate in the list at the top is a consistency check. None of them is a
   parity certification, and neither this document nor the ledger establishes
   that an unlisted feature is complete or secure.
