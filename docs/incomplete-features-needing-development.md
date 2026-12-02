@@ -53,7 +53,9 @@ all still transfer, so an FTP server without `MDTM` and an S3 prefix are not
 refused. Four cases in the queue worker's own test module cover the refusal, the
 skip that still happens, the shapes that still transfer and the local copy's own
 site, and no ledger suite can cite them; that branch has 736 test attributes. The
-per-site decision, and the six chunks that follow it, are recorded in
+per-site decision, the six chunks that follow it, and what the second of them
+found when it was implemented — §1.2's wait is `config_activity`, not the vault
+I/O under the close's locks — are recorded in
 [development chunks for this audit](incomplete-feature-development-chunks.md),
 whose first section also records what the five runs for `656179b` said once they
 finished: Windows, X2Go and backup portability green, and the two failures those

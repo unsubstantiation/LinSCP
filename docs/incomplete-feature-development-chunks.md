@@ -137,6 +137,81 @@ annotation is an excerpt: what the close was doing while the dial waited is stil
 a reading of `lib.rs:7305-7324` rather than an observation, and only the timing
 case this chunk adds can settle it.
 
+**Progress:** Implemented on this branch in `crates/linscp-service/src/lib.rs`
+alone — and the mechanism is not the one §1.2 hypothesised. The vault I/O under
+`handle_tabs_close`'s locks never runs for this tab, which was opened from an
+inline session and so has no saved site to clear an intention for. What makes a
+close wait is `config_activity`: `dispatch_async` takes a shared permit for every
+ordinary request and an exclusive one for the requests
+`needs_exclusive_config_activity` names — `/api/tabs/close` among them — and
+holds it for the whole dispatch. A dialing dispatch therefore owns a shared
+permit for as long as it dials and a close queues behind it; and because a
+waiting writer blocks new readers, every other request in the application queues
+behind that close. The dial answers at `timeout_secs`, thirty by default, while
+its reservation is still in place, so `connect_tab` reports `Connection timed out
+after 30 seconds.` and only then lets the close through. That is the annotation
+the live case produced at `7c603a7` and again at `656179b`, and it means the wait
+was the cause of the wrong reason rather than a second symptom of it.
+
+What changed: `InnerState` gained `dial_cancels`, a `tokio::sync::Notify`
+registered wherever a connection is reserved (`open_tab_async`,
+`reconnect_tab_async`, which is also the pair `auto_reconnect_tick` dials
+through) and again before the host-key verification dial in `verify_tab_async`,
+which dials under the reservation the challenged dial left in place and would
+otherwise be the one dial a close still cannot reach. The handle is removed by a
+`DialCancellation` guard when `connect_tab` returns, however it returns, so a
+signal cannot outlive the dial it was meant for. `connect_tab` races the dial
+against that notify in a `biased` `select!` and, when the notify wins, clears the
+reservations it owns and answers
+400 `Connection was cancelled.` — the wording the two existing cancellation
+checks already use. `cancel_dial` sends the signal, from two places:
+`dispatch_async`, before it asks for the exclusive permit, because asking first
+is what deadlocks it; and `handle_tabs_close` itself, for the callers that
+dispatch synchronously and so never ask for a permit. The teardown still runs
+under the permit, so what a close is exclusive against is unchanged.
+
+The timing case is `tabs_close_does_not_wait_for_a_parked_dial`. A
+`tokio::net::TcpListener` that accepts a connection and then says nothing parks
+an FTP dial opened with `connect_timeout: 15` exactly as the login gate does, so
+the case needs no server, no `LSCP_LIVE_FTP` and no POSIX error number, and it runs
+in the offline service suite that the Debian, Windows and both Android jobs run
+(`--skip live_` in three of those four steps, and this case is not a `live_`
+case). It asserts that the close
+returns 200 in under five seconds, that the dial then answers 400 with
+"cancelled" in it, and that no reservation, pending site, tab or cancel handle
+survives. Before this change it fails in both halves at once: the close takes the
+dial's fifteen seconds, and the dial reports its timeout.
+
+What the signal must not do is cancel a dial whose close is going to be refused.
+`handle_tabs_close` refuses a close for a remote external editor still holding
+staged changes, and `dispatch_async` refuses one earlier still, through
+`config_dispatch_error`, for a vault that failed to open or a restore recovery
+still pending. Only the first can be settled from the state lock `cancel_dial`
+already holds, so it asks that question through `remote_edit_open_for_tab` — the
+same predicate the close itself uses, now shared rather than duplicated — and
+leaves the dial alone when the answer is yes. `a_refused_close_leaves_the_dial_running`
+pins it: a two-second dial, a remote edit opened on that tab, then a close that
+must answer 409 while the tab, its reservation and its cancel handle all survive
+and the dial goes on to report its own timeout rather than a cancellation. The
+second refusal cannot be checked without the permit, and taking the permit before
+signalling is the deadlock this chunk removes, so that close does cancel: it is
+answered 503, the tab stays open reporting a cancellation, and the user dials
+again. A freeze lasting a whole connection timeout, holding every other request
+in the application with it, was judged the worse of the two;
+`a_close_refused_for_the_configuration_still_cancels_the_dial` records that
+choice as behaviour instead of leaving it as prose.
+
+Still unproven. Nothing here was compiled, so whether the live case is green is
+for the Debian job's live step to say — it is the only judge, and it runs only
+there. No case exercises a cancelled SSH or TLS dial, where abandoning the future
+mid-handshake could leave a client library holding a thread or a socket; the
+argument that it costs nothing new is that the timeout path already abandons the
+same future, which is a reading and not a run. And the other requests that need
+the exclusive permit — `/api/cleanup`, `/api/vault/lock`, `/api/backup/import`,
+`/api/editor/external/close` — still queue behind a parked dial, because whether
+a vault lock or a cleanup should cancel a connection somebody else started is a
+decision this chunk did not make.
+
 ---
 
 ## Chunk 3 — Remove the confounders so the masked checks report something true
