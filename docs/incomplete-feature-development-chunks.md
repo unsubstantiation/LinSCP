@@ -326,6 +326,17 @@ buttons, how many times the last screen repeated unchanged, and one line per
 labelled control. Five cases in `tools/tests/test_android_select_saf_folder.py`
 pin that against the launcher's own wording and against a dialog with no *Wait*.
 
+A fifth check joined the list while this was being written. The X2Go job at
+`ff34541` (run `46815452200`) was **cancelled inside** its fixture install: the
+job ran 30m16s against `timeout-minutes: 30`
+(`.github/workflows/x2go-integration.yml:15`), step 5 ended `cancelled`, step 6 —
+`cargo test -p linscp-proto --test live_x2go` — was skipped, and the only verdict
+was a cancelled run. The step had no bound of its own and installed with
+`apt-get -qq`, so nothing in the log says whether apt was slow or hung, or which
+package it was on. The install now has `timeout-minutes: 12` and installs without
+`-qq` (`:22-34`), which makes the next cancellation name the fixture step and
+leave the cases their budget.
+
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
 has a toolchain. And this workspace has no adb, no emulator, no xvfb-run and no
 `xdg-mime`, so what is verified here is the stub gates that read these five
