@@ -94,6 +94,19 @@ commits.
 | `c2b47ce` | Android build / Signed Android release APK | **failure** (run 46793820738) | Exercise the Rust workspace test suites |
 | `c2b47ce` | Cross-OS backup portability | success (run 46793820772) | — |
 | `c2b47ce` | X2Go KDrive integration | **cancelled** (run 46793820659) | no verdict: cancelled at 30m21s |
+| `4629b65` | Windows build | success (run 46826014746) | — |
+| `4629b65` | Cross-OS backup portability | success (run 46826014683) | — |
+| `4629b65` | X2Go KDrive integration | success (run 46826014695) | — |
+| `4629b65` | Debian build / Linux checks & unit tests | success (run 46826014708) | — |
+| `4629b65` | Debian build / Debian package (.deb) | **failure** (run 46826014708) | 11 Smoke test the native window, then 18 Build and smoke test a custom-prefix CMake install |
+| `4629b65` | Android build / Signed Android release APK | **failure** (run 46826014754) | 23 Exercise the WebView, Rust IPC and WebDAV transfers, then the signed APK |
+
+At `4629b65` the `.deb` job's steps 12-17 were skipped behind step 11, so the Make
+prefix's scheme smoke did not run and every scheme notice in §1.3 is the CMake
+prefix's; step 18 ran anyway because it carries `if: ${{ always() }}`. The Android
+job's sibling, `Android unsigned check`, was skipped. `f41d953`, the commit between
+the two tables, is not listed here: its results are in the *Result* paragraphs of
+§1.3 and §1.4, which quote them.
 
 ### 1.1 Two cases PR #170 added: one fails on all four platforms, one only on Windows
 
@@ -260,6 +273,51 @@ on a blob host that a reader of the annotations cannot open, so the causes are
 now `::notice::` lines on stdout (`tools/desktop_uri_smoke.sh:95-131`) rather
 than stderr lines in a log nobody can read.
 
+*Result at `4629b65`: the notices answered it, and the claim moves.* The CMake
+prefix's smoke printed the whole chain before it failed (run 46826014708, step 18),
+and the paths below are elided where the runner's own `mktemp` named them:
+
+```
+[cmake] /tmp/tmp.wLSE4T0b1s/mimeapps.list: x-scheme-handler/sftp=linscp.desktop
+[cmake] /tmp/tmp.M7dBhnAuWe/custom prefix/share/applications/mimeinfo.cache: x-scheme-handler/sftp=linscp.desktop;
+[cmake] gio mime x-scheme-handler/sftp -> Default application for “x-scheme-handler/sftp”: linscp.desktop
+[cmake] xdg-mime query default x-scheme-handler/sftp -> ''
+[cmake] XDG_DATA_DIRS=/tmp/tmp.M7dBhnAuWe/custom prefix/share
+[cmake] /usr/share/applications/mimeapps.list: absent
+```
+
+(The `gio mime` notice also listed `Registered applications: linscp.desktop`, and
+the two absent rows are `$XDG_DATA_HOME/applications/mimeapps.list` and the
+system one.) So the registration the desktop reads names `linscp.desktop`, the
+prefix's cache row is there, and `gio mime` — the resolver both deliveries go
+through, since `gio open` asks the database rather than naming an entry — resolves
+it. Exactly one witness disagreed, and the `XDG_DATA_DIRS` row says why that is
+not a fact about the package: the smoke exported the prefix's `share` and nothing
+else, so no `shared-mime-info` database was in the search path for `xdg-mime`'s
+backend to consult. Four commits failed this step on the strength of that one
+witness, and each failure skipped the rest of the `.deb` job.
+
+The claim therefore moves to the two facts the delivery rests on — the row in
+`$XDG_CONFIG_HOME/mimeapps.list`, and `gio mime`'s resolution of the scheme — and
+`xdg-mime query default` becomes a notice printed beside them
+(`tools/desktop_uri_smoke.sh:163-186`): a disagreement there is reported, not
+fatal. `XDG_DATA_DIRS` keeps the system directories it used to drop (`:94`), and
+`gio` is a required tool now that the claim rests on it (`:100`). Attribution is
+unchanged and is still the hard half: the window has to belong to a process whose
+`/proc/<pid>/exe` is the prefix's own executable.
+
+Four cases in `tools/tests/test_desktop_uri_smoke.py` were rewritten to that
+meaning — a registration that names another entry and a resolver that names
+another entry both refuse, an empty or disagreeing query does not — and two more
+cover a registration that exits 0 without writing the file and a missing `gio`.
+The case this ledger cites by name,
+`test_a_database_that_selects_something_else_is_not_the_claim`
+(`docs/upstream-parity.json:4429`), kept its name and changed its meaning, so the
+citation still points at a case that exists and now tests the resolver instead of
+the query. What the move does not buy: it does not make a user's file manager or
+session default pick the entry, and if the next run fails it will fail on
+`gio mime` or on the window, with the same notices beside it.
+
 ### 1.4 Android at `7c603a7`: the release check convicts the wrong build
 
 ```
@@ -334,6 +392,71 @@ WebView DevTools socket and this is a product defect, not a CI artifact; the cal
 would be arriving from the generated Tauri Android project, which is not in the
 tree.
 
+*Result at `4629b65`: the row is the release process's own.* The survivor probe
+ran for the first time and answered (run 46826014754, step 23):
+
+```
+the row went when com.fairuniversal.linscp (pid 11773) was force-stopped, so the
+release process itself opened it: this is the app, not a leftover from the smoke
+```
+
+beside `0000000000000000: 00000002 00000000 00010000 0001 01 77427
+@webview_devtools_remote_11773`, `inode 77427: listening, so anything on the
+device can connect to it; held by no fd table this shell may read`, and a second
+row on the device — `pid 1552 is alive: … 23716 @webview_devtools_remote_1552` —
+whose owner the report could not name. The confounder theory above is dead twice
+over: the forward was removed at `f41d953` and the row still appeared, and now the
+row died with the process. So the signed release APK exposes a WebView inspection
+socket while it runs, and that is a product defect, not a CI artifact.
+
+What the dependency graph says about how, read against the upstream sources:
+
+* `tauri-runtime-wry` asks wry for devtools only under
+  `#[cfg(any(debug_assertions, feature = "devtools"))]`, and the value it would
+  pass is `webview_attributes.devtools.unwrap_or(true)`
+  (`crates/tauri-runtime-wry/src/lib.rs:5482-5484`);
+* wry's Android call to `setWebContentsDebuggingEnabled` sits behind the same cfg
+  (`wry/src/android/main_pipe.rs`);
+* neither crate turns it on by default — wry's is `default = ["os-webview", "x11"]`
+  with `devtools = []` opt-in (`wry/Cargo.toml:27-29`), and `devtools` is not in
+  tauri's `default` list (`crates/tauri/Cargo.toml:185-217`);
+* this repository enables no `devtools` feature anywhere
+  (`crates/linscp-tauri/Cargo.toml:31` is `features = ["image-png"]`), sets no
+  `[profile.*]` override in the workspace, and has no `.cargo/config.toml`;
+* and tauri's CLI packs the library from the profile directory it built, which is
+  `release` for a build without `--debug`
+  (`crates/tauri-cli/src/interface/rust.rs:1341-1352`).
+
+Under those revisions a release-profile library cannot compile that call in, and
+the Kotlin side is guarded (`tools/prepare_android_project.py:189-209`) while the
+package is not debuggable (`run-as` fails and the APK's badging carries no
+`application-debuggable`). So one of two things is true, and this workspace can
+decide neither: the library inside the signed APK is not a release-profile build,
+or the wry the job resolved is not the revision read here. The second is live
+precisely because no `Cargo.lock` is tracked — `tauri = "2.1"` resolves at build
+time, and tauri-v2.1.0 pinned wry `0.47` while the newest tauri 2.x pins wry
+`0.58.2`, so "the revision read here" is not a fact about any run.
+
+Both are now reported by the build step instead of being argued about.
+`.github/workflows/android-build.yml:269-293` prints a sha256 prefix and a size
+for every library the build packaged into `jniLibs`, every `liblinscp_tauri.so`
+inside every APK it produced, and every `liblinscp_tauri.so` under `target/`, so
+"the APK's library is the release one" becomes a digest comparison rather than an
+inference from a directory name; and it prints the resolved `tauri`,
+`tauri-runtime-wry` and `wry` versions out of the `Cargo.lock` that build
+generates but the repository does not keep. On the device side,
+`tools/android_release_launch_check.sh:116` and `:120` now name the process behind
+every socket row it lists, which is what pid 1552 lacked, and `:129-134` reports
+`ro.debuggable`, `/data/local/tmp/webview-command-line`,
+`/data/local/tmp/chrome-command-line` and the WebView provider — the ways an image
+could enable debugging for any app on it, which is the alternative to this build
+enabling it for itself.
+
+Neither probe has run. This workspace has no Rust toolchain, no adb and no
+emulator, and the upstream files above were read from `tauri-apps/tauri` and
+`tauri-apps/wry` at their default branches, not from the revisions a build of this
+commit resolves.
+
 ### 1.5 What `c2b47ce` has now proven, and what is still unproven
 
 Cross-OS backup portability passed at `c2b47ce` (run 46793820772). That
@@ -395,6 +518,41 @@ predecessors added are process-global slots (`LOST_RECORDS` and
 slot has exactly one case, so parallelism is survivable; a second case per slot
 in any of those eight crates will be a race that only CI can show.
 
+### 1.6 Debian at `4629b65`: the native window smoke timed out and said nothing
+
+```
+[failure] the LinSCP window did not open within 120 seconds
+```
+
+`.github/workflows/debian-build.yml:192` failed at `4629b65` (run 46826014708)
+after passing at `f41d953`, in a commit that changed nothing it runs. The step has
+always printed the application's process state, the window list, `/proc/meminfo`
+and the last 200 lines of the application's own log when it times out — to stderr,
+into `native-smoke.log`, which the step then cats. That is the log, and the log
+lives on a blob host a reader of the annotations cannot open, so what arrived was
+one line: enough to know the window never appeared, and nothing to separate an
+application that was still starting from one that had hung, a runner out of memory
+from a window that was mapped but never named. Steps 12-17 were skipped behind it,
+which is why the Make prefix's scheme smoke has no verdict at this commit (§1.3).
+
+The four facts are now notices beside the error
+(`.github/workflows/debian-build.yml:242-245`), each flattened to one line with its
+`%` escaped, because a workflow command is parsed to the end of its line: the
+process's state, RSS, elapsed time and command line; every window on the display;
+`MemTotal` and `MemAvailable`; and the last 25 lines of `gui.log`. The long tail
+stays in the log, where it is useless but free.
+`test_the_debian_smokes_report_which_of_their_causes_happened` in
+`tools/tests/test_desktop_uri_smoke.py` pins the four notices and the escaping, on
+the argument that a diagnostic nobody can read is the same as one never printed.
+
+Nothing here explains the timeout. This workspace has no `xvfb-run`, no `openbox`
+and no `xdotool`, so it cannot be reproduced, and WebKit's behaviour on a shared
+runner is the likeliest variable — one that a single pass and a single failure
+cannot characterise. What the change buys is that the next one is answerable: it
+will say whether the process was alive, how much memory the runner had left, what
+was on the display, and what the application had printed before it stopped
+appearing.
+
 ---
 
 ## 2. Features that need code
@@ -423,6 +581,32 @@ A user who closes a tab that is still connecting waits out the connection
 timeout and is told it timed out. The fix direction is named above; the
 guarantee PR #169 wrote into the case is the right one and the product does not
 meet it yet.
+
+### P0 — the signed release APK opens a WebView inspection socket (§1.4)
+
+Decided at `4629b65` by the app's own death: the listening
+`@webview_devtools_remote_<pid>` row went when the release process was
+force-stopped, so the shipped artifact opens it. Anything on the device can dial
+that socket and drive the window that holds the vault. It is not the framework's
+debuggable path — the package is not debuggable, `run-as` fails, and no
+`application-debuggable` flag is in the APK's badging — and nothing in this tree
+asks for devtools.
+
+*Development:* read the next run's notices before writing code. The build step now
+reports the digest and size of the library it packaged, of the library inside each
+APK, of every `liblinscp_tauri.so` under `target/`, and of the resolved
+`tauri`/`tauri-runtime-wry`/`wry` versions (§1.4). If the packaged library is the
+release-profile one, the enable is arriving from the resolved dependency and the
+fix starts with pinning the graph — `Cargo.lock`, still open in chunk 3 — at a
+revision whose call is behind the cfg. If it is not, the fix is in whatever packs
+a non-release library into a release APK. Either way the verdict stays where it
+is: the survivor probe in `tools/android_release_launch_check.sh`, because a name
+in `/proc/net/unix` is not an owner and a shell on a non-rooted device cannot
+read one.
+
+*Cannot prove here:* no toolchain, no adb and no emulator in this workspace, so no
+candidate fix can be built, installed or run. What can be done here is done: the
+attribution, the reading of the upstream cfg chain, and the two probes.
 
 ### P1 — `newer_only` stops filtering when a timestamp cannot be read
 
@@ -466,7 +650,12 @@ they describe does not happen.
 ### P1 — desktop scheme handling **(ledger: `desktop.scheme-handler`)**
 
 Red in CI (§1.3), and the ledger row already classifies it as development plus
-evidence. What is missing beyond the fix: a session's own defaults, Android deep
+evidence. At `4629b65` the notices showed the entry, the prefix's cache row and
+`gio mime`'s resolution all naming `linscp.desktop`, with only `xdg-mime query
+default` answering nothing in a search path the smoke itself had emptied, so the
+smoke's claim moved to the registration row and `gio`'s answer (§1.3) and the next
+run's verdict is the first one that tests the delivery rather than one witness's
+opinion of it. What is missing beyond that: a session's own defaults, Android deep
 links, untrusted-URL validation, and Windows registration, which stays opt-in.
 
 ### P2 — three parallel implementations of features that ship elsewhere

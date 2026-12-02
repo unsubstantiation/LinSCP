@@ -243,7 +243,54 @@ jobs:
 
       - name: Build signed release APK
         working-directory: crates/linscp-tauri
-        run: python3 ../../tools/run_cargo_ci.py npm run tauri -- android build --ci --apk true --aab false --target aarch64 x86_64 --features native-shell
+        run: |
+          python3 ../../tools/run_cargo_ci.py npm run tauri -- android build --ci --apk true --aab false --target aarch64 x86_64 --features native-shell
+          # Which profile the packaged Rust library was built with. At 4629b65 the
+          # release launch check proved the release process opens a listening
+          # @webview_devtools_remote_<pid> socket and that the row dies with the
+          # process, and step 17 proves from aapt's badging that the APK is not
+          # debuggable - so the remaining source in the dependency graph is wry's
+          # own call, compiled in under
+          # `#[cfg(any(debug_assertions, feature = "devtools"))]`
+          # (wry src/android/main_pipe.rs). This repository sets no `[profile.*]`
+          # override and enables no `devtools` feature, so the cargo directory the
+          # library came from is the answer and its size is the cross-check.
+          # Notices, because a passing step's log cannot be read from here. Every
+          # command is guarded: the default shell is `bash -e`, and a reporting
+          # line must never be what fails a step whose build already succeeded.
+          # Digests, so "the library in the APK is the library cargo built for
+          # release" is a comparison and not an inference from a size. Nothing here
+          # is pinned by the repository either: no Cargo.lock is tracked, so
+          # `tauri = "2.1"` resolves to whatever is newest when the job runs, and
+          # the resolved wry is the crate that would compile the debugging call in.
+          # A run that does not report its own resolution cannot be reproduced or
+          # argued with, and this repository has two builds of one commit to
+          # distinguish.
+          python3 - <<'PROBE' || true
+          import hashlib, os, pathlib, re, zipfile
+
+          def report(label, data):
+              print(f'::notice::{label}: {hashlib.sha256(data).hexdigest()[:16]} {len(data)} bytes',
+                    flush=True)
+
+          jni = pathlib.Path('gen/android/app/src/main/jniLibs')
+          for lib in sorted(jni.rglob('lib*.so')) if jni.is_dir() else []:
+              report(f'packaged {lib}', lib.read_bytes())
+          outputs = pathlib.Path('gen/android/app/build/outputs/apk')
+          for apk in sorted(outputs.rglob('*.apk')) if outputs.is_dir() else []:
+              with zipfile.ZipFile(apk) as archive:
+                  for entry in archive.infolist():
+                      if entry.filename.endswith('liblinscp_tauri.so'):
+                          report(f'{apk.name} packs {entry.filename}', archive.read(entry))
+          target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or '../../target')
+          for lib in sorted(target.rglob('liblinscp_tauri.so')) if target.is_dir() else []:
+              report(f'built {lib}', lib.read_bytes())
+          lock = pathlib.Path('../../Cargo.lock')
+          text = lock.read_text(encoding='utf-8') if lock.is_file() else ''
+          for name in ('tauri', 'tauri-runtime-wry', 'wry'):
+              for version in re.findall(r'\nname = "%s"\nversion = "([^"]+)"\n' % name, text):
+                  print(f'::notice::resolved {name} {version}', flush=True)
+          PROBE
 
       - name: Verify release APK contents, package and signature
         run: python3 tools/run_cargo_ci.py python3 tools/verify_android_apk.py --build-type release
