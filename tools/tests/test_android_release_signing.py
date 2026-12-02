@@ -361,6 +361,46 @@ class RepositoryConfigurationTests(unittest.TestCase):
             self.assertIn(expected, docs)
 
 
+    def test_the_build_step_identifies_the_library_it_packs(self):
+        """The device cannot decide what a library is capable of; the build can.
+
+        At 7254497 the release process held a listening WebView DevTools socket
+        on an emulator image that gives one to any process hosting a WebView, so
+        the emulator could not say whether this repository's library asked for
+        it. wry reaches the call through JNI by name, so the string is in the
+        binary exactly when the call is compiled in, and the step that packages
+        the library can read it there: a release library that can turn WebView
+        debugging on fails the build.
+        """
+        workflow = self.workflow()
+        step = workflow[workflow.index('- name: Build signed release APK'):]
+        step = step[:step.index('- name: Verify release APK contents')]
+        # Digests, so "the library in the APK is the library cargo built for
+        # release" is a comparison and not an inference from a byte size.
+        self.assertIn('sha256', step)
+        self.assertIn('jniLibs', step)
+        self.assertIn("entry.filename.endswith('liblinscp_tauri.so')", step)
+        # The claim itself, and the refusal that carries it.
+        self.assertIn("CALL = b'setWebContentsDebuggingEnabled'", step)
+        self.assertIn('::error::a release library can turn WebView debugging on', step)
+        self.assertNotIn("<<'PROBE' || true", step,
+                         'a probe that can refuse must not have its exit code swallowed')
+        # A debug-profile library is supposed to carry the call - the WebView
+        # smoke drives the page through that socket - so it cannot be an offender,
+        # and one of them is reported as the control that makes "no" in the
+        # release rows mean something.
+        self.assertIn("'/debug/' in str(path)", step)
+        self.assertIn('the scan can see the call', step)
+        # A step publishes at most ten annotations of a level. The version of
+        # this probe that also reported cargo's byte-identical
+        # build/<crate>-<hash>/out twins emitted eleven, and GitHub dropped the
+        # resolved wry version - the one fact the dependency reading turns on.
+        self.assertLessEqual(step.count('::notice::'), 4,
+                             'more notice sites than a capped step can publish')
+        self.assertIn("f'{os.sep}build{os.sep}' in str(lib)", step)
+        self.assertIn('::notice::resolved ', step)
+
+
 class ReleaseLaunchCheckTests(unittest.TestCase):
     """What the artifact that ships has to prove on a device.
 
@@ -446,6 +486,53 @@ class ReleaseLaunchCheckTests(unittest.TestCase):
         self.assertIn('adb reverse "tcp:$control_port" "tcp:$control_port"', script)
         self.assertIn('--foreign-listener "$control_port"', script)
         self.assertIn('adb reverse --remove "tcp:$control_port"', script)
+
+    def test_a_socket_the_image_gives_every_webview_host_is_not_the_artifact_s(self):
+        """A row that is real is not automatically a row this artifact caused.
+
+        At 7254497 the survivor probe did its work - the listening row died when
+        the release process was force-stopped, so that process opened it - and
+        the check still convicted the artifact, because the same report named a
+        second live row belonging to
+        com.google.android.googlequicksearchbox:search, a Google-signed system
+        process nobody compiled with debugging in mind, on an image whose
+        ro.debuggable is 1. On such an image a process that hosts a WebView gets
+        such a socket whether its own code asked or not, so lifecycle attribution
+        alone cannot separate this build from its device. Whether the library can
+        ask is the build step's scan of the .so; this script reports the device,
+        and refuses only when nothing else on it explains the row.
+        """
+        script = self.check()
+        self.assertIn('foreign_sockets=$((foreign_sockets + 1))', script)
+        self.assertIn('if [[ $foreign_sockets -gt 0 ]]; then', script)
+        self.assertIn('this image gives a WebView host such a socket', script)
+        self.assertIn('no other live process on this device has such a row', script)
+        # The two branches have to end differently, or the discriminator is
+        # prose: the image branch sets the verdict sentence and falls through to
+        # the success line, and the branch where this build is the only process
+        # on the device with such a row still exits 1.
+        image_branch = 'socket_verdict=", and the WebView socket this image gives every host'
+        self.assertIn(image_branch, script)
+        self.assertLess(
+            script.index('other live process(es) on this device expose the same'),
+            script.index(image_branch),
+            'the report has to name the other processes before it may excuse the row')
+        alone = script.index('no other live process on this device has such a row')
+        self.assertLess(script.index(image_branch), alone)
+        self.assertIn('exit 1', script[alone:],
+                      'a row nothing else explains is still a refusal')
+        # The success line says which of the two it found instead of claiming
+        # there was no socket at all.
+        self.assertIn('not debuggable, with no TCP listener$socket_verdict', script)
+        self.assertIn("socket_verdict=''", script,
+                      'the sentence has to be defined for the run that finds nothing')
+        # The device's own answers are reported whole: `head -n 1` on the WebView
+        # provider printed the heading "Current WebView Update Service state" and
+        # dropped the provider it introduced, which is the only part that says
+        # which WebView answered.
+        self.assertIn('head -n 3', script)
+        self.assertIn('ro_debuggable=$(adb shell getprop ro.debuggable', script)
+        self.assertIn('${ro_debuggable:-unreadable}', script)
 
 
 @unittest.skipUnless(shutil.which('keytool'), 'needs a JDK to create a keystore')

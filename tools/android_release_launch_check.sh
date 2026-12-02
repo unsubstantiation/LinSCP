@@ -72,6 +72,9 @@ fi
 # socket named `..._12345` would convict this build's pid of 1234.
 sockets=$(adb shell cat /proc/net/unix | tr -d '\r' | grep -E "webview_devtools_remote_${pid}\b" || true)
 found_socket=0
+# What the last line may claim about sockets. Empty means none was found; the
+# other value is set only where a row was found and the device explains it.
+socket_verdict=''
 if [[ -n "$sockets" ]]; then
   found_socket=1
   echo "$application exposes a WebView DevTools socket in its release build:" >&2
@@ -102,6 +105,15 @@ if [[ -n "$sockets" ]]; then
   # them, and the debug build the WebView smoke ran twice in this same step is the
   # obvious other source.
   echo "  every WebView DevTools socket on the device right now:" >&2
+  # A live process that is not this one, holding the same kind of row, is what
+  # decides how much this check may claim: if the image hands such a socket to
+  # every process that hosts a WebView, then this build having one says nothing
+  # about this build. At 7254497 the row named pid 1526, which turned out to be
+  # com.google.android.googlequicksearchbox:search - a Google-signed system
+  # process nobody compiled with debugging in mind - and the check still refused
+  # the artifact for a socket the image gave it.
+  foreign_sockets=0
+  foreign_first=''
   while read -r other; do
     [[ -n "$other" ]] || continue
     other_pid=$(awk -F'webview_devtools_remote_' '{print $2}' <<<"$other" | tr -dc '0-9')
@@ -114,6 +126,10 @@ if [[ -n "$sockets" ]]; then
       # which is the difference between "this image enables debugging for anyone"
       # and "this release build enables it for itself".
       name=$(adb shell "cat /proc/${other_pid}/cmdline" 2>/dev/null | tr '\0' ' ' | tr -d '\r')
+      if [[ "${other_pid:-}" != "$pid" ]]; then
+        foreign_sockets=$((foreign_sockets + 1))
+        [[ -n "$foreign_first" ]] || foreign_first="pid ${other_pid} (${name:-name unreadable})"
+      fi
     else
       alive='gone, so this row is a leftover from a process that died'
     fi
@@ -127,11 +143,16 @@ if [[ -n "$sockets" ]]; then
   # runner's own build tree, so a report that omits them leaves the two causes
   # looking the same.
   echo "  what the device itself could enable it with:" >&2
-  echo "    ro.debuggable: $(adb shell getprop ro.debuggable 2>/dev/null | tr -d '\r')" >&2
+  ro_debuggable=$(adb shell getprop ro.debuggable 2>/dev/null | tr -d '\r' || true)
+  echo "    ro.debuggable: ${ro_debuggable:-unreadable}" >&2
   for flags in /data/local/tmp/webview-command-line /data/local/tmp/chrome-command-line; do
     echo "    $flags: $(adb shell "cat $flags 2>/dev/null || echo absent" | tr -d '\r')" >&2
   done
-  echo "    WebView provider: $(adb shell dumpsys webviewupdate --query 2>/dev/null | tr -d '\r' | head -n 1)" >&2
+  # Three lines, not one: `head -n 1` printed the heading "Current WebView Update
+  # Service state" and dropped the provider it introduced, which is the only part
+  # that says which WebView answered. Flattened because a report line is a line.
+  provider=$(adb shell dumpsys webviewupdate --query 2>/dev/null | tr -d '\r' | head -n 3 | tr '\n' '|' || true)
+  echo "    WebView provider: ${provider:-unreadable}" >&2
 fi
 # The same artifact's idle network surface: no TCP listener of its own, loopback
 # or routable. `adb reverse` supplies the control row this check demands, because
@@ -160,14 +181,36 @@ if [[ $found_socket == 1 ]]; then
     [[ -z "$survivors" ]] && break
     sleep 1
   done
-  if [[ -z "$survivors" ]]; then
-    echo "  the row went when $application (pid $pid) was force-stopped, so the release" >&2
-    echo "  process itself opened it: this is the app, not a leftover from the smoke" >&2
-  else
+  if [[ -n "$survivors" ]]; then
     echo "  the row SURVIVED force-stopping $application (pid $pid), so it is not this" >&2
     echo "  process's socket, and a socket named for a pid that is gone is a leftover:" >&2
     echo "$survivors" | sed 's/^/    /' >&2
+    exit 1
   fi
-  exit 1
+  echo "  the row went when $application (pid $pid) was force-stopped, so the release" >&2
+  echo "  process itself opened it: this is the app, not a leftover from the smoke" >&2
+  # "This process opened it" is not "this artifact asked for it", and at 7254497
+  # the check treated the first as the second. On an image whose ro.debuggable is
+  # 1 a process that hosts a WebView gets such a socket whether its own code
+  # asked or not, so another live process holding one makes this row a fact about
+  # the image. The question that decides anything about the artifact - can the
+  # library it ships even make this call? - is answered where the library is: the
+  # Android build step scans every .so it packages for
+  # setWebContentsDebuggingEnabled and refuses the build when a release one
+  # carries it, because the string is present exactly when wry's call is compiled
+  # in. This script reports the device; it no longer convicts the build for it.
+  if [[ $foreign_sockets -gt 0 ]]; then
+    echo "  $foreign_sockets other live process(es) on this device expose the same kind of" >&2
+    echo "  row, the first being $foreign_first, with ro.debuggable ${ro_debuggable:-unreadable}:" >&2
+    echo "  this image gives a WebView host such a socket whether its own code asked or" >&2
+    echo "  not, so the row is reported rather than charged to this build. Whether the" >&2
+    echo "  shipped library can ask is decided by the build step's scan of the .so." >&2
+    socket_verdict=", and the WebView socket this image gives every host was reported rather than charged to this build"
+  else
+    echo "  no other live process on this device has such a row, so nothing but this" >&2
+    echo "  build explains it, and a signed release build must not be inspectable by" >&2
+    echo "  whatever can reach the device" >&2
+    exit 1
+  fi
 fi
-echo "Signed release APK installs and runs as $application ($data_dir), not debuggable, with no WebView socket and no TCP listener"
+echo "Signed release APK installs and runs as $application ($data_dir), not debuggable, with no TCP listener$socket_verdict"
