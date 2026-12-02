@@ -1687,6 +1687,39 @@ impl QueueManager {
     }
 }
 
+/// The hazard a per-destination existence check cannot see: a directory that
+/// would be copied or moved into itself or into one of its own subdirectories,
+/// which the copy would follow into its own output until cancelled.
+/// `canon_dest` is the canonicalized path the operation writes into, so the
+/// comparison is by identity and not by spelling.
+fn local_directory_into_itself(source: &Path, canon_dest: &Path) -> bool {
+    match std::fs::canonicalize(source) {
+        Ok(canon_src) => canon_src.is_dir() && canon_dest.starts_with(&canon_src),
+        // A source this process cannot resolve is the copy's own problem to
+        // report; inventing an overlap from an unresolved path would refuse
+        // copies that are fine.
+        Err(_) => false,
+    }
+}
+
+/// Where an operation writing `path` will really write, canonicalized: `path`
+/// itself when it exists, otherwise the nearest ancestor that does. A
+/// destination that is not there yet still has to be compared against the
+/// source, and the only part of it that can be resolved is the directory it
+/// would be created in.
+fn canonical_write_root(path: &Path) -> PathBuf {
+    let mut probe: &Path = path;
+    loop {
+        if let Ok(canon) = std::fs::canonicalize(probe) {
+            return canon;
+        }
+        match probe.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => probe = parent,
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 pub fn check_local_conflicts_and_overlap(
     sources: &[PathBuf],
     dest_dir: &Path,
@@ -1711,15 +1744,13 @@ pub fn check_local_conflicts_and_overlap(
                 conflicts: Vec::new(),
             });
         }
-        if let Ok(canon_src) = std::fs::canonicalize(src) {
-            if canon_src.is_dir() && canon_dest.starts_with(&canon_src) {
-                return Err(LocalConflictError {
-                    message: format!(
-                        "Cannot copy or move directory '{name}' into itself or one of its subdirectories."
-                    ),
-                    conflicts: Vec::new(),
-                });
-            }
+        if local_directory_into_itself(src, &canon_dest) {
+            return Err(LocalConflictError {
+                message: format!(
+                    "Cannot copy or move directory '{name}' into itself or one of its subdirectories."
+                ),
+                conflicts: Vec::new(),
+            });
         }
 
         if policy == ConflictPolicy::Ask {
@@ -1892,17 +1923,35 @@ fn execute_local_item_with_flags(
     }
 
     // The per-item guard above answers whether this one destination may be
-    // written; it cannot see the hazard only a whole-operation view can: a
-    // directory copied or moved into itself, which would recurse into its own
-    // output until cancelled. `check_local_conflicts_and_overlap` has always
-    // refused exactly that, and until now nothing outside a test module called
-    // it (D5). This is the single production entry for local-to-local items,
-    // so it is where the check belongs; its conflict list duplicates the
-    // per-item guard by design, because the guard runs per item and this runs
-    // before the first byte moves.
-    let sources = [source.to_path_buf()];
-    if let Err(conflict) = check_local_conflicts_and_overlap(&sources, &effective_target, policy) {
-        return Err(conflict.message);
+    // written. Two decisions it cannot make are made here, before the first
+    // byte moves, and until now nothing outside a test module could reach
+    // either (D5): a source that would land on itself, which an `Overwrite`
+    // copy would truncate in place, and a directory copied or moved into itself
+    // or one of its own subdirectories, which
+    // `local_copy_recursive_with_flags` has no guard against and would follow
+    // into its own output until cancelled.
+    //
+    // Both are `check_local_conflicts_and_overlap`'s decisions, shared with it
+    // rather than duplicated. That function's third decision - the list of
+    // destination items that already exist - is not called here, and cannot be:
+    // it is written for many sources landing in one destination *directory*,
+    // while `QueueJob::LocalCopyOrMove` carries one source and that source's
+    // full destination path. Handing it that path would make it join the
+    // source's name onto a file and ask about a location nothing writes to,
+    // which under `Ask` refuses a legitimate `merge_directories` copy whose
+    // destination tree already holds an entry named like the source. Existence
+    // is the guard's answer above, in all five policy arms.
+    let item_name = source
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| source.display().to_string());
+    if source == effective_target.as_path() {
+        return Err(format!("Source and destination are identical ('{item_name}')."));
+    }
+    if local_directory_into_itself(source, &canonical_write_root(&effective_target)) {
+        return Err(format!(
+            "Cannot copy or move directory '{item_name}' into itself or one of its subdirectories."
+        ));
     }
 
     let mut copied = 0u64;

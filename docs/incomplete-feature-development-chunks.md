@@ -735,11 +735,28 @@ wrappers whose encoding-aware twins are what `lib.rs` calls
 answer that is not 32 bytes (`load_existing_master_key`). Each was grepped
 caller-free across `crates/`, `ui/` and `tools/` as text, which is why the
 feature-gate caveat above does not bite: a gated caller would still be a
-caller in the source. The pre-flight is wired rather than deleted —
-`execute_local_item_with_flags`, the single production entry for local-to-local
-items, now runs `check_local_conflicts_and_overlap` before the first byte moves,
-so a directory copied or moved into itself refuses instead of recursing into
-its own output. The four crate-level `allow` headers lost `dead_code`, and the
+caller in the source. The pre-flight is wired rather than deleted, and the
+wiring is narrower than "call it from the queue" because of what the queue's
+shape allows. `check_local_conflicts_and_overlap` takes many sources and one
+destination *directory*; `QueueJob::LocalCopyOrMove` (`queue.rs:1484`) carries
+one source and that source's full destination path. Calling it from
+`execute_local_item_with_flags` with that path would make it join the source's
+name onto a file and ask about a location nothing writes to, which under `Ask`
+refuses a legitimate `merge_directories` copy whose destination tree already
+holds an entry named like the source. So the two decisions that do not depend on
+that shape are extracted into `local_directory_into_itself` and
+`canonical_write_root`, shared by the pre-flight and by the item path, and the
+item path now refuses — before the first byte moves — a source that would land
+on itself, which an `Overwrite` copy would truncate in place, and a directory
+copied or moved into itself or one of its own subdirectories, which
+`local_copy_recursive_with_flags` has no guard against and would follow into its
+own output until cancelled. The third decision, the list of destination items
+that already exist, stays in the pre-flight, where `local_destination_state`
+answers existence for the item path in all five policy arms and a
+`merge_directories` copy is allowed through deliberately. What this leaves is
+precise: the pre-flight's conflict list still has no production caller, because
+no production call site has its shape — a multi-select local transfer into a
+folder would give it one. The four crate-level `allow` headers lost `dead_code`, and the
 `#[allow(dead_code)]` on `find_program_on_path` — a function with live callers,
 which needed no allow at all — is gone, so a new dead function warns again.
 What remains of this chunk is warning hygiene the first toolchain-equipped run
@@ -973,7 +990,7 @@ better fails a case; the other three are `Scope decision`, `Optional parity` and
 | D2 | The frontend bundle carries a minute-precision build stamp, so two builds of one commit differ in bytes and no digest comparison can test anything — and at `3729d1e` the two libraries also differed in **size** by 232 and 208 bytes with no compiled source changed, which the fixed-width stamp cannot explain | chunk 3's *Still open*; **on this branch** the Android, Debian and Windows bundle-building steps export `SOURCE_DATE_EPOCH=$(git show -s --format=%ct)` | `SOURCE_DATE_EPOCH` is exported in the Android and Debian build steps. `buildStamp()` (`ui/scripts/build.mjs:15-24`) already honours it, but it tests only `configured === undefined` and then **throws** on anything that is not a positive whole number of seconds — so an exported empty string becomes `Number('')`, which is 0, and fails the frontend build rather than falling back to the clock. Whatever exports it has to export the commit's epoch |
 | D3 | The release-socket finding rests on images with `ro.debuggable=1`; the device-side branch passed once at `3729d1e`, but on such an image, and no run has observed it on a user build | chunk 3's *Still open*; audit §2 | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` |
 | D4 | Nine public functions in four `#![allow(dead_code)]` modules have no caller, three of them second implementations of shipping features, and `tabs.rs:158` panics on a vault answer that is not 32 bytes | chunk 4; audit §2 — **closed on this branch** for the nine, the pre-flight and the allows | each is deleted, wired or documented, and the four crate-level allows are narrowed so dead code warns again — met, except the census of what the narrowed headers now surface in `lib.rs`, which needs a toolchain |
-| D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 — **closed on this branch**: wired into `execute_local_item_with_flags` | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer — wired, with refusal as the queue's answer until an `Ask` dialogue exists |
+| D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 — **the hazard is closed on this branch; the conflict list is not reachable and says why** | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer — its two shape-independent decisions (`local_directory_into_itself`, `canonical_write_root`) are shared with `execute_local_item_with_flags`, so a directory copied into itself and a source landing on itself now refuse in the product; the conflict list keeps its many-sources-into-a-directory shape, which `QueueJob::LocalCopyOrMove` does not have, and forcing it there would refuse a legitimate `merge_directories` copy. Refusal stays the queue's answer until an `Ask` dialogue exists |
 | D6 | 242 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has |
 | D7 | `crates/linscp-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 | one constant per refusal |
 | D8 | Two broadcast channels exist and neither has a receiver: the queue's is dropped at `lib.rs:321` (so `queue.rs:1021`'s `receiver_count() > 0` guard skips building progress events) and `event_sender`'s at `lib.rs:4772`; wiring one does not fix the other, and the page polls instead | audit §2, P3 — **closed on this branch as a decision**: the page polls `/api/transfers`, and the senders plus the `receiver_count` guard stay as the cheap hook a future push listener would need, exactly as their code comments describe | both get a receiver and `RecvError::Lagged` is handled and said, or both senders and their documentation go — neither: recorded as a scope decision, wiring a push feed is a feature and not a repair |

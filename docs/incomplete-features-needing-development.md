@@ -984,15 +984,28 @@ delete it and keep the per-item guards as the only answer. Leaving a tested
 function that no caller reaches means its tests keep passing while the behaviour
 they describe does not happen.
 
-*On this branch:* wired, not deleted. `execute_local_item_with_flags` — the
-single production entry for local-to-local queue items — runs the check before
-the copy and refuses with its structured message, so the hazard only this check
-sees, a directory copied or moved into itself, is now refused in the product
-instead of recursing into its own output. The conflict list duplicates the
-per-item guards by design: those run per item, this one runs before the first
-byte moves. The `Ask` dialogue the error type was written around still does not
-exist in the queue; refusal is the queue's only honest answer, and raising a
-dialogue from it stays a product decision.
+*On this branch:* wired where the queue's shape allows, and the part that cannot
+be wired is stated rather than forced. `QueueJob::LocalCopyOrMove` carries one
+source and that source's full destination path, while
+`check_local_conflicts_and_overlap` takes many sources and one destination
+*directory*; calling it at the item site with that path would make it join the
+source's name onto a file and ask about a location nothing writes to, which
+under `Ask` refuses a legitimate `merge_directories` copy whose destination tree
+already holds an entry named like the source. Its two shape-independent
+decisions are therefore extracted into `local_directory_into_itself` and
+`canonical_write_root`, shared by the pre-flight and by
+`execute_local_item_with_flags`, and the item path now refuses before the first
+byte moves: a source that would land on itself, which an `Overwrite` copy would
+truncate in place, and a directory copied or moved into itself or one of its own
+subdirectories — the hazard only this check saw, which
+`local_copy_recursive_with_flags` has no guard against and would have followed
+into its own output until cancelled. The conflict list stays in the pre-flight
+and still has no production caller, because existence is already answered for a
+single item by `local_destination_state` in all five policy arms; a multi-select
+local transfer into a folder would give the list its shape. The `Ask` dialogue
+the error type was written around still does not exist in the queue; refusal is
+the queue's only honest answer, and raising a dialogue from it stays a product
+decision.
 
 ### P1 — desktop scheme handling **(ledger: `desktop.scheme-handlers`)** — **delivered on both prefix paths; the session default is still untested**
 
