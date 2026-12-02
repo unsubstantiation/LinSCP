@@ -866,6 +866,124 @@ async fn test_ftp_and_tls_raw_settings() {
     );
 }
 
+/// The accepted set the `sessions.rawsettings` row documents, name by name. The
+/// row's notes list every setting `open` and `savesession` take; the cases beside
+/// this one asserted them family by family, so six names - `ProxyTelnetCommand`,
+/// `ProxyLocalCommand`, `FtpAccount`, `TlsCertificateKeyFile`, `CaCertificateDir`
+/// and `PinnedPublicKey` - passed the same gate without any case naming them, and
+/// an edit could have dropped one with every suite still green. Each name here is
+/// applied and then found under the key the connection reads, so a dropped name
+/// fails this case. The families go to the protocol the parser gates them by: the
+/// proxy names to a default SSH session, the FTP engine's policy to an FTP one,
+/// and the TLS policy to a non-SSH one, because SSH refuses those three by name
+/// rather than ignoring them - a refusal this case leaves to the SSH cases.
+#[test]
+fn test_every_documented_raw_setting_is_accepted_by_name() {
+    // The proxy family, applied together the way `open` and `savesession` take it.
+    let mut proxy = ParsedSiteSpec::default();
+    let proxy_settings = [
+        "ProxyMethod=SOCKS5",
+        "ProxyHost=proxy.example",
+        "ProxyPort=1080",
+        "ProxyUsername=bob",
+        "ProxyPassword=secret",
+        "ProxyDNS=auto",
+        "ProxyLocalhost=1",
+        "ProxyExcludeList=10.0.0.0/8",
+    ];
+    apply_raw_settings(
+        &mut proxy,
+        &proxy_settings.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+    )
+    .expect("every proxy setting the row documents is accepted");
+    for (setting, key) in [
+        ("ProxyMethod", "proxy_method"),
+        ("ProxyHost", "proxy_host"),
+        ("ProxyPort", "proxy_port"),
+        ("ProxyUsername", "proxy_username"),
+        ("ProxyPassword", "proxy_password"),
+        ("ProxyDNS", "proxy_dns"),
+        ("ProxyLocalhost", "proxy_localhost"),
+        ("ProxyExcludeList", "proxy_exclude"),
+    ] {
+        assert!(
+            proxy.raw_fields.get(key).is_some(),
+            "'{setting}' is applied under '{key}', not dropped: {:?}",
+            proxy.raw_fields
+        );
+    }
+    assert_eq!(
+        proxy.raw_fields.get("proxy_localhost").map(String::as_str),
+        Some("1"),
+        "ProxyLocalhost keeps the flag it was given"
+    );
+
+    // Both proxy-command spellings land on the one key the proxy runner reads, so
+    // neither can go without the other's value going with it.
+    for setting in [
+        "ProxyTelnetCommand=nc %host %port",
+        "ProxyLocalCommand=nc %host %port",
+    ] {
+        let mut spec = ParsedSiteSpec::default();
+        apply_raw_settings(&mut spec, &[setting.to_string()])
+            .unwrap_or_else(|e| panic!("'{setting}' is accepted: {e}"));
+        assert_eq!(
+            spec.raw_fields.get("proxy_command").map(String::as_str),
+            Some("nc %host %port"),
+            "'{setting}' is applied as the proxy command"
+        );
+    }
+
+    // The FTP engine's policy and the TLS policy, on an FTP session: the three TLS
+    // names below are refused on SSH, and refusing is not dropping.
+    for (setting, key, expected) in [
+        ("FtpPasvMode=0", "ftp_pasv_mode", Some("0")),
+        ("FtpForcePasvIp=0", "ftp_force_pasv_ip", None),
+        ("FtpUseMlsd=2", "ftp_use_mlsd", Some("2")),
+        ("FtpAccount=acct", "ftp_account", Some("acct")),
+        ("Ftps=0", "ftps", None),
+        ("MinTlsVersion=1.2", "min_tls_version", None),
+        ("MaxTlsVersion=1.3", "max_tls_version", None),
+        ("TlsCertificateFile=/tmp/cert.pem", "tls_certificate_file", None),
+        ("TlsCertificateKeyFile=/tmp/key.pem", "tls_certificate_key_file", None),
+        ("CaCertificateFile=/tmp/ca.pem", "ca_certificate_file", None),
+        ("CaCertificateDir=/tmp/ca-dir", "ca_certificate_dir", None),
+    ] {
+        // Each name on its own session, the way the case beside this one applies
+        // them, so what is proven here is that the parser takes the name and not
+        // that two families agree with each other.
+        let mut ftp = ParsedSiteSpec::default();
+        ftp.session.protocol = ProtocolScheme::Ftp;
+        ftp.session.host = "ftp.example.com".to_string();
+        apply_raw_settings(&mut ftp, &[setting.to_string()])
+            .unwrap_or_else(|e| panic!("'{setting}' is accepted: {e}"));
+        let applied = ftp.raw_fields.get(key).map(String::as_str);
+        assert!(
+            applied.is_some(),
+            "'{setting}' is applied under '{key}', not dropped: {:?}",
+            ftp.raw_fields
+        );
+        if let Some(want) = expected {
+            assert_eq!(applied, Some(want), "'{setting}' keeps the value it was given");
+        }
+    }
+
+    // A pin is kept in the form it was given, because the connection compares it
+    // against the peer's certificate rather than displaying it.
+    let pin = format!("sha256//{}", "ab".repeat(32));
+    let mut pinned = ParsedSiteSpec::default();
+    pinned.session.protocol = ProtocolScheme::Ftp;
+    pinned.session.host = "ftp.example.com".to_string();
+    apply_raw_settings(&mut pinned, &[format!("PinnedPublicKey={pin}")])
+        .expect("PinnedPublicKey is accepted in the form the row documents");
+    assert_eq!(
+        pinned.raw_fields.get("pinned_public_key").map(String::as_str),
+        Some(pin.as_str()),
+        "the pin is applied unchanged"
+    );
+}
+
+
 /// The upstream case name is `test_raw_settings_survive_a_stored_session`
 /// (the retired `live-curl` suite's
 /// `test_saved_session_keeps_ftp_and_tls_settings`): a setting the session

@@ -154,11 +154,11 @@ Upstream proxy setting names are applied by open and stored with a site; both SO
 
 'open' and 'savesession' take '-rawsettings' with upstream's names: the proxy settings (ProxyMethod, ProxyHost, ProxyPort, ProxyUsername, ProxyPassword, ProxyTelnetCommand, ProxyLocalCommand, ProxyDNS, ProxyLocalhost, ProxyExcludeList), the FTP engine's policy (FtpPasvMode, FtpForcePasvIp, FtpUseMlsd, FtpAccount) and the TLS policy (Ftps, MinTlsVersion, MaxTlsVersion, TlsCertificateFile, TlsCertificateKeyFile, CaCertificateFile, CaCertificateDir, PinnedPublicKey). A name or value outside that set is refused by name before any connection, so a setting is never stored and then dropped at open time, and 'savesession' writes what it applied under the keys a saved site reads back.
 
-**Next:** The accepted set the notes list is asserted family by family rather than name by name: ProxyTelnetCommand, ProxyLocalCommand, FtpAccount, TlsCertificateKeyFile, CaCertificateDir and PinnedPublicKey pass the same gate but no case names them, so an edit could drop one and every suite would stay green. The retired coverage is not a route: live-curl needs a `linscp` binary this repo does not build and UnitTest.cpp has no build target, so neither can ever be cited.
+**Next:** The accepted set the notes list is asserted name by name now: each of the twenty-two settings is applied and found under the key the connection reads, so dropping a name from the parser fails a suite instead of quietly narrowing what a stored session can carry. What no case of this row drives is a session that connects with those values in force - the CA directory and the client key are read at connect time, not when they are applied. The retired coverage is not a route: live-curl needs a `linscp` binary this repo does not build and UnitTest.cpp has no build target, so neither can ever be cited.
 
 **Acceptance criteria:**
 
-- [ ] Name every setting the notes list in the case that asserts its family, so the accepted set is the tested set and a dropped name fails a suite.
+- [ ] Met: every setting the notes list is named in one case that applies it and finds the key it lands under, so the accepted set is the tested set and a dropped name fails a suite.
 - [ ] Keep the refusal explicit at both ends: an unsupported name and an invalid value are refused before any connection, and 'savesession' writes only what it applied.
 
 ## security.proxy-isolation
@@ -233,11 +233,11 @@ Native Tauri drops register a numeric transformCallback ID and carry physical po
 
 The browser editor and search enforce UTF-8 text and reject binary files, while CLI 'edit -eol=lf|crlf' normalizes line endings before upload.
 
-**Next:** The normalization case is #[cfg(unix)] because its editor double is a shell command, so Windows cites the refusal path and the page's encoding metadata but has no case for line endings normalized before an upload. Nothing here drives a real edit round trip against a server either; the retired live-sftp and UnitTest.cpp cases that described one need a `linscp` binary this repo does not build and have no build target respectively.
+**Next:** The pre-upload line-ending policy has a case that needs no editor, no shell and no server, so Windows cites it beside the refusal path and the page's encoding metadata; the three end-to-end cases are still #[cfg(unix)], because their editor double is a shell command, so nothing on Windows drives a download, an edit and an upload as one round trip. Nothing here drives a real edit round trip against a server either; the retired live-sftp and UnitTest.cpp cases that described one need a `linscp` binary this repo does not build and have no build target respectively.
 
 **Acceptance criteria:**
 
-- [ ] Give Windows a normalization case that does not need a shell editor double, so the pre-upload line-ending policy is cited on every platform.
+- [ ] Met: a normalization case that needs no shell editor double, so the pre-upload line-ending policy is cited on every platform; the end-to-end round trip stays unix-only and says so.
 - [ ] Exercise a real edit round trip - download, edit, upload with a chosen encoding and line ending - against a third-party server (chunk 10).
 
 ## automation.command-interpreter

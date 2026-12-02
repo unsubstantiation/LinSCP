@@ -1405,10 +1405,30 @@ Three of those clusters are where evidence is most load-bearing:
   unreadable one — a contract, not a bug, recorded at `queue.rs:2367-2373` and in
   the ledger's queue-destination rows.
 
-Also unfinished in the "evidence" sense: `editing.encoding-policy` has no Windows
-line-ending case because the editor double there is a shell command, and
-`sessions.rawsettings` asserts families rather than naming every setting, so a
-dropped name would not fail a suite.
+Also unfinished in the "evidence" sense were two gaps that needed no device:
+`editing.encoding-policy` had no Windows line-ending case because the editor
+double there is a shell command, and `sessions.rawsettings` asserted families
+rather than naming every setting, so a dropped name would not fail a suite.
+**Both are closed on this branch.** The editor's pre-upload policy — the `-eol=`
+choice, the preserve branch that keeps the endings a file arrived with, and the
+BOM it puts back on bytes that lost one — is a function of its own now, with a
+case that spawns no editor, needs no shell and touches no server, so all three
+platforms cite it; the three end-to-end cases that drive a real editor stay
+`#[cfg(unix)]` and say so in the Windows suite registry. The raw-settings case
+names all twenty-two settings the row's notes list and finds the key each one
+lands under, so a dropped name fails a suite instead of quietly narrowing what a
+stored session can carry. Neither case reaches further than the policy and the
+parser: no Windows case drives a download, an edit and an upload as one round
+trip, and no case of the raw-settings row connects with those values in force,
+because the CA directory and the client key are read at connect time rather than
+when they are applied.
+
+Re-reading the remaining rows for a third gap of that kind found none. Of the
+non-verified rows, eight state a gap that names no device, server or session, and
+all eight are scope decisions rather than cases nobody wrote: six say the surface
+is not part of the GUI-only distribution at all, `platform.prefix-lookup` needs
+the retired CLI's separate core to locate, and `platform.conversion-completeness`'s
+guard already runs on Linux and Windows because it reads repository text.
 
 The 28 counted here are the rows whose triage column says `Evidence` and nothing
 else. The chunk file's index group B counts 32, because it also carries the four

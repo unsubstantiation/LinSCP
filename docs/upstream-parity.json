@@ -129,6 +129,7 @@
         "date": "2026-11-30",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
+          "engine-editor": "The editor's own module. One case drives the pre-upload line-ending and BOM policy with no editor, no shell and no server, so it runs in this job; the three end-to-end cases spawn a real editor through a shell command and are `#[cfg(unix)]`, so they compile to zero tests here.",
           "engine-scp": "crates/linscp-engine/tests/scp_engine_cases.rs - the SCP engine end to end against the mock server: the live-scp cases ported to Rust - the directory engine, the shell commands and their refusals, the transfers, the staging, the speed limit and the progress meter.",
           "engine-script": "crates/linscp-engine/tests/script_engine_cases.rs - the script interpreter's own cases: the parameter, environment and timestamp expansion, the transfer presets and the resume modes, the stored sessions and their export, the raw session settings and the XML action log. The retired Python suite drove a `linscp` binary this repository does not build, so these cases drive the same behaviour through the engine instead.",
           "engine-sftp": "crates/linscp-engine/tests/sftp_live_cases.rs - the script engine end to end against the mock SSH/SFTP server: the live-sftp cases ported to Rust, plus the change-guards that pin the guarded-upload refusal until guarded SFTP uploads exist.",
@@ -3232,7 +3233,8 @@
           "test_rawsettings_refuse_a_setting_this_build_would_drop",
           "test_rawsettings_validate_their_values",
           "test_ftp_and_tls_raw_settings",
-          "test_raw_settings_survive_a_stored_session"
+          "test_raw_settings_survive_a_stored_session",
+          "test_every_documented_raw_setting_is_accepted_by_name"
         ],
         "engine-url-raw": [
           "invalid_proxy_policy_does_not_silently_choose_bypass_or_default_port",
@@ -3253,9 +3255,9 @@
           "engine-url-raw"
         ]
       },
-      "gap": "The accepted set the notes list is asserted family by family rather than name by name: ProxyTelnetCommand, ProxyLocalCommand, FtpAccount, TlsCertificateKeyFile, CaCertificateDir and PinnedPublicKey pass the same gate but no case names them, so an edit could drop one and every suite would stay green. The retired coverage is not a route: live-curl needs a `linscp` binary this repo does not build and UnitTest.cpp has no build target, so neither can ever be cited.",
+      "gap": "The accepted set the notes list is asserted name by name now: each of the twenty-two settings is applied and found under the key the connection reads, so dropping a name from the parser fails a suite instead of quietly narrowing what a stored session can carry. What no case of this row drives is a session that connects with those values in force - the CA directory and the client key are read at connect time, not when they are applied. The retired coverage is not a route: live-curl needs a `linscp` binary this repo does not build and UnitTest.cpp has no build target, so neither can ever be cited.",
       "acceptance": [
-        "Name every setting the notes list in the case that asserts its family, so the accepted set is the tested set and a dropped name fails a suite.",
+        "Met: every setting the notes list is named in one case that applies it and finds the key it lands under, so the accepted set is the tested set and a dropped name fails a suite.",
         "Keep the refusal explicit at both ends: an unsupported name and an invalid value are refused before any connection, and 'savesession' writes only what it applied."
       ]
     },
@@ -4266,7 +4268,8 @@
           "the_editor_refuses_what_it_cannot_represent"
         ],
         "engine-editor": [
-          "edit_normalizes_the_line_endings_before_the_upload"
+          "edit_normalizes_the_line_endings_before_the_upload",
+          "edit_applies_the_line_ending_policy_before_the_upload"
         ],
         "gui": [
           "editor save forwards encoding, eol and bom metadata",
@@ -4281,7 +4284,8 @@
         ],
         "windows": [
           "service-commands",
-          "gui"
+          "gui",
+          "engine-editor"
         ],
         "android": [
           "service-commands",
@@ -4289,9 +4293,9 @@
           "gui"
         ]
       },
-      "gap": "The normalization case is #[cfg(unix)] because its editor double is a shell command, so Windows cites the refusal path and the page's encoding metadata but has no case for line endings normalized before an upload. Nothing here drives a real edit round trip against a server either; the retired live-sftp and UnitTest.cpp cases that described one need a `linscp` binary this repo does not build and have no build target respectively.",
+      "gap": "The pre-upload line-ending policy has a case that needs no editor, no shell and no server, so Windows cites it beside the refusal path and the page's encoding metadata; the three end-to-end cases are still #[cfg(unix)], because their editor double is a shell command, so nothing on Windows drives a download, an edit and an upload as one round trip. Nothing here drives a real edit round trip against a server either; the retired live-sftp and UnitTest.cpp cases that described one need a `linscp` binary this repo does not build and have no build target respectively.",
       "acceptance": [
-        "Give Windows a normalization case that does not need a shell editor double, so the pre-upload line-ending policy is cited on every platform.",
+        "Met: a normalization case that needs no shell editor double, so the pre-upload line-ending policy is cited on every platform; the end-to-end round trip stays unix-only and says so.",
         "Exercise a real edit round trip - download, edit, upload with a chosen encoding and line ending - against a third-party server (chunk 10)."
       ]
     },

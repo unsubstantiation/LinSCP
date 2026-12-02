@@ -1051,8 +1051,16 @@ choose.
    code and then says nothing is the same hole seen from the other end: the run
    record stops being auditable in both directions. Chunk 8's notices are a line
    each and need no toolchain, only a push.
-7. **Last, the evidence**: chunk 7's two writable cases now, and group B's other
-   thirty whenever a device, a server or a session exists.
+7. **Last, the evidence**: chunk 7's two writable cases are landed on this branch —
+   the editor's pre-upload line-ending policy is a function of its own with a case
+   that needs no shell, so Windows cites it beside Linux and Android, and the
+   raw-settings case names all twenty-two settings the row documents, so a dropped
+   name fails a suite. Re-reading the remaining rows for a third gap of that kind
+   found none: the eight non-verified gaps that name no device, server or session
+   are all scope decisions. Group B's other thirty still need a device, a server or
+   a session, and both new cases stop at the policy and the parser — no Windows
+   round trip through a real editor, and no connection with the raw settings in
+   force.
 
 What no step in that order can do is make a hosted runner into a desktop session
 or an emulator into a device. Every green step recorded in this file is a

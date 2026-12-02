@@ -68,6 +68,53 @@ fn sanitize_for_temp_name(remote_path: &str) -> String {
     }
 }
 
+/// The bytes an edited file uploads with, before any of them leave the machine.
+///
+/// `-eol=lf|crlf` names the line endings; anything else - `preserve`, an
+/// unrecognized value - keeps the endings the remote file arrived with, which is
+/// why the caller passes what it downloaded rather than guessing again. A BOM the
+/// remote file carried is put back on bytes the editor saved without one, and
+/// `-encoding=` re-encodes from UTF-8 into the named legacy encoding. This is the
+/// whole pre-upload policy, and it needs no editor, no shell and no server, so it
+/// is the part of `edit` every platform can cite: the end-to-end case beside it
+/// spawns a real editor and is `#[cfg(unix)]`.
+fn encode_edited_bytes(
+    raw_local: &[u8],
+    eol: &str,
+    encoding: &str,
+    original_was_crlf: bool,
+    had_utf8_bom: bool,
+) -> Result<Vec<u8>, String> {
+    let target_eol = match eol {
+        "lf" => Some(EolStyle::Lf),
+        "crlf" => Some(EolStyle::Crlf),
+        _ => {
+            if original_was_crlf {
+                Some(EolStyle::Crlf)
+            } else {
+                None
+            }
+        }
+    };
+    let eol_adjusted = if let Some(style) = target_eol {
+        convert_eol_bytes(raw_local, style)
+    } else {
+        raw_local.to_vec()
+    };
+    if !encoding.trim().is_empty() {
+        let utf8_str = std::str::from_utf8(&eol_adjusted)
+            .map_err(|e| format!("Edited file is not valid UTF-8 for re-encoding: {e}"))?;
+        encode_from_utf8_strict(utf8_str, encoding.trim(), had_utf8_bom)
+    } else if had_utf8_bom && !eol_adjusted.starts_with(b"\xEF\xBB\xBF") {
+        let mut with_bom = Vec::with_capacity(3 + eol_adjusted.len());
+        with_bom.extend_from_slice(b"\xEF\xBB\xBF");
+        with_bom.extend_from_slice(&eol_adjusted);
+        Ok(with_bom)
+    } else {
+        Ok(eol_adjusted)
+    }
+}
+
 /// Runs the `edit` workflow on `remote_path`, printing status messages via `on_status`.
 pub async fn edit_remote_file<F>(
     session: &dyn RemoteSession,
@@ -191,36 +238,14 @@ where
         let _ = child.try_wait();
     }
 
-    let encode_edited = |raw_local: &[u8]| -> Result<Vec<u8>, String> {
-        let target_eol = match opts.eol.as_str() {
-            "lf" => Some(EolStyle::Lf),
-            "crlf" => Some(EolStyle::Crlf),
-            _ => {
-                if original_was_crlf {
-                    Some(EolStyle::Crlf)
-                } else {
-                    None
-                }
-            }
-        };
-        let eol_adjusted = if let Some(style) = target_eol {
-            convert_eol_bytes(raw_local, style)
-        } else {
-            raw_local.to_vec()
-        };
-        if !opts.encoding.trim().is_empty() {
-            let utf8_str = std::str::from_utf8(&eol_adjusted).map_err(|e| {
-                format!("Edited file is not valid UTF-8 for re-encoding: {e}")
-            })?;
-            encode_from_utf8_strict(utf8_str, opts.encoding.trim(), had_utf8_bom)
-        } else if had_utf8_bom && !eol_adjusted.starts_with(b"\xEF\xBB\xBF") {
-            let mut with_bom = Vec::with_capacity(3 + eol_adjusted.len());
-            with_bom.extend_from_slice(b"\xEF\xBB\xBF");
-            with_bom.extend_from_slice(&eol_adjusted);
-            Ok(with_bom)
-        } else {
-            Ok(eol_adjusted)
-        }
+    let encode_edited = |raw_local: &[u8]| {
+        encode_edited_bytes(
+            raw_local,
+            &opts.eol,
+            &opts.encoding,
+            original_was_crlf,
+            had_utf8_bom,
+        )
     };
 
     let first_uploaded = upload_edited_if_changed(
@@ -424,6 +449,67 @@ mod tests {
 
     fn logger() -> SessionLogger {
         SessionLogger::open(None, 0, false, None, None, false, "").expect("session logger")
+    }
+
+    /// The pre-upload line-ending policy on its own: no editor is spawned, no
+    /// shell is needed and no server is involved, so this runs on Windows and in
+    /// the Android job's Linux host step as well as on Linux, and the end-to-end
+    /// case above stays the one that drives a real editor round trip.
+    #[test]
+    fn edit_applies_the_line_ending_policy_before_the_upload() {
+        let crlf = b"a\r\nb\r\n";
+        let lf = b"a\nb\n";
+
+        // `-eol=` names the endings, whichever way the file arrived.
+        assert_eq!(
+            encode_edited_bytes(crlf, "lf", "", false, false).expect("lf applies"),
+            lf.to_vec(),
+            "a file that came with CRLF goes back with LF"
+        );
+        assert_eq!(
+            encode_edited_bytes(lf, "crlf", "", false, false).expect("crlf applies"),
+            crlf.to_vec(),
+            "a file that came with LF goes back with CRLF"
+        );
+
+        // Anything that is not a named style keeps what the remote file arrived
+        // with: `preserve`, and an unrecognized value, are the same branch rather
+        // than a guess, and a conversion into the style a file already has leaves
+        // its bytes alone.
+        assert_eq!(
+            encode_edited_bytes(crlf, "preserve", "", true, false).expect("preserve keeps crlf"),
+            crlf.to_vec(),
+            "preserve keeps the CRLF the file arrived with"
+        );
+        assert_eq!(
+            encode_edited_bytes(lf, "preserve", "", false, false).expect("preserve keeps lf"),
+            lf.to_vec(),
+            "preserve keeps the LF the file arrived with"
+        );
+        assert_eq!(
+            encode_edited_bytes(lf, "nonsense", "", false, false).expect("an unknown style keeps the bytes"),
+            lf.to_vec(),
+            "an unrecognized -eol= is the preserve branch, not a conversion"
+        );
+        assert_eq!(
+            encode_edited_bytes(crlf, "crlf", "", true, false).expect("crlf is idempotent"),
+            crlf.to_vec(),
+            "converting into the style a file already has does not double it"
+        );
+
+        // A BOM the remote file carried is put back on bytes that lost it, and is
+        // not invented for a file that never had one.
+        let restored = encode_edited_bytes(lf, "lf", "", false, true).expect("the bom is restored");
+        assert!(
+            restored.starts_with(b"\xEF\xBB\xBF"),
+            "the bom the remote file carried is back: {restored:?}"
+        );
+        assert_eq!(&restored[3..], &lf[..], "the text after the bom is the converted text");
+        let plain = encode_edited_bytes(lf, "lf", "", false, false).expect("no bom is added");
+        assert!(
+            !plain.starts_with(b"\xEF\xBB\xBF"),
+            "a file that carried no bom gets none: {plain:?}"
+        );
     }
 
     /// The line endings are normalized before the upload: a file that came
