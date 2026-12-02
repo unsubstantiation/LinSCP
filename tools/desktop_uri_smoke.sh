@@ -92,11 +92,38 @@ cache=$prefix/share/applications/mimeinfo.cache
 grep -q "^$scheme=.*linscp\.desktop" "$cache" ||
   fail "the prefix's mimeinfo.cache does not list linscp.desktop for $scheme: $(cat "$cache")"
 
+# An empty or wrong answer has at least four separate causes - no mimeapps.list
+# was written, one was written where the query does not look, the entry is not in
+# the database the query reads, or a system default outranks the one just written
+# - and the answer alone does not say which. Print the whole chain before failing:
+# a run that reports only "selected ''" leaves the next person guessing.
+selection_evidence() {
+  echo "  XDG_CONFIG_HOME=$XDG_CONFIG_HOME" >&2
+  echo "  XDG_DATA_DIRS=$XDG_DATA_DIRS" >&2
+  local list
+  for list in "$XDG_CONFIG_HOME/mimeapps.list" \
+              "$xdg_data_home/applications/mimeapps.list" \
+              /usr/share/applications/mimeapps.list; do
+    if [[ -f $list ]]; then
+      echo "  $list: $(grep -F "$scheme=" "$list" || echo "no row for $scheme")" >&2
+    else
+      echo "  $list: absent" >&2
+    fi
+  done
+  echo "  xdg-mime query default $scheme -> '${selected:-}'" >&2
+  if command -v gio >/dev/null 2>&1; then
+    echo "  gio mime $scheme -> $(gio mime "$scheme" 2>&1 | head -n 3 | tr '\n' '|' || true)" >&2
+  fi
+  echo "  $cache: $(grep -F "$scheme=" "$cache" || echo 'no row')" >&2
+}
+
 xdg-mime default linscp.desktop "$scheme" ||
   fail "the desktop refused to make linscp.desktop the default for $scheme"
 selected=$(xdg-mime query default "$scheme" || true)
-[[ $selected == linscp.desktop ]] ||
+if [[ $selected != linscp.desktop ]]; then
+  selection_evidence
   fail "the desktop selected '$selected' for $scheme, not linscp.desktop"
+fi
 echo "[$label] the prefix's entry is discovered and selected for $scheme"
 
 # ------------------------------------------------------- delivery to a window

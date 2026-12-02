@@ -299,6 +299,38 @@ chunk that cannot be done here: it takes a single `cargo generate-lockfile` on a
 machine that has a toolchain, and this workspace has none, so writing one by hand
 would mean inventing 635 checksums.
 
+**Done in this branch** (bash and Python only; no Rust was compiled or run): the
+emulator smoke's `cleanup()` removes `tcp:9222`
+(`tools/android_emulator_smoke.sh:16`), which covers both of its opens (`:73` and
+`:92`); `tools/android_saf_smoke.sh` runs its harness as a child instead of
+`exec`-ing the shell away, so the EXIT trap that could never fire now does (`:91`,
+`:96`); the release socket check keeps every row it matched, reads the row's inode
+and names whichever processes hold `socket:[inode]` in `/proc/<pid>/fd`, and keeps
+"no fd table this shell may read" distinct from "nobody owns it"
+(`tools/android_release_launch_check.sh:73-89`); the scheme smoke prints its XDG
+homes, every `mimeapps.list` row it can see, the query's own answer, `gio mime`
+and the cache row before it fails (`tools/desktop_uri_smoke.sh:100-125`); and the
+CMake prefix twin carries `if: ${{ always() }}` so it runs even when the Make twin
+fails (`.github/workflows/debian-build.yml:345-346`).
+
+The Android red has a **named mechanism**, and it was not the picker's retry
+bound: `tools/android_select_saf_folder.py` recognised only the literal
+`Process system isn't responding`, while the dialog CI showed said **Pixel
+Launcher** isn't responding. The loop therefore polled a dialog it could have
+answered, never tapped *Wait*, and gave up printing coordinate tuples. The driver
+now matches any label ending in `isn't responding`, answers it with *Wait*,
+records a dialog that offers no *Wait* as unanswerable instead of polling it to
+the bound, and on giving up reports the screen it wanted, the phase it reached,
+how many dialogs it answered and whose they were, the unanswerable one with its
+buttons, how many times the last screen repeated unchanged, and one line per
+labelled control. Five cases in `tools/tests/test_android_select_saf_folder.py`
+pin that against the launcher's own wording and against a dialog with no *Wait*.
+
+Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
+has a toolchain. And this workspace has no adb, no emulator, no xvfb-run and no
+`xdg-mime`, so what is verified here is the stub gates that read these five
+scripts — not one of the checks running on a runner.
+
 **Done when:** Each of the four checks either passes or fails with an annotation
 that names its cause, the CMake prefix smoke has executed at least once in a
 workflow, and two runs of one commit resolve the same dependency graph.

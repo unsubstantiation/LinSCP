@@ -90,4 +90,7 @@ fi
 adb forward tcp:9222 "localabstract:webview_devtools_remote_${pid}" >/dev/null
 trap 'adb forward --remove tcp:9222 >/dev/null 2>&1 || true' EXIT
 
-exec node tools/android_saf_smoke.mjs "$application"
+# Run the harness as a child. `exec node` replaced this shell with node, so the
+# EXIT trap above could never fire and the forward outlived the run: the device
+# kept tcp:9222 mapped to a socket whose process was already gone.
+node tools/android_saf_smoke.mjs "$application"
