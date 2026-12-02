@@ -1365,13 +1365,34 @@ collapse. Nothing asserts them either — no test, page or locale file quotes th
 two strings whose text changed, which is why the settlement was safe and also why
 nothing yet pins it.
 
-*Development, still open:* the crate's other refusal wording. A broad pattern
-(`api_error(…)` or `Err(…)` whose text says not supported, unsupported, cannot or
-not available) finds **49 literals** in the three files this row counts — 42 in
-`lib.rs`, 6 in `queue.rs`, 1 in `tabs.rs` — of which the 20 above are the
-"unsupported operation" subset; one constant per refusal across all of them is a
-larger job than these four groups, and a test that fails a second spelling of any
-of them does not exist yet.
+**The invariant is now a gate.** `check_repo_hygiene.py`'s
+`check_refusal_wording` walks every module of `crates/linscp-service/src` token by
+token — so a `//` inside a literal stays part of the literal and a quotation
+inside a comment stays part of the comment — skips `#[cfg(test)]` blocks,
+assertions and comparisons (`monitor.rs` parses a *server's* `not supported`,
+which is not a refusal of ours), and fails two things: one sentence spelled more
+than one way, and a sentence that has a constant but is still written out at a
+site. Six cases in `tools/tests/test_repo_hygiene.py` pin both failure modes, the
+exclusions, and the deliberate exception: the granted-folder resume refusal's
+short and long forms differ by more than punctuation, so collapsing them would
+make one of the two name an option its endpoint does not take.
+
+*Development, still open:* one constant per refusal for the sentences that are
+written out more than once but spelled consistently, which the gate does not fail
+and this row's census did not count. Measured the same way the rule measures —
+every refusal-worded literal in production code across the crate, normalized for
+case and a trailing period — there are **91 literals for 71 sentences**, no
+sentence spelled two ways, and **twelve sentences written out at 32 sites between
+them**: `cannot open a directory in the text editor` (5 sites, `lib.rs` and
+`ops.rs`), `unsupported checksum algorithm` (3), `refusing to edit binary file
+containing nul bytes` (3), `refusing to transfer a remote symlink` (3, `queue.rs`),
+`cannot overwrite a directory` (3), `refusing to overwrite a symbolic link from the
+editor` (3), and six more at two sites each in `backup.rs`, `vault.rs`, `lib.rs`
+and `queue.rs`. Each is a plain literal with nothing interpolated, so each is the
+same mechanical swap these four groups were — but it is 32 uncompilable edits in
+this workspace, and it belongs where `cargo` can check it. This row's earlier
+figure of 49 literals counted only `api_error(…)` and `Err(…)` sites in the three
+files the census named; 91 counts every refusal-worded literal in the crate.
 
 ---
 

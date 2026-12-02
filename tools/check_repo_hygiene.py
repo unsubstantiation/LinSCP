@@ -48,6 +48,20 @@ CARGO_OS_DEP = re.compile(
     r'|^\s*\[target\.[^\]]+\.dependencies\]'
 )
 
+# A refusal is a message the code produces. `monitor.rs` parses a *server's*
+# `not supported` out of a reply, and a test asserts one, so the wording alone
+# does not make a site: the token walk below skips comments and the check skips
+# assertions and comparisons.
+RUST_TOKEN = re.compile(
+    r'//[^\n]*|/\*.*?\*/|"(?:[^"\\]|\\.)*"|\'(?:\\.|[^\'\\])\'', re.S)
+RUST_STR_CONST = re.compile(
+    r'(?:pub(?:\([^)]*\))?\s+)?const\s+(\w+)\s*:\s*&str\s*=\s*"((?:[^"\\]|\\.)*)"')
+REFUSAL_WORDING = re.compile(
+    r'not supported|unsupported|cannot|not applicable|is not available|not allowed|refus',
+    re.I)
+REFUSAL_COMPARISON = re.compile(r'assert|\.contains\(|\.starts_with\(|\.ends_with\(|==')
+SERVICE_REFUSAL_SOURCES = pathlib.Path('crates') / 'linscp-service' / 'src'
+
 UI_RAW_TRANSPORT = re.compile(
     r'(?:\bwindow\s*\.\s*fetch\s*\(|\bglobalThis\s*\.\s*fetch\s*\('
     r'|(?<![.\w])fetch\s*\(|\b__TAURI_INTERNALS__\b)'
@@ -234,12 +248,103 @@ def check_ui_transport_boundary(root=ROOT):
     return findings
 
 
+def _normalized_refusal(value):
+    """One refusal's identity: its words, not its punctuation or its spacing."""
+    return re.sub(r'\s+', ' ', value.strip().rstrip('.')).lower()
+
+
+def check_refusal_wording(root=ROOT):
+    """One wording per refusal in the service crate.
+
+    Two ways a refusal stops being one answer, and neither is visible to a reader
+    of the ledger: one sentence spelled two ways, so a case or a translation that
+    matches one spelling misses the other; and a sentence that has a constant but
+    is still written out at a site, so the constant is no longer the answer's only
+    home. Sentences that differ by more than case and a trailing period are two
+    refusals and are left alone - the granted-folder resume refusal has a short
+    form for an endpoint that takes `resume` alone and a long one for the two that
+    also take `append`, and collapsing them would name an option the first does
+    not have.
+    """
+    findings = []
+    sources = root / SERVICE_REFUSAL_SOURCES
+    if not sources.is_dir():
+        return findings
+
+    spellings = {}
+    constants = {}
+    for rust in sorted(sources.glob('*.rs')):
+        text = rust.read_text(encoding='utf-8')
+        lines = text.split('\n')
+        test_ranges = _test_module_line_ranges(text)
+        defined = []
+        for match in RUST_STR_CONST.finditer(text):
+            line = text.count('\n', 0, match.start()) + 1
+            if any(start <= line <= end for start, end in test_ranges):
+                continue
+            if '//' in lines[line - 1].split('const')[0]:
+                continue
+            value = match.group(2)
+            if not REFUSAL_WORDING.search(value):
+                continue
+            defined.append((match.start(2), match.end(2)))
+            constants.setdefault(_normalized_refusal(value), (match.group(1), rust, line))
+        # One walk, so a `//` inside a literal is part of the literal and a quote
+        # inside a comment is part of the comment: whichever starts first wins.
+        for match in RUST_TOKEN.finditer(text):
+            token = match.group(0)
+            if not token.startswith('"'):
+                continue
+            start, end = match.start() + 1, match.end() - 1
+            if any(start >= first and end <= last for first, last in defined):
+                continue
+            line = text.count('\n', 0, match.start()) + 1
+            if any(first <= line <= last for first, last in test_ranges):
+                continue
+            value = token[1:-1]
+            if len(value) < 12 or '{' in value or not REFUSAL_WORDING.search(value):
+                continue
+            if REFUSAL_COMPARISON.search(lines[line - 1]):
+                continue
+            by_spelling = spellings.setdefault(_normalized_refusal(value), {})
+            by_spelling.setdefault(value, []).append((rust, line))
+
+    for sentence, by_spelling in sorted(spellings.items()):
+        if len(by_spelling) > 1:
+            for value, sites in sorted(by_spelling.items()):
+                for path, line in sites:
+                    findings.append((
+                        path,
+                        line,
+                        'refusal-two-spellings',
+                        'this refusal is worded more than one way; one constant has to hold it, '
+                        'or a case and a translation that match one spelling miss the other',
+                        value,
+                    ))
+            continue
+        owner = constants.get(sentence)
+        if not owner:
+            continue
+        name, _, const_line = owner
+        for value, sites in sorted(by_spelling.items()):
+            for path, line in sites:
+                findings.append((
+                    path,
+                    line,
+                    'refusal-written-beside-its-constant',
+                    f'{name} at line {const_line} is this refusal\'s only home; use the constant',
+                    value,
+                ))
+    return findings
+
+
 def collect(root=ROOT):
     findings = []
     findings.extend(legacy_check.check_brand_references(root))
     findings.extend(legacy_check.check_removed_artefacts(root))
     findings.extend(check_crate_boundaries(root))
     findings.extend(check_ui_transport_boundary(root))
+    findings.extend(check_refusal_wording(root))
     return findings
 
 
@@ -249,7 +354,8 @@ def main():
     findings = collect()
     if not findings:
         print('Repository hygiene check passed: brand allowlist, crate '
-              'platform boundaries, and UI transport boundaries are intact.')
+              'platform boundaries, UI transport boundaries, and one wording per '
+              'refusal in the service crate are intact.')
         return 0
     for path, line, name, description, text in findings:
         where = f'{path.relative_to(ROOT)}:{line}' if line else str(path.relative_to(ROOT))
