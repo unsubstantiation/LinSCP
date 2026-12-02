@@ -195,6 +195,26 @@ check steps, before costly builds. Full suite: **330 tests, OK (12 skipped)**.
 Repository hygiene and whitespace checks passed. This fixes the reported shell
 syntax failure; native/emulator runtime acceptance is still not claimed.
 
+## Chunk 2 implementation progress
+
+Added signed create-only S3 marker publication (`If-None-Match: *`) with explicit
+409/412 conflicts, no unconditional retry, and HTTP-200 confirmation. Prefix
+lookup now propagates denied/read/XML/shape failures rather than treating them
+as absence; bucket creation refuses non-404 HEAD failures. This also changes
+`stat` callers to see prefix lookup failures instead of an absent path.
+
+Three Rust HTTPS fixture tests cover deterministic competing marker publication,
+content/metadata preservation, signed conditions, absent/present paths, denied
+HEAD/list/PUT, 409, malformed listing and HTTP-200 error documents. **Cargo is
+unavailable; these tests are uncompiled and unexecuted**, including the proposed
+red/green reproduction against the prior implementation. Static gates pass,
+with 745 Rust test attributes inventoried. Exact-marker protection does not
+reserve the distinct slashless key or its children. See
+[S3 folder creation](s3-folder-creation.md) for the contract and test command.
+Chunk 2 runtime/provider acceptance remains open; no ledger row was promoted.
+The full Python suite also passed: **330 tests, OK (12 skipped)**; this does not
+compile or exercise the new Rust tests.
+
 ## 6. Checks run in this review
 
 Passed at baseline: `check_upstream_parity.py`, `check_ci_test_execution.py`,

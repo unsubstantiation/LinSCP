@@ -1739,31 +1739,36 @@ impl RemoteSession for S3Session {
         let resp = self
             .send_signed(Method::GET, Some(&bucket), "", &qp, &[], Vec::new())
             .await?;
-        if resp.status().is_success() {
-            let xml = resp.text().await.unwrap_or_default();
-            if reject_xxe_declarations(&xml).is_ok() {
-                if let Ok(doc) = roxmltree::Document::parse(&xml) {
-                    let has_item = doc.descendants().any(|n| {
-                        n.is_element()
-                            && matches!(n.tag_name().name(), "Contents" | "CommonPrefixes")
-                    });
-                    if has_item {
-                        let leaf = key.trim_end_matches('/').rsplit('/').next().unwrap_or(&key);
-                        return Ok(Some(FileEntry {
-                            name: leaf.to_string(),
-                            size: 0,
-                            is_dir: true,
-                            is_symlink: false,
-                            broken_link: false,
-                            date: String::new(),
-                            mtime: 0,
-                            permissions: "drwxr-xr-x".to_string(),
-                            owner: None,
-                            group: None,
-                        }));
-                    }
-                }
-            }
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(parse_s3_error_xml(status, &body));
+        }
+        let xml = resp.text().await
+            .map_err(|e| ProtoError::Transport(format!("Reading S3 prefix lookup failed: {e}")))?;
+        reject_xxe_declarations(&xml)?;
+        let doc = roxmltree::Document::parse(&xml)
+            .map_err(|e| ProtoError::Transport(format!("Invalid S3 prefix lookup XML: {e}")))?;
+        if doc.root_element().tag_name().name() != "ListBucketResult" {
+            return Err(ProtoError::Transport("Invalid S3 prefix lookup response: expected ListBucketResult.".into()));
+        }
+        let has_item = doc.descendants().any(|n| {
+            n.is_element() && matches!(n.tag_name().name(), "Contents" | "CommonPrefixes")
+        });
+        if has_item {
+            let leaf = key.trim_end_matches('/').rsplit('/').next().unwrap_or(&key);
+            return Ok(Some(FileEntry {
+                name: leaf.to_string(),
+                size: 0,
+                is_dir: true,
+                is_symlink: false,
+                broken_link: false,
+                date: String::new(),
+                mtime: 0,
+                permissions: "drwxr-xr-x".to_string(),
+                owner: None,
+                group: None,
+            }));
         }
         Ok(None)
     }
@@ -1932,6 +1937,11 @@ impl RemoteSession for S3Session {
                     "Cannot create the directory '/{bucket}': that name already exists."
                 )));
             }
+            if head.status().as_u16() != 404 {
+                let status = head.status();
+                let body = head.text().await.unwrap_or_default();
+                return Err(parse_s3_error_xml(status, &body));
+            }
             // CreateBucket (`PUT /bucket`), sending LocationConstraint outside us-east-1.
             let (hdrs, req_body) = if self.region.is_empty()
                 || self.region.eq_ignore_ascii_case("us-east-1")
@@ -1963,11 +1973,20 @@ impl RemoteSession for S3Session {
             )));
         }
         let marker = format!("{}/", raw_key.trim_end_matches('/'));
+        // The preflight is advisory: another client can publish the marker
+        // after stat. Protect the exact trailing-slash key at publication.
+        // This cannot reserve the distinct slashless key or the whole prefix.
+        let headers = vec![("if-none-match".to_string(), "*".to_string())];
         let resp = self
-            .send_signed(Method::PUT, Some(&bucket), &marker, &[], &[], Vec::new())
+            .send_signed(Method::PUT, Some(&bucket), &marker, &[], &headers, Vec::new())
             .await?;
         let status = resp.status();
-        if !status.is_success() {
+        if matches!(status.as_u16(), 409 | 412) {
+            return Err(ProtoError::Transport(format!(
+                "Cannot create the directory '{remote_path}': the marker already exists or changed concurrently (HTTP {status})."
+            )));
+        }
+        if status.as_u16() != 200 {
             let body = resp.text().await.unwrap_or_default();
             return Err(parse_s3_error_xml(status, &body));
         }

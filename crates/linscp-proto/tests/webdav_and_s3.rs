@@ -2129,3 +2129,148 @@ async fn s3_vault_cleanup_skips_live_owner_and_recovers_abandoned_upload() {
     assert!(!state.lock().await.multiparts.contains_key("abandoned-id"));
     assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
 }
+
+/// A deterministic competing writer runs at the marker PUT boundary, after
+/// HEAD/ListObjectsV2 answered absent. This fixture enforces the server-side
+/// precondition, rather than merely checking that a header was sent.
+struct MarkerCreateState {
+    scenario: &'static str,
+    requests: Vec<(Method, String)>,
+    marker: Option<(Vec<u8>, String)>, // bytes and metadata owned by a writer
+    conditional_signed: bool,
+    puts: usize,
+}
+
+async fn handle_marker_create(
+    State(state): State<Arc<Mutex<MarkerCreateState>>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let mut state = state.lock().await;
+    state.requests.push((method.clone(), uri.path().to_string()));
+    match method {
+        Method::HEAD => {
+            if matches!(state.scenario, "head-denied" | "bucket-denied") {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            StatusCode::NOT_FOUND.into_response()
+        }
+        Method::GET => {
+            if state.scenario == "list-denied" {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            if state.scenario == "list-malformed" {
+                return (StatusCode::OK, "<ListBucketResult").into_response();
+            }
+            if state.scenario == "list-error-document" {
+                return (StatusCode::OK, "<Error><Code>AccessDenied</Code></Error>").into_response();
+            }
+            let contents = if state.marker.is_some() {
+                "<Contents><Key>folder/</Key></Contents>"
+            } else { "" };
+            (StatusCode::OK, format!("<ListBucketResult>{contents}</ListBucketResult>"))
+                .into_response()
+        }
+        Method::PUT => {
+            state.puts += 1;
+            assert_eq!(uri.path(), "/alpha-bucket/folder/");
+            assert!(body.is_empty());
+            let conditional = headers.get("if-none-match").and_then(|v| v.to_str().ok()) == Some("*");
+            state.conditional_signed = conditional && headers.get("authorization")
+                .and_then(|v| v.to_str().ok()).is_some_and(|v| {
+                    v.split("SignedHeaders=").nth(1).and_then(|v| v.split(',').next())
+                        .is_some_and(|v| v.split(';').any(|name| name == "if-none-match"))
+                });
+            if state.scenario == "put-denied" {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            if state.scenario == "conflict" {
+                return StatusCode::CONFLICT.into_response();
+            }
+            if state.scenario == "race" {
+                state.marker = Some((b"other writer's content".to_vec(), "other writer's metadata".into()));
+            }
+            if conditional && state.marker.is_some() {
+                return (StatusCode::PRECONDITION_FAILED,
+                    "<Error><Code>PreconditionFailed</Code><Message>Already exists</Message></Error>")
+                    .into_response();
+            }
+            state.marker = Some((body.to_vec(), String::new()));
+            StatusCode::OK.into_response()
+        }
+        _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+    }
+}
+
+async fn marker_create_session(scenario: &'static str) -> (S3Session, Arc<Mutex<MarkerCreateState>>) {
+    let pki = common::generate_test_tls_pki(2);
+    let state = Arc::new(Mutex::new(MarkerCreateState {
+        scenario, requests: Vec::new(), marker: if scenario == "present" {
+            Some((b"original".to_vec(), "original metadata".into()))
+        } else { None }, conditional_signed: false, puts: 0,
+    }));
+    let port = spawn_https_router(Router::new().fallback(handle_marker_create)
+        .with_state(Arc::clone(&state)), &pki).await;
+    let session = S3Session::connect(S3ConnectConfig {
+        host: "localhost".into(), port, use_https: true, path_style: true,
+        region: Some("us-east-1".into()), access_key_id: "fixture".into(),
+        secret_access_key: Zeroizing::new("fixture-secret".into()),
+        tls: TlsSettings { ca_cert_pem: Some(pki.ca_cert_pem.clone()),
+            pinned_public_key: Some(pki.server_spki_pin.clone()), ..Default::default() },
+        ..Default::default()
+    }, None, 0).await.unwrap();
+    (session, state)
+}
+
+#[tokio::test]
+async fn s3_mkdir_marker_race_preserves_concurrent_content_and_metadata() {
+    let (session, state) = marker_create_session("race").await;
+    let error = session.mkdir("/alpha-bucket/folder").await.unwrap_err().to_string();
+    assert!(error.contains("412"), "{error}");
+    let state = state.lock().await;
+    assert_eq!(state.requests.iter().map(|(method, _)| method.as_str()).collect::<Vec<_>>(),
+               vec!["HEAD", "GET", "PUT"]);
+    assert!(state.conditional_signed, "the create-only condition must be signed");
+    assert_eq!(state.puts, 1, "conflict must not retry an unconditional write");
+    assert_eq!(state.marker, Some((b"other writer's content".to_vec(), "other writer's metadata".into())));
+}
+
+#[tokio::test]
+async fn s3_mkdir_marker_absent_succeeds_and_present_refuses_without_writing() {
+    for scenario in ["absent", "present"] {
+        let (session, state) = marker_create_session(scenario).await;
+        let result = session.mkdir("/alpha-bucket/folder").await;
+        let state = state.lock().await;
+        if scenario == "absent" {
+            result.unwrap();
+            assert!(state.conditional_signed);
+            assert_eq!(state.puts, 1);
+            assert_eq!(state.marker, Some((Vec::new(), String::new())));
+        } else {
+            assert!(result.is_err());
+            assert_eq!(state.puts, 0);
+            assert_eq!(state.marker, Some((b"original".to_vec(), "original metadata".into())));
+        }
+    }
+}
+
+#[tokio::test]
+async fn s3_mkdir_denials_and_conditional_conflicts_fail_closed() {
+    for scenario in ["head-denied", "list-denied", "put-denied", "conflict", "bucket-denied", "list-malformed", "list-error-document"] {
+        let (session, state) = marker_create_session(scenario).await;
+        let path = if scenario == "bucket-denied" { "/alpha-bucket" } else { "/alpha-bucket/folder" };
+        let error = session.mkdir(path).await.unwrap_err().to_string();
+        let expected = match scenario {
+            "conflict" => "409",
+            "list-malformed" | "list-error-document" => "Invalid S3 prefix lookup",
+            _ => "403",
+        };
+        assert!(error.contains(expected), "{scenario}: {error}");
+        let state = state.lock().await;
+        let expected_puts = if matches!(scenario, "put-denied" | "conflict") { 1 } else { 0 };
+        assert_eq!(state.puts, expected_puts, "{scenario}");
+        assert!(state.marker.is_none(), "{scenario}");
+    }
+}
