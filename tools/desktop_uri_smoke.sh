@@ -95,26 +95,39 @@ grep -q "^$scheme=.*linscp\.desktop" "$cache" ||
 # An empty or wrong answer has at least four separate causes - no mimeapps.list
 # was written, one was written where the query does not look, the entry is not in
 # the database the query reads, or a system default outranks the one just written
-# - and the answer alone does not say which. Print the whole chain before failing:
-# a run that reports only "selected ''" leaves the next person guessing.
+# - and the answer alone does not say which.
+#
+# The evidence has to be a workflow notice on stdout. This step is a plain `run:`
+# with no wrapper, so unlike the Android scripts - which tools/run_cargo_ci.py
+# turns into up to nine chunked ::error annotations from the child's combined
+# output - nothing printed here reaches an annotation except a workflow command,
+# and the job log lives on a blob host that a reader of the annotations cannot
+# open. Evidence on stderr alone is evidence nobody can see: three commits in a
+# row reported "the desktop selected ''" and nothing else, and the cause printed
+# to the log went unread every time.
+notice() {
+  local text=${1//%/%25}
+  printf '::notice::[%s] %s\n' "$label" "${text//$'\r'/%0D}"
+}
+
 selection_evidence() {
-  echo "  XDG_CONFIG_HOME=$XDG_CONFIG_HOME" >&2
-  echo "  XDG_DATA_DIRS=$XDG_DATA_DIRS" >&2
+  notice "XDG_CONFIG_HOME=$XDG_CONFIG_HOME"
+  notice "XDG_DATA_DIRS=$XDG_DATA_DIRS"
   local list
   for list in "$XDG_CONFIG_HOME/mimeapps.list" \
               "$xdg_data_home/applications/mimeapps.list" \
               /usr/share/applications/mimeapps.list; do
     if [[ -f $list ]]; then
-      echo "  $list: $(grep -F "$scheme=" "$list" || echo "no row for $scheme")" >&2
+      notice "$list: $(grep -F "$scheme=" "$list" || echo "no row for $scheme")"
     else
-      echo "  $list: absent" >&2
+      notice "$list: absent"
     fi
   done
-  echo "  xdg-mime query default $scheme -> '${selected:-}'" >&2
+  notice "xdg-mime query default $scheme -> '${selected:-}'"
   if command -v gio >/dev/null 2>&1; then
-    echo "  gio mime $scheme -> $(gio mime "$scheme" 2>&1 | head -n 3 | tr '\n' '|' || true)" >&2
+    notice "gio mime $scheme -> $(gio mime "$scheme" 2>&1 | head -n 3 | tr '\n' '|' || true)"
   fi
-  echo "  $cache: $(grep -F "$scheme=" "$cache" || echo 'no row')" >&2
+  notice "$cache: $(grep -F "$scheme=" "$cache" || echo 'no row')"
 }
 
 xdg-mime default linscp.desktop "$scheme" ||

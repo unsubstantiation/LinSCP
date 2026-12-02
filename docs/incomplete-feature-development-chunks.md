@@ -337,6 +337,39 @@ package it was on. The install now has `timeout-minutes: 12` and installs withou
 `-qq` (`:22-34`), which makes the next cancellation name the fixture step and
 leave the cases their budget.
 
+**What the first run of these changes showed** (`f41d953`, the merge of PR #174):
+
+- The CMake prefix smoke **executed for the first time in any run** and failed
+  with the same sentence as the Make one: `[cmake] the desktop selected '' for
+  x-scheme-handler/sftp, not linscp.desktop`. Two installers, two prefix trees,
+  one identical failure — so whatever causes it is common to both, which is the
+  script's own isolated XDG environment and the runner's `xdg-mime`, not a defect
+  in either installer. That is the second of this chunk's "done when" conditions
+  met, and it is the first evidence that the scheme failure is not a packaging
+  bug.
+- The X2Go job passed end to end, fixture install and `live_x2go` cases both, so
+  the 30-minute cancellation at `ff34541` was a slow or hung `apt-get` on that
+  runner rather than a permanent condition. The new 12-minute step bound was not
+  needed this time; it exists so the next one names the step.
+- Chunk 2 is **judged and green**: Debian's `Exercise live protocol integration
+  tests` step passed at `ff34541`, which is the first run of the dial-cancel
+  fix, so `live_ftp_reconnect_close_race` no longer fails.
+
+One channel fact came out of that run and changed the work. A job log lives on a
+blob host (`productionresultssa*.blob.core.windows.net`) that is not reachable
+from where these verdicts are read, so **annotations are the only channel**. The
+Android scripts already reach them: `tools/run_cargo_ci.py:28-39` turns the last
+34,200 characters of a failed child's combined output into up to nine chunked
+`::error` annotations, which is why the picker's new report and the socket
+check's new inode lines need no further help. The desktop smoke is a plain
+`run:` with no such wrapper, so its evidence — printed to stderr in the commit
+above — went into the log and nowhere else. It now goes out as `::notice::` lines
+on stdout, which the runner parses into annotations, and two cases in
+`tools/tests/test_desktop_uri_smoke.py` pin that: one drives the stub to the
+empty answer CI actually produced and requires the notices to separate "the list
+says `linscp.desktop`" from "the query answered nothing", and one requires the
+same of a wrong answer.
+
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
 has a toolchain. And this workspace has no adb, no emulator, no xvfb-run and no
 `xdg-mime`, so what is verified here is the stub gates that read these five

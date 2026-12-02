@@ -251,6 +251,15 @@ run either passes or gives both prefixes a verdict. The assertion is still on
 `xdg-mime query default`, so the evidence is now a report rather than a change of
 claim: whichever half of the chain disagreed is in the log.
 
+*Result at `f41d953`:* the cmake twin ran for the first time and produced the
+identical failure, `[cmake] the desktop selected '' for x-scheme-handler/sftp`.
+Two installers and two prefix trees, one sentence — so the cause is common to
+both, which is this script's isolated XDG environment and the runner's
+`xdg-mime`, not either installer. The evidence also had to move: a job log sits
+on a blob host that a reader of the annotations cannot open, so the causes are
+now `::notice::` lines on stdout (`tools/desktop_uri_smoke.sh:95-131`) rather
+than stderr lines in a log nobody can read.
+
 ### 1.4 Android at `7c603a7`: the release check convicts the wrong build
 
 ```
