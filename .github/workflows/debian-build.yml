@@ -338,7 +338,12 @@ jobs:
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           tools/desktop_uri_smoke.sh "$PREFIX_DIR" make
 
+      # Separate steps mean this one is skipped whenever the Make prefix above it
+      # fails, and it has never executed in any run: the cmake prefix claim is
+      # untested, not supported. Run it unconditionally so each of the two
+      # prefixes gets its own verdict from the same commit.
       - name: Build and smoke test a custom-prefix CMake install
+        if: ${{ always() }}
         run: |
           set -euo pipefail
           stage=$(mktemp -d)

@@ -70,8 +70,22 @@ fi
 # inspect and script the window that holds the vault. The word boundary matters
 # because one process id is a prefix of another: without it, some other app's
 # socket named `..._12345` would convict this build's pid of 1234.
-if adb shell cat /proc/net/unix | tr -d '\r' | grep -qE "webview_devtools_remote_${pid}\b"; then
-  echo "$application exposes a WebView DevTools socket in its release build" >&2
+sockets=$(adb shell cat /proc/net/unix | tr -d '\r' | grep -E "webview_devtools_remote_${pid}\b" || true)
+if [[ -n "$sockets" ]]; then
+  echo "$application exposes a WebView DevTools socket in its release build:" >&2
+  while read -r row; do
+    inode=$(awk '{print $7}' <<<"$row")
+    # A name in /proc/net/unix is not an owner. Whose fd table holds the row's
+    # inode says whether a live process is listening or whether the row is a
+    # leftover from one that died - and a release build is not debuggable, so
+    # this shell can read only the fd tables the device lets it read. "No owner I
+    # may read" is a weaker claim than "nobody owns it", so the report says which
+    # of the two it has.
+    owners=$(adb shell "for fd in /proc/[0-9]*/fd/*; do t=\$(readlink \"\$fd\" 2>/dev/null); if [ \"\$t\" = \"socket:[$inode]\" ]; then echo \"\$fd\"; fi; done" 2>/dev/null |
+      tr -d '\r' | cut -d/ -f3 | sort -u | paste -sd, - || true)
+    echo "  $row" >&2
+    echo "    inode $inode: held by ${owners:-no fd table this shell may read}" >&2
+  done <<<"$sockets"
   exit 1
 fi
 # The same artifact's idle network surface: no TCP listener of its own, loopback

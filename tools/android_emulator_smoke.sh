@@ -8,6 +8,12 @@ ssh_key_dir=$(mktemp -d)
 ssh_server=''
 import_pid=''
 cleanup() {
+  # A forward is a mapping adbd keeps, not a process this script owns: it survives
+  # the script, the step and the app, so the next job on this runner inherits
+  # tcp:9222 pointing at a pid that is gone. That is how a socket check can find
+  # a listener nobody in this run started, and this script forwards twice (once
+  # per restart_and_run) without ever removing either.
+  adb forward --remove tcp:9222 >/dev/null 2>&1 || true
   [[ -z "$import_pid" ]] || pkill -P "$import_pid" 2>/dev/null || true
   kill "$server" ${ssh_server:+"$ssh_server"} ${import_pid:+"$import_pid"} 2>/dev/null || true
   rm -f "${oversize_download_fixture:-}" "$log" "$ssh_log" "$smoke_log" "$smoke_log.import" "${app_root_file:-}" "${key_file:-}" "${sessions_file:-}" "${tampered:-}" "${observed:-}" "${portable_file:-}" "${source_key:-}" "${source_ssh_key:-}"

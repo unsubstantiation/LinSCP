@@ -243,6 +243,14 @@ consider asserting on `mimeapps.list` plus `gio` rather than on `xdg-mime query`
 alone. Then let the cmake step run even when the make step fails, so one
 environment problem does not hide the other installer.
 
+*Done in this branch:* the smoke prints its XDG homes, every `mimeapps.list` row
+it can see, the query's own answer, `gio mime` and the cache row before it fails
+(`tools/desktop_uri_smoke.sh:100-125`), and the cmake twin carries
+`if: ${{ always() }}` (`.github/workflows/debian-build.yml:345-346`), so the next
+run either passes or gives both prefixes a verdict. The assertion is still on
+`xdg-mime query default`, so the evidence is now a report rather than a change of
+claim: whichever half of the chain disagreed is in the log.
+
 ### 1.4 Android at `7c603a7`: the release check convicts the wrong build
 
 ```
@@ -276,6 +284,18 @@ Until that is done, this step's verdict is not evidence about the shipped
 artifact in either direction, and the older claim that the packaged Android app
 is measured to own no listening socket while idle rests on the listener check
 (`:80-83`), which is a different assertion.
+
+*Done in this branch:* `cleanup()` removes the forward
+(`tools/android_emulator_smoke.sh:16`), covering both of its opens (`:73`, `:92`);
+the sibling's EXIT trap is now live because `tools/android_saf_smoke.sh` runs node
+as a child instead of `exec`-ing the shell away (`:91`, `:96`); and the socket
+check keeps each row it matched, reads its inode and names the processes holding
+`socket:[inode]` in `/proc/<pid>/fd`
+(`tools/android_release_launch_check.sh:73-89`). A release build is not
+debuggable, so that scan can only read the fd tables the device permits, and the
+report says "no fd table this shell may read" rather than claiming nobody owns the
+socket. The next failure names an owner or names the limit of what it could see;
+it cannot convict a pid on a name alone. Neither change has run on a device here.
 
 ### 1.5 What `c2b47ce` has now proven, and what is still unproven
 

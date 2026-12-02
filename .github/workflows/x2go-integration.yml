@@ -19,10 +19,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: x2go-live-kdrive
+      # At ff34541 (run 46815452200) this step consumed the job's whole
+      # 30-minute bound and was cancelled inside it, so the KDrive cases never
+      # ran and the run's only verdict was "cancelled" - a check that reported
+      # nothing. Its own bound makes the failure name the fixture install
+      # instead of the job, and leaves the cases the budget they need. Dropping
+      # -qq from the install means the log's last line names the package apt was
+      # working on, which is the difference between "apt was slow" and "apt hung"
+      # being answerable from the annotation.
       - name: Install a disposable KDrive fixture
+        timeout-minutes: 12
         run: |
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq x2goserver x2goserver-xsession x2goserver-x2gokdrive xserver-x2gokdrive xfce4 dbus-x11 openssh-server xterm xdotool
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y x2goserver x2goserver-xsession x2goserver-x2gokdrive xserver-x2gokdrive xfce4 dbus-x11 openssh-server xterm xdotool
           sudo useradd -m -s /bin/bash x2gotest
           # This is a throwaway account on an ephemeral, loopback-only CI runner.
           echo 'x2gotest:fixture-password' | sudo chpasswd
