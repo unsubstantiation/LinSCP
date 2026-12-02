@@ -942,7 +942,7 @@ FTP/SFTP download resume needs explicit best-effort consent because neither pins
 an atomic source snapshot. PR #170 added one thing here worth naming: when an S3
 multipart resume record cannot be kept, the transfer now succeeds and the loss is
 reported (`crates/linscp-proto/src/s3.rs` sidecar mirroring, `terminal.rs`'s
-`LostRecord` channel, `lib.rs:624` `report_lost_records`) — so an interrupted
+`LostRecord` channel, `lib.rs:647` `report_lost_records`) — so an interrupted
 upload of the same object starts over, and an upload already under way can no
 longer be resumed or aborted from here. *Development:* decide whether
 guarded-upload resume and provider resume are worth building, and make the
@@ -998,15 +998,32 @@ parcelable `ArrayList` extra nor ClipData, so it needs the app's own chooser or 
 sender APK), outgoing-share receiver/permission/lifecycle coverage, exact-once
 delivery across crashes, and a device.
 
-### P3 — the queue's event channel has no subscriber **(decision)**
+### P3 — two broadcast channels with no subscriber **(decision)**
 
-`QueueManager` is constructed with the receiver half of a broadcast channel
-dropped in the creating expression (`lib.rs:299`), and `event_sender`
-(`lib.rs:4675-4685`) documents that every send answers `Err(SendError)` because
-there is nobody to lose a message to. The page polls instead. That is a recorded
-decision, not an oversight — but it is unfinished product: either push is worth
-wiring (and then `RecvError::Lagged` has to be handled and said), or the sender
-and its documentation should go.
+There are two channels and neither has a receiver, which is why wiring one does
+not fix the other. `QueueManager` is constructed with the receiver half of its
+broadcast channel dropped in the creating expression (`lib.rs:321`,
+`tokio::sync::broadcast::channel(64).0`), and the comment above it (`:315-320`)
+already states what follows: nothing later gives it another receiver, so
+`receiver_count()` is permanently zero and the two places that would build a
+transfer-progress event skip building it — the guard is
+`if self.event_tx.receiver_count() > 0` at `queue.rs:1021`. Wiring a listener onto
+`event_sender()` alone would therefore **not** make the queue's progress live.
+
+`event_sender` (`lib.rs:4767-4777`) lazily creates the second channel and drops
+its receiver the same way (`:4772`, `let (sender, _) = broadcast::channel(128)`),
+and its doc comment (`:4747-4766`) records the shape rather than hiding it: no
+Rust file in the workspace calls `subscribe`, there is no event-stream endpoint in
+the route table, the page's only pushed event is the window's own
+`native:file-drop`, the page is poll-driven (`/api/transfers`,
+`/api/terminal/frame`, `/api/logs`), and the terminal's bytes sit in a ring buffer
+that counts its own dropped bytes precisely so polling can answer without having
+seen every event. Every `send` therefore answers `Err(SendError)` for having no
+receivers, and discarding that result is correct handling rather than a lost
+message. That is a recorded decision, not an oversight — but it is unfinished
+product: either push is worth wiring (and then both channels need a receiver, and
+`RecvError::Lagged` has to be handled and said, which the same comment names), or
+both senders and their documentation should go.
 
 ### P3 — the ledger cannot cite 241 of this repository's Rust cases **(tooling)**
 
