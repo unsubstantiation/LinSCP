@@ -106,6 +106,11 @@ commits.
 | `7254497` | Debian build / Linux checks & unit tests | **failure** (run 46837217409) | 7 Check GUI distribution, workflow triggers, and X2Go |
 | `7254497` | Debian build / Debian package (.deb) | **failure** (run 46837217409) | 11 Smoke test the native window, silently; 18 the custom-prefix CMake install **passing** for the first time |
 | `7254497` | Android build / Signed Android release APK | **failure** (run 46837217415) | 23 Exercise the WebView, Rust IPC and WebDAV transfers, then the signed APK |
+| `6872e35` | Windows build | success (run 46847072265) | — |
+| `6872e35` | Cross-OS backup portability | success (run 46847072158) | — |
+| `6872e35` | X2Go KDrive integration | success (run 46847072183) | — |
+| `6872e35` | Debian build / Linux checks & unit tests | success (run 46847073206) | 7 Check GUI distribution, workflow triggers, and X2Go — green again, so the runner-dependent case PR #177 removed was the cause |
+| `6872e35` | Android build / Signed Android release APK | **failure** (run 46847072484) | 23 the release launch check, on the same foreign row it refused at `7254497` |
 
 At `4629b65` the `.deb` job's steps 12-17 were skipped behind step 11, so the Make
 prefix's scheme smoke did not run and every scheme notice in §1.3 is the CMake
@@ -521,6 +526,30 @@ to carry it — the WebView smoke drives the page through that socket — so one
 reported as the control that makes `no` in the release rows mean something, and none
 of them can be an offender.
 
+*The same run at `6872e35` repeated all of it.* A different emulator instance, a
+different pid, and the same foreign row: pid 1528, again
+`com.google.android.googlequicksearchbox:search`, again alive, again
+`ro.debuggable: 1` with both `/data/local/tmp/*-command-line` files absent and the
+provider line truncated to its heading. So the retraction below rests on a
+reproducible property of this image and not on one observation, and the annotation
+cap repeated too: ten notices published, `resolved wry` dropped again, because the
+loop that printed it ran last.
+
+One thing those two runs also settled is what a digest here is. The library bytes
+differ between them — `ee76d4e0542e6f63` at `7254497` and `e3becdc7db4717d3` at
+`6872e35` for x86_64, `47a6dab9b69a7cbc` and `e3bfc54d7bd747c4` for arm64-v8a — at
+**identical sizes**, and no Rust source changed between the two commits. The reason
+is in this repository: `ui/scripts/build.mjs:15-25` stamps the frontend with a
+minute-precision AKST build version and `:151` writes it into the bundle as
+`window.LinSCPBuildVersion`, and Tauri embeds that bundle in the library. The stamp
+honours `SOURCE_DATE_EPOCH`, which neither build workflow sets. So a digest is an
+identity **within** one run — which is exactly how the three-way comparison above
+uses it, and why it retired the stale-debug-library candidate — and never across
+two, and "two runs of one commit resolve the same dependency graph" cannot be tested
+by comparing artifacts at all. Exporting `SOURCE_DATE_EPOCH` in the Android and
+Debian build steps is the cheap fix, and the mechanism that would honour it already
+ships.
+
 What is still not proven: that a user-build image (`ro.debuggable=0`) shows no such
 socket for this app, which is the confirming run and needs a `google_apis_playstore`
 target rather than `google_apis`; the resolved wry version as a fact of the run
@@ -663,6 +692,16 @@ no window and gets its own sentence. Every window in the dump carries its id, it
 or `no _NET_WM_PID`, its `Map State` from `xwininfo` and its name, and a refusal also
 reports the viewable windows named LinSCP with their pids, which is the case the old
 search accepted (`:246-330`).
+
+*At `6872e35` the same step passed.* Three commits, three different outcomes for a
+step whose inputs did not change: failed at `4629b65` naming the 120-second timeout,
+failed at `7254497` naming nothing, passed at `6872e35` — so the timeout is
+intermittent, and an intermittent timeout in a step that cannot say what it saw is
+the worst of the combinations available: it invites a retry rather than a fix. That
+is the argument for the dump carrying a pid, a map state and a title per window
+rather than a name per window, and for the wrapper carrying the paths that emit no
+command. The pass also ran steps 12-20 for the first time in these three commits,
+including the headless-Weston step and the Make prefix twin below.
 
 Two more steps in this job had the same defect. The headless-Weston step had four
 `exit 1` paths and no workflow command on any of them, and it has been skipped in

@@ -497,6 +497,16 @@ in the binary exactly when wry's call is compiled in — and fails the build whe
 release one carries it (`.github/workflows/android-build.yml:299-365`,
 `tools/android_release_launch_check.sh:115-131`, `:202-215`).
 
+A second run at `6872e35` repeated the Android half of it exactly, on another
+emulator instance: the foreign row was pid 1528 instead of 1526 and still
+`com.google.android.googlequicksearchbox:search`, still alive, still `ro.debuggable:
+1` with both command-line files absent, and the annotation cap still dropped the
+resolved `wry` line. It also showed what a digest here is not: the library bytes
+differ between the two runs at identical sizes, with no Rust source changed between
+the commits, because `ui/scripts/build.mjs:15-25` stamps the embedded frontend with
+a minute-precision build version. The stamp honours `SOURCE_DATE_EPOCH`; no workflow
+sets it.
+
 Debian's `.deb` job settled the scheme question the other way: the custom-prefix
 CMake install **passed** for the first time, so the claim that moved to `gio mime`
 plus the registration row is the claim the delivery actually satisfies, and four
@@ -538,7 +548,11 @@ complaint: the run resolved tauri 2.13.0 because nothing pins it, and a dependen
 release can change what a release artifact is capable of without a commit here.
 
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
-has a toolchain. And this workspace has no adb, no emulator, no xvfb-run and no
+has a toolchain; and `SOURCE_DATE_EPOCH`, which takes one exported variable in two
+workflows and is what makes this chunk's "two runs of one commit resolve the same
+dependency graph" checkable from the artifacts rather than only from the
+resolved-version notices — the stamp that breaks byte-comparability already honours
+it, and neither build sets it. And this workspace has no adb, no emulator, no xvfb-run and no
 `xdg-mime`, so what is verified here is the stub gates that read these five
 scripts — not one of the checks running on a runner.
 
