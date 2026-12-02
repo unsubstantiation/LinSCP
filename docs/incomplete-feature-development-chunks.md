@@ -44,6 +44,16 @@ anything that could have caused it, which makes the confounder theory in §1.4
 untested rather than supported, and the emulator smoke's tail is a new red that
 attributes nothing.
 
+Two later docs-only commits added three more refusals to this record without
+changing any code at all. At `ff5e3ff` (PR #179, this file's own refresh) the
+X2Go fixture install timed out at its twelve-minute budget and the Android
+launch check refused inside its socket census; at `27f5bfa` (PR #180, the readme
+rewrite) the Debian vault-lifecycle smoke timed out waiting for a file chooser
+to close while the same run's gate job passed the gates and the 312-case suite.
+Each of the three suites passed at the commit before or the commit after its
+refusal, on identical code, and nothing reran any of them — which is what chunk
+8 schedules, and index row D11.
+
 ---
 
 ## Chunk 1 — Make "only if newer" mean what it says
@@ -766,10 +776,50 @@ frames and a stubbed IPC.
 
 ---
 
+## Chunk 8 — Give the three live suites a second attempt and a voice
+
+**Why:** §1.7's three refusals all happened on trees whose code is identical to
+the green run before or after them: the X2Go fixture install hung for its whole
+twelve-minute budget, the Android launch check's socket verdict turned on the
+emulator's pid table, and the Debian vault-lifecycle smoke's file-chooser wait
+exceeded its budget under Weston. None of the three retries; none of the three
+can be rerun by this process, whose manual dispatch and rerun calls return 403;
+and no workflow step retries a failed sibling, so each refusal left master red
+until an unrelated push exercised the suite again. Two of the three also publish
+almost nothing when they refuse, which is D10 seen from the other end: the X2Go
+timeout annotation names the step and not the command inside it, and the launch
+check has no notice site at all.
+
+**Work:** (1) In `x2go-integration.yml`, split the fixture install into a
+download step and an install step with their own timeouts and one bounded retry,
+and echo each command before it runs, so a hang names itself. (2) In
+`tools/android_release_launch_check.sh`, publish one `::notice::` after the
+force-stop probe naming which branch decided — survived row, own row with no
+foreign peer, or pass on the foreign-row branch — so a refusal and a pass both
+say what they saw; this closes D10's first row and is D3's companion. (3) In
+`tools/desktop_vault_lifecycle_smoke.py`, give the chooser-close wait one
+bounded retry with a fresh dump instead of a single budget, and title the
+notice with the wait that failed — the dump already exists, and the title is
+what a reader of the run sees first. (4) In the three workflows, wrap the live
+step in a single bounded retry that publishes `::notice:: retried after <step>
+refused`, so a flake costs a minute and a real regression still refuses twice.
+
+**Done when:** Three consecutive master pushes run the three suites with no
+refusal that a retry had to absorb, or with every absorbed refusal carrying a
+notice that names the step, the command and the branch; and D10's launch-check
+row closes with it.
+
+**Cannot prove:** A retry policy turns a flake into a notice, not into a
+deterministic suite. The emulator and the compositor keep their own schedules,
+and a green run under them is still a statement about a runner (audit §6).
+
+---
+
 ## The index — every unfinished thing, one row each
 
 Chunks 1-7 grew out of a bug hunt, so they are ordered by what a reader of a
-failing CI log needed next. This index is ordered the other way: one row per
+failing CI log needed next; chunk 8 grew out of the run record instead (audit
+§1.7). This index is ordered the other way: one row per
 unfinished thing, so a reader who starts from a capability in
 [upstream-parity.json](upstream-parity.json) lands on the chunk or the audit
 section that owns it. It makes no claim of its own — every row points at text
@@ -859,6 +909,7 @@ better fails a case; the other three are `Scope decision`, `Optional parity` and
 | D7 | `crates/linscp-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 | one constant per refusal |
 | D8 | Two broadcast channels exist and neither has a receiver: the queue's is dropped at `lib.rs:321` (so `queue.rs:1021`'s `receiver_count() > 0` guard skips building progress events) and `event_sender`'s at `lib.rs:4772`; wiring one does not fix the other, and the page polls instead | audit §2, P3 | both get a receiver and `RecvError::Lagged` is handled and said, or both senders and their documentation go |
 | D10 | Three checks pass silently: `tools/android_release_launch_check.sh` has no `::notice::` site at all, and the five sites in `tools/desktop_wayland_smoke.sh:49-53` and the five in `debian-build.yml:271-275` sit inside the dump each prints when it refuses, while `tools/run_cargo_ci.py` annotates only a nonzero exit — so a green run publishes nothing about what any of them saw | chunk 3's *Still open*; audit §1.6 and §2 | each of the three emits one notice on success saying what it decided, inside the ten-per-step budget a passing step leaves almost entirely free |
+| D11 | Three live suites refused on docs-only commits where the code is identical to the green runs around them — the X2Go fixture install at `ff5e3ff` (twelve-minute timeout, no output of its own), the Android launch check at `ff5e3ff` (socket census branch, unrecoverable which), the Debian vault-lifecycle smoke at `27f5bfa` (chooser-close budget) — and nothing retries or reruns them, so each refusal left master red until the next push | chunk 8; audit §1.7 | three consecutive master runs in which every absorbed refusal carries a notice naming step, command and branch — or three clean runs |
 | D9 | **Closed by reading this tree.** Two findings carried over from an older audit: the site form's FTPS selector sends `explicit`/`implicit`/`""` where the engine stores numeric modes, and `currentSiteForm` sends TLS field names the parser's allowlist supposedly did not accept | [native-feature-audit-followup-2026-11-20.md](native-feature-audit-followup-2026-11-20.md) lines 15 and 21 — a file whose own header already says it describes the tree as it was, not the implementation now | Nothing. `tabs.rs:796-807` translates `explicit`/`implicit`/`""` to `3`/`1`/removed and answers `Invalid FTPS mode '<mode>'` for anything else, under a comment that says never let an unknown value downgrade to plaintext; `tabs.rs:808-810` renames `pinned_pubkey`; the allowlist at `tabs.rs:665-742` carries both TLS spellings; and `gui_ftps_and_tls_fields_are_translated_and_fail_closed` (`tabs.rs:1520-1537`) sends the GUI's own spelling and asserts both the translation and the refusal |
 
 D9 is the only row this index closes instead of scheduling, and it is worth
@@ -868,8 +919,9 @@ it is dated and nothing re-read it. It is closed by reading, not by running — 
 toolchain here compiles `tabs.rs` — so what it establishes is that the code and a
 case for it exist, not that the case passes.
 
-The other nine rows are open. D2 and D10 are the cheapest: one exported variable
-and three notice lines, neither of which needs a toolchain, a device or a decision.
+The other ten rows are open. D2, D10 and D11 are the cheapest: one exported
+variable and a handful of notice lines, none of which needs a toolchain, a
+device or a decision.
 D1 and D3 need a machine this workspace is not, and D4, D5 and D8 need somebody to
 choose.
 
@@ -890,7 +942,11 @@ choose.
 5. **Beside all of it, D10**, which is three lines and changes no behaviour: a
    check that cannot say what it saw when it passes will keep producing green runs
    that nobody can audit, which is the failure this whole file started from.
-6. **Last, the evidence**: chunk 7's two writable cases now, and group B's other
+6. **Beside D10, D11 and chunk 8**, because a suite that refuses on unchanged
+   code and then says nothing is the same hole seen from the other end: the run
+   record stops being auditable in both directions. Chunk 8's notices are a line
+   each and need no toolchain, only a push.
+7. **Last, the evidence**: chunk 7's two writable cases now, and group B's other
    thirty whenever a device, a server or a session exists.
 
 What no step in that order can do is make a hosted runner into a desktop session
