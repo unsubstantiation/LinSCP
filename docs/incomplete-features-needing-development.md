@@ -55,9 +55,10 @@ two are a backlog.
 ## 1. Master is red, and what each red step says
 
 At `c2b47ce` **four of the five workflows are red** — Windows, Debian (both of
-its jobs) and Android — and the X2Go job had not finished when this was written.
-At the previous master, `7c603a7`, three were red for different reasons. Cross-OS
-backup portability passed at both commits.
+its jobs) and Android — and the fifth, X2Go KDrive integration, was **cancelled**
+after 30m21s without reporting a verdict. At the previous master, `7c603a7`,
+three were red for different reasons. Cross-OS backup portability passed at both
+commits.
 
 | Commit | Workflow | Result | Failing step |
 | --- | --- | --- | --- |
@@ -70,7 +71,7 @@ backup portability passed at both commits.
 | `c2b47ce` | Debian build / Debian package (.deb) | **failure** (run 46793820600) | Build the binary package |
 | `c2b47ce` | Android build / Signed Android release APK | **failure** (run 46793820738) | Exercise the Rust workspace test suites |
 | `c2b47ce` | Cross-OS backup portability | success (run 46793820772) | — |
-| `c2b47ce` | X2Go KDrive integration | running (run 46793820659) | — |
+| `c2b47ce` | X2Go KDrive integration | **cancelled** (run 46793820659) | no verdict: cancelled at 30m21s |
 
 ### 1.1 Two cases PR #170 added: one fails on all four platforms, one only on Windows
 
@@ -607,8 +608,9 @@ reason.
   from a check-run annotation, so a step that failed without annotating is
   invisible, and an annotation is an excerpt — the Windows job's per-target
   `test result` lines mostly did not survive it, which is why §1.5 argues from
-  cargo's stop-at-first-failure order instead of quoting a pass count. The X2Go
-  run for `c2b47ce` had not finished; the other four had.
+  cargo's stop-at-first-failure order instead of quoting a pass count. All five
+  runs for `c2b47ce` have finished, but the X2Go one was cancelled, so it
+  reported nothing either way.
 - No Rust was compiled or run while writing this, so nothing here is a claim
   that a fix works. The two diagnoses in §1.1 rest on the annotation text, on
   `session_store.rs:10` and on two existing assertions (`lib.rs:20421`,
