@@ -75,7 +75,7 @@ pub fn decode_editor_bytes(
         || raw_enc.eq_ignore_ascii_case("utf8");
     if is_utf8 {
         if bytes.contains(&0) {
-            return Err("Refusing to edit binary file containing NUL bytes.".to_string());
+            return Err(crate::BINARY_FILE_EDIT_REFUSED.to_string());
         }
         let eol = linscp_engine::text_mode::detect_eol_style(bytes)
             .name()
@@ -88,11 +88,11 @@ pub fn decode_editor_bytes(
         || raw_enc.eq_ignore_ascii_case("utf-16be")
         || raw_enc.eq_ignore_ascii_case("utf-16");
     if !is_utf16 && bytes.contains(&0) {
-        return Err("Refusing to edit binary file containing NUL bytes.".to_string());
+        return Err(crate::BINARY_FILE_EDIT_REFUSED.to_string());
     }
     let (text, had_bom) = linscp_engine::text_mode::decode_to_utf8_strict(bytes, raw_enc)?;
     if text.contains('\0') {
-        return Err("Refusing to edit binary file containing NUL bytes.".to_string());
+        return Err(crate::BINARY_FILE_EDIT_REFUSED.to_string());
     }
     let eol = linscp_engine::text_mode::detect_eol_style(text.as_bytes())
         .name()
@@ -191,7 +191,7 @@ pub fn read_local_text_file_encoded(
 ) -> Result<(String, Value), String> {
     let info = stat_extended(path).map_err(|e| format!("Cannot read '{}': {e}", path.display()))?;
     if info.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
+        return Err(crate::DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED.to_string());
     }
     if info.size > max_bytes {
         return Err(format!(
@@ -271,10 +271,10 @@ pub fn write_local_text_file_encoded(
     };
     if let Some(ref info) = existing {
         if info.is_symlink {
-            return Err("Refusing to overwrite a symbolic link from the editor.".to_string());
+            return Err(crate::EDITOR_SYMLINK_OVERWRITE_REFUSED.to_string());
         }
         if info.is_dir {
-            return Err("Cannot overwrite a directory.".to_string());
+            return Err(crate::OVERWRITE_A_DIRECTORY_UNSUPPORTED.to_string());
         }
         if let Some(exp) = expected_mtime_ns {
             if exp > 0 && info.mtime_ns != exp {
@@ -352,7 +352,7 @@ pub fn read_local_text_file_via_fs_encoded(
         .stat(path)
         .map_err(|e| format!("Cannot read '{path}': {e}"))?;
     if info.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
+        return Err(crate::DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED.to_string());
     }
     if info.size > max_bytes {
         return Err(format!(
@@ -386,7 +386,7 @@ pub fn read_local_text_file_via_fs_encoded(
 pub fn stat_local_text_file(path: &Path) -> Result<Value, String> {
     let info = stat_extended(path).map_err(|e| format!("Cannot read '{}': {e}", path.display()))?;
     if info.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
+        return Err(crate::DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED.to_string());
     }
     Ok(json!({
         "size": info.size,
@@ -401,7 +401,7 @@ pub fn stat_local_text_file(path: &Path) -> Result<Value, String> {
 pub fn stat_local_text_file_via_fs(fs: &dyn LocalFs, path: &str) -> Result<Value, String> {
     let info = fs.stat(path).map_err(|e| format!("Cannot read '{path}': {e}"))?;
     if info.is_dir {
-        return Err("Cannot open a directory in the text editor.".to_string());
+        return Err(crate::DIRECTORY_IN_THE_TEXT_EDITOR_UNSUPPORTED.to_string());
     }
     let mtime_ns = (info.mtime as i128) * 1_000_000_000;
     Ok(json!({
@@ -431,10 +431,10 @@ pub fn write_local_text_file_via_fs_encoded(
     }
     if let Ok(info) = fs.stat(path) {
         if info.is_symlink {
-            return Err("Refusing to overwrite a symbolic link from the editor.".to_string());
+            return Err(crate::EDITOR_SYMLINK_OVERWRITE_REFUSED.to_string());
         }
         if info.is_dir {
-            return Err("Cannot overwrite a directory.".to_string());
+            return Err(crate::OVERWRITE_A_DIRECTORY_UNSUPPORTED.to_string());
         }
         if let Some(exp) = expected_mtime_ns {
             if exp > 0 && (info.mtime as i128) * 1_000_000_000 != exp {

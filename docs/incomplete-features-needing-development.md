@@ -1377,22 +1377,38 @@ exclusions, and the deliberate exception: the granted-folder resume refusal's
 short and long forms differ by more than punctuation, so collapsing them would
 make one of the two name an option its endpoint does not take.
 
-*Development, still open:* one constant per refusal for the sentences that are
-written out more than once but spelled consistently, which the gate does not fail
-and this row's census did not count. Measured the same way the rule measures —
-every refusal-worded literal in production code across the crate, normalized for
-case and a trailing period — there are **91 literals for 71 sentences**, no
-sentence spelled two ways, and **twelve sentences written out at 32 sites between
-them**: `cannot open a directory in the text editor` (5 sites, `lib.rs` and
-`ops.rs`), `unsupported checksum algorithm` (3), `refusing to edit binary file
-containing nul bytes` (3), `refusing to transfer a remote symlink` (3, `queue.rs`),
-`cannot overwrite a directory` (3), `refusing to overwrite a symbolic link from the
-editor` (3), and six more at two sites each in `backup.rs`, `vault.rs`, `lib.rs`
-and `queue.rs`. Each is a plain literal with nothing interpolated, so each is the
-same mechanical swap these four groups were — but it is 32 uncompilable edits in
-this workspace, and it belongs where `cargo` can check it. This row's earlier
-figure of 49 literals counted only `api_error(…)` and `Err(…)` sites in the three
-files the census named; 91 counts every refusal-worded literal in the crate.
+**The rest is settled too.** Measured the way the rule measures — one token walk
+per module, so a `//` inside a literal stays part of the literal and a quotation
+inside a comment stays part of the comment — the crate carried **sixteen sentences
+written out at 40 sites between them**: `cannot open a directory in the text
+editor` at five (`lib.rs` and `ops.rs`), five more at three each (`unsupported
+checksum algorithm`, `refusing to edit binary file containing NUL bytes`,
+`refusing to transfer a remote symlink`, `cannot overwrite a directory`,
+`refusing to overwrite a symbolic link from the editor`), and ten at two each
+across `lib.rs`, `ops.rs`, `queue.rs`, `vault.rs` and `backup.rs`. Each is now one
+`pub(crate)` constant beside the five above — 21 in all — and every site names it,
+from its own module or through `crate::`. The re-measured census is **61
+refusal-worded literals for 61 distinct sentences**, so no refusal in
+`crates/linscp-service` is written twice or spelled two ways, and the gate fails
+either shape if one appears again.
+
+An earlier reading of this row reported twelve sentences at 32 sites and 91
+literals for 71 sentences. Those came from a plain literal regex rather than the
+token walk: quotes inside comments desynchronize a naive scan, which lost four
+groups — `cannot determine the home directory`, `moving from an Android granted
+folder to a remote session is unsupported`, `this protocol cannot safely replace
+an existing remote file` and `unsupported transfer mode` — and counted literals a
+comment or an assertion owns. The figure of 49 before that counted only
+`api_error(…)` and `Err(…)` sites in the three files the census named.
+
+The done-when's locale clause is satisfied as far as it can be measured: no locale
+carries one refusal sentence in two spellings (`en.json`'s 189 refusal-worded
+entries normalize to 189 distinct sentences, and the German, Spanish and French
+files carry their own translations), and the refusals settled here are API error
+text that the four locale files do not carry at all. What remains open is not
+wording: nothing asserts that a refusal is the *right* answer, which §5 of the
+audit leaves as a product decision, and the 61 singly-written literals have no
+constant of their own, which the gate does not require and no reader depends on.
 
 ---
 

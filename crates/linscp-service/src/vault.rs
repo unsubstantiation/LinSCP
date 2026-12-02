@@ -37,7 +37,7 @@ impl CommanderService {
         let config_root = self.config_root();
         match self.secret_vault.status(&config_root) {
             Ok("setup_required") if matches!(linscp_engine::backup::restore_recovery_required(&config_root), Ok(true)) =>
-                api_error(503, "Cannot recover restore: the existing password-wrapped vault key is missing or unavailable."),
+                api_error(503, crate::RESTORE_WITHOUT_THE_WRAPPED_VAULT_KEY_UNRECOVERABLE),
             Ok(status) => ApiReply { status: 200, payload: json!({"success": true, "vault": status}) },
             Err(error) => api_error(500, error.to_string()),
         }
@@ -56,7 +56,7 @@ impl CommanderService {
         }
         if pending && !matches!(self.secret_vault.status(&config_root), Ok("locked" | "unlocked")) {
             if let Some(Value::String(password)) = body.get_mut("password") { zeroize::Zeroize::zeroize(password); }
-            return api_error(503, "Cannot recover restore: the existing password-wrapped vault key is missing or unavailable.");
+            return api_error(503, crate::RESTORE_WITHOUT_THE_WRAPPED_VAULT_KEY_UNRECOVERABLE);
         }
         let unlock_result = {
             let password = body.get("password").and_then(Value::as_str).unwrap_or("");
@@ -503,7 +503,7 @@ impl CommanderService {
                 "label": label,
             }) };
         }
-        api_error(500, "Cannot allocate a unique encrypted SSH key file.")
+        api_error(500, crate::UNIQUE_ENCRYPTED_SSH_KEY_FILE_UNAVAILABLE)
     }
 
 }

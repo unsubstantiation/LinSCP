@@ -301,7 +301,7 @@ async fn download_staged_remote_tree(
     for item in entries {
         if item.name == "." || item.name == ".." { continue; }
         safe_tree_name(&item.name)?;
-        if item.is_symlink { return Err("Refusing to transfer a remote symlink.".to_string()); }
+        if item.is_symlink { return Err(crate::REMOTE_SYMLINK_TRANSFER_REFUSED.to_string()); }
         let from = join_remote_path(remote, &item.name);
         let to = local.join(&item.name);
         let is_dav = matches!(session.scheme(), ProtocolScheme::Dav | ProtocolScheme::Davs | ProtocolScheme::Webdav | ProtocolScheme::Webdavs);
@@ -316,7 +316,7 @@ async fn download_staged_remote_tree(
         } else {
             (session.stat(&from).await.map_err(|e| e.to_string())?.ok_or("Remote entry disappeared.")?, None)
         };
-        if current.is_symlink { return Err("Refusing to transfer a remote symlink.".to_string()); }
+        if current.is_symlink { return Err(crate::REMOTE_SYMLINK_TRANSFER_REFUSED.to_string()); }
         if !flags.file_mask.is_empty()
             && !flags.file_mask.accepts(
                 &item.name,
@@ -1278,7 +1278,7 @@ impl QueueManager {
                         }
                     }
                 } else {
-                    if entry.is_symlink { return Err("Refusing to transfer a remote symlink.".to_string()); }
+                    if entry.is_symlink { return Err(crate::REMOTE_SYMLINK_TRANSFER_REFUSED.to_string()); }
                     let leaf = remote_path.rsplit('/').next().unwrap_or(remote_path);
                     let ascii_conv = wants_ascii_conversion(f.transfer_mode, leaf);
                     let transferred = if saf_dest {
@@ -1415,7 +1415,7 @@ impl QueueManager {
                 // Refuse before staging or publishing rather than delete a
                 // document that may have changed during upload.
                 if saf_source && *delete_source {
-                    return Err("Moving from an Android granted folder to a remote session is unsupported; copy the file and delete it manually after verifying it.".to_string());
+                    return Err(crate::GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED.to_string());
                 }
                 let upload_stage = if saf_source {
                     let fs = self.local_fs.clone();
@@ -2197,7 +2197,7 @@ fn local_copy_recursive(
             match policy {
                 ConflictPolicy::Skip => return Ok(()),
                 ConflictPolicy::Overwrite if existing.is_file() && !existing.file_type().is_symlink() => {},
-                ConflictPolicy::Overwrite => return Err("Refusing to overwrite a symlink or non-file.".to_string()),
+                ConflictPolicy::Overwrite => return Err(crate::SYMLINK_OR_NON_FILE_OVERWRITE_REFUSED.to_string()),
                 ConflictPolicy::Rename => {
                     let alt = unique_local_target(target);
                     return local_copy_recursive(source, &alt, policy, cancel, copied, total, progress);
@@ -2661,7 +2661,7 @@ fn local_copy_recursive_fs(
             match policy {
                 ConflictPolicy::Skip => return Ok(()),
                 ConflictPolicy::Overwrite if !existing.is_dir && !existing.is_symlink => {}
-                ConflictPolicy::Overwrite => return Err("Refusing to overwrite a symlink or non-file.".to_string()),
+                ConflictPolicy::Overwrite => return Err(crate::SYMLINK_OR_NON_FILE_OVERWRITE_REFUSED.to_string()),
                 ConflictPolicy::Rename => {
                     let alt = unique_fs_target(fs, target);
                     return local_copy_recursive_fs(fs, source, &alt, policy, cancel, copied, total, progress);
