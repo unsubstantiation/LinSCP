@@ -82,12 +82,21 @@ jobs:
 
       - name: Check the Android application ID and signing configuration
         run: |
-          python3 -m unittest discover -s tools/tests -p test_android_application_id.py
-          python3 -m unittest discover -s tools/tests -p test_android_select_saf_folder.py
-          python3 -m unittest discover -s tools/tests -p test_android_biometrics.py
-          python3 -m unittest discover -s tools/tests -p test_android_release_signing.py
-          python3 -m unittest discover -s tools/tests -p test_android_saf_smoke.py
-          python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
+          # Every line here runs through tools/run_cargo_ci.py, which is not cargo-specific
+          # despite its name: it replays a child's output and, when the child fails, turns
+          # the last 34,200 characters of it into chunked ::error annotations. Without it a
+          # failure in this step is one annotation reading "Process completed with exit code
+          # 1", because unittest writes its report to stderr and the log holding it is on a
+          # blob host that a reader of the annotations cannot open. That is exactly what the
+          # Debian job's step 7 produced at 7254497, where a case that depended on the
+          # runner not having gio installed had to be identified by reading the case list
+          # rather than by reading a failure.
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_application_id.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_select_saf_folder.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_biometrics.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_release_signing.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_saf_smoke.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
           echo "applicationId: $(python3 tools/android_application_id.py)"
 
       - name: Cache Android SDK
@@ -208,12 +217,21 @@ jobs:
 
       - name: Check the Android application ID and signing configuration
         run: |
-          python3 -m unittest discover -s tools/tests -p test_android_application_id.py
-          python3 -m unittest discover -s tools/tests -p test_android_select_saf_folder.py
-          python3 -m unittest discover -s tools/tests -p test_android_biometrics.py
-          python3 -m unittest discover -s tools/tests -p test_android_release_signing.py
-          python3 -m unittest discover -s tools/tests -p test_android_saf_smoke.py
-          python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
+          # Every line here runs through tools/run_cargo_ci.py, which is not cargo-specific
+          # despite its name: it replays a child's output and, when the child fails, turns
+          # the last 34,200 characters of it into chunked ::error annotations. Without it a
+          # failure in this step is one annotation reading "Process completed with exit code
+          # 1", because unittest writes its report to stderr and the log holding it is on a
+          # blob host that a reader of the annotations cannot open. That is exactly what the
+          # Debian job's step 7 produced at 7254497, where a case that depended on the
+          # runner not having gio installed had to be identified by reading the case list
+          # rather than by reading a failure.
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_application_id.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_select_saf_folder.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_biometrics.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_release_signing.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_saf_smoke.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
           echo "applicationId: $(python3 tools/android_application_id.py)"
 
       - name: Cache Android SDK
