@@ -464,6 +464,13 @@ class DesktopUriSmokeTests(unittest.TestCase):
                          'a search whose conditions xdotool ORs together is not a claim about this process')
         self.assertIn('xdotool search --all --onlyvisible --pid "$app"', workflow)
         self.assertIn('no viewable window belonged to linscp-gui', workflow)
+        # The titled window is chosen out of every window this process owns, not
+        # taken as whatever id the search returned first: a stage that read only
+        # the first would report "never took its title" for a window that was
+        # never the claim.
+        self.assertIn('windows=$(xdotool search --all --onlyvisible --pid "$app"', workflow)
+        self.assertIn('LinSCP*) window=$wid; break ;;', workflow)
+        self.assertIn('if test -z "$windows"; then', workflow)
         # A window that is up but never took its title is a different failure
         # from no window, and the title is what says the page loaded.
         self.assertIn('it opened and never took its title', workflow)

@@ -291,7 +291,7 @@ jobs:
             # documents --pid as not supported by all X11 applications, so a
             # window with no _NET_WM_PID is now named as one by window_report
             # instead of passing on its name alone.
-            window=
+            windows= window=
             for i in $(seq 1 120); do
               if ! kill -0 "$app" 2>/dev/null; then
                 # The exit status is the fact this step used to discard, which is
@@ -302,30 +302,40 @@ jobs:
                 tail -n 200 "$SMOKE_LOG_DIR/gui.log" >&2
                 exit 1
               fi
-              window=$(xdotool search --all --onlyvisible --pid "$app" 2>/dev/null | sed -n "1p" || true)
+              windows=$(xdotool search --all --onlyvisible --pid "$app" 2>/dev/null || true)
+              # Take the window carrying the configured title, not the first id
+              # the search happens to return: this process may own more than one
+              # viewable window, and a stage that read only the first would report
+              # "never took its title" for a window that was never the claim.
+              window=
+              for wid in $windows; do
+                case $(xdotool getwindowname "$wid" 2>/dev/null || true) in
+                  LinSCP*) window=$wid; break ;;
+                esac
+              done
               test -n "$window" && break
               sleep 1
             done
-            if test -z "$window"; then
+            if test -z "$windows"; then
               echo "::error::no viewable window belonged to linscp-gui (pid $app) within 120 seconds" >&2
               evidence
               exit 1
             fi
             # Stage two is the title, which is what says the page loaded: the
-            # window is declared in tauri.conf.json with the title LinSCP, so a
-            # viewable window of this process carrying another name - the GTK
-            # default is the program name - opened and never took its title.
-            # That is a different failure from no window at all, and at 4629b65
-            # both of them read "the LinSCP window did not open".
-            title=$(xdotool getwindowname "$window" 2>/dev/null || true)
-            case $title in
-              LinSCP*) ;;
-              *)
-                echo "::error::the viewable window of linscp-gui (pid $app) is named ${title:-nothing}, not LinSCP: it opened and never took its title" >&2
-                evidence
-                exit 1
-                ;;
-            esac
+            # window is declared in tauri.conf.json with the title LinSCP, so
+            # viewable windows of this process that all carry another name - the
+            # GTK default is the program name - opened and never took it. That is
+            # a different failure from no window at all, and at 4629b65 both of
+            # them read "the LinSCP window did not open within 120 seconds".
+            if test -z "$window"; then
+              names=
+              for wid in $windows; do
+                names="$names $(xdotool getwindowname "$wid" 2>/dev/null || echo "?")"
+              done
+              echo "::error::the viewable window of linscp-gui (pid $app) is named$names, not LinSCP: it opened and never took its title" >&2
+              evidence
+              exit 1
+            fi
             echo "LinSCP window $window opened for pid $app after $i seconds"
             python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR"
             exit 0
