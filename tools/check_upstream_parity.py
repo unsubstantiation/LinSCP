@@ -101,6 +101,16 @@ CASE_SOURCES = {
     # threshold were citable by no row at all. They carry no platform gate, so
     # all three jobs run them - Android's included, on its Linux host.
     "service-monitor": "crates/linscp-service/src/monitor.rs",
+    # The transfer queue's own module. `service` maps to lib.rs, so the cases
+    # that decide what a queued transfer does before it moves a byte - the
+    # "only if newer" filter's three answers, the ASCII upload site that filter
+    # guards, the local destination states a copy may and may not write, the
+    # tree names that cannot escape a destination, the staged temporary files a
+    # session transfer is published from, and the record the queue keeps for the
+    # service to report when its XML log cannot be written - were citable by no
+    # row at all. Two of them have a `#[cfg(not(windows))]` and a
+    # `#[cfg(windows)]` arm under one name, so each host runs its own arm.
+    "service-queue": "crates/linscp-service/src/queue.rs",
     # The native window's own command line: `main.rs` starts the window and the
     # platform crate decides what else the arguments mean. A shell-integration claim
     # is only evidence if the shipped binary actually parses its arguments, so the
@@ -492,7 +502,7 @@ def check_capabilities(inventory, errors, root=ROOT):
                                "proto-dav-s3", "proto-webdav", "proto-hostkey", "proto-scp",
                                "engine-kerberos", "engine-sftp", "engine-watcher", "engine-xml", "engine-dav-ascii", "engine-ftp-ascii", "engine-conditional-resume", "engine-scp", "engine-script", "engine-editor",
                                "engine-sync", "vault-password", "service-tabs",
-                               "service-share", "service-monitor",
+                               "service-share", "service-monitor", "service-queue",
                                "shell-bridge"):
                     # A cited case must be a #[test]/#[tokio::test] function,
                     # not merely a function of that name. A helper taking

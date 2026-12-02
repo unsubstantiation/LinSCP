@@ -598,6 +598,85 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("fixture", monitor["gap"])
         self.assertEqual(monitor["status"], "partial")
 
+    def test_the_queue_module_own_cases_are_cited_or_deliberately_left_out(self):
+        """One crate, three suites: `service` maps to lib.rs and nothing else.
+
+        The queue worker's own module holds twenty-one cases under nineteen names
+        - two names carry a `cfg(not(windows))` and a `cfg(windows)` arm each, so
+        every host runs one arm of its own - and until `service-queue` existed no
+        row could cite any of them: four rows described the decisions in prose and
+        a reader could not tell that evidence from a row that has none. Fifteen of
+        the nineteen are cited now, by the rows whose stated claim each one
+        carries: the 'only if newer' refusals and the ASCII upload site they
+        guard, the local copy's own race, cancellation, tree-name and move-source
+        decisions, the staging cleanup beside the granted-folder transfers, and
+        the dropped XML-log record the service reports. All three jobs run them:
+        no case is gated out of a job, the two cfg pairs are a `cfg(not(windows))`
+        and a `cfg(windows)` arm of one name so each host runs its own, and the
+        move-source case's symlink arm is `cfg(unix)` inside an otherwise ungated
+        case, so Windows runs its two other arms. Android's run is its
+        `cargo test -p linscp-service --skip live_` on the job's Linux host, so it
+        proves the code the APK carries rather than the runtime.
+
+        Four are left out on purpose and pinned here, because an uncited case is
+        only honest if the omission is a decision. Two are the sync planner's own
+        reports - a failed sync's partial work and baseline-save errors, and an
+        excluded item's baseline and kept parent directories - and the rows that
+        state those claims cite the planner's suites; moving them onto
+        `sync.exclusions-delete-guard`, whose claim is that a pruned subtree
+        cannot be deleted, would attribute a different decision to that row. Two
+        are the queue's server-side answers - the warning a cancelled task leaves
+        about partial local work, and the unfinished-work listing that includes
+        queued tasks and worker cleanup - while `gui.transfer-queue-controls`
+        claims the rendered controls, so citing them there would say the page was
+        exercised when it was not. A twentieth name has to be cited, or added to
+        this list with its reason, not overlooked.
+        """
+        module = (ROOT / "crates/linscp-service/src/queue.rs").read_text(encoding='utf-8')
+        lines = module.split('\n')
+        declared = []
+        for index, line in enumerate(lines):
+            if re.match(r"\s*#\[(?:tokio::)?test\b", line):
+                for following in lines[index:index + 4]:
+                    match = re.search(r"\bfn\s+(\w+)\s*\(", following)
+                    if match:
+                        declared.append(match.group(1))
+                        break
+        self.assertEqual(len(declared), 21, "the module's case count changed")
+        names = sorted(set(declared))
+        self.assertEqual(len(names), 19, "two names carry a Windows and a non-Windows arm each")
+
+        inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
+        entries = list(inventory["capabilities"]) + list(inventory["linscp_additions"])
+        cited = set()
+        for entry in entries:
+            cited.update((entry.get("checks") or {}).get("service-queue", []))
+        left_out = {
+            "sync_failure_reports_partial_work_and_baseline_save_errors",
+            "filter_excluded_sync_items_preserves_baseline_and_kept_parent_dirs",
+            "cancellation_preserves_error_and_warns_about_partial_local_work",
+            "unfinished_work_includes_queued_tasks_and_worker_cleanup",
+        }
+        self.assertEqual(sorted(left_out & cited), [], "a case is cited or left out, not both")
+        self.assertEqual(names, sorted(cited | left_out),
+                         "every case in the module is cited, or the omission is a decision")
+
+        for platform in ("linux", "windows", "android"):
+            verification = inventory["verification"]["platforms"][platform]
+            self.assertIn("service-queue", verification["suites"],
+                          "a cited suite has to be described on the platform that cites it")
+            self.assertIn("service-queue", verification["how"],
+                          "the how field names the step the citation points at")
+            self.assertNotIn("service-queue", verification["not_runnable"],
+                             "these cases run in every job, so the suite is evidence and not a pointer")
+        citing = [entry for entry in entries if "service-queue" in (entry.get("checks") or {})]
+        self.assertEqual(len(citing), 4, "four rows rest a claim on this module")
+        for entry in citing:
+            key = entry.get("id") or entry.get("name")
+            for platform, suites in entry["verified_on"].items():
+                self.assertIn("service-queue", suites,
+                              f"{key} cites the module but records no run on {platform}")
+
     def test_the_android_share_phases_are_cases_the_ledger_can_cite(self):
         """A phase that is only a string in a dispatch has nothing to point at.
 

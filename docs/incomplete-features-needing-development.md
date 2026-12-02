@@ -69,11 +69,11 @@ written: it is the record of what red CI said at `7c603a7`, `c2b47ce`,
 to today's tree. §2 is not that kind of record — it is the work list — so each of
 its items now carries a status (**landed**, **open** or **unverified**) and its
 numbers are re-derived from this tree rather than carried over from the base
-commit: 739 Rust test attributes in 88 files with 241 of them uncitable by a
+commit: 740 Rust test attributes in 88 files with 221 of them uncitable by a
 ledger row, 20 refusal literals for 17 distinct sentences, and the ledger's own
 47 non-verified capability rows. Every gate passes here — `check_upstream_parity`,
 `check_ci_test_execution` ("All 9 crates with tests have a Debian step of their
-own (739 test attributes)"), `check_repo_hygiene`, `check_shared_frontend`,
+own (740 test attributes)"), `check_repo_hygiene`, `check_shared_frontend`,
 `check_platform_conversion`, `check_wayland_compatibility`,
 `compile_translations --check` and `build_unified_locales` ("459 cli + 1797 gui
 messages") — and `python3 -m unittest discover -s tools/tests` reports **312
@@ -1246,22 +1246,47 @@ product: either push is worth wiring (and then both channels need a receiver, an
 `RecvError::Lagged` has to be handled and said, which the same comment names), or
 both senders and their documentation should go.
 
-### P3 — the ledger cannot cite 242 of this repository's Rust cases **(tooling)**
+### P3 — the ledger cannot cite 221 of this repository's Rust cases **(tooling)**
 
 740 Rust test attributes live in 88 files — the count
-`tools/check_ci_test_execution.py:46`'s own regex produces. 498 of them are in
-the 37 files a ledger row can cite, because `CASE_SOURCES` in
-`tools/check_upstream_parity.py` maps 71 suite keys to specific paths; **242
-cases in 51 files have no key at all**, including `queue.rs` (21),
-`terminal.rs` (5), `vault_material.rs` (4) and `crates/linscp-proto/src/s3.rs`
-(7). By crate the uncitable cases are: proto 73, engine 70, platform 35, service
-34, crypto 14, tauri 7, i18n 6, types 3. Those cases run in CI and cannot appear
-in a row's `checks`, so they are recorded in `notes` prose instead — which means
-the ledger understates real coverage, and a reader cannot tell a row with no
-cited case from a row with an uncitable one. *Development:* add suite keys for
-the modules whose cases matter (satisfying the citation validation at
-`check_upstream_parity.py:784`), or make the generated plan say how many uncited
-cases each crate has.
+`tools/check_ci_test_execution.py:46`'s own regex produces. 519 of them are in
+the 38 files a ledger row can cite, because `CASE_SOURCES` in
+`tools/check_upstream_parity.py` maps 72 suite keys to specific paths; **221
+cases in 50 files have no key at all**, the largest being
+`crates/linscp-proto/src/x2go_control.rs` (13), `crates/linscp-service/src/x2go_bridge.rs`,
+`crates/linscp-platform/src/desktop.rs`, `crates/linscp-platform/src/container_file.rs`
+and `crates/linscp-engine/src/container_credentials.rs` (11 each), with
+`crates/linscp-proto/src/s3.rs` (7), `crates/linscp-platform/src/terminal.rs` (5)
+and `crates/linscp-engine/src/vault_material.rs` (4) beside them. By crate the
+uncitable cases are: proto 73, engine 70, platform 35, crypto 14, service 13,
+tauri 7, i18n 6, types 3. Those cases run in CI and cannot appear in a row's
+`checks`, so they are recorded in `notes` prose instead — which means the ledger
+understates real coverage, and a reader cannot tell a row with no cited case from
+a row with an uncitable one.
+
+**Partly closed on this branch.** `queue.rs` was the file this plan's own chunks
+kept adding cases to, and it now has a key: `service-queue` maps to
+`crates/linscp-service/src/queue.rs`, is described in all three platforms'
+`suites` and named in all three `how` fields beside the same
+`cargo test -p linscp-service` step that runs `service-monitor`, and is flagged
+not runnable nowhere. Four rows rest a claim on it — `transfer.ascii-automatic`,
+`gui.local-to-local`, `platform.android-saf-session-transfers` and
+`automation.xml-action-log` — citing fifteen of its nineteen case names, and
+`tools/tests/test_parity_inventory.py` pins the set complete: the other four are
+named in that test with the reason each is left out, so a twentieth case has to
+be cited or added to the list rather than overlooked. That took the uncitable
+count from 241 to 221 and `service`'s share from 34 to 13.
+
+The remaining 221 are still prose-only, and one class of them has no row to be
+cited by at all: the 47 cases in `tools/tests/test_android_release_signing.py`,
+which run in the Android job's check and build steps
+(`android-build.yml:100`, `:247`) and in the Windows job's `test_*.py` discovery
+(`windows-build.yml:60`), pin the release signing and the launch check's text
+rather than a product behaviour, and the ledger has no row for the release job —
+so a key for them would have nothing to cite it. *Development:* add suite keys
+for the modules whose cases carry a row's claim (satisfying the citation
+validation at `check_upstream_parity.py:784`), or make the generated plan say how
+many uncited cases each crate has.
 
 Fourteen citations point at suites the ledger itself flags as not runnable on
 **all three** platforms: `live-sftp` (4), `unit` (4), `live-dav` (3),
@@ -1270,9 +1295,20 @@ the `live-*` and `script` suites are argv-driven and need a `linscp` binary, but
 `crates/linscp-cli` does not exist and `test_gui_distribution.py` forbids it, and
 `unit` has no build target at all because `CMakeLists.txt` declares
 `LANGUAGES NONE` with neither libssh nor PathUtil headers vendored. No
-*capability* row relies on those suites alone, but two entries do —
+*capability* row relies on those suites alone. Two entries used to —
 `lock / unlock / property` (citing `live-dav` and `unit`) and `S3 object
-versions` (citing `live-s3`), both `partial` — so their evidence is prose only.
+versions` (citing `live-s3`), both `partial` — so their evidence was prose only.
+Both now also cite runnable suites: `proto-dav-s3` drives LOCK, UNLOCK, dead
+properties, `ListObjectVersions`, delete markers and `?versionId=` against a mock
+server in every job, and `proto-webdav` pins the RFC 4918 `If` header and
+lock-token XML a later request carries the token in. Every one of the fourteen
+citations is marked as a pointer in the citing row's own text, which
+`test_a_suite_that_runs_nowhere_can_only_be_a_pointer` enforces by failing a row
+that names one of the eight dead suites without saying so. What still has no
+runnable evidence is the command wiring those two entries are about: `script.rs`'s
+`cmd_lock`, `cmd_unlock`, `cmd_property` and `versions`, the `-versionid=` switch
+on `get` and `rm`, and the token a later upload, delete or move has to carry — no
+citable suite drives any of them, which is why both entries stay `partial`.
 Beside them, two suite keys map to files absent from the tree, `dotnet`
 (`automation/test_dotnet.py`) and `powershell` (`automation/test_psmodule.py`);
 no row cites either, and the rows that describe those surfaces are the four
