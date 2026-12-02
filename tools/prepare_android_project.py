@@ -188,6 +188,25 @@ if text.count(needle) != 1:
 # A debug-only DevTools endpoint lets CI verify the actual WebView-to-Rust IPC.
 if 'WebView.setWebContentsDebuggingEnabled' not in text:
     text = text.replace(needle, 'if (BuildConfig.DEBUG) android.webkit.WebView.setWebContentsDebuggingEnabled(true)\n        ' + needle)
+else:
+    # Tauri's own template may already call it, and then the guarded injection
+    # above is skipped - so whatever form the template has is what ships, in the
+    # release artifact too. At f41d953 the release launch check found a listening
+    # abstract socket named @webview_devtools_remote_<pid> for the release
+    # process's own pid, on a build `run-as` reports as not debuggable, and the
+    # only call site in this repository is the guarded one above. Refuse an
+    # unguarded call here, where the project is still text, rather than let the
+    # signed artifact answer for it on a device.
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if 'setWebContentsDebuggingEnabled' not in line:
+            continue
+        window = '\n'.join(lines[max(0, index - 3):index + 1])
+        if 'BuildConfig.DEBUG' not in window:
+            raise SystemExit(
+                'The generated MainActivity enables WebView debugging with no '
+                'BuildConfig.DEBUG guard, so the signed release artifact would '
+                'expose a DevTools socket to anything on the device:\n' + window)
 if 'hideAndroidNavigationBar(this)' not in text:
     text = text.replace(needle, needle + '\n        hideAndroidNavigationBar(this)', 1)
 if 'class MainActivity' in text and 'override fun onResume()' not in text:

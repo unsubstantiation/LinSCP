@@ -385,6 +385,49 @@ class ReleaseLaunchCheckTests(unittest.TestCase):
         # app's inspection socket would stand in for this build's.
         self.assertIn('webview_devtools_remote_${pid}\\b', script)
 
+    def test_a_matched_socket_is_reported_beside_every_other_one(self):
+        """One matched row cannot be told apart from a device full of them.
+
+        The debug build the WebView smoke ran twice in the same step opens its own
+        `webview_devtools_remote_<pid>` socket, so the report lists every such row
+        and says whether the pid in its name is still alive: a row whose pid is
+        gone is a leftover from something that died, and a row whose pid is this
+        process is the release build's own.
+        """
+        script = self.check()
+        self.assertIn('every WebView DevTools socket on the device right now', script)
+        self.assertIn("webview_devtools_remote_[0-9]+", script)
+        self.assertIn('leftover from a process that died', script)
+        self.assertIn('is $alive', script)
+
+    def test_a_matched_socket_is_attributed_by_the_app_s_death_not_by_its_name(self):
+        """A name in /proc/net/unix is not an owner, and a shell cannot read one.
+
+        `adb shell` runs as `shell`, so it cannot readlink the fd table of an app
+        process or of adbd: the inode scan can only ever answer "no fd table this
+        shell may read", which is honest but decides nothing. Watching the row
+        across the app's own death does decide it, and it is the difference
+        between "the release build opened an inspection socket" and "the debug
+        build the smoke ran twice in the same step left one behind under a pid
+        this install then reused".
+        """
+        script = self.check()
+        self.assertIn('am force-stop "$application"', script)
+        self.assertIn('the row SURVIVED force-stopping', script)
+        self.assertIn('so the release', script)
+        # The probe kills the process, so it has to come after every check that
+        # needs the process alive - otherwise the listener check would pass on an
+        # app that was already dead, which is a pass for the wrong reason.
+        listeners = script.index('check_android_listeners.py "$application"')
+        probe = script.index('am force-stop "$application"')
+        match = script.index('webview_devtools_remote_${pid}\\b')
+        self.assertLess(match, listeners, 'the socket is matched before anything is killed')
+        self.assertLess(listeners, probe, 'the listener check needs the process alive')
+        # And a listening socket is the one that matters, so the report says
+        # whether the row is an endpoint or one half of a connection.
+        self.assertIn('00010000', script)
+        self.assertIn('listening', script)
+
     def test_the_release_build_listens_on_nothing_while_idle(self):
         script = self.check()
         self.assertIn('tools/check_android_listeners.py "$application"', script)

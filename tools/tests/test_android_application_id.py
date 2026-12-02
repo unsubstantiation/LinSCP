@@ -214,6 +214,77 @@ class AndroidApplicationIdTests(unittest.TestCase):
             self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
             self.assertIn('Invalid outgoing share provider', rejected.stderr)
 
+    def prepared_project(self, root, activity_text):
+        """A disposable generated project whose MainActivity is `activity_text`."""
+        for name in ['tools/prepare_android_project.py', 'tools/android_application_id.py',
+                     'crates/linscp-tauri/tauri.conf.json', 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt']:
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+        app = root / 'crates/linscp-tauri/gen/android/app'
+        (app / 'src/main').mkdir(parents=True)
+        (app / 'src/main/AndroidManifest.xml').write_text(
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+            '    <uses-permission android:name="android.permission.INTERNET" />\n'
+            '    <application>\n'
+            '        <activity android:name=".MainActivity"></activity>\n'
+            '    </application>\n'
+            '</manifest>', encoding='utf-8')
+        (app / 'build.gradle.kts').write_text(f'applicationId = "{EXPECTED}"\n', encoding='utf-8')
+        activity = app / 'src/main/java' / pathlib.Path(*EXPECTED.split('.')) / 'MainActivity.kt'
+        activity.parent.mkdir(parents=True, exist_ok=True)
+        activity.write_text(activity_text, encoding='utf-8')
+        return activity, [sys.executable, str(root / 'tools/prepare_android_project.py')]
+
+    def test_an_unguarded_devtools_call_in_the_generated_project_is_refused(self):
+        """The guarded injection is skipped when the template already has a call.
+
+        So whatever form the generated project uses is what ships - in the signed
+        release artifact too. At f41d953 the release launch check found a
+        listening abstract socket named `@webview_devtools_remote_<pid>` for the
+        release process's own pid, on a build `run-as` reports as not debuggable,
+        and the only call site in this repository is the guarded one. The
+        generated project's own call is the one place left that could explain it,
+        and at this point it is still text, so it can be refused here rather than
+        answered for on a device.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _activity, command = self.prepared_project(
+                root,
+                'class MainActivity : TauriActivity() {\n'
+                '  override fun onCreate(savedInstanceState: Bundle?) {\n'
+                '    WebView.setWebContentsDebuggingEnabled(true)\n'
+                '    super.onCreate(savedInstanceState)\n'
+                '  }\n'
+                '}\n')
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn('no BuildConfig.DEBUG guard', result.stderr)
+            # The refusal quotes the lines it objected to, so a reader sees the
+            # form the generated project actually used instead of a bare no.
+            self.assertIn('WebView.setWebContentsDebuggingEnabled(true)', result.stderr)
+
+    def test_a_guarded_devtools_call_in_the_generated_project_is_left_alone(self):
+        """A template that already guards the call is not a defect, and gets no second one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            activity, command = self.prepared_project(
+                root,
+                'class MainActivity : TauriActivity() {\n'
+                '  override fun onCreate(savedInstanceState: Bundle?) {\n'
+                '    if (BuildConfig.DEBUG) {\n'
+                '      WebView.setWebContentsDebuggingEnabled(true)\n'
+                '    }\n'
+                '    super.onCreate(savedInstanceState)\n'
+                '  }\n'
+                '}\n')
+            subprocess.run(command, check=True, capture_output=True, text=True)
+            prepared = activity.read_text(encoding='utf-8')
+            self.assertIn('if (BuildConfig.DEBUG)', prepared)
+            self.assertEqual(prepared.count('setWebContentsDebuggingEnabled'), 1,
+                             'the generator must not add a second call of its own')
+
     def test_outgoing_share_uses_read_grants_and_an_isolated_cache(self):
         kotlin = (ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt').read_text(encoding='utf-8')
         for command in ['prepareExport', 'stageLocalExport', 'openExport', 'discardExport']:
