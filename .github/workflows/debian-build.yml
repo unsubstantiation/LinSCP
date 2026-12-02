@@ -213,7 +213,16 @@ jobs:
           export LINSCP_CONFIG_DIR=$(mktemp -d)
           export SMOKE_LOG_DIR=$(mktemp -d)
           trap 'rm -rf "$LINSCP_CONFIG_DIR" "$SMOKE_LOG_DIR"' EXIT
-          if xvfb-run -a bash -euo pipefail -c '
+          # Through tools/run_cargo_ci.py, so a failure anywhere in here carries
+          # its own output out as annotations. Two of these paths emitted a
+          # workflow command and the rest did not, and at 7254497 the step failed
+          # through one of the rest: the entire evidence the run produced was the
+          # runner's generic "Process completed with exit code 1". openbox
+          # exiting, openbox never managing the screen, xvfb-run itself failing
+          # and the listener check refusing after a window did open all wrote
+          # into native-smoke.log, which is not an artifact and lives on a blob
+          # host nobody reading the annotations can open.
+          if python3 tools/run_cargo_ci.py xvfb-run -a bash -euo pipefail -c '
             export WEBKIT_DISABLE_COMPOSITING_MODE=1
             export WEBKIT_DISABLE_DMABUF_RENDERER=1
             export LIBGL_ALWAYS_SOFTWARE=1
@@ -229,10 +238,60 @@ jobs:
               sleep 1
             done
             xprop -root _NET_SUPPORTED >/dev/null 2>&1 || { echo "openbox never managed the screen" >&2; cat "$SMOKE_LOG_DIR/openbox.log" >&2; exit 1; }
+            # Every window on the display with the three facts that decide this
+            # step: whose it is, whether it is viewable, and what it is called.
+            # Names alone - all this dump printed at 4629b65 - cannot separate a
+            # window that was never mapped from one that was mapped and then
+            # hidden, and cannot say whether the window called LinSCP belongs to
+            # this process. That run listed a window named LinSCP and a window
+            # named linscp-gui and still reported that no window had opened: the
+            # dump was taken with search --name "", which carries no visibility
+            # and no pid condition, so it was a wider set than the poll ever
+            # looked at and could neither support nor refute the verdict.
+            window_report() {
+              local wid wname wpid wmap
+              for wid in $(xdotool search --all --name "" 2>/dev/null || true); do
+                wname=$(xdotool getwindowname "$wid" 2>/dev/null || echo "?")
+                wpid=$(xdotool getwindowpid "$wid" 2>/dev/null || echo "no _NET_WM_PID")
+                wmap=$(xwininfo -id "$wid" 2>/dev/null | sed -n "s/.*Map State:[[:space:]]*//p" || true)
+                echo "  window $wid: pid=$wpid map=${wmap:-?} name=$wname"
+              done
+            }
+            # A window called LinSCP that belongs to somebody else is the case
+            # the old one-shot search accepted, so it is reported with its pid.
+            named_windows() {
+              local wid out=
+              for wid in $(xdotool search --all --onlyvisible --name "^LinSCP" 2>/dev/null || true); do
+                out="$out $wid pid=$(xdotool getwindowpid "$wid" 2>/dev/null || echo none)"
+              done
+              printf "%s" "${out:- none}" | sed "s/%/%25/g"
+            }
+            # The same facts on both refusal paths, so two runs are comparable.
+            evidence() {
+              echo "::notice::process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1 | tr "\n\r" "  " | sed "s/%/%25/g")" >&2
+              echo "::notice::windows on the display: $(window_report 2>&1 | tr "\n\r" "| " | sed "s/%/%25/g")" >&2
+              echo "::notice::viewable windows named LinSCP and their pids: $(named_windows)" >&2
+              echo "::notice::memory: $(grep -E "^(MemAvailable|MemTotal)" /proc/meminfo | tr "\n\r" "  " | sed "s/%/%25/g")" >&2
+              echo "::notice::gui.log tail: $(tail -n 25 "$SMOKE_LOG_DIR/gui.log" 2>/dev/null | tr "\n\r" "| " | sed "s/%/%25/g")" >&2
+              echo "process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1)" >&2
+              echo "windows on the display:" >&2
+              window_report >&2
+              echo "memory: $(grep -E "^(MemAvailable|MemTotal)" /proc/meminfo | tr "\n" " ")" >&2
+              tail -n 200 "$SMOKE_LOG_DIR/gui.log" >&2
+            }
             linscp-gui >"$SMOKE_LOG_DIR/gui.log" 2>&1 &
             app=$!
             trap "kill $app $wm 2>/dev/null || true" EXIT
-            window=
+            # Stage one asks only whether this process has a viewable window.
+            # --all, because xdotool combines its tests with OR unless told
+            # otherwise (cmd_search.c sets require to SEARCH_ANY), so the
+            # one-shot search this replaces - onlyvisible, pid and name together
+            # - was satisfied by any viewable window called LinSCP whoever owned
+            # it, and the listener check below audits this pid. xdotool also
+            # documents --pid as not supported by all X11 applications, so a
+            # window with no _NET_WM_PID is now named as one by window_report
+            # instead of passing on its name alone.
+            windows= window=
             for i in $(seq 1 120); do
               if ! kill -0 "$app" 2>/dev/null; then
                 # The exit status is the fact this step used to discard, which is
@@ -243,29 +302,38 @@ jobs:
                 tail -n 200 "$SMOKE_LOG_DIR/gui.log" >&2
                 exit 1
               fi
-              window=$(xdotool search --onlyvisible --pid "$app" --name "^LinSCP" 2>/dev/null | head -n 1 || true)
+              windows=$(xdotool search --all --onlyvisible --pid "$app" 2>/dev/null || true)
+              # Take the window carrying the configured title, not the first id
+              # the search happens to return: this process may own more than one
+              # viewable window, and a stage that read only the first would report
+              # "never took its title" for a window that was never the claim.
+              window=
+              for wid in $windows; do
+                case $(xdotool getwindowname "$wid" 2>/dev/null || true) in
+                  LinSCP*) window=$wid; break ;;
+                esac
+              done
               test -n "$window" && break
               sleep 1
             done
+            if test -z "$windows"; then
+              echo "::error::no viewable window belonged to linscp-gui (pid $app) within 120 seconds" >&2
+              evidence
+              exit 1
+            fi
+            # Stage two is the title, which is what says the page loaded: the
+            # window is declared in tauri.conf.json with the title LinSCP, so
+            # viewable windows of this process that all carry another name - the
+            # GTK default is the program name - opened and never took it. That is
+            # a different failure from no window at all, and at 4629b65 both of
+            # them read "the LinSCP window did not open within 120 seconds".
             if test -z "$window"; then
-              echo "::error::the LinSCP window did not open within 120 seconds" >&2
-              # The same facts as notices. Everything below reaches the log, and
-              # the log sits on a blob host a reader of the annotations cannot
-              # open, so at 4629b65 this step failed with the one-line error and
-              # nothing that separated a slow app from a stuck one, an exhausted
-              # runner from a window that was never mapped. The long gui.log tail
-              # stays in the log only; a notice carries its last 25 lines. A
-              # notice is one line, so each value is flattened and its % escaped:
-              # a newline would truncate the command and a bare % corrupt it.
-              echo "::notice::process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1 | tr "\n\r" "  " | sed "s/%/%25/g")" >&2
-              echo "::notice::windows on the display: $({ xdotool search --name "" getwindowname %@ 2>/dev/null || echo none; } | tr "\n\r" "| " | sed "s/%/%25/g")" >&2
-              echo "::notice::memory: $(grep -E "^(MemAvailable|MemTotal)" /proc/meminfo | tr "\n\r" "  " | sed "s/%/%25/g")" >&2
-              echo "::notice::gui.log tail: $(tail -n 25 "$SMOKE_LOG_DIR/gui.log" 2>/dev/null | tr "\n\r" "| " | sed "s/%/%25/g")" >&2
-              echo "process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1)" >&2
-              echo "windows on the display:" >&2
-              { xdotool search --name "" getwindowname %@ 2>/dev/null || echo "  none"; } >&2
-              echo "memory: $(grep -E "^(MemAvailable|MemTotal)" /proc/meminfo | tr "\n" " ")" >&2
-              tail -n 200 "$SMOKE_LOG_DIR/gui.log" >&2
+              names=
+              for wid in $windows; do
+                names="$names $(xdotool getwindowname "$wid" 2>/dev/null || echo "?")"
+              done
+              echo "::error::the viewable window of linscp-gui (pid $app) is named$names, not LinSCP: it opened and never took its title" >&2
+              evidence
               exit 1
             fi
             echo "LinSCP window $window opened for pid $app after $i seconds"
@@ -287,47 +355,14 @@ jobs:
       - name: Smoke test the native window on headless Weston
         run: |
           set -euo pipefail
-          runtime=$(mktemp -d)
-          config=$(mktemp -d)
-          chmod 700 "$runtime"
-          export XDG_RUNTIME_DIR="$runtime" LINSCP_CONFIG_DIR="$config"
-          export WAYLAND_DISPLAY=linscp-wayland-smoke XDG_SESSION_TYPE=wayland
-          export GDK_BACKEND=wayland LIBGL_ALWAYS_SOFTWARE=1
-          export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
-          unset DISPLAY
-          app= compositor=
-          cleanup() {
-            if [ -n "$app" ]; then kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; fi
-            if [ -n "$compositor" ]; then kill "$compositor" 2>/dev/null || true; wait "$compositor" 2>/dev/null || true; fi
-            rm -rf "$runtime" "$config"
-          }
-          trap cleanup EXIT
-          weston --backend=headless-backend.so --use-pixman --socket="$WAYLAND_DISPLAY" --idle-time=0 --log=weston-smoke.log &
-          compositor=$!
-          for i in $(seq 1 30); do
-            test -S "$runtime/$WAYLAND_DISPLAY" && break
-            if ! kill -0 "$compositor" 2>/dev/null; then cat weston-smoke.log; exit 1; fi
-            sleep 1
-          done
-          if ! test -S "$runtime/$WAYLAND_DISPLAY"; then cat weston-smoke.log; exit 1; fi
-          WAYLAND_DEBUG=client linscp-gui >wayland-smoke.log 2>&1 &
-          app=$!
-          for i in $(seq 1 120); do
-            if ! kill -0 "$app" 2>/dev/null; then cat weston-smoke.log wayland-smoke.log; exit 1; fi
-            # Force the native Wayland backend and observe a configured, committed
-            # GTK toplevel instead of treating process liveness as a window.
-            if grep -qE 'xdg_toplevel@[0-9]+\.set_title\("LinSCP' wayland-smoke.log &&
-               grep -qE 'xdg_surface@[0-9]+\.ack_configure' wayland-smoke.log &&
-               grep -qE 'wl_surface@[0-9]+\.commit' wayland-smoke.log; then
-              python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR"
-              echo "Native LinSCP Wayland toplevel configured and committed under headless Weston"
-              exit 0
-            fi
-            sleep 1
-          done
-          cat weston-smoke.log wayland-smoke.log
-          echo "Wayland toplevel did not configure and commit within 120 seconds" >&2
-          exit 1
+          # A script and a wrapper rather than an inline body: this step's four
+          # refusals were bare `exit 1`s, so whichever of them happened arrived
+          # as the runner's generic "Process completed with exit code 1", and the
+          # logs that say which one - Weston's own, the client's protocol trace,
+          # and the counts of the three requests that make a toplevel a window -
+          # stayed in the job log. The script names each cause, and the wrapper
+          # carries whatever it printed out as an annotation.
+          python3 tools/run_cargo_ci.py bash -euo pipefail tools/desktop_wayland_smoke.sh /usr/bin/linscp-gui
 
       - name: Validate per-user Make and CMake vault setup
         run: |
@@ -355,7 +390,12 @@ jobs:
           cmake -S . -B "$build"
           ctest --test-dir "$build" --output-on-failure
 
+      # Unconditional for the same reason as its CMake twin below. When the
+      # native-window step fails, a prefix smoke that never ran is no evidence
+      # either way, and at 7254497 the scheme-registration fix was confirmed for
+      # the CMake prefix only because this step was skipped behind it.
       - name: Build and smoke test a custom-prefix Make install
+        if: ${{ always() }}
         run: |
           set -euo pipefail
           stage=$(mktemp -d)

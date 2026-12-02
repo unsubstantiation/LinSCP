@@ -263,51 +263,105 @@ jobs:
         working-directory: crates/linscp-tauri
         run: |
           python3 ../../tools/run_cargo_ci.py npm run tauri -- android build --ci --apk true --aab false --target aarch64 x86_64 --features native-shell
-          # Which profile the packaged Rust library was built with. At 4629b65 the
-          # release launch check proved the release process opens a listening
-          # @webview_devtools_remote_<pid> socket and that the row dies with the
-          # process, and step 17 proves from aapt's badging that the APK is not
-          # debuggable - so the remaining source in the dependency graph is wry's
-          # own call, compiled in under
+          # What the artifact that ships can do, read from the artifact. At
+          # 4629b65 the release launch check proved the release process opens a
+          # listening @webview_devtools_remote_<pid> socket and that the row dies
+          # with the process; at 7254497 it also proved that attribution is not
+          # enough, because the same device had a live Google-signed system
+          # process holding such a row on an image whose ro.debuggable is 1, so a
+          # WebView host gets one there whether its own code asked or not. The
+          # question that is about this repository is narrower and answerable
+          # here: can the library this step packages make wry's call at all? It
+          # is compiled in under
           # `#[cfg(any(debug_assertions, feature = "devtools"))]`
-          # (wry src/android/main_pipe.rs). This repository sets no `[profile.*]`
-          # override and enables no `devtools` feature, so the cargo directory the
-          # library came from is the answer and its size is the cross-check.
-          # Notices, because a passing step's log cannot be read from here. Every
-          # command is guarded: the default shell is `bash -e`, and a reporting
-          # line must never be what fails a step whose build already succeeded.
+          # (wry src/android/main_pipe.rs) and reached through JNI by name, so
+          # the literal setWebContentsDebuggingEnabled is in the binary's rodata
+          # exactly when the call is, and absent when it is not. This repository
+          # sets no `[profile.*]` override and enables no `devtools` feature, so
+          # a release library carrying that string is a defect in what ships, and
+          # it fails the build here rather than being argued about from a socket
+          # on an emulator image.
           # Digests, so "the library in the APK is the library cargo built for
-          # release" is a comparison and not an inference from a size. Nothing here
-          # is pinned by the repository either: no Cargo.lock is tracked, so
-          # `tauri = "2.1"` resolves to whatever is newest when the job runs, and
-          # the resolved wry is the crate that would compile the debugging call in.
-          # A run that does not report its own resolution cannot be reproduced or
-          # argued with, and this repository has two builds of one commit to
-          # distinguish.
-          python3 - <<'PROBE' || true
-          import hashlib, os, pathlib, re, zipfile
+          # release" is a comparison and not an inference from a size: that is
+          # what retired the stale-debug-library hypothesis at 7254497, where all
+          # three were ee76d4e0542e6f63 for x86_64 and 47a6dab9b69a7cbc for
+          # arm64-v8a. Cargo's `build/<crate>-<hash>/out/` copies are
+          # byte-identical to the library beside them, so they are skipped: a
+          # step publishes at most ten annotations of a level, the version of
+          # this probe that reported them emitted eleven, and GitHub dropped the
+          # resolved wry version - the one fact the dependency reading turns on.
+          # Nothing here is pinned by the repository either: no Cargo.lock is
+          # tracked, so `tauri = "2.1"` resolves to whatever is newest when the
+          # job runs, which is why the resolution is reported as well.
+          # The probe is not `|| true` any more, because it no longer only
+          # reports: an unreadable tree is still a notice and still exits 0, but
+          # a release library that can make the call exits 1.
+          python3 - <<'PROBE'
+          import hashlib, os, pathlib, re, sys, zipfile
 
-          def report(label, data):
-              print(f'::notice::{label}: {hashlib.sha256(data).hexdigest()[:16]} {len(data)} bytes',
-                    flush=True)
+          CALL = b'setWebContentsDebuggingEnabled'
+          offenders = []
+          control = []
 
-          jni = pathlib.Path('gen/android/app/src/main/jniLibs')
-          for lib in sorted(jni.rglob('lib*.so')) if jni.is_dir() else []:
-              report(f'packaged {lib}', lib.read_bytes())
-          outputs = pathlib.Path('gen/android/app/build/outputs/apk')
-          for apk in sorted(outputs.rglob('*.apk')) if outputs.is_dir() else []:
-              with zipfile.ZipFile(apk) as archive:
-                  for entry in archive.infolist():
-                      if entry.filename.endswith('liblinscp_tauri.so'):
-                          report(f'{apk.name} packs {entry.filename}', archive.read(entry))
-          target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or '../../target')
-          for lib in sorted(target.rglob('liblinscp_tauri.so')) if target.is_dir() else []:
-              report(f'built {lib}', lib.read_bytes())
-          lock = pathlib.Path('../../Cargo.lock')
-          text = lock.read_text(encoding='utf-8') if lock.is_file() else ''
-          for name in ('tauri', 'tauri-runtime-wry', 'wry'):
-              for version in re.findall(r'\nname = "%s"\nversion = "([^"]+)"\n' % name, text):
-                  print(f'::notice::resolved {name} {version}', flush=True)
+          def report(label, data, path):
+              carries = CALL in data
+              # A debug-profile library is expected to carry it:
+              # prepare_android_project.py enables WebView debugging under
+              # BuildConfig.DEBUG and the smoke test drives the page through it,
+              # so only what ships can be a defect. One of them is still worth a
+              # line, because a scan that found the string nowhere would prove
+              # nothing: a debug library carrying it is the positive control that
+              # makes "no" in the release rows mean something.
+              if '/debug/' in str(path).replace(os.sep, '/'):
+                  if carries:
+                      control.append(label)
+                  return
+              print(f'::notice::{label}: {hashlib.sha256(data).hexdigest()[:16]} '
+                    f'{len(data)} bytes; {"carries" if carries else "no"} '
+                    f'setWebContentsDebuggingEnabled', flush=True)
+              if carries:
+                  offenders.append(label)
+
+          def main():
+              jni = pathlib.Path('gen/android/app/src/main/jniLibs')
+              for lib in sorted(jni.rglob('lib*.so')) if jni.is_dir() else []:
+                  report(f'packaged {lib}', lib.read_bytes(), lib)
+              outputs = pathlib.Path('gen/android/app/build/outputs/apk')
+              for apk in sorted(outputs.rglob('*.apk')) if outputs.is_dir() else []:
+                  with zipfile.ZipFile(apk) as archive:
+                      for entry in archive.infolist():
+                          if entry.filename.endswith('liblinscp_tauri.so'):
+                              report(f'{apk.name} packs {entry.filename}',
+                                     archive.read(entry), apk)
+              target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or '../../target')
+              for lib in sorted(target.rglob('liblinscp_tauri.so')) if target.is_dir() else []:
+                  # Cargo copies the finished library into build/<crate>-<hash>/out/.
+                  # Reporting both costs two annotations and says nothing new.
+                  if f'{os.sep}build{os.sep}' in str(lib) and f'{os.sep}out{os.sep}' in str(lib):
+                      continue
+                  report(f'built {lib}', lib.read_bytes(), lib)
+              lock = pathlib.Path('../../Cargo.lock')
+              text = lock.read_text(encoding='utf-8') if lock.is_file() else ''
+              # One line, wry first: the version that carried this reading was
+              # the one a capped step dropped when it was reported last.
+              resolved = [f'{name} {version}'
+                          for name in ('wry', 'tauri-runtime-wry', 'tauri')
+                          for version in re.findall(r'\nname = "%s"\nversion = "([^"]+)"\n' % name, text)]
+              if resolved:
+                  print('::notice::resolved ' + ', '.join(resolved), flush=True)
+
+          try:
+              main()
+          except Exception as error:
+              print(f'::notice::the library probe could not finish: {error}', flush=True)
+          if control:
+              print(f'::notice::the scan can see the call: {len(control)} debug-profile '
+                    f'librar{"y carries" if len(control) == 1 else "ies carry"} it, '
+                    f'as a debug build should', flush=True)
+          if offenders:
+              print('::error::a release library can turn WebView debugging on: '
+                    + '; '.join(offenders), flush=True)
+              raise SystemExit(1)
           PROBE
 
       - name: Verify release APK contents, package and signature

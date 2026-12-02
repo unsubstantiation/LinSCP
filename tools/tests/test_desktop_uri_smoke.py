@@ -425,22 +425,106 @@ class DesktopUriSmokeTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/debian-build.yml').read_text(encoding='utf-8')
         self.assertIn('wait "$app" && status=0 || status=$?', workflow)
         self.assertIn('exited with status $status before opening a window', workflow)
-        self.assertIn('xdotool search --onlyvisible --pid "$app"', workflow)
         self.assertIn('xprop -root _NET_SUPPORTED', workflow)
-        self.assertIn('getwindowname %@', workflow)
         # And the facts have to be notices, not only log lines: at 4629b65 this
         # step failed with the one-line error, and the log holding the process
         # state, the window list, the memory and the application's own output is
         # on a blob host that a reader of the annotations cannot open.
         for fact in ('::notice::process $app:', '::notice::windows on the display:',
+                     '::notice::viewable windows named LinSCP and their pids:',
                      '::notice::memory:', '::notice::gui.log tail:'):
             self.assertIn(fact, workflow, f'{fact} never reaches an annotation')
         # A notice is one line, so the values are flattened and escaped.
         self.assertIn('sed "s/%/%25/g"', workflow)
+        # At 7254497 the step failed through a path that emits no workflow
+        # command at all, so the run's entire annotation was the generic
+        # exit-code line: openbox, xvfb-run and the listener check after a window
+        # did open all write into a log nobody reading annotations can open.
+        self.assertIn("python3 tools/run_cargo_ci.py xvfb-run -a bash -euo pipefail -c '",
+                      workflow, 'the native window smoke can still fail silently')
         # Both prefix installs deliver through the shared smoke rather than
         # naming the entry inline, so one implementation carries the claim.
         self.assertEqual(workflow.count('tools/desktop_uri_smoke.sh "$PREFIX_DIR"'), 2)
         self.assertNotIn('gio launch "$PREFIX_DIR/share/applications/linscp.desktop"', workflow)
+
+    def test_the_window_claim_asks_whose_window_it_is_and_whether_it_is_viewable(self):
+        """A window list is not a verdict, and a name is not an owner.
+
+        At 4629b65 this step reported that no LinSCP window had opened while its
+        own dump listed one, because the dump was taken with `search --name ""`,
+        which applies neither the visibility nor the pid condition the poll
+        applied, and printed names only. xdotool also combines its tests with OR
+        unless `--all` is given (cmd_search.c sets require to SEARCH_ANY), so the
+        old one-shot search was satisfied by any viewable window called LinSCP
+        whoever owned it - and the listener check that follows audits the
+        application's pid, so the window has to be that pid's.
+        """
+        workflow = (ROOT / '.github/workflows/debian-build.yml').read_text(encoding='utf-8')
+        self.assertNotIn('xdotool search --onlyvisible --pid "$app" --name', workflow,
+                         'a search whose conditions xdotool ORs together is not a claim about this process')
+        self.assertIn('xdotool search --all --onlyvisible --pid "$app"', workflow)
+        self.assertIn('no viewable window belonged to linscp-gui', workflow)
+        # The titled window is chosen out of every window this process owns, not
+        # taken as whatever id the search returned first: a stage that read only
+        # the first would report "never took its title" for a window that was
+        # never the claim.
+        self.assertIn('windows=$(xdotool search --all --onlyvisible --pid "$app"', workflow)
+        self.assertIn('LinSCP*) window=$wid; break ;;', workflow)
+        self.assertIn('if test -z "$windows"; then', workflow)
+        # A window that is up but never took its title is a different failure
+        # from no window, and the title is what says the page loaded.
+        self.assertIn('it opened and never took its title', workflow)
+        # The dump carries the three facts a reader needs to judge either
+        # refusal: whose the window is, whether it is viewable, what it is named.
+        for fact in ('xdotool getwindowpid', 'Map State', 'xdotool getwindowname'):
+            self.assertIn(fact, workflow, f'the window dump omits {fact}')
+
+    def test_the_wayland_smoke_is_a_script_that_names_its_own_cause(self):
+        """Four `exit 1`s in one inline step are one indistinguishable failure.
+
+        Weston dying, Weston never opening its socket, the application dying and
+        the toplevel never configuring all reached the annotations as the
+        runner's generic exit-code line, and the logs that separate them stayed
+        in the job log. The step runs a script through the reporting wrapper now,
+        so each refusal carries its own sentence and the wrapper carries whatever
+        else the run printed.
+        """
+        script = ROOT / 'tools' / 'desktop_wayland_smoke.sh'
+        self.assertTrue(script.exists(), 'the Wayland smoke has no script of its own')
+        self.assertTrue(os.access(script, os.X_OK), 'the Wayland smoke is not executable')
+        text = script.read_text(encoding='utf-8')
+        for cause in ('::error::headless Weston exited before opening',
+                      '::error::headless Weston never opened',
+                      'exited with status $status before a Wayland toplevel was configured',
+                      '::error::no configured and committed LinSCP toplevel'):
+            self.assertTrue(cause in text, f'{cause} never reaches an annotation')
+        self.assertGreaterEqual(text.count('::error::'), 4,
+                                'a refusal in this script is not an annotation')
+        # The three requests that make a toplevel a window, counted so a timeout
+        # says which of them never arrived.
+        for request in ('set_title', 'ack_configure', 'wl_surface@[0-9]+\\.commit'):
+            self.assertIn(request, text, f'the toplevel claim no longer looks for {request}')
+        self.assertIn('wayland requests seen: set_title=$title ack_configure=$ack commit=$commit', text)
+        workflow = (ROOT / '.github/workflows/debian-build.yml').read_text(encoding='utf-8')
+        self.assertIn('python3 tools/run_cargo_ci.py bash -euo pipefail tools/desktop_wayland_smoke.sh',
+                      workflow, 'the Wayland smoke is not run through the reporting wrapper')
+        subprocess.run(['bash', '-n', str(script)], check=True, capture_output=True)
+
+    def test_both_prefix_smokes_run_whatever_happened_before_them(self):
+        """A skipped smoke is no evidence, and one of the two twins was skippable.
+
+        The CMake prefix install was made unconditional because it had never
+        executed in any run; its Make twin stayed behind the native-window step,
+        so at 7254497 the scheme-registration fix was confirmed for one prefix
+        and unverified for the other.
+        """
+        workflow = (ROOT / '.github/workflows/debian-build.yml').read_text(encoding='utf-8')
+        for twin in ('Make', 'CMake'):
+            step = f'- name: Build and smoke test a custom-prefix {twin} install'
+            self.assertIn(step, workflow)
+            following = workflow[workflow.index(step):].splitlines()[1]
+            self.assertIn('if: ${{ always() }}', following,
+                          f'the {twin} prefix smoke can still be skipped behind an earlier failure')
 
     def test_an_invalid_entry_is_refused_by_the_validator_when_one_exists(self):
         prefix = self.prefix()

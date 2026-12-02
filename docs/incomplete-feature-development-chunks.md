@@ -442,30 +442,117 @@ be separated here: the build step now reports the digest and size of every libra
 it packaged into `jniLibs`, of every `liblinscp_tauri.so` inside every APK it
 produced, of every one under `target/`, and of the resolved
 `tauri`/`tauri-runtime-wry`/`wry` versions in the `Cargo.lock` that build generates
-but the repository does not keep (`.github/workflows/android-build.yml:269-293`);
+but the repository does not keep (`.github/workflows/android-build.yml:266-365`);
 and the launch check names the process behind every socket row on the device — the
 fact pid 1552 was missing — and reports `ro.debuggable`, the two
 `/data/local/tmp/*-command-line` files and the WebView provider
-(`tools/android_release_launch_check.sh:116-134`).
+(`tools/android_release_launch_check.sh:107-155`).
 
 One new red arrived beside them and is not explained: the native window smoke
-(`.github/workflows/debian-build.yml:192`) timed out at this commit after passing at
+(`.github/workflows/debian-build.yml:210`) timed out at this commit after passing at
 `f41d953`, in a commit that touched nothing it runs, and its four diagnostics went
-into a log nobody can open. They are notices now (`:242-245`), flattened and
+into a log nobody can open. They are notices now (`:271-275`), flattened and
 `%`-escaped, pinned by `test_the_debian_smokes_report_which_of_their_causes_happened`
 in `tools/tests/test_desktop_uri_smoke.py`. It also
 skipped steps 12-17, which is why the Make prefix's scheme smoke has no verdict at
 this commit while its CMake twin does.
 
-Against this chunk's *Done when*: the CMake prefix smoke has now executed in a
-workflow, and both checks that failed at `4629b65` failed with annotations naming
-their causes; the Make prefix's twin never ran, because the step ahead of it timed
-out — the new red above. `Cargo.lock` is still open, and §1.4 makes it
-load-bearing rather than only a reproducibility complaint: without it, "the wry
-this build resolved" is not a fact anyone can read.
+**Result at `7254497`.** All five workflows ran, and both of the probes this chunk
+added decided something — one of them against the conclusion the previous run had
+supported.
+
+The build step identified the library the signed APK carries, and the digest is one
+value in all three places, which retires the stale-debug-library candidate without
+needing a device:
+
+```
+packaged gen/android/app/src/main/jniLibs/x86_64/liblinscp_tauri.so: ee76d4e0542e6f63 44755240 bytes
+app-universal-release.apk packs lib/x86_64/liblinscp_tauri.so:      ee76d4e0542e6f63 44755240 bytes
+built ../../target/x86_64-linux-android/release/liblinscp_tauri.so: ee76d4e0542e6f63 44755240 bytes
+packaged gen/android/app/src/main/jniLibs/arm64-v8a/liblinscp_tauri.so: 47a6dab9b69a7cbc 44059168 bytes
+app-universal-release.apk packs lib/arm64-v8a/liblinscp_tauri.so:       47a6dab9b69a7cbc 44059168 bytes
+built ../../target/aarch64-linux-android/release/liblinscp_tauri.so:    47a6dab9b69a7cbc 44059168 bytes
+```
+
+with `resolved tauri 2.13.0` and `resolved tauri-runtime-wry 2.13.0` beside them.
+The resolved `wry` line is missing for a reason worth recording on its own: a step
+publishes at most ten annotations of a level, this probe emitted eleven, and GitHub
+dropped one — the one the whole dependency reading turns on. It reports eight now,
+having skipped cargo's byte-identical `build/<crate>-<hash>/out` twins and folded the
+three versions into a single line with `wry` first.
+
+The launch check's device-wide listing then answered the question the survivor probe
+had answered wrongly. The second row named pid 1526, and the listing named the
+process: `com.google.android.googlequicksearchbox:search`, alive, holding the same
+kind of row, on an image whose `ro.debuggable` is 1 with both
+`/data/local/tmp/*-command-line` files absent. On such an image a process that hosts
+a WebView gets a DevTools socket whether its own code asked or not, so a row that
+dies with the release process attributes the row to that process and still says
+nothing about this repository's library. §1.4's P0 is retracted and §2 carries the
+retraction: the check counts the live foreign rows, reports the image's behaviour and
+names the process when there is one, and refuses only when this build is the only one
+on the device with such a row; and the artifact-side question moved to the build
+step, which scans every library it packages for `setWebContentsDebuggingEnabled` —
+in the binary exactly when wry's call is compiled in — and fails the build when a
+release one carries it (`.github/workflows/android-build.yml:299-365`,
+`tools/android_release_launch_check.sh:115-131`, `:202-215`).
+
+A second run at `6872e35` repeated the Android half of it exactly, on another
+emulator instance: the foreign row was pid 1528 instead of 1526 and still
+`com.google.android.googlequicksearchbox:search`, still alive, still `ro.debuggable:
+1` with both command-line files absent, and the annotation cap still dropped the
+resolved `wry` line. It also showed what a digest here is not: the library bytes
+differ between the two runs at identical sizes, with no Rust source changed between
+the commits, because `ui/scripts/build.mjs:15-25` stamps the embedded frontend with
+a minute-precision build version. The stamp honours `SOURCE_DATE_EPOCH`; no workflow
+sets it.
+
+Debian's `.deb` job settled the scheme question the other way: the custom-prefix
+CMake install **passed** for the first time, so the claim that moved to `gio mime`
+plus the registration row is the claim the delivery actually satisfies, and four
+commits of red were the check's fault rather than the packaging's. The Make twin did
+not run — it was skipped behind the native window smoke — so it is unconditional now,
+and both prefixes get a verdict from one commit.
+
+That smoke failed again and this time said nothing at all: its four notices never
+ran, so the failure came through a path that emits no workflow command, and the run's
+entire annotation was `Process completed with exit code 1`. The step runs through
+`tools/run_cargo_ci.py` now, the channel every cargo and unittest line in these
+workflows already uses. Re-reading the `4629b65` annotations beside the new ones also
+showed what that run's own dump could not: it listed a window named `LinSCP` and one
+named `linscp-gui` while reporting that no window had opened, because the dump was
+taken with `search --name ''` — no visibility condition and no pid condition, so a
+strictly wider set than the poll considered — and printed names only. The poll itself
+was `xdotool search --onlyvisible --pid "$app" --name "^LinSCP"`, which xdotool reads
+as *viewable* AND (*this pid* OR *this name*), because it combines its tests with OR
+unless `--all` is given: any viewable window called LinSCP satisfied it whoever owned
+it, while the listener check that follows audits the application's pid. The claim is
+two stages now — a viewable window of this process, then that window's title — and
+every window in the dump carries its id, its pid or `no _NET_WM_PID`, its `Map State`
+and its name (`.github/workflows/debian-build.yml:210-330`). The headless-Weston step
+had the same silence with four exits and no commands, and has been skipped in every
+run since, so it is `tools/desktop_wayland_smoke.sh` now, run through the same
+wrapper, with each refusal naming itself and the three protocol requests counted so a
+timeout says which of them never arrived.
+
+Against this chunk's *Done when*: the CMake prefix smoke has now executed **and
+passed**; the Android release check named its cause, and the cause turned out to be
+the emulator image rather than the shipped artifact, with the artifact's own side now
+asserted where it can be decided; the window smoke has failed twice, once naming its
+cause and once naming nothing, and now cannot fail without one — and the third
+reading of its own annotations showed that the sentence it printed was not supported
+by the dump beside it. Two of the four checks are therefore reporting something true,
+one reported something true for the first time, and the fourth has not run since
+`f41d953`. `Cargo.lock` is still open and is no longer only a reproducibility
+complaint: the run resolved tauri 2.13.0 because nothing pins it, and a dependency
+release can change what a release artifact is capable of without a commit here.
 
 Still open: `Cargo.lock`, which takes `cargo generate-lockfile` on a machine that
-has a toolchain. And this workspace has no adb, no emulator, no xvfb-run and no
+has a toolchain; and `SOURCE_DATE_EPOCH`, which takes one exported variable in two
+workflows and is what makes this chunk's "two runs of one commit resolve the same
+dependency graph" checkable from the artifacts rather than only from the
+resolved-version notices — the stamp that breaks byte-comparability already honours
+it, and neither build sets it. And this workspace has no adb, no emulator, no xvfb-run and no
 `xdg-mime`, so what is verified here is the stub gates that read these five
 scripts — not one of the checks running on a runner.
 

@@ -100,6 +100,18 @@ commits.
 | `4629b65` | Debian build / Linux checks & unit tests | success (run 46826014708) | — |
 | `4629b65` | Debian build / Debian package (.deb) | **failure** (run 46826014708) | 11 Smoke test the native window, then 18 Build and smoke test a custom-prefix CMake install |
 | `4629b65` | Android build / Signed Android release APK | **failure** (run 46826014754) | 23 Exercise the WebView, Rust IPC and WebDAV transfers, then the signed APK |
+| `7254497` | Windows build | success (run 46837217422) | — |
+| `7254497` | Cross-OS backup portability | success (run 46837217732) | — |
+| `7254497` | X2Go KDrive integration | success (run 46837217406) | — |
+| `7254497` | Debian build / Linux checks & unit tests | **failure** (run 46837217409) | 7 Check GUI distribution, workflow triggers, and X2Go |
+| `7254497` | Debian build / Debian package (.deb) | **failure** (run 46837217409) | 11 Smoke test the native window, silently; 18 the custom-prefix CMake install **passing** for the first time |
+| `7254497` | Android build / Signed Android release APK | **failure** (run 46837217415) | 23 Exercise the WebView, Rust IPC and WebDAV transfers, then the signed APK |
+| `6872e35` | Windows build | success (run 46847072265) | — |
+| `6872e35` | Cross-OS backup portability | success (run 46847072158) | — |
+| `6872e35` | X2Go KDrive integration | success (run 46847072183) | — |
+| `6872e35` | Debian build / Linux checks & unit tests | success (run 46847073206) | 7 Check GUI distribution, workflow triggers, and X2Go — green again, so the runner-dependent case PR #177 removed was the cause |
+| `6872e35` | Debian build / Debian package (.deb) | success (run 46847073206) | 11 the native window, 14 headless Weston, 17 the Make prefix and 18 the CMake prefix all green — the first run in which all four executed |
+| `6872e35` | Android build / Signed Android release APK | **failure** (run 46847072484) | 23 the release launch check, on the same foreign row it refused at `7254497` |
 
 At `4629b65` the `.deb` job's steps 12-17 were skipped behind step 11, so the Make
 prefix's scheme smoke did not run and every scheme notice in §1.3 is the CMake
@@ -318,6 +330,17 @@ the query. What the move does not buy: it does not make a user's file manager or
 session default pick the entry, and if the next run fails it will fail on
 `gio mime` or on the window, with the same notices beside it.
 
+*Result: both deliveries now confirm it.* The custom-prefix CMake install passed at
+`7254497` (run 46837217409, step 18) — the first time that step had ever executed in
+a run this audit could read, since it had been skipped behind the native-window
+failure at every commit before it — and the custom-prefix Make install passed at
+`6872e35` (run 46847073206, step 17), which had never executed at all. Four commits
+of red on this check were the check's fault, and the scheme registration, the
+resolver's answer and the delivery through `gio open` are now green on both prefix
+paths, from a package install and from a per-user install. The `.deb` job as a whole
+passed at `6872e35`, with steps 11, 14, 17 and 18 all green: the first run in which
+all four of them ran.
+
 ### 1.4 Android at `7c603a7`: the release check convicts the wrong build
 
 ```
@@ -452,10 +475,105 @@ every socket row it lists, which is what pid 1552 lacked, and `:129-134` reports
 could enable debugging for any app on it, which is the alternative to this build
 enabling it for itself.
 
-Neither probe has run. This workspace has no Rust toolchain, no adb and no
-emulator, and the upstream files above were read from `tauri-apps/tauri` and
-`tauri-apps/wry` at their default branches, not from the revisions a build of this
-commit resolves.
+*Result at `7254497`: both probes ran, and the artifact is not the source.* The
+build step identified the library the signed APK carries, and the digest is one
+value in all three places — so the release APK ships the release-profile library and
+the stale-debug-library candidate is dead:
+
+```
+packaged gen/android/app/src/main/jniLibs/x86_64/liblinscp_tauri.so: ee76d4e0542e6f63 44755240 bytes
+app-universal-release.apk packs lib/x86_64/liblinscp_tauri.so:      ee76d4e0542e6f63 44755240 bytes
+built ../../target/x86_64-linux-android/release/liblinscp_tauri.so: ee76d4e0542e6f63 44755240 bytes
+packaged gen/android/app/src/main/jniLibs/arm64-v8a/liblinscp_tauri.so: 47a6dab9b69a7cbc 44059168 bytes
+app-universal-release.apk packs lib/arm64-v8a/liblinscp_tauri.so:       47a6dab9b69a7cbc 44059168 bytes
+built ../../target/aarch64-linux-android/release/liblinscp_tauri.so:    47a6dab9b69a7cbc 44059168 bytes
+resolved tauri 2.13.0
+resolved tauri-runtime-wry 2.13.0
+```
+
+No `debug` library appears anywhere under `target/`. The resolved `wry` line is
+missing from that set for a reason worth recording separately: a step publishes at
+most ten annotations of a level, this probe emitted eleven, and GitHub dropped one —
+the one the whole reading turns on. `tauri-v2.13.0`'s `tauri-runtime-wry` requires
+wry `0.58.2`, and at that tag the Android call is behind
+`#[cfg(any(debug_assertions, feature = "devtools"))]` exactly as at the default
+branch, so the gap is closed by reading the tag rather than by the run.
+
+The device side answered too, and it is the other half of the verdict:
+
+```
+ro.debuggable: 1
+/data/local/tmp/webview-command-line: absent
+/data/local/tmp/chrome-command-line: absent
+pid 1526 (com.google.android.googlequicksearchbox:search) is alive: … 20897 @webview_devtools_remote_1526
+0000000000000000: 00000002 00000000 00010000 0001 01 81646 @webview_devtools_remote_12121
+the row went when com.fairuniversal.linscp (pid 12121) was force-stopped, so the release
+process itself opened it: this is the app, not a leftover from the smoke
+```
+
+A Google-signed system process that nobody built with debugging in mind holds the
+same kind of row on the same device, on an image whose `ro.debuggable` is 1, with
+neither command-line file present. So on this image a process that hosts a WebView
+gets such a socket whether its own code asked for it or not. The attribution the
+survivor probe produced is still true — the row was this process's, and it died with
+it — and it still does not say this *code* opened it: the package is not debuggable
+(`run-as` fails, no `application-debuggable` in the badging), the library it runs is
+the release-profile one, and that library cannot contain the call. Convicting the
+artifact of the image's behaviour is the same mistake §1.3 retired, one layer down: a
+real observation attributed to the wrong cause, failing a job for four commits.
+
+Two changes follow. The launch check counts the other live processes holding such a
+row (`tools/android_release_launch_check.sh:115-131`) and, when there is one, reports
+the image's behaviour and names the process instead of convicting this build; when
+this build is the only process on the device with such a row it refuses as before,
+because then nothing else explains it (`:202-215`). The success sentence no longer
+claims there was no socket in that case — it says which of the two it found. And the
+artifact-side question moves to where it can be decided without a device: the build
+step scans every library it packages, and every one cargo built for release, for
+`setWebContentsDebuggingEnabled`, and **refuses the build** when a release library
+carries it, because wry reaches the call through JNI by name and the string is in the
+binary exactly when the call is compiled in
+(`.github/workflows/android-build.yml:299-365`). A debug-profile library is expected
+to carry it — the WebView smoke drives the page through that socket — so one is
+reported as the control that makes `no` in the release rows mean something, and none
+of them can be an offender.
+
+*The same run at `6872e35` repeated all of it.* A different emulator instance, a
+different pid, and the same foreign row: pid 1528, again
+`com.google.android.googlequicksearchbox:search`, again alive, again
+`ro.debuggable: 1` with both `/data/local/tmp/*-command-line` files absent and the
+provider line truncated to its heading. So the retraction below rests on a
+reproducible property of this image and not on one observation, and the annotation
+cap repeated too: ten notices published, `resolved wry` dropped again, because the
+loop that printed it ran last.
+
+One thing those two runs also settled is what a digest here is. The library bytes
+differ between them — `ee76d4e0542e6f63` at `7254497` and `e3becdc7db4717d3` at
+`6872e35` for x86_64, `47a6dab9b69a7cbc` and `e3bfc54d7bd747c4` for arm64-v8a — at
+**identical sizes**, and no Rust source changed between the two commits. The reason
+is in this repository: `ui/scripts/build.mjs:15-25` stamps the frontend with a
+minute-precision AKST build version and `:151` writes it into the bundle as
+`window.LinSCPBuildVersion`, and Tauri embeds that bundle in the library. The stamp
+honours `SOURCE_DATE_EPOCH`, which neither build workflow sets. So a digest is an
+identity **within** one run — which is exactly how the three-way comparison above
+uses it, and why it retired the stale-debug-library candidate — and never across
+two, and "two runs of one commit resolve the same dependency graph" cannot be tested
+by comparing artifacts at all. Exporting `SOURCE_DATE_EPOCH` in the Android and
+Debian build steps is the cheap fix, and the mechanism that would honour it already
+ships.
+
+What is still not proven: that a user-build image (`ro.debuggable=0`) shows no such
+socket for this app, which is the confirming run and needs a `google_apis_playstore`
+target rather than `google_apis`; the resolved wry version as a fact of the run
+rather than of the tag read here, which the next run reports now that the probe fits
+inside the annotation budget; and that the foreign process the discriminator names is
+itself not debuggable, which the check reports by name rather than tests — a reader
+gets `com.google.android.googlequicksearchbox:search`, not a proof about it. What
+closes that last gap is the artifact-side refusal in the build step: a release library
+that can make the call cannot ship, whatever any image does. This workspace has no
+Rust toolchain, no adb and no emulator, so nothing above was reproduced locally — the
+digests, the versions and the device rows are quoted from run 46837217415's own
+annotations.
 
 ### 1.5 What `c2b47ce` has now proven, and what is still unproven
 
@@ -553,6 +671,66 @@ will say whether the process was alive, how much memory the runner had left, wha
 was on the display, and what the application had printed before it stopped
 appearing.
 
+*Result at `7254497`: it failed again and said nothing.* Steps 1-10 passed, step 11
+failed, and the run's entire annotation was `Process completed with exit code 1` —
+so the four notices never ran, and the failure came through one of the paths that
+emit no workflow command: openbox exiting, openbox never managing the screen,
+`xvfb-run` itself failing, or the listener check refusing after a window did open.
+All four write into `native-smoke.log`, which is not an artifact. The whole step
+therefore runs through `tools/run_cargo_ci.py`
+(`.github/workflows/debian-build.yml:226`), the channel every cargo and unittest line
+in these workflows already uses, which carries whatever the step printed out as an
+annotation and preserves its exit code.
+
+*And the `4629b65` sentence was not supported by its own dump.* Read beside the new
+annotations, that run reported `the LinSCP window did not open within 120 seconds`
+and then listed a window named `LinSCP` — with the application alive at 176 MB RSS
+after the full poll, and a second window named `linscp-gui`, which is GTK's default
+title, the program name. The dump cannot contradict the verdict and cannot support it
+either, because it was taken with `xdotool search --name ''`: no visibility
+condition, no pid condition, and names only. It was a strictly wider set than the poll
+considered, and a name is neither an owner nor a map state. The poll was worse than
+uninformative — it was `xdotool search --onlyvisible --pid "$app" --name "^LinSCP"`,
+and xdotool combines its tests with OR unless `--all` is given (`cmd_search.c` sets
+`require` to `SEARCH_ANY`), so any viewable window called LinSCP satisfied it whoever
+owned it, while the listener check that follows audits the application's pid. xdotool
+also documents `--pid` as not supported by all X11 applications, which that search
+absorbed silently.
+
+The claim is two stages now: a viewable window belonging to this process, then that
+window's title — a viewable window of this process that never took the title from
+`tauri.conf.json` opened and did not load its page, which is a different failure from
+no window and gets its own sentence. Every window in the dump carries its id, its pid
+or `no _NET_WM_PID`, its `Map State` from `xwininfo` and its name, and a refusal also
+reports the viewable windows named LinSCP with their pids, which is the case the old
+search accepted (`:246-330`).
+
+*At `6872e35` the same step passed.* Three commits, three different outcomes for a
+step whose inputs did not change: failed at `4629b65` naming the 120-second timeout,
+failed at `7254497` naming nothing, passed at `6872e35` — so the timeout is
+intermittent, and an intermittent timeout in a step that cannot say what it saw is
+the worst of the combinations available: it invites a retry rather than a fix. That
+is the argument for the dump carrying a pid, a map state and a title per window
+rather than a name per window, and for the wrapper carrying the paths that emit no
+command. The pass also ran steps 12-20 for the first time in these three commits,
+including the headless-Weston step and the Make prefix twin below — and all four of
+them passed, so the whole `.deb` job was green for the first time in these three
+commits. That is the baseline the restructured versions have to reproduce: the
+Weston step had never produced a verdict in any run this audit could read, and its
+four exits carried no workflow command, so a pass is the only evidence there was
+that the inline body worked at all.
+
+Two more steps in this job had the same defect. The headless-Weston step had four
+`exit 1` paths and no workflow command on any of them, and it has been skipped in
+every run since `4629b65`, so it has never produced a verdict: it is
+`tools/desktop_wayland_smoke.sh` now, run through the same wrapper, with each refusal
+naming itself and the three requests that make a toplevel a window — `set_title`,
+`ack_configure`, `commit` — counted so a timeout says which never arrived
+(`:345-353`). And the custom-prefix Make install, which §1.3 records as skipped
+behind this step, gets the `if: ${{ always() }}` its CMake twin already had
+(`:387-388`): a skipped smoke is no evidence either way, and at `7254497` the scheme
+fix was confirmed for one prefix and unverified for the other.
+
 ---
 
 ## 2. Features that need code
@@ -581,32 +759,6 @@ A user who closes a tab that is still connecting waits out the connection
 timeout and is told it timed out. The fix direction is named above; the
 guarantee PR #169 wrote into the case is the right one and the product does not
 meet it yet.
-
-### P0 — the signed release APK opens a WebView inspection socket (§1.4)
-
-Decided at `4629b65` by the app's own death: the listening
-`@webview_devtools_remote_<pid>` row went when the release process was
-force-stopped, so the shipped artifact opens it. Anything on the device can dial
-that socket and drive the window that holds the vault. It is not the framework's
-debuggable path — the package is not debuggable, `run-as` fails, and no
-`application-debuggable` flag is in the APK's badging — and nothing in this tree
-asks for devtools.
-
-*Development:* read the next run's notices before writing code. The build step now
-reports the digest and size of the library it packaged, of the library inside each
-APK, of every `liblinscp_tauri.so` under `target/`, and of the resolved
-`tauri`/`tauri-runtime-wry`/`wry` versions (§1.4). If the packaged library is the
-release-profile one, the enable is arriving from the resolved dependency and the
-fix starts with pinning the graph — `Cargo.lock`, still open in chunk 3 — at a
-revision whose call is behind the cfg. If it is not, the fix is in whatever packs
-a non-release library into a release APK. Either way the verdict stays where it
-is: the survivor probe in `tools/android_release_launch_check.sh`, because a name
-in `/proc/net/unix` is not an owner and a shell on a non-rooted device cannot
-read one.
-
-*Cannot prove here:* no toolchain, no adb and no emulator in this workspace, so no
-candidate fix can be built, installed or run. What can be done here is done: the
-attribution, the reading of the upstream cfg chain, and the two probes.
 
 ### P1 — `newer_only` stops filtering when a timestamp cannot be read
 
@@ -657,6 +809,38 @@ smoke's claim moved to the registration row and `gio`'s answer (§1.3) and the n
 run's verdict is the first one that tests the delivery rather than one witness's
 opinion of it. What is missing beyond that: a session's own defaults, Android deep
 links, untrusted-URL validation, and Windows registration, which stays opt-in.
+
+### P2 — the release socket check convicted the emulator image, not the artifact (§1.4)
+
+Raised as a P0 product defect on the strength of the survivor probe at `4629b65`, and
+retracted at `7254497` on the strength of the two probes that followed. The row is
+real and it is this process's — it dies when the process dies — but the same device
+had a Google-signed system process holding one, `ro.debuggable` is 1, and the library
+this app runs is byte-identical to `target/<triple>/release/`, which cannot contain
+wry's call. So the socket is what this image does to a process that hosts a WebView,
+and the check was failing the job for it.
+
+*Development, done here:* the launch check treats another live process holding such a
+row as the discriminator it is — it reports the image's behaviour and names that
+process, and refuses only when this build is the only one on the device with a row
+(`tools/android_release_launch_check.sh:115-131`, `:202-215`); and the artifact-side
+assertion moved to the build step, which scans every library it packages for
+`setWebContentsDebuggingEnabled` and refuses the build when a release one carries it
+(`.github/workflows/android-build.yml:299-365`). The probe fits inside a step's
+ten-annotation budget now, which is why the resolved wry version was missing from the
+last run's report.
+
+*Development, still open:* run the release check against a user-build image
+(`google_apis_playstore`, `ro.debuggable=0`) at least once, so that "no socket" is
+observed on a device that does not hand one to every WebView host. Until then the
+artifact-side refusal in the build step is what protects the shipped library, and the
+device-side check is what protects against this build being the only process on the
+device that asked.
+
+*Cannot prove here:* no toolchain, no adb and no emulator in this workspace, so no
+image can be booted and no library can be inspected directly. What §1.4 quotes is
+quoted from the run's own annotations.
+
 
 ### P2 — three parallel implementations of features that ship elsewhere
 
