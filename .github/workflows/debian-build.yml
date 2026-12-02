@@ -47,16 +47,25 @@ jobs:
       - name: Check GUI distribution, workflow triggers, and X2Go
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s tools/tests -p test_gui_distribution.py
-          python3 -m unittest discover -s tools/tests -p test_desktop_uri_smoke.py
-          python3 -m unittest discover -s tools/tests -p test_native_listeners.py
-          python3 -m unittest discover -s tools/tests -p test_android_listeners.py
-          python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
-          python3 -m unittest discover -s tools/tests -p test_native_ipc_policy.py
-          python3 -m unittest discover -s tools/tests -p test_workflow_triggers.py
-          python3 -m unittest discover -s tools/tests -p test_x2go_installer.py
-          python3 -m unittest discover -s tools/tests -p test_mosh_installer.py
-          python3 -m unittest discover -s tools/tests -p test_ppk_fixture_format.py
+          # Every line here runs through tools/run_cargo_ci.py, which is not cargo-specific
+          # despite its name: it replays a child's output and, when the child fails, turns
+          # the last 34,200 characters of it into chunked ::error annotations. Without it a
+          # failure in this step is one annotation reading "Process completed with exit code
+          # 1", because unittest writes its report to stderr and the log holding it is on a
+          # blob host that a reader of the annotations cannot open. That is exactly what the
+          # Debian job's step 7 produced at 7254497, where a case that depended on the
+          # runner not having gio installed had to be identified by reading the case list
+          # rather than by reading a failure.
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_gui_distribution.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_desktop_uri_smoke.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_native_listeners.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_listeners.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_native_ipc_policy.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_workflow_triggers.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_x2go_installer.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_mosh_installer.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ppk_fixture_format.py
           
       - name: Install and test the shared frontend
         run: |
@@ -68,18 +77,27 @@ jobs:
       - name: Check the parity ledger and its repo-state suites
         run: |
           set -euo pipefail
-          python3 tools/check_upstream_parity.py
-          python3 -m unittest discover -s tools/tests -p test_build_version.py
-          python3 -m unittest discover -s tools/tests -p test_parity_inventory.py
-          python3 -m unittest discover -s tools/tests -p test_platform_conversion.py
-          python3 -m unittest discover -s tools/tests -p test_wayland_compatibility.py
-          python3 -m unittest discover -s tools/tests -p test_translations.py
-          python3 -m unittest discover -s tools/tests -p test_unified_locales.py
-          python3 -m unittest discover -s tools/tests -p test_shared_frontend.py
-          python3 tools/check_ci_test_execution.py
-          python3 -m unittest discover -s tools/tests -p test_rust_cross_lang_parity.py
-          python3 -m unittest discover -s tools/tests -p test_repo_hygiene.py
-          python3 -m unittest discover -s tools/tests -p test_ci_test_execution.py
+          # Every line here runs through tools/run_cargo_ci.py, which is not cargo-specific
+          # despite its name: it replays a child's output and, when the child fails, turns
+          # the last 34,200 characters of it into chunked ::error annotations. Without it a
+          # failure in this step is one annotation reading "Process completed with exit code
+          # 1", because unittest writes its report to stderr and the log holding it is on a
+          # blob host that a reader of the annotations cannot open. That is exactly what the
+          # Debian job's step 7 produced at 7254497, where a case that depended on the
+          # runner not having gio installed had to be identified by reading the case list
+          # rather than by reading a failure.
+          python3 tools/run_cargo_ci.py python3 tools/check_upstream_parity.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_build_version.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_parity_inventory.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_platform_conversion.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_wayland_compatibility.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_translations.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_unified_locales.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_shared_frontend.py
+          python3 tools/run_cargo_ci.py python3 tools/check_ci_test_execution.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_rust_cross_lang_parity.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_repo_hygiene.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_test_execution.py
 
       - name: Exercise offline workspace unit tests
         run: |

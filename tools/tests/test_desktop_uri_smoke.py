@@ -18,6 +18,7 @@ attribution is checked against the kernel rather than against a stub's word.
 """
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -84,7 +85,9 @@ resolve() {
 # answer is what the smoke now asserts on, and it prints gio's own wording, curly
 # quotes included, because the script parses that line.
 default_for() {
-  if [ -n "${STUB_GIO_DEFAULT:-}" ]; then printf '%s' "$STUB_GIO_DEFAULT"; return 0; fi
+  # Set-but-empty means "gio found no default", so the knob can drive that shape
+  # too; -n would fall through to the list and answer linscp.desktop instead.
+  if [ -n "${STUB_GIO_DEFAULT+x}" ]; then printf '%s' "$STUB_GIO_DEFAULT"; return 0; fi
   sed -n "s|^$1=||p" "${XDG_CONFIG_HOME}/mimeapps.list" 2>/dev/null | head -n 1
 }
 case $1 in
@@ -304,13 +307,31 @@ class DesktopUriSmokeTests(unittest.TestCase):
         self.assertIn('accepted the registration but wrote no', result.stderr)
         self.assertIn('mimeapps.list', result.stderr)
 
-    def test_a_missing_gio_is_a_refusal_not_a_silent_pass(self):
-        """gio is load-bearing now: the claim and both deliveries rest on it."""
+    def test_a_resolver_that_answers_nothing_is_not_the_claim(self):
+        """gio with no default at all is the shape CI's own query produced."""
         prefix = self.prefix()
-        (self.stub_dir / 'gio').unlink()
-        result = self.run_smoke(prefix)
+        result = self.run_smoke(prefix, env={'STUB_GIO_DEFAULT': ''})
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('gio is not installed', result.stderr)
+        self.assertIn("the desktop resolved '' for x-scheme-handler/sftp", result.stderr)
+        self.assertFalse((self.state / 'pid').exists(),
+                         'an unresolved scheme must stop before any delivery')
+
+    def test_gio_is_required_before_anything_is_asserted_on_it(self):
+        """What a case here cannot do is remove gio from the runner.
+
+        This suite prepends its stubs to the real PATH, and a hosted Ubuntu runner
+        has /usr/bin/gio from the GTK and glib dependencies whether or not it has
+        xdg-mime or update-desktop-database - so deleting the stub gio proves
+        nothing there, because the real one answers `command -v`. A case written
+        that way passed in this workspace, which has no gio at all, and failed on
+        the runner, where the step it ran in could not say which case had failed.
+        The requirement is pinned as text instead, and the behaviour that matters
+        is the case above: what the smoke does when gio has no answer.
+        """
+        script = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('need gio', script)
+        self.assertLess(script.index('need gio'), script.index('gio mime'),
+                        'gio must be required before the claim rests on it')
 
     def test_a_refused_default_registration_is_reported(self):
         prefix = self.prefix()
@@ -349,10 +370,33 @@ class DesktopUriSmokeTests(unittest.TestCase):
         result = self.run_smoke(prefix, env={'STUB_CACHE_SCHEME': 'x-scheme-handler/sftp'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # Removing the tool the discovery claim rests on has to stop the script.
+        # This only means anything where the runner has no real one to fall
+        # through to: the stubs are prepended to the inherited PATH, not
+        # substituted for it, so a machine that installs desktop-file-utils
+        # answers `command -v` anyway and the case would test that binary
+        # instead. Say so rather than failing on somebody else's package set.
+        if shutil.which('update-desktop-database'):
+            self.skipTest('this machine has a real update-desktop-database, so '
+                          'removing the stub does not remove the tool')
         (self.stub_dir / 'update-desktop-database').unlink()
         result = self.run_smoke(prefix)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('update-desktop-database is not installed', result.stderr)
+
+    def test_every_tool_the_smoke_requires_has_a_stub_of_its_own(self):
+        """A required tool with no stub is answered by the runner's own binary.
+
+        The stubs are prepended to the inherited PATH, so anything they do not
+        cover resolves to whatever the machine happens to have installed - which
+        makes these cases a test of the runner's package set rather than of this
+        script. gio is the newest requirement and the one that decided the claim,
+        so it is the one that must not be left to the environment.
+        """
+        script = SCRIPT.read_text(encoding='utf-8')
+        needed = re.findall(r'^need (\S+)$', script, re.M)
+        self.assertIn('gio', needed, 'the claim rests on gio, so gio is required')
+        for tool in needed:
+            self.assertIn(tool, STUBS, f'{tool} is required but has no stub')
 
     def test_the_debian_job_runs_the_ctest_entries_cmake_registers(self):
         """The entries a CMake user gets have to be the entries CI executes.
