@@ -13130,13 +13130,33 @@ fn container_protected_snapshot(root: &Path, vault: &dyn SecretVault, domain: &s
 
 fn import_offlineotp_entries(
     config_root: &Path,
-    mut store: SessionStore,
+    store: SessionStore,
     imported: offlineotp_vault::ImportedCredentialVault,
     secret_vault: &dyn linscp_platform::ServiceSecretVault,
     selection: Option<&std::collections::HashSet<String>>,
     replace_same_names: bool,
 ) -> Result<(usize, usize, usize), String> {
+    if secret_vault.supports_session_material_transactions() {
+        import_offlineotp_entries_inner(config_root, store, imported, secret_vault, selection, replace_same_names, None)
+    } else {
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(config_root).map_err(|e| e.to_string())?;
+        backup::import_legacy_key_sessions_transactional(config_root, store, imported, secret_vault, selection, replace_same_names, &lock)
+    }
+}
+
+fn import_offlineotp_entries_inner(
+    config_root: &Path,
+    mut store: SessionStore,
+    imported: offlineotp_vault::ImportedCredentialVault,
+    secret_vault: &dyn linscp_platform::ServiceSecretVault,
+    selection: Option<&std::collections::HashSet<String>>,
+    replace_same_names: bool,
+    material_lock: Option<&linscp_platform::ConfigDirectoryLock>,
+) -> Result<(usize, usize, usize), String> {
     let transactional = secret_vault.supports_session_material_transactions();
+    if !transactional && material_lock.is_none() {
+        return Err("Legacy import requires a prepared, locked material journal.".into());
+    }
     let mut materials = OfflineOtpMaterialStage::default();
     let mut created_files = Vec::<PathBuf>::new();
     let mut sessions_published = false;
@@ -13183,7 +13203,7 @@ fn import_offlineotp_entries(
                     return Err(format!("Cannot restore vault key '{}' because the same private key already has different metadata.", key.label));
                 }
             }
-            stage_offlineotp_key(config_root, key, secret_vault, &mut created_files)?;
+            stage_offlineotp_key(config_root, key, secret_vault, &mut created_files, material_lock)?;
         }
         let hostkeys_snapshot = if transactional { container_protected_snapshot(config_root, secret_vault, "ssh-host-keys", "sshhostkeys")? } else { None };
         let mut hostkey_cache = linscp_engine::hostkeys::HostKeyCache::load_protected(
@@ -13210,29 +13230,29 @@ fn import_offlineotp_entries(
             // Serialized paths are local to the exporting computer and are never trusted on import.
             clear_imported_key_paths(&mut candidate.site);
             if let Some(key) = candidate.ssh_key.as_ref() {
-                let (private_path, public_path) = if transactional { materials.stage_key(key, false)? } else { stage_offlineotp_key(config_root, key, secret_vault, &mut created_files)? };
+                let (private_path, public_path) = if transactional { materials.stage_key(key, false)? } else { stage_offlineotp_key(config_root, key, secret_vault, &mut created_files, material_lock)? };
                 candidate.site.private_key = private_path;
                 if let Some(public) = public_path {
                     candidate.site.extra_fields.insert("linscp_public_key_file".into(), public);
                 }
             }
             if let Some(key) = candidate.tunnel_key.as_ref() {
-                let (private_path, public_path) = if transactional { materials.stage_key(key, false)? } else { stage_offlineotp_key(config_root, key, secret_vault, &mut created_files)? };
+                let (private_path, public_path) = if transactional { materials.stage_key(key, false)? } else { stage_offlineotp_key(config_root, key, secret_vault, &mut created_files, material_lock)? };
                 candidate.site.tunnel.keyfile = private_path;
                 if let Some(public) = public_path {
                     candidate.site.extra_fields.insert("linscp_tunnel_public_key_file".into(), public);
                 }
             }
             if let Some(encoded) = candidate.ca_cert_b64.as_deref() {
-                let tls_ref = if transactional { materials.stage_tls(encoded, "CA certificate")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "CA certificate")? };
+                let tls_ref = if transactional { materials.stage_tls(encoded, "CA certificate")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "CA certificate", material_lock)? };
                 candidate.site.extra_fields.insert("ca_certificate_file".into(), tls_ref);
             }
             if let Some(encoded) = candidate.tls_cert_b64.as_deref() {
-                let tls_ref = if transactional { materials.stage_tls(encoded, "TLS client certificate")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "TLS client certificate")? };
+                let tls_ref = if transactional { materials.stage_tls(encoded, "TLS client certificate")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "TLS client certificate", material_lock)? };
                 candidate.site.extra_fields.insert("tls_certificate_file".into(), tls_ref);
             }
             if let Some(encoded) = candidate.tls_key_b64.as_deref() {
-                let tls_ref = if transactional { materials.stage_tls(encoded, "TLS client private key")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "TLS client private key")? };
+                let tls_ref = if transactional { materials.stage_tls(encoded, "TLS client private key")? } else { stage_offlineotp_tls_blob(config_root, encoded, secret_vault, &mut created_files, "TLS client private key", material_lock)? };
                 candidate.site.extra_fields.insert("tls_certificate_key_file".into(), tls_ref);
             }
             if !candidate.cached_hostkeys.is_empty() { hostkeys_examined = true; }
@@ -13329,12 +13349,55 @@ fn import_offlineotp_entries(
         Ok((staged_site_names.len(), skipped, ignored))
     })();
 
-    if result.is_err() && !sessions_published {
-        for path in created_files {
-            let _ = std::fs::remove_file(path);
+    finish_offlineotp_import(result, sessions_published, &created_files, |path| std::fs::remove_file(path))
+}
+
+fn finish_offlineotp_import(
+    result: Result<(usize, usize, usize), String>,
+    sessions_published: bool,
+    created_files: &[PathBuf],
+    remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(usize, usize, usize), String> {
+    match result {
+        Err(error) if !sessions_published => {
+            match cleanup_unpublished_import_files(created_files, remove) {
+                Ok(()) => Err(error),
+                Err(cleanup) => Err(format!("{error} {cleanup}")),
+            }
+        }
+        // A failed publication barrier can mean sessions already reference the
+        // material. Keep it until journal recovery / explicit inspection.
+        other => other,
+    }
+}
+
+/// Only call for paths owned by this import, before any session publication
+/// attempt. This is best-effort cleanup, not durable crash recovery. Try every
+/// path even after a failure, and never recursively remove a substituted tree.
+fn cleanup_unpublished_import_files(
+    created: &[PathBuf],
+    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let mut failed = 0usize;
+    let mut details = Vec::new();
+    for path in created.iter().rev() {
+        match remove(path) {
+            Ok(()) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => {
+                failed += 1;
+                // Bound diagnostics for a large import; retain the total count.
+                if details.len() < 8 {
+                    details.push(format!("{}: {error}", path.display()));
+                }
+            }
         }
     }
-    result
+    if failed == 0 { return Ok(()); }
+    Err(format!(
+        "Import cleanup could not remove {failed} staged material file(s): {}. Material may remain on this device; inspect vault keys and metadata before retrying. No session publication was attempted.",
+        details.join("; ")
+    ))
 }
 
 fn is_sensitive_vault_field(key: &str) -> bool {
@@ -13634,150 +13697,147 @@ fn find_existing_vault_tls_id(
     None
 }
 
+/// Do not follow a substituted keys directory while staging journaled material.
+fn ensure_import_key_directory(root: &Path) -> Result<PathBuf, String> {
+    let dir = root.join("keys");
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) if !meta.file_type().is_dir() => return Err("Vault key path is not a directory.".into()),
+        Ok(_) => {},
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e.to_string()),
+    }
+    linscp_platform::create_private_dir(&dir).map_err(|e| e.to_string())?;
+    linscp_platform::sync_directory(root).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn import_target_exists(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => Ok(true),
+        Ok(_) => Err(format!("Unsafe imported material target: {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The configuration lock excludes cooperating writers. Never retry a target
+/// collision after reserving ownership: abort and recover the transaction.
+fn publish_import_material(
+    root: &Path,
+    vault: &dyn linscp_platform::ServiceSecretVault,
+    lock: Option<&linscp_platform::ConfigDirectoryLock>,
+    files: &[(PathBuf, zeroize::Zeroizing<Vec<u8>>)],
+    created: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    publish_import_material_with(root, vault, lock, files, created,
+        |file, bytes| {
+            use std::io::Write as _;
+            file.write_all(bytes).and_then(|()| file.sync_all()).map_err(|e| e.to_string())
+        },
+        |path| linscp_platform::sync_directory(path).map_err(|e| e.to_string()))
+}
+
+fn publish_import_material_with(
+    root: &Path,
+    vault: &dyn linscp_platform::ServiceSecretVault,
+    lock: Option<&linscp_platform::ConfigDirectoryLock>,
+    files: &[(PathBuf, zeroize::Zeroizing<Vec<u8>>)],
+    created: &mut Vec<PathBuf>,
+    mut write: impl FnMut(&mut std::fs::File, &[u8]) -> Result<(), String>,
+    mut sync: impl FnMut(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let lock = lock.ok_or("Legacy material staging requires a configuration lock.")?;
+    let mut names = Vec::new();
+    for (path, _) in files {
+        let relative = path.strip_prefix(root).map_err(|_| "Material path is outside the configuration directory.")?;
+        let name = relative.to_str().ok_or("Material path is not UTF-8.")?.replace('\\', "/");
+        names.push(name);
+    }
+    linscp_engine::backup::reserve_selective_merge_material(root, vault, lock, &names)?;
+    for (path, bytes) in files {
+        let mut file = linscp_platform::create_private_file(path).map_err(|e| e.to_string())?;
+        // Track the target before write/sync, so even a partial write is owned.
+        created.push(path.clone());
+        write(&mut file, bytes)?;
+    }
+    sync(&root.join("keys"))?;
+    sync(root)
+}
+
 fn stage_offlineotp_tls_blob(
     config_root: &Path,
     encoded: &str,
     vault: &dyn linscp_platform::ServiceSecretVault,
     created: &mut Vec<PathBuf>,
     label: &str,
+    lock: Option<&linscp_platform::ConfigDirectoryLock>,
 ) -> Result<String, String> {
     let plaintext = zeroize::Zeroizing::new(decode_imported_tls_b64(encoded, label)?);
-    let key_dir = config_root.join("keys");
-    linscp_platform::create_private_dir(&key_dir).map_err(|error| error.to_string())?;
+    let key_dir = ensure_import_key_directory(config_root)?;
     if let Some(existing_id) = find_existing_vault_tls_id(&key_dir, &plaintext, vault) {
         return Ok(format!("{LOCAL_VAULT_TLS_PREFIX}{existing_id}"));
     }
-    let encrypted = vault.seal_local_blob(&plaintext).map_err(|error| error.to_string())?;
+    let encrypted = zeroize::Zeroizing::new(vault.seal_local_blob(&plaintext).map_err(|e| e.to_string())?);
     for _ in 0..8 {
-        let mut random = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut random);
-        let id = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let id = random_vault_material_id();
         let path = key_dir.join(format!("{id}.tls.vault"));
-        match write_exclusive_private_file(&path, &encrypted) {
-            Ok(()) => {
-                created.push(path);
-                return Ok(format!("{LOCAL_VAULT_TLS_PREFIX}{id}"));
-            }
-            Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue,
-            Err(error) => return Err(error.to_string()),
-        }
+        if import_target_exists(&path)? { continue; }
+        publish_import_material(config_root, vault, lock, &[(path, encrypted)], created)?;
+        return Ok(format!("{LOCAL_VAULT_TLS_PREFIX}{id}"));
     }
     Err(format!("Cannot allocate a unique encrypted {label} file."))
 }
-
 
 fn stage_offlineotp_key(
     config_root: &Path,
     key: &SshKeyRecord,
     secret_vault: &dyn linscp_platform::ServiceSecretVault,
     created: &mut Vec<PathBuf>,
+    lock: Option<&linscp_platform::ConfigDirectoryLock>,
 ) -> Result<(Option<String>, Option<String>), String> {
-    let dir = config_root.join("keys");
-    linscp_platform::create_private_dir(&dir).map_err(|error| error.to_string())?;
+    let dir = ensure_import_key_directory(config_root)?;
     let effective_public = if !key.public_key.is_empty() {
         key.public_key.clone()
-    } else {
-        derive_public_ssh_key_or_note(&key.label, &key.private_key)
-    };
+    } else { derive_public_ssh_key_or_note(&key.label, &key.private_key) };
     if !key.private_key.is_empty() {
         if let Some(existing_id) = find_existing_vault_key_id(&dir, key.private_key.as_bytes(), secret_vault) {
-            // These files may belong to an existing key, but newly created
-            // metadata is still part of this import and must be rolled back
-            // if validation fails before session publication.
             let label = sanitize_vault_key_label(&key.label);
+            let mut files = Vec::new();
             for (suffix, value) in [("pub", effective_public.as_str()), ("label", label.as_str())] {
                 if value.is_empty() { continue; }
                 let path = dir.join(format!("{existing_id}.{suffix}"));
-                match write_exclusive_private_file(&path, value.as_bytes()) {
-                    Ok(()) => created.push(path),
-                    Err(linscp_platform::PlatformError::AlreadyExists(_)) => {},
-                    Err(error) => return Err(error.to_string()),
+                if !import_target_exists(&path)? {
+                    files.push((path, zeroize::Zeroizing::new(value.as_bytes().to_vec())));
                 }
             }
-            let public_ref = std::fs::symlink_metadata(dir.join(format!("{existing_id}.pub")))
-                .is_ok_and(|meta| meta.file_type().is_file())
-                .then(|| format!("vaultpub://{existing_id}"));
+            if !files.is_empty() {
+                publish_import_material(config_root, secret_vault, lock, &files, created)?;
+            }
+            let public_ref = import_target_exists(&dir.join(format!("{existing_id}.pub")))?
+                .then(|| format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{existing_id}"));
             return Ok((Some(format!("{LOCAL_VAULT_KEY_PREFIX}{existing_id}")), public_ref));
         }
     }
-    'attempt: for _ in 0..8 {
-        let mut random = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut random);
-        let stem = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let mut private_ref = None;
-        let mut private_file_path = None;
-        let mut label_file_path = None;
-        let mut public_path = None;
-        if !key.private_key.is_empty() {
-            let encrypted = secret_vault.seal_local_blob(key.private_key.as_bytes())
-                .map_err(|error| error.to_string())?;
-            let path = dir.join(format!("{stem}.key.vault"));
-            match write_exclusive_private_file(&path, &encrypted) {
-                Ok(()) => {
-                    created.push(path.clone());
-                    private_file_path = Some(path);
-                    private_ref = Some(format!("{LOCAL_VAULT_KEY_PREFIX}{stem}"));
-                }
-                Err(linscp_platform::PlatformError::AlreadyExists(_)) => continue 'attempt,
-                Err(error) => {
-                    return Err(error.to_string());
-                }
-            }
+    for _ in 0..8 {
+        let stem = random_vault_material_id();
+        let mut files = Vec::new();
+        let private_ref = if !key.private_key.is_empty() {
+            let encrypted = secret_vault.seal_local_blob(key.private_key.as_bytes()).map_err(|e| e.to_string())?;
+            files.push((dir.join(format!("{stem}.key.vault")), zeroize::Zeroizing::new(encrypted)));
             let label = derive_vault_key_label(&key.label, &effective_public, &stem);
-            let label_path = dir.join(format!("{stem}.label"));
-            match write_exclusive_private_file(&label_path, label.as_bytes()) {
-                Ok(()) => {
-                    created.push(label_path.clone());
-                    label_file_path = Some(label_path);
-                }
-                Err(linscp_platform::PlatformError::AlreadyExists(_)) => {
-                    if let Some(private) = private_file_path.as_ref() {
-                        let _ = std::fs::remove_file(private);
-                        created.retain(|created_path| created_path != private);
-                    }
-                    continue 'attempt;
-                }
-                Err(error) => {
-                    if let Some(private) = private_file_path.as_ref() {
-                        let _ = std::fs::remove_file(private);
-                        created.retain(|created_path| created_path != private);
-                    }
-                    return Err(error.to_string());
-                }
-            }
-        }
-        if !effective_public.is_empty() {
-            let path = dir.join(format!("{stem}.pub"));
-            match write_exclusive_private_file(&path, effective_public.as_bytes()) {
-                Ok(()) => {
-                    created.push(path.clone());
-                    public_path = Some(format!("vaultpub://{stem}"));
-                }
-                Err(linscp_platform::PlatformError::AlreadyExists(_)) => {
-                    if let Some(label_file) = label_file_path.as_ref() {
-                        let _ = std::fs::remove_file(label_file);
-                        created.retain(|created_path| created_path != label_file);
-                    }
-                    if let Some(private) = private_file_path.as_ref() {
-                        let _ = std::fs::remove_file(private);
-                        created.retain(|created_path| created_path != private);
-                    }
-                    continue 'attempt;
-                }
-                Err(error) => {
-                    if let Some(label_file) = label_file_path.as_ref() {
-                        let _ = std::fs::remove_file(label_file);
-                        created.retain(|created_path| created_path != label_file);
-                    }
-                    if let Some(private) = private_file_path.as_ref() {
-                        let _ = std::fs::remove_file(private);
-                        created.retain(|created_path| created_path != private);
-                    }
-                    return Err(error.to_string());
-                }
-            }
-        }
-        return Ok((private_ref, public_path));
+            files.push((dir.join(format!("{stem}.label")), zeroize::Zeroizing::new(label.into_bytes())));
+            Some(format!("{LOCAL_VAULT_KEY_PREFIX}{stem}"))
+        } else { None };
+        let public_ref = if !effective_public.is_empty() {
+            files.push((dir.join(format!("{stem}.pub")), zeroize::Zeroizing::new(effective_public.as_bytes().to_vec())));
+            Some(format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{stem}"))
+        } else { None };
+        if files.is_empty() { return Err("Imported SSH key is empty.".into()); }
+        let mut collision = false;
+        for (path, _) in &files { collision |= import_target_exists(path)?; }
+        if collision { continue; }
+        publish_import_material(config_root, secret_vault, lock, &files, created)?;
+        return Ok((private_ref, public_ref));
     }
     Err("Cannot allocate a unique imported SSH key filename.".to_string())
 }
@@ -15459,7 +15519,12 @@ mod tests {
         src.unlock_or_setup(source.path(), "source vault password", &NativeSecretVault::new()).unwrap();
         dst.unlock_or_setup(target.path(), "target vault password", &NativeSecretVault::new()).unwrap();
         let mut sites = SessionStore::new();
-        sites.upsert(StoredSite::new("new", ProtocolScheme::Sftp, "example.test"));
+        let source_key = source.path().join("import-key");
+        std::fs::write(&source_key, b"private fixture").unwrap();
+        std::fs::write(source.path().join("import-key.pub"), b"ssh-ed25519 fixture").unwrap();
+        let mut imported_site = StoredSite::new("new", ProtocolScheme::Sftp, "example.test");
+        imported_site.private_key = Some(source_key.to_string_lossy().into_owned());
+        sites.upsert(imported_site);
         let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
         hostkeys.upsert("example.test", 22, "ssh-ed25519", "SHA256:new").unwrap();
         hostkeys.save_protected(&source.path().join("sshhostkeys"), &src).unwrap();
@@ -15475,6 +15540,8 @@ mod tests {
         assert!(error.contains("rolled back"), "{error}");
         assert_eq!(std::fs::read(target.path().join("sessions.ini")).unwrap(), before);
         assert!(!linscp_engine::backup::restore_recovery_required(target.path()).unwrap());
+        assert_eq!(std::fs::read_dir(target.path().join("keys")).unwrap().count(), 0,
+            "failure after session publication must roll back journal-owned material");
         drop(lock);
         drop(dst);
         let reopened = linscp_platform::password_vault::PasswordSecretVault::new();
@@ -15541,6 +15608,66 @@ mod tests {
         assert!(!linscp_engine::backup::restore_recovery_required(root.path()).unwrap());
     }
 
+    #[test]
+    fn unpublished_import_cleanup_reports_failures_and_continues_in_reverse_order() {
+        let paths: Vec<PathBuf> = ["private.key.vault", "private.label", "private.pub"]
+            .iter().map(PathBuf::from).collect();
+        let mut attempted = Vec::new();
+        let error = cleanup_unpublished_import_files(&paths, |path| {
+            attempted.push(path.to_path_buf());
+            if path == paths[1].as_path() {
+                Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fixture refusal"))
+            } else { Ok(()) }
+        }).unwrap_err();
+        assert_eq!(attempted, paths.iter().rev().cloned().collect::<Vec<_>>());
+        assert!(error.contains("1 staged material file(s)"), "{error}");
+        assert!(error.contains("private.label: fixture refusal"), "{error}");
+        assert!(error.contains("before retrying"), "{error}");
+        assert!(error.contains("No session publication was attempted"), "{error}");
+    }
+
+    #[test]
+    fn unpublished_import_cleanup_preserves_unowned_files_and_tolerates_absence() {
+        let root = tempfile::tempdir().unwrap();
+        let existing = root.path().join("existing.key.vault");
+        let created = root.path().join("new.pub");
+        let absent = root.path().join("already-removed.label");
+        std::fs::write(&existing, b"existing encrypted bytes").unwrap();
+        std::fs::write(&created, b"new public bytes").unwrap();
+        cleanup_unpublished_import_files(&[created.clone(), absent], |path| std::fs::remove_file(path)).unwrap();
+        assert!(!created.exists());
+        assert_eq!(std::fs::read(existing).unwrap(), b"existing encrypted bytes");
+        cleanup_unpublished_import_files(&[], |_| panic!("empty cleanup must not remove anything")).unwrap();
+    }
+
+    #[test]
+    fn import_completion_only_cleans_failed_unpublished_material_and_keeps_original_error() {
+        let paths = [PathBuf::from("owned.pub")];
+        let error = finish_offlineotp_import(Err("invalid imported host key".into()), false, &paths, |_| {
+            Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fixture refusal"))
+        }).unwrap_err();
+        assert!(error.starts_with("invalid imported host key"), "{error}");
+        assert!(error.contains("Import cleanup could not remove"), "{error}");
+        assert_eq!(finish_offlineotp_import(Err("invalid import".into()), false, &paths, |_| Ok(())).unwrap_err(), "invalid import");
+        assert_eq!(finish_offlineotp_import(Err("publication uncertain".into()), true, &paths,
+            |_| panic!("material may already be referenced; do not delete")).unwrap_err(), "publication uncertain");
+        assert_eq!(finish_offlineotp_import(Ok((1, 2, 3)), false, &paths,
+            |_| panic!("successful standalone key import must retain its material")).unwrap(), (1, 2, 3));
+    }
+
+    #[test]
+    fn unpublished_import_cleanup_bounds_details_but_counts_every_failure() {
+        let paths: Vec<PathBuf> = (0..12).map(|n| PathBuf::from(format!("staged-{n}"))).collect();
+        let mut attempts = 0;
+        let error = cleanup_unpublished_import_files(&paths, |_| {
+            attempts += 1;
+            Err(std::io::Error::new(std::io::ErrorKind::Other, "fixture refusal"))
+        }).unwrap_err();
+        assert_eq!(attempts, 12);
+        assert!(error.contains("12 staged material file(s)"), "{error}");
+        assert_eq!(error.matches("fixture refusal").count(), 8);
+    }
+
     #[cfg(any(target_os = "linux", target_os = "android", windows))]
     #[test]
     fn legacy_merge_conflict_removes_backfilled_existing_key_metadata() {
@@ -15594,12 +15721,120 @@ mod tests {
         std::fs::write(&private, &encrypted).unwrap();
         let key = SshKeyRecord { label: "imported".into(), public_key: "ssh-ed25519 public".into(), private_key: "private fixture".into(), host: String::new(), port: 0, username: String::new(), password: String::new() };
         let mut created = Vec::new();
-        stage_offlineotp_key(root.path(), &key, &vault, &mut created).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+        linscp_engine::backup::prepare_selective_merge(root.path(), &vault, &lock).unwrap();
+        stage_offlineotp_key(root.path(), &key, &vault, &mut created, Some(&lock)).unwrap();
         assert_eq!(created.len(), 2);
-        for path in created { std::fs::remove_file(path).unwrap(); }
+        assert!(linscp_engine::backup::recover_interrupted_restore(root.path(), &vault, &lock).unwrap());
+        assert!(created.iter().all(|path| !path.exists()));
         assert_eq!(std::fs::read(private).unwrap(), encrypted);
         assert!(!dir.join(format!("{id}.label")).exists());
         assert!(!dir.join(format!("{id}.pub")).exists());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_ssh_tls_and_public_only_staging_recover_after_vault_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+        std::fs::write(root.path().join("sessions.ini"), b"original sessions").unwrap();
+        linscp_engine::backup::prepare_selective_merge(root.path(), &vault, &lock).unwrap();
+        let key = SshKeyRecord { label: "imported".into(), public_key: "ssh-ed25519 public".into(), private_key: "private fixture".into(), host: String::new(), port: 0, username: String::new(), password: String::new() };
+        let mut created = Vec::new();
+        stage_offlineotp_key(root.path(), &key, &vault, &mut created, Some(&lock)).unwrap();
+        let mut public = key.clone();
+        public.private_key.clear();
+        public.public_key = "ssh-ed25519 public-only".into();
+        stage_offlineotp_key(root.path(), &public, &vault, &mut created, Some(&lock)).unwrap();
+        stage_offlineotp_tls_blob(root.path(), &BASE64_STD.encode(b"TLS fixture"), &vault,
+            &mut created, "TLS client certificate", Some(&lock)).unwrap();
+        assert_eq!(created.len(), 5);
+        assert!(created.iter().all(|path| path.is_file()));
+        drop(vault);
+        let reopened = linscp_platform::password_vault::PasswordSecretVault::new();
+        reopened.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+        assert!(linscp_engine::backup::recover_interrupted_restore(root.path(), &reopened, &lock).unwrap());
+        assert!(created.iter().all(|path| !path.exists()));
+        assert_eq!(std::fs::read(root.path().join("sessions.ini")).unwrap(), b"original sessions");
+        assert!(!linscp_engine::backup::restore_recovery_required(root.path()).unwrap());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_material_publication_requires_prepared_journal_and_matching_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+        let dir = ensure_import_key_directory(root.path()).unwrap();
+        let files = [(dir.join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pub"), zeroize::Zeroizing::new(b"public fixture".to_vec()))];
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+        let wrong = linscp_platform::ConfigDirectoryLock::try_acquire(other.path()).unwrap();
+        let mut created = Vec::new();
+        assert!(publish_import_material(root.path(), &vault, None, &files, &mut created).is_err());
+        assert!(publish_import_material(root.path(), &vault, Some(&lock), &files, &mut created).is_err());
+        linscp_engine::backup::prepare_selective_merge(root.path(), &vault, &lock).unwrap();
+        assert!(publish_import_material(root.path(), &vault, Some(&wrong), &files, &mut created).is_err());
+        assert!(created.is_empty());
+        assert!(!files[0].0.exists());
+        publish_import_material(root.path(), &vault, Some(&lock), &files, &mut created).unwrap();
+        assert_eq!(created.len(), 1);
+        linscp_engine::backup::commit_selective_merge(root.path(), &vault, &lock).unwrap();
+        assert_eq!(std::fs::read(&files[0].0).unwrap(), b"public fixture");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_material_write_and_directory_barrier_failures_leave_recoverable_owned_paths() {
+        for failure in ["partial-write", "keys-sync", "config-sync"] {
+            let root = tempfile::tempdir().unwrap();
+            let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+            vault.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+            let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+            let dir = ensure_import_key_directory(root.path()).unwrap();
+            let first = dir.join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.key.vault");
+            let second = dir.join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.label");
+            let files = [(first.clone(), zeroize::Zeroizing::new(b"encrypted fixture".to_vec())),
+                         (second.clone(), zeroize::Zeroizing::new(b"fixture label".to_vec()))];
+            linscp_engine::backup::prepare_selective_merge(root.path(), &vault, &lock).unwrap();
+            let mut created = Vec::new();
+            let mut syncs = Vec::new();
+            let result = publish_import_material_with(root.path(), &vault, Some(&lock), &files, &mut created,
+                |file, bytes| {
+                    use std::io::Write as _;
+                    if failure == "partial-write" {
+                        file.write_all(&bytes[..1]).unwrap();
+                        return Err("injected partial write".into());
+                    }
+                    file.write_all(bytes).and_then(|()| file.sync_all()).map_err(|e| e.to_string())
+                },
+                |path| {
+                    syncs.push(path.to_path_buf());
+                    if (failure == "keys-sync" && path == dir.as_path())
+                        || (failure == "config-sync" && path == root.path()) {
+                        return Err("injected directory barrier".into());
+                    }
+                    linscp_platform::sync_directory(path).map_err(|e| e.to_string())
+                });
+            assert!(result.unwrap_err().contains("injected"));
+            assert_eq!(created.len(), if failure == "partial-write" { 1 } else { 2 });
+            assert!(first.is_file());
+            if failure == "partial-write" {
+                assert_eq!(std::fs::read(&first).unwrap().len(), 1);
+                assert!(!second.exists());
+                assert!(syncs.is_empty());
+            } else if failure == "keys-sync" {
+                assert_eq!(syncs, vec![dir.clone()]);
+            } else {
+                assert_eq!(syncs, vec![dir.clone(), root.path().to_path_buf()]);
+            }
+            assert!(linscp_engine::backup::restore_recovery_required(root.path()).unwrap());
+            assert!(linscp_engine::backup::recover_interrupted_restore(root.path(), &vault, &lock).unwrap());
+            assert!(!first.exists());
+            assert!(!second.exists());
+        }
     }
 
     #[test]

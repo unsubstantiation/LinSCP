@@ -44,14 +44,32 @@ snapshot checks. A publication error can still be uncertain; reopen and
 inspect rather than assuming success or failure.
 
 Android/legacy selective merge requires inactive transfers and disconnected remote
-sessions. It journals the original configuration stores before writing sessions,
-host keys, presets and reconnect intentions separately. A failed write rolls
-those stores back; an interrupted merge uses the same unlock-time recovery gate
-as full restore. The journal does **not** track newly staged key material or
-metadata: interruption or failure after a session write can leave orphaned keys
-or added metadata. A failure removing or syncing the journal can also leave the
-outcome uncertain. Keep the backup and inspect sessions, host keys, presets and
-keys after a failure or restart. This is not a single-file atomic transaction.
+sessions. It journals the original configuration stores and reserves every new
+SSH/TLS/public/label path before exclusive creation, including missing metadata
+backfilled for an existing key. Existing material is not overwritten or claimed
+as new. Partial writes stay owned by the journal; files are synced and the key
+and configuration directories are flushed before session publication. Recovery
+restores the original stores before removing reserved new material. Direct
+legacy helper entry points also acquire the configuration lock and use this
+journal; the service retains its exclusive-activity/quiescence gate.
+
+This is an implemented contract, **not yet compiled or runtime-validated for
+these changes**. A failure removing or syncing the journal can leave the outcome
+uncertain. Keep the backup and inspect sessions, host keys, presets and keys
+after a failure or restart. This is not a single-file atomic transaction.
+Advisory locking excludes cooperating writers, not external editors or older
+binaries that ignore the lock. Collisions detected before reservation never
+claim existing files; a collision after reservation aborts rather than retrying
+with an unconditional write. Do not run uncoordinated writers during import.
+
+When selective staging fails before any session publication attempt, cleanup
+tries every tracked new material path. Removal failures are reported alongside
+the original import error, with a count and bounded path details; missing paths
+are harmless. A successful import or a publication attempt does not trigger
+this early cleanup, since sessions may already refer to the material. The
+transaction wrapper instead invokes journal recovery after a failed import.
+The complete publication/barrier/process-death matrix remains acceptance work;
+historical results below do not validate this newly integrated reservation path.
 
 ## Evidence and limits
 

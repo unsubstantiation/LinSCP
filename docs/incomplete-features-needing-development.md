@@ -1,5 +1,9 @@
 # Incomplete features and the development they need
 
+**Post-PR #183 baseline:** [Audit and development chunks for `6077dff`](incomplete-feature-audit-6077dff.md)
+separates merged work from remaining development and starts with legacy-import
+cleanup visibility before the larger material-journaling project.
+
 **Later review:** See the [2026-12-02 baseline review and development chunks](incomplete-feature-review-2026-12-02.md)
 for current-source corrections, remaining limitations, a new S3 marker race
 candidate, and separately attributed master CI failures. The historical status

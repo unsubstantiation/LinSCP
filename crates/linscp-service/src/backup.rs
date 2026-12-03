@@ -549,7 +549,7 @@ pub(super) fn import_legacy_key_sessions_transactional(
     lock: &linscp_platform::ConfigDirectoryLock,
 ) -> Result<(usize, usize, usize), String> {
     linscp_engine::backup::prepare_selective_merge(root, vault, lock)?;
-    let result = import_offlineotp_entries(root, existing, imported, vault, selection, replace);
+    let result = import_offlineotp_entries_inner(root, existing, imported, vault, selection, replace, Some(lock));
     let failure = match result {
         Ok(counts) => match linscp_engine::backup::commit_selective_merge(root, vault, lock) {
             Ok(()) => return Ok(counts),

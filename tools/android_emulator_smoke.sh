@@ -186,9 +186,11 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
     cmp "$sessions_file" "$observed" || { echo "Interrupted $phase changed original sessions" >&2; exit 1; }
     adb exec-out run-as "$application" cat config/sessions.key > "$observed"
     cmp "$key_file" "$observed" || { echo "Interrupted $phase changed the vault key" >&2; exit 1; }
-    if [[ "$phase" == full-interruption-import ]] && adb shell run-as "$application" test -d config/keys; then
+    # This fixture starts with no vault material. Both full restore and
+    # selective merge must remove their newly reserved material on recovery.
+    if adb shell run-as "$application" test -d config/keys; then
       if adb exec-out run-as "$application" find config/keys -type f | tr -d '\r' | grep -q .; then
-        echo "Interrupted full restore left newly created keys" >&2; exit 1
+        echo "Interrupted $phase left newly created keys" >&2; exit 1
       fi
     fi
     restart_and_run reopen-vault
