@@ -49,6 +49,18 @@ implementation commitments. Conditional S3 marker publication is not a
 prefix-wide transaction. The parity ledger's mixed evidence/capability gaps
 must not be interpreted as a count of wholly absent features.
 
+## Chunk 2 runtime update
+
+[Exact runtime acceptance record](runtime-acceptance-ac42a98.md): the ac42a98
+Linux checks job completed successfully, including the focused recovery gate
+and offline Rust suites. Windows focused recovery and Rust workspace steps also
+passed; its package/native work remained unfinished. These recovery sources,
+runner and desktop gates are identical on this branch. Android producer host
+Rust suites passed, not Android device execution. Packaged GTK, signed-APK
+same-artifact/device checks and power-loss acceptance remain open. This updates
+the earlier in-progress snapshot below without promoting whole-workflow or
+full branch-artifact acceptance.
+
 ## Baseline CI snapshot
 
 At inspection these master workflows were in progress, not branch validation:
