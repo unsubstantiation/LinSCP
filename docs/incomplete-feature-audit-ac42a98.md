@@ -51,15 +51,16 @@ must not be interpreted as a count of wholly absent features.
 
 ## Chunk 2 runtime update
 
-[Exact runtime acceptance record](runtime-acceptance-ac42a98.md): the ac42a98
-Linux checks job completed successfully, including the focused recovery gate
-and offline Rust suites. Windows focused recovery and Rust workspace steps also
-passed; its package/native work remained unfinished. These recovery sources,
-runner and desktop gates are identical on this branch. Android producer host
-Rust suites passed, not Android device execution. Packaged GTK, signed-APK
-same-artifact/device checks and power-loss acceptance remain open. This updates
-the earlier in-progress snapshot below without promoting whole-workflow or
-full branch-artifact acceptance.
+[Exact runtime acceptance record](runtime-acceptance-ac42a98.md): Linux/Windows
+focused recovery gates and Rust suites passed. Packaged Linux GTK restore/rekey
+now passed, accepting the observed unnamed-text chooser correction through the
+native lifecycle step. Windows native checks and its workflow completed
+successfully. Android producer and same-artifact user-build-image acceptance
+passed, with matching APK SHA-256 recorded in user-image check annotations.
+These are ac42a98 results, not a full build of this branch's new frontend.
+The Debian package workflow was still running after native lifecycle success.
+Power-loss and new branch-artifact acceptance remain open. This supersedes the
+initial snapshot below; no broad parity/security verification is inferred.
 
 ## Baseline CI snapshot
 

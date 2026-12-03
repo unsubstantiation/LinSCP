@@ -37,20 +37,50 @@ same recovery implementation and gates present on this branch. The branch's
 new UI retry explanations were tested locally, not by those baseline workflows.
 Do not relabel master results as a full branch-artifact validation.
 
-## Pending — no success claim
+## Native/device results now completed
 
-- **Packaged Linux GTK restore/rekey:** Debian package job `144426169816` was
-  installing dependencies. The native lifecycle step had not run. The observed
-  unnamed-text selector correction still needs packaged execution acceptance.
-- **Windows packaged native smoke:** job `144426177110` was building the portable
-  Tauri application; native vault/Explorer/URL smoke steps had not run.
-- **Signed Android artifact/device:** producer job `144426170348` was building
-  the signed release APK. Verification, digest/envelope handoff, emulator checks
-  and the same-artifact user-image job were not yet accepted. The unsigned
-  check was skipped, not passed. Successful host Rust tests are not device proof.
+- **Packaged Linux GTK restore/rekey:** Debian package job `144426169816`
+  completed `Exercise native session editing, backup, restore and rekey`
+  successfully. This is runtime acceptance of the previously diagnosed unnamed
+  focused editable text selector correction through the native lifecycle step.
+  The entire package job/workflow was still in progress (CTest step) at the
+  latest query; do not infer its final package/upgrade verdict.
+- **Windows native checks:** job `144426177110` and workflow `47154913587`
+  completed successfully, including native vault placement/permissions/unlock,
+  Explorer action and URL registration steps.
+- **Signed Android artifact/device:** workflow `47154914049` completed
+  successfully. Producer `144426170348` passed release package/signature
+  verification, digest/envelope handoff and WebView/Rust IPC/WebDAV/signed-APK
+  checks. User-image job `144454987308` passed download, image installation and
+  `Exercise the signed APK on a user-build image`.
+
+[User-image job annotations](https://github.com/unsubstantiation/LinSCP/actions/runs/47154914049/job/144454987308)
+record the same SHA-256 in both `Release launch check on a user build` and
+`Release APK identity`:
+
+```text
+fe3f012d5ef0830059103fb5b00e14a709a85209bc5749fa832514508669049c
+```
+
+The annotations identify `ro.debuggable 0`, fingerprint
+`google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.036/12592187:user/release-keys`,
+and `com.fairuniversal.linscp` as not debuggable with zero matching owned TCP
+listener rows. The workflow checks the downloaded SHA-256 manifest before
+launching the APK. This is same-artifact user-image acceptance on that emulator,
+not physical-device, all-Android-version or independent security certification.
+The unsigned check was skipped, not passed.
+
+## Remaining acceptance
+
 - **Power-loss acceptance:** no machine or storage power-fault environment is
   available. Subprocess death validates restart/recovery, not persistence after
   abrupt power loss. This remains external acceptance, not another mocked test.
+- **New branch artifact:** all remote results above target `ac42a98`, not the
+  new queue retry-help frontend in `3480e31`. The unchanged native helpers and
+  recovery implementation have baseline runtime acceptance; a full build of
+  this branch has not been claimed.
+- **Debian workflow final verdict:** package job still running at inspection;
+  its native lifecycle step has passed independently of that final verdict.
 
 ## Continuation
 
@@ -64,4 +94,4 @@ permission/signing/branch guard bypass is authorized by this acceptance record.
 Local workspace still has no Cargo/rustc/native GUI tools. That limitation no
 longer means the baseline Rust changes are wholly unexecuted: the completed
 Linux/Windows steps above provide actual remote execution evidence. Conversely,
-those steps do not close the pending native/device/power-loss work.
+the results do not close power-loss or new branch-artifact acceptance.
