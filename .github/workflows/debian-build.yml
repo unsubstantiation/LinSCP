@@ -100,6 +100,7 @@ jobs:
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_rust_cross_lang_parity.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_repo_hygiene.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_test_execution.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_test_evidence_report.py
 
       - name: Exercise offline workspace unit tests
         run: |
