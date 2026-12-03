@@ -169,7 +169,16 @@ class WorkflowTriggerTests(unittest.TestCase):
             with self.subTest(workflow=filename):
                 text = (WORKFLOWS / filename).read_text(encoding='utf-8')
                 uploads = text.split('uses: actions/upload-artifact@v7')
-                self.assertEqual(len(uploads), 2, filename)
+                # Public downloads remain single raw files. Android has one
+                # additional internal ZIP envelope for cross-job extraction.
+                self.assertEqual(len(uploads), 3 if filename == 'android-build.yml' else 2, filename)
+                if filename == 'android-build.yml':
+                    envelope = uploads[2].split('\n      - ', 1)[0]
+                    self.assertIn('id: user-image-apk', envelope)
+                    self.assertIn('name: signed-apk-user-image', envelope)
+                    self.assertIn('archive: true', envelope)
+                    self.assertIn('if-no-files-found: error', envelope)
+                    self.assertIn('path: |\n            ' + artifact + '\n            ' + artifact + '.sha256', envelope)
                 # Stop at the next step or job, not at unrelated settings.
                 block = uploads[1].split('\n      - ', 1)[0]
                 self.assertIn('path: ' + artifact, block)

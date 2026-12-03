@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import zipfile
 import unittest
 from unittest.mock import patch
 import re
@@ -111,11 +112,22 @@ exit 0
         workflow = (ROOT / '.github/workflows/android-build.yml').read_text()
         job = workflow.split('  user-build:\n', 1)[1]
         self.assertIn('always() && !cancelled()', job)
-        self.assertIn("needs.build.outputs.release-artifact-id != ''", job)
-        self.assertIn('artifact-ids: ${{ needs.build.outputs.release-artifact-id }}', job)
+        self.assertIn("needs.build.outputs.user-image-artifact-id != ''", job)
+        self.assertIn('artifact-ids: ${{ needs.build.outputs.user-image-artifact-id }}', job)
         self.assertIn('python3 tools/android_emulator_ci.py user-release', job)
         self.assertIn('target: google_apis_playstore', job)
         self.assertIn('release-artifact-id: ${{ steps.release-apk.outputs.artifact-id }}', workflow)
+        self.assertIn('user-image-artifact-id: ${{ steps.user-image-apk.outputs.artifact-id }}', workflow)
+        envelope = workflow.split('      - name: Upload signed APK envelope for the user-image job', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('archive: true', envelope)
+        self.assertIn('android-artifacts/linscp-android-release.apk\n', envelope)
+        self.assertIn('android-artifacts/linscp-android-release.apk.sha256', envelope)
+        self.assertIn('if-no-files-found: error', envelope)
+        public = workflow.split('        id: release-apk', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('archive: false', public)
+        self.assertNotIn('needs.build.outputs.release-artifact-id', job)
+        self.assertLess(job.index('sha256sum --check'), job.index('python3 tools/android_emulator_ci.py user-release'))
+
         self.assertIn('id: release-apk', workflow)
         self.assertNotIn('tauri -- android build', job)
 
@@ -147,6 +159,46 @@ exit 0
                 'tools/android_emulator_ci.py smoke',
                 'tools/android_emulator_ci.py release',
                 'tools/android_emulator_ci.py user-release'])
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash') and shutil.which('sha256sum'),
+                         'requires POSIX bash and sha256sum for actual workflow shell commands')
+    def test_signed_apk_envelope_preserves_bytes_and_rejects_corruption(self):
+        workflow = (ROOT / '.github/workflows/android-build.yml').read_text()
+        digest_command = workflow.split('      - name: Record signed APK digest for user-image handoff', 1)[1].split('        run: ', 1)[1].splitlines()[0]
+        report = workflow.split('      - name: Report which artifact this run drives', 1)[1].split('        run: |\n', 1)[1].split('      - name:', 1)[0]
+        report = '\n'.join(line[10:] for line in report.splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            producer = root / 'producer'
+            producer.mkdir()
+            apk = producer / 'linscp-android-release.apk'
+            # An APK is itself a ZIP; extracting it is not downloading its bytes.
+            with zipfile.ZipFile(apk, 'w') as archive:
+                archive.writestr('AndroidManifest.xml', b'fixture, not an installable APK')
+            original = apk.read_bytes()
+            subprocess.run(['bash', '-ec', digest_command], cwd=producer, check=True)
+            envelope = root / 'envelope.zip'
+            with zipfile.ZipFile(envelope, 'w') as archive:
+                for path in producer.iterdir():
+                    archive.write(path, path.name)
+            consumer = root / 'consumer'
+            destination = consumer / 'android-artifacts'
+            destination.mkdir(parents=True)
+            # Model the downloader's single ZIP extraction, not GitHub transport.
+            with zipfile.ZipFile(envelope) as archive:
+                archive.extractall(destination)
+            self.assertEqual((destination / apk.name).read_bytes(), original)
+            result = subprocess.run(['bash', '-ec', report], cwd=consumer, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('driving the signed job', result.stdout)
+            (destination / apk.name).write_bytes(original + b'changed')
+            result = subprocess.run(['bash', '-ec', report], cwd=consumer, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('driving the signed job', result.stdout)
+            (destination / 'linscp-android-release.apk.sha256').unlink()
+            result = subprocess.run(['bash', '-ec', report], cwd=consumer, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('driving the signed job', result.stdout)
 
     def test_retry_stops_sequence_and_preserves_second_failure(self):
         calls = []

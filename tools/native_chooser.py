@@ -67,3 +67,33 @@ def focused_location_entry(candidates, focused_state):
             # AT-SPI nodes may disappear while Ctrl+L changes the subtree.
             continue
     return matches[0] if len(matches) == 1 else None
+
+
+def location_diagnostics(candidates, focused_state, limit=24):
+    """Bounded widget metadata only: never read text values or emit names.
+
+    Names are classified, not printed, because chooser names can contain paths.
+    Password editable/text interfaces are never queried.
+    """
+    result = []
+    for obj in candidates:
+        if len(result) >= limit:
+            break
+        try:
+            role = obj.getRoleName()
+            if role not in ('entry', 'text', 'autocomplete', 'combo box', 'password text'):
+                continue
+            name = (obj.name or '').strip().rstrip(':').strip()
+            label = 'location' if name == 'Location' else ('unnamed' if not name else 'other')
+            focused = obj.getState().contains(focused_state)
+            editable = 'not-queried'
+            if role != 'password text':
+                try:
+                    obj.queryEditableText()
+                    editable = 'yes'
+                except Exception:
+                    editable = 'no'
+            result.append(f'role={role}, label={label}, focused={bool(focused)}, editable={editable}')
+        except Exception:
+            result.append('stale widget')
+    return result

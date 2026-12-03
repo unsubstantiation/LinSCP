@@ -154,6 +154,7 @@ jobs:
     environment: android-release
     outputs:
       release-artifact-id: ${{ steps.release-apk.outputs.artifact-id }}
+      user-image-artifact-id: ${{ steps.user-image-apk.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
 
@@ -383,6 +384,24 @@ jobs:
           archive: false
           retention-days: 14
 
+      # The public artifact stays a raw APK. download-artifact extracts ZIPs,
+      # so cross-job transport needs an envelope, not the APK ZIP itself.
+      - name: Record signed APK digest for user-image handoff
+        working-directory: android-artifacts
+        run: sha256sum linscp-android-release.apk > linscp-android-release.apk.sha256
+
+      - name: Upload signed APK envelope for the user-image job
+        uses: actions/upload-artifact@v7
+        id: user-image-apk
+        with:
+          name: signed-apk-user-image
+          path: |
+            android-artifacts/linscp-android-release.apk
+            android-artifacts/linscp-android-release.apk.sha256
+          archive: true
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build debug APK for the WebView smoke test
         working-directory: crates/linscp-tauri
         run: python3 ../../tools/run_cargo_ci.py npm run tauri -- android build --ci --debug --apk true --aab false --target x86_64 --features native-shell
@@ -415,7 +434,7 @@ jobs:
     # Run even when a later debug/emulator smoke fails in the producer job.
     # Only a successfully uploaded, verified signed APK qualifies; never rebuild
     # here. A debuggable image cannot settle artifact-only socket attribution.
-    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/master' && needs.build.outputs.release-artifact-id != '' }}
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/master' && needs.build.outputs.user-image-artifact-id != '' }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -425,10 +444,9 @@ jobs:
       - name: Download the signed release APK
         uses: actions/download-artifact@v7
         with:
-          # `archive: false` on the upload makes the file's own name the
-          # artifact name, so this is `linscp-android-release.apk` and not a
-          # ZIP envelope to unpack.
-          artifact-ids: ${{ needs.build.outputs.release-artifact-id }}
+          # Download the dedicated ZIP envelope by exact ID. The public raw
+          # APK artifact is not a ZIP envelope and must not be extracted here.
+          artifact-ids: ${{ needs.build.outputs.user-image-artifact-id }}
           path: android-artifacts
 
       - name: Report which artifact this run drives
@@ -441,6 +459,7 @@ jobs:
             echo "::error title=Release launch check on a user build::the signed job's artifact did not download to $apk"
             exit 1
           fi
+          (cd android-artifacts && sha256sum --check linscp-android-release.apk.sha256)
           digest=$(sha256sum "$apk" | cut -d' ' -f1)
           echo "::notice title=Release launch check on a user build::driving the signed job's APK, sha256 $digest"
 

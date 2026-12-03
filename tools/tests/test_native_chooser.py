@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from native_chooser import select_existing_file, enter_verified_path, focused_location_entry
+from native_chooser import select_existing_file, enter_verified_path, focused_location_entry, location_diagnostics
 
 
 class NativeChooserTests(unittest.TestCase):
@@ -138,6 +138,33 @@ class NativeChooserTests(unittest.TestCase):
                 self.assertEqual(valid.asserted_state, 'focused')
         self.assertIsNone(focused_location_entry([Node(), Node()], 'focused'))
         self.assertIsNone(focused_location_entry([], 'focused'))
+
+    def test_location_diagnostics_are_bounded_and_do_not_disclose_values_or_names(self):
+        class Node:
+            name = '/private/backup-secret.lscpbak'
+            def __init__(self, role):
+                self.role = role
+                self.queried = False
+            def getRoleName(self):
+                return self.role
+            def getState(self):
+                return self
+            def contains(self, state):
+                return True
+            def queryEditableText(self):
+                self.queried = True
+                return self
+            def queryText(self):
+                raise AssertionError('must not read text values')
+        password, entry = Node('password text'), Node('autocomplete')
+        lines = location_diagnostics([password, entry, entry], 'focused', limit=2)
+        self.assertEqual(len(lines), 2)
+        self.assertFalse(password.queried)
+        self.assertTrue(entry.queried)
+        self.assertNotIn('backup-secret', ' '.join(lines))
+        self.assertIn('label=other', lines[1])
+        self.assertIn('role=autocomplete', lines[1])
+        self.assertEqual(location_diagnostics([entry], 'focused', limit=0), [])
 
     def test_missing_or_directory_target_never_opens_chooser(self):
         with tempfile.TemporaryDirectory() as root:

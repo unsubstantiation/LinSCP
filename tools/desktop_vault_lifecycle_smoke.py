@@ -7,7 +7,7 @@ The binary is copied into a disposable writable portable application directory.
 import os, subprocess, time, sys, tempfile, shutil
 from pathlib import Path
 import pyatspi
-from native_chooser import select_existing_file, enter_verified_path, focused_location_entry
+from native_chooser import select_existing_file, enter_verified_path, focused_location_entry, location_diagnostics
 root = Path(tempfile.mkdtemp(prefix='linscp-atspi-', dir=os.environ.get('RUNNER_TEMP'))).resolve()
 home = root / 'home'; home.mkdir(exist_ok=True)
 appdir = root / 'app'; appdir.mkdir(exist_ok=True)
@@ -140,6 +140,14 @@ try:
             # Restrict the search to this chooser and never inspect passwords.
             return focused_location_entry(nodes(chooser), pyatspi.STATE_FOCUSED)
 
+        def wait_location():
+            try:
+                return wait_for(focused_location, 'focused chooser location input')
+            except RuntimeError:
+                details = location_diagnostics(nodes(chooser), pyatspi.STATE_FOCUSED)
+                print('::notice title=Chooser input metadata::' + (' | '.join(details) or 'no input nodes observed'), flush=True)
+                raise
+
         def accept_chooser():
             button = wait_for(lambda: next((obj for obj in nodes(chooser)
                 if obj.name == 'Open' and obj.getRoleName() == 'push button'
@@ -148,7 +156,7 @@ try:
 
         enter_verified_path(value, focus_chooser=focus_chooser,
             reveal_location=lambda: subprocess.run(['xdotool', 'key', '--clearmodifiers', 'ctrl+l'], check=True),
-            wait_location=lambda: wait_for(focused_location, 'focused chooser location input'),
+            wait_location=wait_location,
             set_location=lambda obj, text: obj.queryEditableText().setTextContents(text),
             read_location=lambda obj: obj.queryText().getText(0, -1), accept=accept_chooser)
 
