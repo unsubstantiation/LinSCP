@@ -43,8 +43,9 @@ Do not relabel master results as a full branch-artifact validation.
   completed `Exercise native session editing, backup, restore and rekey`
   successfully. This is runtime acceptance of the previously diagnosed unnamed
   focused editable text selector correction through the native lifecycle step.
-  The entire package job/workflow was still in progress (CTest step) at the
-  latest query; do not infer its final package/upgrade verdict.
+  The entire package job and Debian workflow subsequently completed
+  successfully, including CTest, file-manager actions, custom-prefix installs
+  and Debian upgrade/removal checks.
 - **Windows native checks:** job `144426177110` and workflow `47154913587`
   completed successfully, including native vault placement/permissions/unlock,
   Explorer action and URL registration steps.
@@ -79,8 +80,9 @@ The unsigned check was skipped, not passed.
   new queue retry-help frontend in `3480e31`. The unchanged native helpers and
   recovery implementation have baseline runtime acceptance; a full build of
   this branch has not been claimed.
-- **Debian workflow final verdict:** package job still running at inspection;
-  its native lifecycle step has passed independently of that final verdict.
+- **Debian final verdict:** run `47154913845` and both jobs are now completed
+  successfully, with no failed or unfinished steps. This closes the previously
+  pending baseline package-workflow verdict, not new branch-artifact testing.
 
 ## Continuation
 
@@ -95,3 +97,24 @@ Local workspace still has no Cargo/rustc/native GUI tools. That limitation no
 longer means the baseline Rust changes are wholly unexecuted: the completed
 Linux/Windows steps above provide actual remote execution evidence. Conversely,
 the results do not close power-loss or new branch-artifact acceptance.
+
+## External power-loss handoff (not executed)
+
+Use only an isolated disposable VM/storage image or dedicated test device, with
+no real user vault or host-shared writable configuration. Record the exact
+binary hash, OS/filesystem, storage cache/flush configuration and fault method.
+Do not disable sync barriers to manufacture a failure or call process kill a
+power cut. A VM reset with host caches intact is not physical storage power-loss
+proof; record that limitation explicitly.
+
+For each selected fault boundary (ownership journal publication, partial material
+write, store publication, rollback material cleanup and commit/journal removal),
+record pre-fault session/material identities and expected committed/uncommitted
+outcomes. Restore the same clean fixture for each independent trial. Reboot,
+unlock through the normal application recovery path, and verify original/shared
+bytes survive uncommitted rollback, committed references remain readable, no
+published session references missing material and repeat recovery is idempotent.
+Capture any ambiguous outcome without automatically deleting the journal or
+retrying the destructive import. Acceptance requires a reviewed result for each
+boundary/environment, not simply a bootable application. Existing process-death
+fixtures guide boundary selection but cannot satisfy this external gate.

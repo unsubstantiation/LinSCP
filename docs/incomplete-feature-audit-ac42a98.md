@@ -58,7 +58,7 @@ native lifecycle step. Windows native checks and its workflow completed
 successfully. Android producer and same-artifact user-build-image acceptance
 passed, with matching APK SHA-256 recorded in user-image check annotations.
 These are ac42a98 results, not a full build of this branch's new frontend.
-The Debian package workflow was still running after native lifecycle success.
+The Debian package workflow subsequently completed successfully as well.
 Power-loss and new branch-artifact acceptance remain open. This supersedes the
 initial snapshot below; no broad parity/security verification is inferred.
 
