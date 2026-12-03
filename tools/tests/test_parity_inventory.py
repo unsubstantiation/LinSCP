@@ -601,7 +601,7 @@ class InventoryTests(unittest.TestCase):
     def test_the_queue_module_own_cases_are_cited_or_deliberately_left_out(self):
         """One crate, three suites: `service` maps to lib.rs and nothing else.
 
-        The queue worker's own module holds twenty-one cases under nineteen names
+        Originally the queue module held twenty-one cases under nineteen names
         - two names carry a `cfg(not(windows))` and a `cfg(windows)` arm each, so
         every host runs one arm of its own - and until `service-queue` existed no
         row could cite any of them: four rows described the decisions in prose and
@@ -631,6 +631,10 @@ class InventoryTests(unittest.TestCase):
         claims the rendered controls, so citing them there would say the page was
         exercised when it was not. A twentieth name has to be cited, or added to
         this list with its reason, not overlooked.
+
+        Three later retry-eligibility cases (24 attributes / 22 names total)
+        are also deliberately omitted: they check server predicate/snapshot
+        consistency, not rendered GUI controls or actual runtime acceptance.
         """
         module = (ROOT / "crates/linscp-service/src/queue.rs").read_text(encoding='utf-8')
         lines = module.split('\n')
@@ -642,9 +646,9 @@ class InventoryTests(unittest.TestCase):
                     if match:
                         declared.append(match.group(1))
                         break
-        self.assertEqual(len(declared), 21, "the module's case count changed")
+        self.assertEqual(len(declared), 24, "the module's case count changed")
         names = sorted(set(declared))
-        self.assertEqual(len(names), 19, "two names carry a Windows and a non-Windows arm each")
+        self.assertEqual(len(names), 22, "two names carry a Windows and a non-Windows arm each")
 
         inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         entries = list(inventory["capabilities"]) + list(inventory["linscp_additions"])
@@ -656,6 +660,11 @@ class InventoryTests(unittest.TestCase):
             "filter_excluded_sync_items_preserves_baseline_and_kept_parent_dirs",
             "cancellation_preserves_error_and_warns_about_partial_local_work",
             "unfinished_work_includes_queued_tasks_and_worker_cleanup",
+            # Retry API/snapshot state only, not rendered queue controls or
+            # runtime evidence. Do not cite the GUI row just to absorb names.
+            "retry_requires_failed_or_cancelled_status_and_untouched_cleanup",
+            "owned_staging_must_still_exist_and_cleanup_cannot_be_reversed",
+            "queue_snapshot_reports_the_same_lifecycle_eligibility",
         }
         self.assertEqual(sorted(left_out & cited), [], "a case is cited or left out, not both")
         self.assertEqual(names, sorted(cited | left_out),

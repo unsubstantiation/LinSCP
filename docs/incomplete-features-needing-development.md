@@ -1,5 +1,10 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #187:** [Audit and development chunks for `ca3842d`](incomplete-feature-audit-ca3842d.md)
+accounts for merged upload-refusal, store-crash and APK-handoff work. It separates
+remaining code, runtime acceptance and optional scope; chunk one addresses queue
+retry eligibility consistency. Earlier baseline updates below are historical.
+
 **Current baseline after PR #186:** [Audit and development chunks for `1627f44`](incomplete-feature-audit-1627f44.md)
 accounts for landed chooser/crash-fixture/evidence work and distinguishes remaining
 implementation from runtime acceptance and optional scope. Chunk one starts with
