@@ -229,6 +229,28 @@ persisted-state matrix nor existing historical CI runs establish these new
 behaviors. No ledger status is promoted. The CI inventory now counts 759 Rust
 test attributes; the earlier 758 count precedes this additional test.
 
+## Runtime validation handoff
+
+Implementation and recovery fixtures were committed/pushed as `193074f` on
+`arena/78e8aef8-linscp`. The workspace has neither Cargo nor rustc. Both attempted
+workflow dispatches below failed with HTTP 403, `Resource not accessible by
+integration`; neither command started a CI run. No compiled/runtime verdict is
+claimed for this implementation. An operator with Actions dispatch permission
+can run:
+
+```sh
+gh workflow run debian-build.yml --ref arena/78e8aef8-linscp
+gh workflow run windows-build.yml --ref arena/78e8aef8-linscp
+gh workflow run android-build.yml --ref arena/78e8aef8-linscp
+```
+
+The Android command is a suggested next step, not an attempted dispatch in this
+handoff. A branch dispatch uses the unsigned Android job; master-only release
+checks retain their guards. Review compiler results and the new `legacy_`,
+`material_reservation`, and `selective_` fixtures before moving to further
+capability work. Reconnect/adjust the GitHub integration's Actions permissions
+if authorized dispatch through the agent is required; Git push itself succeeded.
+
 ## Chunk 1 implementation in this branch
 
 `finish_offlineotp_import` now dispatches cleanup only on a failed import before
