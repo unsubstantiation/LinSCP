@@ -5571,6 +5571,9 @@ impl CommanderService {
                     return api_error(400, "Upload append is supported only for SFTP and FTP/FTPS sessions.");
                 }
             }
+            if resume && upload && !tab.is_local {
+                return api_error(400, GUI_UPLOAD_RESUME_UNSUPPORTED);
+            }
             if resume && (upload || tab.is_local || session.as_ref().is_none_or(|s| !matches!(s.scheme(), linscp_types::ProtocolScheme::Dav | linscp_types::ProtocolScheme::Davs | linscp_types::ProtocolScheme::Webdav | linscp_types::ProtocolScheme::Webdavs | linscp_types::ProtocolScheme::S3 | linscp_types::ProtocolScheme::Sftp | linscp_types::ProtocolScheme::Ftp | linscp_types::ProtocolScheme::Ftps | linscp_types::ProtocolScheme::Ftpes))) {
                 return api_error(400, "Verified resume is supported only for SFTP, FTP/FTPS, WebDAV, and S3 file downloads and remote-to-local moves.");
             }
@@ -12035,6 +12038,8 @@ pub(crate) const WILDCARD_SSH_HOST_KEYS_UNSUPPORTED: &str =
     "Wildcard SSH host keys are not supported.";
 pub(crate) const FILE_MASKS_UNSUPPORTED_FOR_MOVES: &str =
     "File masks are not supported for moves.";
+pub(crate) const GUI_UPLOAD_RESUME_UNSUPPORTED: &str =
+    "Upload resume is not supported in the GUI; restart as a fresh upload. Existing remote partial files are not reused or removed.";
 pub(crate) const VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS: &str =
     "Verified resume is not supported for granted folders.";
 pub(crate) const VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS: &str =
@@ -13339,6 +13344,8 @@ fn import_offlineotp_entries_inner(
         if presets_changed && !transactional {
             preset_store.save_to_dir(config_root)
                 .map_err(|error| format!("Cannot save imported transfer presets: {error}"))?;
+            #[cfg(test)]
+            legacy_import_crash_boundary("presets-published");
         }
         if !transactional && !replaced_existing_names.is_empty() {
             let mut intentions = auto_reconnect::load(config_root, secret_vault)
@@ -13348,6 +13355,8 @@ fn import_offlineotp_entries_inner(
             if intentions.len() != before {
                 auto_reconnect::save(config_root, secret_vault, &intentions)
                     .map_err(|error| format!("Cannot save reconnect intentions: {error}"))?;
+                #[cfg(test)]
+                legacy_import_crash_boundary("reconnect-published");
             }
         }
         Ok((staged_site_names.len(), skipped, ignored))
@@ -15817,8 +15826,8 @@ mod tests {
         use std::io::BufRead;
         const ENV: &str = "LINSCP_SERVICE_IMPORT_CRASH_ROOT";
         const SHARED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.key.vault";
-        const STAGES: [&str; 9] = ["reserved", "created", "written", "keys-synced",
-            "material-synced", "sessions-published", "hostkeys-published", "before-commit", "committed"];
+        const STAGES: [&str; 11] = ["reserved", "created", "written", "keys-synced",
+            "material-synced", "sessions-published", "hostkeys-published", "presets-published", "reconnect-published", "before-commit", "committed"];
         if let Ok(root) = std::env::var(ENV) {
             let root = Path::new(&root);
             let requested = std::env::var("LINSCP_SERVICE_IMPORT_CRASH_STAGE").unwrap();
@@ -15831,6 +15840,12 @@ mod tests {
             std::fs::write(source.path().join("fixture-key.pub"), b"ssh-ed25519 new-public").unwrap();
             let mut site = StoredSite::new("imported", ProtocolScheme::Sftp, "example.test");
             site.private_key = Some(key.to_string_lossy().into_owned());
+            site.preset = "imported-preset".into();
+            let mut presets = linscp_engine::presets::TransferPresetStore::default();
+            presets.add_or_update(linscp_engine::presets::TransferPreset {
+                name: "imported-preset".into(), newer_only: Some(true), ..Default::default()
+            }).unwrap();
+            presets.save_to_dir(source.path()).unwrap();
             let mut store = SessionStore::new();
             store.upsert(site);
             let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
@@ -15842,7 +15857,7 @@ mod tests {
             let existing = SessionStore::load_from_dir(root, &vault).unwrap();
             backup::import_legacy_key_sessions_transactional(root, existing,
                 offlineotp_vault::ImportedCredentialVault { entries, ignored_entries: 0 },
-                &vault, None, false, &lock).unwrap();
+                &vault, None, true, &lock).unwrap();
             panic!("service crash boundary was not reached: {stage}");
         }
         for stage in STAGES {
@@ -15852,7 +15867,19 @@ mod tests {
             vault.unlock_or_setup(root, "crash fixture password", &NativeSecretVault::new()).unwrap();
             let mut existing = SessionStore::new();
             existing.upsert(StoredSite::new("original", ProtocolScheme::Sftp, "original.test"));
+            let replaced = StoredSite::new("imported", ProtocolScheme::Sftp, "old-imported.test");
+            existing.upsert(replaced.clone());
             existing.save_to_dir(root, &vault).unwrap();
+            let mut intentions = auto_reconnect::Intentions::new();
+            intentions.insert("imported".into(), auto_reconnect::Identity::of(&replaced));
+            auto_reconnect::save(root, &vault, &intentions).unwrap();
+            let original_reconnect = std::fs::read(root.join("auto-reconnect.json")).unwrap();
+            let mut presets = linscp_engine::presets::TransferPresetStore::default();
+            presets.add_or_update(linscp_engine::presets::TransferPreset {
+                name: "original-preset".into(), ..Default::default()
+            }).unwrap();
+            presets.save_to_dir(root).unwrap();
+            let original_presets = std::fs::read(root.join("transfer-presets.ini")).unwrap();
             let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
             hostkeys.upsert("original.test", 22, "ssh-ed25519", "SHA256:original").unwrap();
             hostkeys.save_protected(&root.join("sshhostkeys"), &vault).unwrap();
@@ -15890,12 +15917,16 @@ mod tests {
             // misplaced stop hook or a fixture that never published stores.
             assert_eq!(linscp_engine::backup::restore_recovery_required(root).unwrap(),
                 stage != "committed", "pending journal at {stage}");
-            let sessions_published = matches!(stage, "sessions-published" | "hostkeys-published" | "before-commit" | "committed");
+            let sessions_published = matches!(stage, "sessions-published" | "hostkeys-published" | "presets-published" | "reconnect-published" | "before-commit" | "committed");
             assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap() != original,
                 sessions_published, "session boundary at {stage}");
-            let hostkeys_published = matches!(stage, "hostkeys-published" | "before-commit" | "committed");
+            let hostkeys_published = matches!(stage, "hostkeys-published" | "presets-published" | "reconnect-published" | "before-commit" | "committed");
             assert_eq!(std::fs::read(root.join("sshhostkeys")).unwrap() != original_hostkeys,
                 hostkeys_published, "host-key boundary at {stage}");
+            assert_eq!(std::fs::read(root.join("transfer-presets.ini")).unwrap() != original_presets,
+                matches!(stage, "presets-published" | "reconnect-published" | "before-commit" | "committed"), "preset boundary at {stage}");
+            assert_eq!(std::fs::read(root.join("auto-reconnect.json")).unwrap() != original_reconnect,
+                matches!(stage, "reconnect-published" | "before-commit" | "committed"), "reconnect boundary at {stage}");
             let new_files: Vec<_> = std::fs::read_dir(root.join("keys")).unwrap()
                 .map(|entry| entry.unwrap().path())
                 .filter(|path| path.file_name().unwrap() != std::ffi::OsStr::new(SHARED)).collect();
@@ -15918,6 +15949,11 @@ mod tests {
             assert!(store.find("original").is_some(), "{stage}");
             if stage == "committed" {
                 let imported = store.find("imported").expect("committed session must reopen");
+                assert_eq!(imported.host, "example.test");
+                assert!(auto_reconnect::load(root, &reopened).unwrap().is_empty());
+                let presets = linscp_engine::presets::TransferPresetStore::load_from_dir(root).unwrap();
+                assert!(presets.find("original-preset").is_some());
+                assert!(presets.find("imported-preset").is_some());
                 let reference = imported.private_key.as_deref().expect("imported private key reference");
                 assert!(reference.starts_with(LOCAL_VAULT_KEY_PREFIX));
                 let (public, private) = read_offlineotp_keypair(reference, root, &reopened).unwrap();
@@ -15927,7 +15963,9 @@ mod tests {
                 assert_ne!(std::fs::read(root.join("sessions.ini")).unwrap(), original);
                 assert!(std::fs::read_dir(root.join("keys")).unwrap().count() > 1);
             } else {
-                assert!(store.find("imported").is_none(), "{stage}");
+                assert_eq!(store.find("imported").unwrap().host, "old-imported.test", "{stage}");
+                assert_eq!(std::fs::read(root.join("transfer-presets.ini")).unwrap(), original_presets, "{stage}");
+                assert_eq!(std::fs::read(root.join("auto-reconnect.json")).unwrap(), original_reconnect, "{stage}");
                 assert_eq!(std::fs::read(root.join("sshhostkeys")).unwrap(), original_hostkeys, "{stage}");
                 assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap(), original, "{stage}");
                 assert_eq!(std::fs::read_dir(root.join("keys")).unwrap().count(), 1, "{stage}");
@@ -25849,6 +25887,8 @@ mod tests {
         let svc = CommanderService::new(tmp.path().join("cfg"), Arc::new(NativeLocalFs::new()));
         unlock_for_test(&svc);
         let session = Arc::new(MockSession::new());
+        let partial = linscp_engine::transfer::remote_stage_path("/source.txt", None).unwrap();
+        session.add_file(&partial, b"unowned remote partial");
         let tab = insert_remote_tab(&svc, session.clone(), &local.to_string_lossy());
         for scheme in [ProtocolScheme::Dav, ProtocolScheme::Davs, ProtocolScheme::Webdav,
             ProtocolScheme::Webdavs, ProtocolScheme::S3, ProtocolScheme::Sftp,
@@ -25867,11 +25907,13 @@ mod tests {
                             "overwrite": "overwrite"}),
                     }).await;
                     assert_eq!(reply.status, 400, "{scheme:?}/{operation}/{destination_exists}: {}", reply.payload);
-                    assert!(reply.payload["error"].as_str().unwrap_or("").contains("Verified resume is supported only"), "{}", reply.payload);
+                    assert_eq!(reply.payload["error"], GUI_UPLOAD_RESUME_UNSUPPORTED);
                     assert!(svc.queue.snapshot().0.is_empty());
                     assert_eq!(std::fs::read(&source).unwrap(), b"unchanged source");
                     let expected = if destination_exists { Some(b"existing destination".to_vec()) } else { None };
                     assert_eq!(session.bytes_of("/source.txt"), expected);
+                    assert_eq!(session.bytes_of(&partial).unwrap(), b"unowned remote partial",
+                        "resume refusal must not adopt or remove another writer's partial");
                 }
             }
         }

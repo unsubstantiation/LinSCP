@@ -1,5 +1,10 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #186:** [Audit and development chunks for `1627f44`](incomplete-feature-audit-1627f44.md)
+accounts for landed chooser/crash-fixture/evidence work and distinguishes remaining
+implementation from runtime acceptance and optional scope. Chunk one starts with
+a precise GUI upload-resume refusal; earlier branch updates below are historical.
+
 **Current baseline after PR #185:** [Audit and development chunks for `4caeb73`](incomplete-feature-audit-4caeb73.md)
 accounts for merged contracts/tooling and separates remaining implementation,
 product decisions and runtime acceptance. It starts the named-case citation
