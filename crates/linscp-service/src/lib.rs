@@ -15886,6 +15886,31 @@ mod tests {
             let reopened = linscp_platform::password_vault::PasswordSecretVault::new();
             reopened.unlock_or_setup(root, "crash fixture password", &NativeSecretVault::new()).unwrap();
             let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root).unwrap();
+            // Check the persisted boundary before recovery can conceal a
+            // misplaced stop hook or a fixture that never published stores.
+            assert_eq!(linscp_engine::backup::restore_recovery_required(root).unwrap(),
+                stage != "committed", "pending journal at {stage}");
+            let sessions_published = matches!(stage, "sessions-published" | "hostkeys-published" | "before-commit" | "committed");
+            assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap() != original,
+                sessions_published, "session boundary at {stage}");
+            let hostkeys_published = matches!(stage, "hostkeys-published" | "before-commit" | "committed");
+            assert_eq!(std::fs::read(root.join("sshhostkeys")).unwrap() != original_hostkeys,
+                hostkeys_published, "host-key boundary at {stage}");
+            let new_files: Vec<_> = std::fs::read_dir(root.join("keys")).unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.file_name().unwrap() != std::ffi::OsStr::new(SHARED)).collect();
+            match stage {
+                "reserved" => assert!(new_files.is_empty()),
+                "created" => {
+                    assert_eq!(new_files.len(), 1);
+                    assert_eq!(std::fs::metadata(&new_files[0]).unwrap().len(), 0);
+                },
+                "written" => {
+                    assert_eq!(new_files.len(), 1);
+                    assert!(std::fs::metadata(&new_files[0]).unwrap().len() > 0);
+                },
+                _ => assert_eq!(new_files.len(), 3, "all SSH material published at {stage}"),
+            }
             let recovered = linscp_engine::backup::recover_interrupted_restore(root, &reopened, &lock).unwrap();
             assert_eq!(recovered, stage != "committed", "{stage}");
             assert_eq!(std::fs::read(root.join("keys").join(SHARED)).unwrap(), shared, "{stage}");

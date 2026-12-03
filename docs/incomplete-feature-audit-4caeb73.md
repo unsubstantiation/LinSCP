@@ -189,3 +189,18 @@ This supersedes the eight-boundary count above. Preset/reconnect publication,
 per-file repetition, TLS-specific process termination and power-loss coverage
 remain separate gaps. Static gates pass; all new Rust assertions still require
 compiler/runtime validation.
+
+#### Verify the pre-recovery crash state
+
+The process-death fixture now checks persisted state **before** invoking
+recovery, so an incorrectly placed pause cannot be hidden by successful rollback.
+It requires a pending journal at every pre-commit stop and none after commit;
+sessions and host-key bytes must change only at their named publication stops.
+Reservation must leave no new material, creation exactly one empty file, writing
+one non-empty file, and later barriers the complete three-file SSH material set.
+The original post-recovery and decryptability assertions remain. This reduces
+fixture false-positive risk but remains source-only until Rust execution.
+
+For this Rust-assertion-only follow-up, parity/report, CI inventory, hygiene and
+whitespace gates pass. The prior 336-test Python result is not a Rust verdict;
+the full Python suite was not rerun for this follow-up. PR #186 stays draft.
