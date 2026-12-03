@@ -26,3 +26,44 @@ def select_existing_file(path, *, open_chooser, enter_path, wait_closed, dismiss
                    'retrying open, absolute path entry and acceptance once')
             dismiss()
     raise ValueError('attempts must be positive')
+
+
+def enter_verified_path(path, *, focus_chooser, reveal_location, wait_location,
+                        set_location, read_location, accept):
+    """Enter a filename only after observing the focused location widget.
+
+    Callbacks keep AT-SPI out of unit tests. wait_location must be bounded and
+    scoped to the chooser, and return its focused editable location widget.
+    Acceptance is forbidden if entry failed or the value differs.
+    """
+    focus_chooser()
+    reveal_location()
+    entry = wait_location()
+    if entry is None:
+        raise RuntimeError('chooser location widget was not found')
+    if not set_location(entry, path):
+        raise RuntimeError('chooser location widget refused path entry')
+    if read_location(entry) != path:
+        raise RuntimeError('chooser location widget did not retain the requested path')
+    accept()
+
+
+def focused_location_entry(candidates, focused_state):
+    """Find one focused editable GTK Location node in a chooser subtree.
+
+    The caller supplies only showing descendants of the intended chooser.
+    Missing, stale or ambiguous candidates must not authorize path entry.
+    Do not query editable/text interfaces on unrelated or password fields.
+    """
+    matches = []
+    for obj in candidates:
+        try:
+            if (obj.getRoleName() in ('entry', 'text')
+                    and (obj.name or '').strip().rstrip(':').strip() == 'Location'
+                    and obj.getState().contains(focused_state)):
+                obj.queryEditableText()
+                matches.append(obj)
+        except Exception:
+            # AT-SPI nodes may disappear while Ctrl+L changes the subtree.
+            continue
+    return matches[0] if len(matches) == 1 else None

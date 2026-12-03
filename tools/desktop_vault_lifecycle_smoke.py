@@ -7,7 +7,7 @@ The binary is copied into a disposable writable portable application directory.
 import os, subprocess, time, sys, tempfile, shutil
 from pathlib import Path
 import pyatspi
-from native_chooser import select_existing_file
+from native_chooser import select_existing_file, enter_verified_path, focused_location_entry
 root = Path(tempfile.mkdtemp(prefix='linscp-atspi-', dir=os.environ.get('RUNNER_TEMP'))).resolve()
 home = root / 'home'; home.mkdir(exist_ok=True)
 appdir = root / 'app'; appdir.mkdir(exist_ok=True)
@@ -124,9 +124,33 @@ try:
         wait_for(lambda: find('Select File', 'file chooser'), 'file chooser open')
 
     def enter_restore_path(value):
-        subprocess.run(['xdotool', 'key', 'ctrl+l'], check=True)
-        subprocess.run(['xdotool', 'type', '--clearmodifiers', value], check=True)
-        subprocess.run(['xdotool', 'key', 'Return'], check=True)
+        chooser = wait_for(lambda: find('Select File', 'file chooser'), 'restore chooser')
+
+        def focus_chooser():
+            # Do not send Ctrl+L to whichever window happens to be active.
+            result = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Select File$'],
+                                    check=True, capture_output=True, text=True)
+            windows = result.stdout.splitlines()
+            if len(windows) != 1:
+                raise RuntimeError('restore chooser window is missing or ambiguous')
+            subprocess.run(['xdotool', 'windowactivate', '--sync', windows[0]], check=True)
+
+        def focused_location():
+            # Ctrl+L creates/focuses the GTK location entry asynchronously.
+            # Restrict the search to this chooser and never inspect passwords.
+            return focused_location_entry(nodes(chooser), pyatspi.STATE_FOCUSED)
+
+        def accept_chooser():
+            button = wait_for(lambda: next((obj for obj in nodes(chooser)
+                if obj.name == 'Open' and obj.getRoleName() == 'push button'
+                and obj.getState().contains(pyatspi.STATE_SENSITIVE)), None), 'chooser Open button')
+            act(button)
+
+        enter_verified_path(value, focus_chooser=focus_chooser,
+            reveal_location=lambda: subprocess.run(['xdotool', 'key', '--clearmodifiers', 'ctrl+l'], check=True),
+            wait_location=lambda: wait_for(focused_location, 'focused chooser location input'),
+            set_location=lambda obj, text: obj.queryEditableText().setTextContents(text),
+            read_location=lambda obj: obj.queryText().getText(0, -1), accept=accept_chooser)
 
     def dismiss_restore_chooser():
         # Cancel the entire chooser, not just a nested GTK error dialogue.
