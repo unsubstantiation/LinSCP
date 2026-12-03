@@ -49,17 +49,22 @@ def enter_verified_path(path, *, focus_chooser, reveal_location, wait_location,
 
 
 def focused_location_entry(candidates, focused_state):
-    """Find one focused editable GTK Location node in a chooser subtree.
+    """Find one focused editable GTK location node after chooser Ctrl+L.
 
     The caller supplies only showing descendants of the intended chooser.
-    Missing, stale or ambiguous candidates must not authorize path entry.
-    Do not query editable/text interfaces on unrelated or password fields.
+    GTK can expose the revealed location input as an unnamed text node rather
+    than a named Location entry. Accept that observed shape only with the same
+    focus/editability/uniqueness constraints. Never accept an unnamed entry,
+    password field, named search input or ambiguous candidates.
     """
     matches = []
     for obj in candidates:
         try:
-            if (obj.getRoleName() in ('entry', 'text')
-                    and (obj.name or '').strip().rstrip(':').strip() == 'Location'
+            role = obj.getRoleName()
+            raw_name = (obj.name or '').strip()
+            name = raw_name.rstrip(':').strip()
+            if (role in ('entry', 'text')
+                    and (name == 'Location' or (role == 'text' and not raw_name))
                     and obj.getState().contains(focused_state)):
                 obj.queryEditableText()
                 matches.append(obj)
@@ -97,3 +102,29 @@ def location_diagnostics(candidates, focused_state, limit=24):
         except Exception:
             result.append('stale widget')
     return result
+
+
+def wait_for_location(find_location, *, diagnostics, report, timeout=45,
+                      interval=0.2, clock=None, sleep=None):
+    """Bounded location wait with metadata-only diagnostics on failure.
+
+    Do not route this timeout through a generic desktop dump: accessible names
+    and text elsewhere in the tree may contain paths or credentials. The caller
+    supplies a chooser-scoped, value-free diagnostics callback.
+    """
+    import time
+    if timeout <= 0 or interval <= 0:
+        raise ValueError('location wait timeout and interval must be positive')
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
+    deadline = clock() + timeout
+    while True:
+        entry = find_location()
+        if entry is not None:
+            return entry
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        sleep(min(interval, remaining))
+    report(diagnostics())
+    raise RuntimeError('timeout: focused chooser location input')

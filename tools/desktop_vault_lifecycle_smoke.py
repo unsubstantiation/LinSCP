@@ -7,7 +7,7 @@ The binary is copied into a disposable writable portable application directory.
 import os, subprocess, time, sys, tempfile, shutil
 from pathlib import Path
 import pyatspi
-from native_chooser import select_existing_file, enter_verified_path, focused_location_entry, location_diagnostics
+from native_chooser import select_existing_file, enter_verified_path, focused_location_entry, location_diagnostics, wait_for_location
 root = Path(tempfile.mkdtemp(prefix='linscp-atspi-', dir=os.environ.get('RUNNER_TEMP'))).resolve()
 home = root / 'home'; home.mkdir(exist_ok=True)
 appdir = root / 'app'; appdir.mkdir(exist_ok=True)
@@ -141,12 +141,10 @@ try:
             return focused_location_entry(nodes(chooser), pyatspi.STATE_FOCUSED)
 
         def wait_location():
-            try:
-                return wait_for(focused_location, 'focused chooser location input')
-            except RuntimeError:
-                details = location_diagnostics(nodes(chooser), pyatspi.STATE_FOCUSED)
-                print('::notice title=Chooser input metadata::' + (' | '.join(details) or 'no input nodes observed'), flush=True)
-                raise
+            return wait_for_location(focused_location,
+                diagnostics=lambda: location_diagnostics(nodes(chooser), pyatspi.STATE_FOCUSED),
+                report=lambda details: print('::notice title=Chooser input metadata::'
+                    + (' | '.join(details) or 'no input nodes observed'), flush=True))
 
         def accept_chooser():
             button = wait_for(lambda: next((obj for obj in nodes(chooser)

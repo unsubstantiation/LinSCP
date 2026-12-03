@@ -559,21 +559,39 @@ pub struct QueuedTransferTask {
 
 // Eligibility is a current-state hint, not permission to skip execution-time
 // source/destination checks. Missing or unreadable owned staging is not reusable.
+fn transfer_retry_blocked_reason(status: &str, cleanup_started: bool, staging: Option<&Path>) -> Option<&'static str> {
+    if !matches!(status, "failed" | "cancelled") {
+        Some("task_not_failed_or_cancelled")
+    } else if cleanup_started {
+        Some("cleanup_started")
+    } else if staging.is_some_and(|path| !path.exists()) {
+        Some("staging_unavailable")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
 fn transfer_retryable(status: &str, cleanup_started: bool, staging: Option<&Path>) -> bool {
-    matches!(status, "failed" | "cancelled") && !cleanup_started
-        && staging.is_none_or(Path::exists)
+    transfer_retry_blocked_reason(status, cleanup_started, staging).is_none()
 }
 
 impl QueuedTransferTask {
     fn is_retryable(&self) -> bool {
+        self.retry_blocked_reason().is_none()
+    }
+
+    fn retry_blocked_reason(&self) -> Option<&'static str> {
         let staging = match &self.job {
             QueueJob::RemoteUpload { cleanup_path: Some(path), .. } => Some(path.as_path()),
             _ => None,
         };
-        transfer_retryable(&self.status, self.cleanup_started, staging)
+        transfer_retry_blocked_reason(&self.status, self.cleanup_started, staging)
     }
 
     pub fn as_json(&self) -> Value {
+        // Compute once: do not probe owned staging twice per snapshot.
+        let retry_blocked_reason = self.retry_blocked_reason();
         let progress = if self.status == "completed" {
             100.0
         } else if self.bytes_total > 0 {
@@ -615,7 +633,8 @@ impl QueuedTransferTask {
             "speed_bps": self.speed_bps,
             "error": self.error,
             "cleanup_error": self.cleanup_error,
-            "retryable": self.is_retryable(),
+            "retryable": retry_blocked_reason.is_none(),
+            "retry_blocked_reason": retry_blocked_reason,
         })
     }
 
@@ -2927,6 +2946,10 @@ mod retry_eligibility_tests {
             for cleanup in [false, true] {
                 assert_eq!(transfer_retryable(status, cleanup, None),
                     matches!(status, "failed" | "cancelled") && !cleanup, "{status}/{cleanup}");
+                let expected = if !matches!(status, "failed" | "cancelled") {
+                    Some("task_not_failed_or_cancelled")
+                } else if cleanup { Some("cleanup_started") } else { None };
+                assert_eq!(transfer_retry_blocked_reason(status, cleanup, None), expected);
             }
         }
     }
@@ -2936,6 +2959,8 @@ mod retry_eligibility_tests {
         let temp = tempfile::tempdir().unwrap();
         let stage = temp.path().join("stage");
         assert!(!transfer_retryable("failed", false, Some(&stage)));
+        assert_eq!(transfer_retry_blocked_reason("failed", false, Some(&stage)), Some("staging_unavailable"));
+        assert_eq!(transfer_retry_blocked_reason("failed", true, Some(&stage)), Some("cleanup_started"));
         std::fs::write(&stage, b"staged bytes").unwrap();
         assert!(transfer_retryable("failed", false, Some(&stage)));
         assert!(transfer_retryable("cancelled", false, Some(&stage)));
@@ -2958,9 +2983,16 @@ mod retry_eligibility_tests {
         for status in ["queued", "running", "completed", "failed", "cancelled"] {
             task.status = status.into();
             assert_eq!(task.as_json()["retryable"], matches!(status, "failed" | "cancelled"));
+            let row = task.as_json();
+            if matches!(status, "failed" | "cancelled") {
+                assert!(row["retry_blocked_reason"].is_null());
+            } else {
+                assert_eq!(row["retry_blocked_reason"], "task_not_failed_or_cancelled");
+            }
         }
         task.cleanup_started = true;
         assert_eq!(task.as_json()["retryable"], false);
+        assert_eq!(task.as_json()["retry_blocked_reason"], "cleanup_started");
     }
 }
 

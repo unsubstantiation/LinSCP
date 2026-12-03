@@ -44,6 +44,16 @@ jobs:
         shell: bash
         run: python ../tools/run_cargo_ci.py npm test
 
+      - name: Exercise selective recovery process-death boundaries
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen -- --exact --nocapture
+          python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently -- --exact --nocapture
+          python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_import_process_death_recovers_service_publication_boundaries -- --exact --nocapture
+          python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback -- --exact --nocapture
+
       - name: Run the Rust workspace unit tests
         shell: bash
         run: python tools/run_cargo_ci.py cargo test --workspace

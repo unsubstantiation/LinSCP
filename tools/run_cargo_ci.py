@@ -10,8 +10,16 @@ ANSI_RE = re.compile(r'\x1b\[[0-9;]*m')
 
 def main():
     cmd = sys.argv[1:]
+    require_one_test = bool(cmd and cmd[0] == '--require-one-test')
+    if require_one_test:
+        cmd = cmd[1:]
     if not cmd:
-        print('Usage: run_cargo_ci.py <command> [args...]', file=sys.stderr)
+        print('Usage: run_cargo_ci.py [--require-one-test] <command> [args...]', file=sys.stderr)
+        return 2
+    if require_one_test and not (cmd[:2] == ['cargo', 'test']
+            and '--lib' in cmd and '--' in cmd
+            and '--exact' in cmd[cmd.index('--') + 1:]):
+        print('--require-one-test needs cargo test --lib with an exact test filter', file=sys.stderr)
         return 2
     env = dict(os.environ)
     env['CARGO_TERM_COLOR'] = 'never'
@@ -24,7 +32,16 @@ def main():
     if proc.stderr:
         sys.stdout.write(proc.stderr)
         sys.stderr.flush()
-    if proc.returncode != 0:
+    result = proc.returncode
+    if require_one_test and result == 0:
+        # A mistyped filter is success to Cargo, but not to a focused CI gate.
+        # Fail closed on missing/changed summary formats as well as zero tests.
+        summaries = re.findall(r'^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;',
+            ANSI_RE.sub('', proc.stdout or ''), re.MULTILINE)
+        if summaries != [('1', '0', '0')]:
+            print('::error title=Focused Rust test::Expected exactly one passed test and no ignored tests')
+            result = 1
+    if result != 0:
         combined = ANSI_RE.sub('', ((proc.stdout or '') + '\n' + (proc.stderr or '')).strip())
         chunk_size = 3800
         tail = combined[-(chunk_size * 9):]
@@ -37,7 +54,7 @@ def main():
                 .replace('\n', '%0A')
             )
             print(f'::error title={label} ({idx}/{len(chunks)})::{escaped}')
-    return proc.returncode
+    return result
 
 
 if __name__ == '__main__':

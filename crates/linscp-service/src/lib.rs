@@ -13754,11 +13754,18 @@ fn publish_import_material(
 #[cfg(test)]
 std::thread_local! {
     static LEGACY_IMPORT_CRASH_STOP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    static LEGACY_IMPORT_CRASH_SKIP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 fn legacy_import_crash_boundary(boundary: &str) {
     if LEGACY_IMPORT_CRASH_STOP.with(|stop| stop.get() == Some(boundary)) {
+        let skip = LEGACY_IMPORT_CRASH_SKIP.with(|remaining| {
+            let count = remaining.get();
+            if count > 0 { remaining.set(count - 1); }
+            count > 0
+        });
+        if skip { return; }
         use std::io::Write as _;
         println!("LINSCP_SERVICE_IMPORT_READY");
         std::io::stdout().flush().unwrap();
@@ -15760,26 +15767,102 @@ mod tests {
 
     #[test]
     fn legacy_staged_existing_key_metadata_is_tracked_for_rollback() {
-        let root = tempfile::tempdir().unwrap();
-        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
-        vault.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
-        let dir = root.path().join("keys");
-        std::fs::create_dir(&dir).unwrap();
-        let id = "1234567890abcdef1234567890abcdef";
-        let private = dir.join(format!("{id}.key.vault"));
-        let encrypted = vault.seal_local_blob(b"private fixture").unwrap();
-        std::fs::write(&private, &encrypted).unwrap();
-        let key = SshKeyRecord { label: "imported".into(), public_key: "ssh-ed25519 public".into(), private_key: "private fixture".into(), host: String::new(), port: 0, username: String::new(), password: String::new() };
-        let mut created = Vec::new();
-        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
-        linscp_engine::backup::prepare_selective_merge(root.path(), &vault, &lock).unwrap();
-        stage_offlineotp_key(root.path(), &key, &vault, &mut created, Some(&lock)).unwrap();
-        assert_eq!(created.len(), 2);
-        assert!(linscp_engine::backup::recover_interrupted_restore(root.path(), &vault, &lock).unwrap());
-        assert!(created.iter().all(|path| !path.exists()));
-        assert_eq!(std::fs::read(private).unwrap(), encrypted);
-        assert!(!dir.join(format!("{id}.label")).exists());
-        assert!(!dir.join(format!("{id}.pub")).exists());
+        use std::io::{BufRead, Write};
+        const ENV: &str = "LINSCP_BACKFILL_CRASH_ROOT";
+        const ID: &str = "1234567890abcdef1234567890abcdef";
+        if let Ok(root) = std::env::var(ENV) {
+            let root = Path::new(&root);
+            let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+            vault.unlock_or_setup(root, "test passphrase", &NativeSecretVault::new()).unwrap();
+            let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root).unwrap();
+            linscp_engine::backup::prepare_selective_merge(root, &vault, &lock).unwrap();
+            let stage = std::env::var("LINSCP_BACKFILL_CRASH_STAGE").unwrap();
+            let boundary = match stage.as_str() {
+                "reserved" => "reserved",
+                "created-first" | "created-second" => "created",
+                "written-first" | "written-second" => "written",
+                "keys-synced" => "keys-synced",
+                "material-synced" | "committed" => "material-synced",
+                _ => panic!("unknown backfill stage"),
+            };
+            if stage != "committed" {
+                LEGACY_IMPORT_CRASH_STOP.with(|stop| stop.set(Some(boundary)));
+                LEGACY_IMPORT_CRASH_SKIP.with(|remaining| remaining.set(usize::from(stage.ends_with("second"))));
+            }
+            let key = SshKeyRecord { label: "imported".into(), public_key: "ssh-ed25519 public".into(),
+                private_key: "private fixture".into(), host: String::new(), port: 0,
+                username: String::new(), password: String::new() };
+            let mut created = Vec::new();
+            let (private, public) = stage_offlineotp_key(root, &key, &vault, &mut created, Some(&lock)).unwrap();
+            assert_eq!(private.unwrap(), format!("{LOCAL_VAULT_KEY_PREFIX}{ID}"));
+            assert_eq!(public.unwrap(), format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{ID}"));
+            assert_eq!(created.len(), 2);
+            assert_eq!(stage, "committed", "backfill crash boundary not reached");
+            linscp_engine::backup::commit_selective_merge(root, &vault, &lock).unwrap();
+            println!("LINSCP_SERVICE_IMPORT_READY");
+            std::io::stdout().flush().unwrap();
+            loop { std::thread::park(); }
+        }
+        for stage in ["reserved", "created-first", "written-first", "created-second",
+            "written-second", "keys-synced", "material-synced", "committed"] {
+            let root = tempfile::tempdir().unwrap();
+            let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+            vault.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+            let dir = root.path().join("keys");
+            std::fs::create_dir(&dir).unwrap();
+            let private = dir.join(format!("{ID}.key.vault"));
+            let public = dir.join(format!("{ID}.pub"));
+            let label = dir.join(format!("{ID}.label"));
+            let encrypted = vault.seal_local_blob(b"private fixture").unwrap();
+            std::fs::write(&private, &encrypted).unwrap();
+            let original = b"unchanged sessions";
+            std::fs::write(root.path().join("sessions.ini"), original).unwrap();
+            drop(vault);
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback", "--nocapture"])
+                .env(ENV, root.path()).env("LINSCP_BACKFILL_CRASH_STAGE", stage)
+                .stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (send, receive) = std::sync::mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines() {
+                    match line {
+                        Ok(line) if line.contains("LINSCP_SERVICE_IMPORT_READY") => { let _ = send.send(true); return; },
+                        Ok(_) => {},
+                        Err(_) => break,
+                    }
+                }
+                let _ = send.send(false);
+            });
+            let ready = receive.recv_timeout(std::time::Duration::from_secs(90)).unwrap_or(false);
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            reader.join().unwrap();
+            assert!(ready, "backfill child failed at {stage}: {status}");
+            let count = match stage { "reserved" => 1, "created-first" | "written-first" => 2, _ => 3 };
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), count, "{stage}");
+            if stage.starts_with("created") {
+                let empty = if stage.ends_with("first") { &public } else { &label };
+                assert_eq!(std::fs::metadata(empty).unwrap().len(), 0, "{stage}");
+            }
+            let reopened = linscp_platform::password_vault::PasswordSecretVault::new();
+            reopened.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+            let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+            assert_eq!(linscp_engine::backup::recover_interrupted_restore(root.path(), &reopened, &lock).unwrap(), stage != "committed");
+            assert_eq!(std::fs::read(&private).unwrap(), encrypted, "{stage}");
+            assert_eq!(std::fs::read(root.path().join("sessions.ini")).unwrap(), original);
+            if stage == "committed" {
+                let (public_bytes, private_bytes) = read_offlineotp_keypair(&format!("{LOCAL_VAULT_KEY_PREFIX}{ID}"), root.path(), &reopened).unwrap();
+                assert_eq!(public_bytes, "ssh-ed25519 public");
+                assert_eq!(private_bytes, "private fixture");
+                assert_eq!(std::fs::read(&label).unwrap(), b"imported");
+            } else {
+                assert!(!public.exists());
+                assert!(!label.exists());
+                assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+            }
+            assert!(!linscp_engine::backup::recover_interrupted_restore(root.path(), &reopened, &lock).unwrap());
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "android", windows))]
@@ -15825,7 +15908,15 @@ mod tests {
     fn legacy_import_process_death_recovers_service_publication_boundaries() {
         use std::io::BufRead;
         const ENV: &str = "LINSCP_SERVICE_IMPORT_CRASH_ROOT";
+        const SHARED_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const SHARED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.key.vault";
+        const SHARED_PUBLIC: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pub";
+        const SHARED_LABEL: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.label";
+        const TLS: [(&str, &str); 3] = [
+            ("ca_certificate_file", "CA fixture"),
+            ("tls_certificate_file", "client certificate fixture"),
+            ("tls_certificate_key_file", "client private key fixture"),
+        ];
         const STAGES: [&str; 11] = ["reserved", "created", "written", "keys-synced",
             "material-synced", "sessions-published", "hostkeys-published", "presets-published", "reconnect-published", "before-commit", "committed"];
         if let Ok(root) = std::env::var(ENV) {
@@ -15834,7 +15925,9 @@ mod tests {
             let stage = STAGES.into_iter().find(|stage| *stage == requested.as_str()).unwrap();
             let vault = linscp_platform::password_vault::PasswordSecretVault::new();
             vault.unlock_or_setup(root, "crash fixture password", &NativeSecretVault::new()).unwrap();
-            let source = tempfile::tempdir().unwrap();
+            // Keep child-owned plaintext under the parent fixture root so a
+            // forced kill cannot leak its temporary source directory.
+            let source = tempfile::tempdir_in(root).unwrap();
             let key = source.path().join("fixture-key");
             std::fs::write(&key, b"new private fixture").unwrap();
             std::fs::write(source.path().join("fixture-key.pub"), b"ssh-ed25519 new-public").unwrap();
@@ -15848,25 +15941,47 @@ mod tests {
             presets.save_to_dir(source.path()).unwrap();
             let mut store = SessionStore::new();
             store.upsert(site);
+            let mut tls_site = StoredSite::new("tls-imported", ProtocolScheme::Ftps, "tls.example.test");
+            for (field, bytes) in TLS {
+                let path = source.path().join(field);
+                std::fs::write(&path, bytes.as_bytes()).unwrap();
+                tls_site.extra_fields.insert(field.into(), path.to_string_lossy().into_owned());
+            }
+            store.upsert(tls_site);
             let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
             hostkeys.upsert("example.test", 22, "ssh-ed25519", "SHA256:imported").unwrap();
             hostkeys.save_protected(&source.path().join("sshhostkeys"), &vault).unwrap();
             let entries = offlineotp_entries_from_sessions(&store, source.path(), &vault, None, false).unwrap();
             let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root).unwrap();
             LEGACY_IMPORT_CRASH_STOP.with(|stop| stop.set(Some(stage)));
+            let skip: usize = std::env::var("LINSCP_SERVICE_IMPORT_CRASH_SKIP").unwrap().parse().unwrap();
+            LEGACY_IMPORT_CRASH_SKIP.with(|remaining| remaining.set(skip));
             let existing = SessionStore::load_from_dir(root, &vault).unwrap();
             backup::import_legacy_key_sessions_transactional(root, existing,
                 offlineotp_vault::ImportedCredentialVault { entries, ignored_entries: 0 },
                 &vault, None, true, &lock).unwrap();
             panic!("service crash boundary was not reached: {stage}");
         }
-        for stage in STAGES {
+        let mut cases: Vec<(&str, usize)> = STAGES.into_iter().map(|stage| (stage, 0)).collect();
+        // Three SSH files share a reservation/sync batch; each TLS file has
+        // its own batch. Exercise every file create/write and every batch.
+        for stage in ["created", "written"] {
+            cases.extend((1..6).map(|skip| (stage, skip)));
+        }
+        for stage in ["reserved", "keys-synced", "material-synced"] {
+            cases.extend((1..4).map(|skip| (stage, skip)));
+        }
+        for (stage, skip) in cases {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path();
             let vault = linscp_platform::password_vault::PasswordSecretVault::new();
             vault.unlock_or_setup(root, "crash fixture password", &NativeSecretVault::new()).unwrap();
             let mut existing = SessionStore::new();
-            existing.upsert(StoredSite::new("original", ProtocolScheme::Sftp, "original.test"));
+            let mut original_site = StoredSite::new("original", ProtocolScheme::Sftp, "original.test");
+            original_site.private_key = Some(format!("{LOCAL_VAULT_KEY_PREFIX}{SHARED_ID}"));
+            original_site.extra_fields.insert("linscp_public_key_file".into(),
+                format!("{LOCAL_VAULT_PUBLIC_KEY_PREFIX}{SHARED_ID}"));
+            existing.upsert(original_site);
             let replaced = StoredSite::new("imported", ProtocolScheme::Sftp, "old-imported.test");
             existing.upsert(replaced.clone());
             existing.save_to_dir(root, &vault).unwrap();
@@ -15888,10 +16003,15 @@ mod tests {
             std::fs::create_dir(root.join("keys")).unwrap();
             let shared = vault.seal_local_blob(b"unrelated shared material").unwrap();
             std::fs::write(root.join("keys").join(SHARED), &shared).unwrap();
+            let shared_public = b"ssh-ed25519 shared-public";
+            let shared_label = b"Shared original key";
+            std::fs::write(root.join("keys").join(SHARED_PUBLIC), shared_public).unwrap();
+            std::fs::write(root.join("keys").join(SHARED_LABEL), shared_label).unwrap();
             drop(vault);
             let mut child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::legacy_import_process_death_recovers_service_publication_boundaries", "--nocapture"])
                 .env(ENV, root).env("LINSCP_SERVICE_IMPORT_CRASH_STAGE", stage)
+                .env("LINSCP_SERVICE_IMPORT_CRASH_SKIP", skip.to_string())
                 .stdout(std::process::Stdio::piped()).spawn().unwrap();
             let stdout = child.stdout.take().unwrap();
             let (send, receive) = std::sync::mpsc::channel();
@@ -15909,7 +16029,7 @@ mod tests {
             let _ = child.kill();
             let status = child.wait().unwrap();
             reader.join().unwrap();
-            assert!(ready, "service child failed at {stage}: {status}");
+            assert!(ready, "service child failed at {stage}, skip={skip}: {status}");
             let reopened = linscp_platform::password_vault::PasswordSecretVault::new();
             reopened.unlock_or_setup(root, "crash fixture password", &NativeSecretVault::new()).unwrap();
             let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root).unwrap();
@@ -15929,27 +16049,45 @@ mod tests {
                 matches!(stage, "reconnect-published" | "before-commit" | "committed"), "reconnect boundary at {stage}");
             let new_files: Vec<_> = std::fs::read_dir(root.join("keys")).unwrap()
                 .map(|entry| entry.unwrap().path())
-                .filter(|path| path.file_name().unwrap() != std::ffi::OsStr::new(SHARED)).collect();
-            match stage {
-                "reserved" => assert!(new_files.is_empty()),
-                "created" => {
-                    assert_eq!(new_files.len(), 1);
-                    assert_eq!(std::fs::metadata(&new_files[0]).unwrap().len(), 0);
-                },
-                "written" => {
-                    assert_eq!(new_files.len(), 1);
-                    assert!(std::fs::metadata(&new_files[0]).unwrap().len() > 0);
-                },
-                _ => assert_eq!(new_files.len(), 3, "all SSH material published at {stage}"),
+                .filter(|path| ![SHARED, SHARED_PUBLIC, SHARED_LABEL].iter()
+                    .any(|name| path.file_name().unwrap() == std::ffi::OsStr::new(name))).collect();
+            let expected: usize = match stage {
+                "reserved" if skip == 0 => 0,
+                "reserved" => skip + 2,
+                "created" | "written" => skip + 1,
+                "keys-synced" | "material-synced" => skip + 3,
+                _ => 6,
+            };
+            assert_eq!(new_files.len(), expected, "material boundary {stage}, skip={skip}");
+            let tls_files = new_files.iter().filter(|path| path.file_name().unwrap()
+                .to_string_lossy().ends_with(".tls.vault")).count();
+            assert_eq!(tls_files, expected.saturating_sub(3), "TLS ownership at {stage}, skip={skip}");
+            let empty = new_files.iter().filter(|path| std::fs::metadata(path).unwrap().len() == 0).count();
+            assert_eq!(empty, usize::from(stage == "created"), "material bytes at {stage}, skip={skip}");
+            if skip > 0 {
+                assert!(!sessions_published, "material staging must precede session publication");
             }
             let recovered = linscp_engine::backup::recover_interrupted_restore(root, &reopened, &lock).unwrap();
             assert_eq!(recovered, stage != "committed", "{stage}");
             assert_eq!(std::fs::read(root.join("keys").join(SHARED)).unwrap(), shared, "{stage}");
             let store = SessionStore::load_from_dir(root, &reopened).unwrap();
-            assert!(store.find("original").is_some(), "{stage}");
+            let original_site = store.find("original").expect("original session survives");
+            let reference = original_site.private_key.as_deref().expect("shared private reference");
+            assert_eq!(reference, format!("{LOCAL_VAULT_KEY_PREFIX}{SHARED_ID}"));
+            let (public, private) = read_offlineotp_keypair(reference, root, &reopened).unwrap();
+            assert_eq!(private, "unrelated shared material", "shared private bytes at {stage}");
+            assert_eq!(public.as_bytes(), shared_public, "shared public bytes at {stage}");
+            assert_eq!(std::fs::read(root.join("keys").join(SHARED_PUBLIC)).unwrap(), shared_public);
+            assert_eq!(std::fs::read(root.join("keys").join(SHARED_LABEL)).unwrap(), shared_label);
             if stage == "committed" {
                 let imported = store.find("imported").expect("committed session must reopen");
                 assert_eq!(imported.host, "example.test");
+                let tls_site = store.find("tls-imported").expect("committed TLS session");
+                for (field, bytes) in TLS {
+                    let reference = tls_site.extra_fields.get(field).expect("TLS vault reference");
+                    assert!(reference.starts_with(LOCAL_VAULT_TLS_PREFIX));
+                    assert_eq!(read_tls_blob_for_export(reference, root, &reopened, field).unwrap(), bytes.as_bytes());
+                }
                 assert!(auto_reconnect::load(root, &reopened).unwrap().is_empty());
                 let presets = linscp_engine::presets::TransferPresetStore::load_from_dir(root).unwrap();
                 assert!(presets.find("original-preset").is_some());
@@ -15963,12 +16101,13 @@ mod tests {
                 assert_ne!(std::fs::read(root.join("sessions.ini")).unwrap(), original);
                 assert!(std::fs::read_dir(root.join("keys")).unwrap().count() > 1);
             } else {
+                assert!(store.find("tls-imported").is_none(), "{stage}");
                 assert_eq!(store.find("imported").unwrap().host, "old-imported.test", "{stage}");
                 assert_eq!(std::fs::read(root.join("transfer-presets.ini")).unwrap(), original_presets, "{stage}");
                 assert_eq!(std::fs::read(root.join("auto-reconnect.json")).unwrap(), original_reconnect, "{stage}");
                 assert_eq!(std::fs::read(root.join("sshhostkeys")).unwrap(), original_hostkeys, "{stage}");
                 assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap(), original, "{stage}");
-                assert_eq!(std::fs::read_dir(root.join("keys")).unwrap().count(), 1, "{stage}");
+                assert_eq!(std::fs::read_dir(root.join("keys")).unwrap().count(), 3, "{stage}");
             }
             assert!(!linscp_engine::backup::recover_interrupted_restore(root, &reopened, &lock).unwrap());
         }
@@ -23638,6 +23777,7 @@ mod tests {
         std::fs::remove_file(&stage).unwrap();
         let missing = svc.queue.snapshot().0.pop().unwrap();
         assert_eq!(missing["retryable"], false, "{missing}");
+        assert_eq!(missing["retry_blocked_reason"], "staging_unavailable");
         assert!(!svc.queue.retry(id));
         assert_eq!(svc.queue.retry_all_failed(), 0);
         let still_failed = svc.queue.snapshot().0.pop().unwrap();

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from native_chooser import select_existing_file, enter_verified_path, focused_location_entry, location_diagnostics
+from native_chooser import select_existing_file, enter_verified_path, focused_location_entry, location_diagnostics, wait_for_location
 
 
 class NativeChooserTests(unittest.TestCase):
@@ -137,6 +137,15 @@ class NativeChooserTests(unittest.TestCase):
                 self.assertIs(focused_location_entry(iter(distractors + [valid]), 'focused'), valid)
                 self.assertEqual(valid.asserted_state, 'focused')
         self.assertIsNone(focused_location_entry([Node(), Node()], 'focused'))
+        # Actual GTK CI shape: the Ctrl+L input has role text and no name.
+        unnamed = Node(name='', role='text')
+        self.assertIs(focused_location_entry([unnamed], 'focused'), unnamed)
+        self.assertIsNone(focused_location_entry([Node(), unnamed], 'focused'))
+        self.assertIsNone(focused_location_entry([unnamed, Node(name='', role='text')], 'focused'))
+        for invalid in [Node(name='', role='entry'), Node(name='', role='password text'),
+                        Node(name='', role='text', focused=False),
+                        Node(name='', role='text', editable=False), Node(name='Search', role='text')]:
+            self.assertIsNone(focused_location_entry([invalid], 'focused'))
         self.assertIsNone(focused_location_entry([], 'focused'))
 
     def test_location_diagnostics_are_bounded_and_do_not_disclose_values_or_names(self):
@@ -165,6 +174,31 @@ class NativeChooserTests(unittest.TestCase):
         self.assertIn('label=other', lines[1])
         self.assertIn('role=autocomplete', lines[1])
         self.assertEqual(location_diagnostics([entry], 'focused', limit=0), [])
+
+    def test_location_wait_is_bounded_and_reports_only_supplied_metadata(self):
+        now, sleeps, reports = [0.0], [], []
+        def sleep(delay):
+            sleeps.append(delay)
+            now[0] += delay
+        with self.assertRaisesRegex(RuntimeError, 'timeout: focused chooser location input'):
+            wait_for_location(lambda: None, diagnostics=lambda: ['role=entry, label=other'],
+                report=reports.append, timeout=0.5, interval=0.2,
+                clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(reports, [['role=entry, label=other']])
+        self.assertAlmostEqual(sum(sleeps), 0.5)
+        self.assertEqual(len(sleeps), 3)
+
+    def test_location_wait_returns_widget_without_dumping_on_success(self):
+        widget = object()
+        candidates = iter([None, widget])
+        def unexpected(*args):
+            self.fail('successful wait must not collect or report diagnostics')
+        self.assertIs(wait_for_location(lambda: next(candidates), diagnostics=unexpected,
+            report=unexpected, clock=lambda: 0, sleep=lambda delay: None), widget)
+        for timeout, interval in [(0, 1), (1, 0), (-1, 1)]:
+            with self.assertRaises(ValueError):
+                wait_for_location(lambda: None, diagnostics=unexpected, report=unexpected,
+                    timeout=timeout, interval=interval)
 
     def test_missing_or_directory_target_never_opens_chooser(self):
         with tempfile.TemporaryDirectory() as root:
