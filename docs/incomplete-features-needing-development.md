@@ -1,5 +1,10 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #184:** [Audit and development chunks for `57a45d3`](incomplete-feature-audit-57a45d3.md)
+separates merged selective-import journaling from pending acceptance and starts
+with a reproducible test-citation inventory. Older branch updates below are
+historical, not the current implementation backlog.
+
 **Post-PR #183 baseline:** [Audit and development chunks for `6077dff`](incomplete-feature-audit-6077dff.md)
 separates merged work from remaining development and starts with legacy-import
 cleanup visibility before the larger material-journaling project.

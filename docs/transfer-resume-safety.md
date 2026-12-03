@@ -1,5 +1,7 @@
 # Transfer resume safety
 
+Design and acceptance criteria for future extensions: [resume capability contract](resume-capability-contract.md). This does not enable currently refused modes.
+
 Resume is not a general guarantee that a file is a stable snapshot. Use a trusted local destination directory and avoid modifying the partial, destination, or remote source during a transfer.
 
 - Ordinary and GUI verified download resumes copy an existing checkpoint into an owner-restricted temporary directory, verify the copied prefix, and write the remainder to that isolated stage. They never append to, rename, or delete the original checkpoint. It remains available after success or failure; remove it manually when it is no longer needed. Ordinary resume can replace the destination; GUI verified resume publishes without replacing an existing destination.

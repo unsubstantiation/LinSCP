@@ -1,0 +1,83 @@
+# Resume capability contract (chunk 4a)
+
+Status: implementation-facing design, 2026-12-02, baseline `57a45d3`.
+This document does not enable a capability. Existing safety refusals remain.
+See [current safety guarantees](transfer-resume-safety.md) for shipped behavior.
+
+## Current matrix
+
+“Conditional” relies on the server honoring conditions; “best effort” is not a
+snapshot. Scheme aliases inherit their protocol family, not new guarantees.
+These rows describe individual files, binary mode and trusted native destination
+paths unless stated otherwise. They do not cover directory resume.
+
+| Path | WebDAV | S3 | FTP/FTPS | SFTP | SAF endpoint |
+| --- | --- | --- | --- | --- | --- |
+| GUI verified download resume | Conditional strong ETag | Conditional ETag; confirm version where selected | Explicit per-transfer best-effort approval | Explicit per-transfer best-effort approval | Refused |
+| Ordinary engine download resume | Conditional strong ETag | Conditional ETag/version rules | Explicit best-effort approval | Explicit best-effort approval | Not implied by native-file API |
+| GUI upload resume | Refused | Refused | Refused | Refused | Refused |
+| Guarded FTP/SFTP upload resume | Not this path | Not this path | Refused | Refused | Not this path |
+| Internal S3 multipart retry | Not this path | Matching part digests, source length and endpoint/account checkpoint scope | Not this path | Not this path | Not implied |
+| ASCII resume / directory resume | Refused | Refused | Refused | Refused | Refused |
+
+SCP/SSH-shell transfers have no resume promise in this contract; retain the
+existing refusal/capability policy. Fresh upload and append are different
+operations and cannot be used to bypass a resume refusal. Internal multipart
+retry is not GUI upload resume or a multi-process checkpoint ownership guarantee.
+
+## Invariants for every proposed extension
+
+1. Bind approval to operation identity, source, destination, mode and validator.
+   A changed endpoint/account/path/mode invalidates the approval/checkpoint.
+2. Preserve the original checkpoint. Copy it into a private stage, verify that
+   copy, and continue there. Never mutate or consume the original on failure.
+3. Reject missing/weak validators for conditional mode. Size/mtime equality is
+   not content identity; never silently fall back to best effort.
+4. A refused, cancelled or failed verification must not publish the stage or
+   delete the source. Publication must apply the operation's no-replace or
+   conditional-overwrite contract, not a preflight existence check alone.
+5. Keep pathname/ancestor trust limitations explicit. Same-account adversaries
+   and providers without stable handles are not solved by a metadata check.
+6. Persist only owned checkpoints and non-secret provenance. Do not record
+   credentials, signed URLs or bearer tokens in checkpoint diagnostics.
+
+## First candidate: conditional GUI upload resume — not approved yet
+
+Start with one protocol, native regular-file source, binary mode, absent final
+destination and an explicitly owned remote stage. Do not start with FTP/SFTP,
+SAF, append, overwrite or directory support. WebDAV and S3 need separate
+implementations: a WebDAV byte-range write cannot be inferred from GET range
+support; an S3 multipart upload ID does not confer safe checkpoint ownership.
+
+Before implementation, choose and review the protocol/stage ownership mechanism,
+remote validator and local source identity strategy. A source descriptor plus
+size/mtime is insufficient to prove unchanged content. Hash matching confirmed
+parts on retry; define how changes during the attempt are detected. Abort
+without final publication when identity cannot be established. Define exclusive
+checkpoint ownership across processes before adopting persisted upload IDs.
+Require a bounded cleanup policy that cannot delete another writer's object.
+
+## Required acceptance matrix
+
+Run each implemented extension against a conforming fixture and a real supported
+server, on Linux and Windows; SAF additions additionally require physical-device
+provider results. Every failure test inspects source, original checkpoint,
+private stage, final destination and retry behavior.
+
+| Case | Required outcome |
+| --- | --- |
+| Matching unchanged prefix/source | Complete only under the selected publication condition |
+| Changed prefix, same length/mtime | Refuse; retain original checkpoint and source |
+| Weak/missing/changed ETag or wrong version | Refuse; no silent downgrade |
+| Server ignores range/precondition | Detect invalid response; no publication |
+| Destination appears before publication | No replacement in create-only mode |
+| Cancellation before/during verification or transfer | No source deletion; report owned stage/checkpoint disposition |
+| Lost publication response | Report unknown outcome, not success or automatic destructive retry |
+| Different endpoint/account/path or concurrent retry | Reject checkpoint adoption or serialize by durable ownership |
+| Source truncated/extended/replaced during attempt | Refuse completion when identity is not established |
+| ASCII, directory, SAF or unsupported protocol | Refuse before transfer mutation |
+
+Outcome UX must distinguish refusal, retained checkpoint, published result and
+unknown publication. Existing API/queue fields are not asserted to implement
+all these proposed distinctions. Add schema/UI work in the extension PR, with
+compatibility tests, before promising them to users.

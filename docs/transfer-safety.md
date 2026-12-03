@@ -1,5 +1,7 @@
 # Transfer safety and protocol boundaries
 
+Design and acceptance criteria for future move extensions: [safe move contract](safe-move-contract.md). This does not enable currently refused combinations.
+
 **LinSCP is experimental and not ready for production transfers.** The
 protocol/server combinations below have implementation and fixture coverage,
 not universal interoperability guarantees. Operations can fail after remote

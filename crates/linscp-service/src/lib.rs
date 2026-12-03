@@ -25684,20 +25684,102 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upload_resume_contract_refuses_all_protocol_families_without_mutation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local");
+        std::fs::create_dir(&local).unwrap();
+        let source = local.join("source.txt");
+        std::fs::write(&source, b"unchanged source").unwrap();
+        let svc = CommanderService::new(tmp.path().join("cfg"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        let tab = insert_remote_tab(&svc, session.clone(), &local.to_string_lossy());
+        for scheme in [ProtocolScheme::Dav, ProtocolScheme::Davs, ProtocolScheme::Webdav,
+            ProtocolScheme::Webdavs, ProtocolScheme::S3, ProtocolScheme::Sftp,
+            ProtocolScheme::Ftp, ProtocolScheme::Ftps, ProtocolScheme::Ftpes,
+            ProtocolScheme::Scp, ProtocolScheme::Ssh] {
+            session.set_scheme(scheme);
+            for operation in ["upload", "move"] {
+                for destination_exists in [false, true] {
+                    session.docs.lock().unwrap().remove("/source.txt");
+                    if destination_exists { session.add_file("/source.txt", b"existing destination"); }
+                    let reply = svc.dispatch_async(ApiEnvelope {
+                        method: "POST".into(), path: format!("/api/transfer/{operation}"),
+                        body: json!({"tab": tab, "direction": "upload", "local_dir": local.to_string_lossy(),
+                            "remote_dir": "/", "names": ["source.txt"], "resume": true,
+                            "accept_ftp_rename_risk": true, "accept_best_effort_resume_risk": true,
+                            "overwrite": "overwrite"}),
+                    }).await;
+                    assert_eq!(reply.status, 400, "{scheme:?}/{operation}/{destination_exists}: {}", reply.payload);
+                    assert!(reply.payload["error"].as_str().unwrap_or("").contains("Verified resume is supported only"), "{}", reply.payload);
+                    assert!(svc.queue.snapshot().0.is_empty());
+                    assert_eq!(std::fs::read(&source).unwrap(), b"unchanged source");
+                    let expected = if destination_exists { Some(b"existing destination".to_vec()) } else { None };
+                    assert_eq!(session.bytes_of("/source.txt"), expected);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn resume_contract_requires_binary_mode_before_queueing_downloads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local");
+        std::fs::create_dir(&local).unwrap();
+        let checkpoint = local.join("source.txt");
+        std::fs::write(&checkpoint, b"saved prefix").unwrap();
+        let svc = CommanderService::new(tmp.path().join("cfg"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        session.add_file("/source.txt", b"saved prefix and remainder");
+        let tab = insert_remote_tab(&svc, session.clone(), &local.to_string_lossy());
+        for scheme in [ProtocolScheme::Dav, ProtocolScheme::Davs, ProtocolScheme::Webdav,
+            ProtocolScheme::Webdavs, ProtocolScheme::S3, ProtocolScheme::Sftp,
+            ProtocolScheme::Ftp, ProtocolScheme::Ftps, ProtocolScheme::Ftpes] {
+            session.set_scheme(scheme);
+            for mode in ["ascii", "automatic"] {
+                for operation in ["download", "move"] {
+                    let reply = svc.dispatch_async(ApiEnvelope {
+                        method: "POST".into(), path: format!("/api/transfer/{operation}"),
+                        body: json!({"tab": tab, "direction": "download", "local_dir": local.to_string_lossy(),
+                            "remote_dir": "/", "names": ["source.txt"], "resume": true,
+                            "transfer": mode, "accept_best_effort_resume_risk": true}),
+                    }).await;
+                    assert_eq!(reply.status, 400, "{scheme:?}/{mode}/{operation}: {}", reply.payload);
+                    assert_eq!(reply.payload["error"], "Verified resume requires binary transfer mode.");
+                    assert!(svc.queue.snapshot().0.is_empty());
+                    assert_eq!(std::fs::read(&checkpoint).unwrap(), b"saved prefix");
+                    assert_eq!(session.bytes_of("/source.txt").unwrap(), b"saved prefix and remainder");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn granted_folder_move_upload_api_refuses_before_queueing() {
         let tmp = tempfile::tempdir().unwrap();
         let bridge = Arc::new(MockBridge::with_file("source.txt", b"source"));
         let svc = CommanderService::new(tmp.path().join("cfg"), Arc::new(NativeLocalFs::with_saf(bridge.clone())));
         let session = Arc::new(MockSession::new());
         let tab = insert_remote_tab(&svc, session.clone(), SAF_GRANTED_DIR);
-        let response = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(),
-            body: json!({"tab": tab, "direction": "upload", "local_dir": SAF_GRANTED_DIR,
-                "remote_dir": "/", "names": ["source.txt"]}) }).await;
-        assert_eq!(response.status, 400, "{}", response.payload);
-        assert!(response.payload["error"].as_str().unwrap_or("").contains("granted folder"));
-        assert!(svc.queue.snapshot().0.is_empty());
-        assert_eq!(bridge.bytes_of("source.txt").unwrap(), b"source");
-        assert!(session.bytes_of("/source.txt").is_none());
+        for scheme in [ProtocolScheme::Dav, ProtocolScheme::S3, ProtocolScheme::Sftp,
+            ProtocolScheme::Ftp, ProtocolScheme::Ftps, ProtocolScheme::Scp] {
+            session.set_scheme(scheme);
+            for destination_exists in [false, true] {
+                session.docs.lock().unwrap().remove("/source.txt");
+                if destination_exists { session.add_file("/source.txt", b"other owner"); }
+                let response = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(),
+                    body: json!({"tab": tab, "direction": "upload", "local_dir": SAF_GRANTED_DIR,
+                        "remote_dir": "/", "names": ["source.txt"], "overwrite": "overwrite",
+                        "accept_ftp_rename_risk": true, "accept_saf_publication_risk": true}) }).await;
+                assert_eq!(response.status, 400, "{scheme:?}/{destination_exists}: {}", response.payload);
+                assert_eq!(response.payload["error"], GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED);
+                assert!(svc.queue.snapshot().0.is_empty());
+                assert_eq!(bridge.bytes_of("source.txt").unwrap(), b"source");
+                let expected = if destination_exists { Some(b"other owner".to_vec()) } else { None };
+                assert_eq!(session.bytes_of("/source.txt"), expected);
+            }
+        }
     }
 
     #[tokio::test]
