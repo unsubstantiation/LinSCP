@@ -413,6 +413,43 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "android", windows))]
     #[test]
+    fn material_reservation_enforces_cumulative_limit_without_losing_prior_ownership() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let vault = vault_at(root);
+        std::fs::create_dir(root.join("keys")).unwrap();
+        std::fs::write(root.join("sessions.ini"), b"original sessions").unwrap();
+        prepare(root, &vault, &[]).unwrap();
+        let limit = MAX_RECORDS - STORES.len();
+        let names: Vec<String> = (0..limit).map(|id| format!("keys/{id:032x}.pub")).collect();
+        // Fill in two batches: the limit applies to the authenticated journal
+        // plus this request, rather than to either batch independently.
+        reserve_new_material(root, &vault, &names[..limit - 1]).unwrap();
+        std::fs::write(root.join(&names[0]), b"owned material").unwrap();
+        std::fs::write(root.join("sessions.ini"), b"changed sessions").unwrap();
+        let before = std::fs::read(root.join(JOURNAL)).unwrap();
+        let overflow = format!("keys/{limit:032x}.pub");
+        let error = reserve_new_material(root, &vault, &[names[limit - 1].clone(), overflow.clone()]).unwrap_err();
+        assert!(error.contains("Too many restore journal records"), "{error}");
+        assert_eq!(std::fs::read(root.join(JOURNAL)).unwrap(), before);
+        reserve_new_material(root, &vault, &names[limit - 1..]).unwrap();
+        let full = std::fs::read(root.join(JOURNAL)).unwrap();
+        assert!(reserve_new_material(root, &vault, &[overflow.clone()]).is_err());
+        assert_eq!(std::fs::read(root.join(JOURNAL)).unwrap(), full);
+        // Empty reservations at capacity are a genuine no-op.
+        reserve_new_material(root, &vault, &[]).unwrap();
+        assert_eq!(std::fs::read(root.join(JOURNAL)).unwrap(), full);
+        assert!(!root.join(overflow).exists());
+        drop(vault);
+        let reopened = vault_at(root);
+        assert!(recover(root, &reopened).unwrap());
+        assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap(), b"original sessions");
+        assert!(!root.join(&names[0]).exists());
+        assert!(!recover(root, &reopened).unwrap());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
     fn material_reservation_commit_retains_material_and_corrupt_journal_fails_closed() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();

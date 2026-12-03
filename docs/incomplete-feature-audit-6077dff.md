@@ -248,6 +248,18 @@ inventory (761 attributes), hygiene and whitespace checks pass. Runtime
 validation is still blocked, and draft PR #184 must remain unmerged until that
 validation is obtained.
 
+### Cumulative reservation limit fixture
+
+Added `material_reservation_enforces_cumulative_limit_without_losing_prior_ownership`
+to exercise the existing aggregate record bound across multiple reservation
+calls. It checks that a batch exceeding the remaining capacity leaves the sealed
+journal unchanged, a fitting final batch succeeds, overflow at capacity fails,
+and an empty batch does not rewrite the journal. Reopened-vault recovery must
+still restore the original sessions and remove earlier staged material. No
+production behavior changed. Static parity/report, hygiene, whitespace and CI
+test inventory checks pass (762 Rust attributes); this additional Rust fixture
+is not compiled or executed, and does not remove the runtime acceptance blocker.
+
 ## Runtime validation handoff
 
 Implementation and recovery fixtures were committed/pushed as `193074f` on
