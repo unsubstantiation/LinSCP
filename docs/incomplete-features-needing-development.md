@@ -1,5 +1,10 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #188:** [Audit and development chunks for `7c3d800`](incomplete-feature-audit-7c3d800.md)
+accounts for merged retry eligibility and earlier recovery/chooser/APK work.
+Chunk one adds stable retry-blocker diagnostics; older baseline updates below
+are historical, not the current backlog.
+
 **Current baseline after PR #187:** [Audit and development chunks for `ca3842d`](incomplete-feature-audit-ca3842d.md)
 accounts for merged upload-refusal, store-crash and APK-handoff work. It separates
 remaining code, runtime acceptance and optional scope; chunk one addresses queue

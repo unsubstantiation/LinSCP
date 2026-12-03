@@ -250,6 +250,12 @@ fn rollback_records(
     Ok(())
 }
 
+// Armed only by the subprocess fixture; production has no crash control.
+#[cfg(test)]
+std::thread_local! {
+    static RECOVERY_RECORD_CRASH_STOP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
 fn restore_record(config: &Path, name: &str, original: &Option<Zeroizing<Vec<u8>>>) -> Result<(), String> {
     let path = config.join(name);
     let current = read_file(&path, MAX_BYTES)?;
@@ -257,7 +263,18 @@ fn restore_record(config: &Path, name: &str, original: &Option<Zeroizing<Vec<u8>
     match original {
         Some(bytes) => linscp_platform::write_private_file_atomic(&path, bytes).map_err(|e| format!("Cannot recover {name}: {e}")),
         None => std::fs::remove_file(&path).map_err(|e| format!("Cannot remove {name}: {e}")),
+    }?;
+    #[cfg(test)]
+    if RECOVERY_RECORD_CRASH_STOP.with(|stop| stop.get() == Some(name)) {
+        // Flush directory metadata before notifying the parent. This tests
+        // process death after a real record mutation, not power loss.
+        linscp_platform::sync_directory(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        use std::io::Write as _;
+        println!("LINSCP_SELECTIVE_READY");
+        std::io::stdout().flush().unwrap();
+        loop { std::thread::park(); }
     }
+    Ok(())
 }
 
 /// Recover the old configuration idempotently. Journal removal is last, and
@@ -570,9 +587,32 @@ mod tests {
         // not recursively delete unknown contents to obtain a passing result.
         std::fs::remove_file(root.join(&blocked).join("unowned")).unwrap();
         std::fs::remove_dir(root.join(&blocked)).unwrap();
-        assert!(recover(root, &vault).unwrap());
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let sentinel = outside.path().join("unowned-tls");
+            std::fs::write(&sentinel, b"external original bytes").unwrap();
+            let journal = std::fs::read(root.join(JOURNAL)).unwrap();
+            for target in [sentinel.clone(), outside.path().join("absent-tls")] {
+                std::os::unix::fs::symlink(&target, root.join(&blocked)).unwrap();
+                assert!(recover(root, &vault).is_err(), "symlink substitution must fail closed");
+                assert!(pending(root).unwrap());
+                assert_eq!(std::fs::read(root.join(JOURNAL)).unwrap(), journal);
+                assert!(std::fs::symlink_metadata(root.join(&blocked)).unwrap().file_type().is_symlink());
+                assert_eq!(std::fs::read(&sentinel).unwrap(), b"external original bytes");
+                assert!(!outside.path().join("absent-tls").exists());
+                assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap(), b"original sessions");
+                assert!(!root.join(&first).exists());
+                // Only the fixture owner removes the substitution, never
+                // recovery. Includes a dangling link where Path::exists lies.
+                std::fs::remove_file(root.join(&blocked)).unwrap();
+            }
+        }
+        drop(vault);
+        let reopened = vault_at(root);
+        assert!(recover(root, &reopened).unwrap());
         assert!(!pending(root).unwrap());
-        assert!(!recover(root, &vault).unwrap());
+        assert!(!recover(root, &reopened).unwrap());
     }
 
     #[cfg(any(target_os = "linux", windows))]
@@ -587,7 +627,14 @@ mod tests {
             let root = Path::new(&root);
             let vault = vault_at(root);
             let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root).unwrap();
-            if std::env::var("LINSCP_SELECTIVE_CRASH_STAGE").as_deref() == Ok("recovery") {
+            let stage = std::env::var("LINSCP_SELECTIVE_CRASH_STAGE").unwrap();
+            if stage == "recovery-key" || stage == "recovery-meta" {
+                let target = if stage == "recovery-key" { KEY } else { META };
+                RECOVERY_RECORD_CRASH_STOP.with(|stop| stop.set(Some(target)));
+                crate::backup::recover_interrupted_restore(root, &vault, &lock).unwrap();
+                panic!("recovery material-removal boundary was not reached: {stage}");
+            }
+            if stage == "recovery" {
                 let sealed = read_file(&root.join(JOURNAL), MAX_BYTES + 1024 * 1024).unwrap().unwrap();
                 let plaintext = vault.open_session_store(&sealed).unwrap();
                 rollback_records(root, decode(&plaintext).unwrap(), || {
@@ -603,10 +650,12 @@ mod tests {
             crate::backup::reserve_selective_merge_material(root, &vault, &lock,
                 &[KEY.to_string(), META.to_string()]).unwrap();
             // Keep a partial file open across termination. Its target was
-            // durably reserved before creation; the metadata is not yet written.
+            // durably reserved before creation. Publish its owned metadata
+            // separately so recovery death can leave cleanup partly complete.
             let mut partial = linscp_platform::create_private_file(&root.join(KEY)).unwrap();
             partial.write_all(b"partial encrypted material").unwrap();
             partial.sync_all().unwrap();
+            linscp_platform::write_exclusive_private_file(&root.join(META), b"new owned public metadata").unwrap();
             linscp_platform::sync_directory(&root.join("keys")).unwrap();
             linscp_platform::write_private_file_atomic(&root.join("sessions.ini"), b"new sessions").unwrap();
             println!("LINSCP_SELECTIVE_READY");
@@ -620,7 +669,7 @@ mod tests {
         std::fs::write(root.join(SHARED), b"shared original").unwrap();
         std::fs::write(root.join("sessions.ini"), b"original sessions").unwrap();
         drop(vault);
-        for stage in ["staging", "recovery"] {
+        for stage in ["staging", "recovery", "recovery-key", "recovery-meta"] {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen", "--nocapture"])
                 .env(ENV, root).env("LINSCP_SELECTIVE_CRASH_STAGE", stage).stdout(std::process::Stdio::piped()).spawn().unwrap();
@@ -642,9 +691,17 @@ mod tests {
             let status = child.wait().unwrap();
             reader.join().unwrap();
             assert!(ready, "child {stage} failed to reach selective crash boundary: {status}");
-            assert!(root.join(KEY).is_file());
+            assert_eq!(root.join(KEY).is_file(), matches!(stage, "staging" | "recovery"), "{stage}");
+            assert_eq!(std::fs::read(root.join(SHARED)).unwrap(), b"shared original", "{stage}");
+            if stage == "recovery-meta" {
+                assert!(!root.join(META).exists());
+                assert_eq!(std::fs::read_dir(root.join("keys")).unwrap().count(), 1,
+                    "only the shared original should remain before journal removal");
+            } else {
+                assert_eq!(std::fs::read(root.join(META)).unwrap(), b"new owned public metadata", "{stage}");
+            }
             assert!(pending(root).unwrap());
-            let expected: &[u8] = if stage == "recovery" { b"original sessions" } else { b"new sessions" };
+            let expected: &[u8] = if stage == "staging" { b"new sessions" } else { b"original sessions" };
             assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap(), expected);
         }
         let reopened = vault_at(root);
@@ -655,6 +712,7 @@ mod tests {
         assert_eq!(std::fs::read(root.join(SHARED)).unwrap(), b"shared original");
         assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap(), b"original sessions");
         assert!(!pending(root).unwrap());
+        assert!(!crate::backup::recover_interrupted_restore(root, &reopened, &lock).unwrap());
     }
 
     // Real subprocess termination exercises persistence across process death;

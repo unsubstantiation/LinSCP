@@ -100,7 +100,18 @@ jobs:
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_rust_cross_lang_parity.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_repo_hygiene.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_test_execution.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_run_cargo_ci.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_test_evidence_report.py
+
+      - name: Exercise selective recovery process-death boundaries
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_import_process_death_recovers_service_publication_boundaries -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback -- --exact --nocapture
 
       - name: Exercise offline workspace unit tests
         run: |

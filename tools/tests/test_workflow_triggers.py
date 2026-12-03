@@ -229,6 +229,27 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertIsNone(
             push_branches('on:\n  push:\n  workflow_dispatch:\n'))
 
+    def test_recovery_gates_keep_exact_nonempty_tests_on_both_desktop_platforms(self):
+        fixtures = [
+            ('linscp-engine', 'restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen'),
+            ('linscp-engine', 'restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently'),
+            ('linscp-service', 'tests::legacy_import_process_death_recovers_service_publication_boundaries'),
+            ('linscp-service', 'tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback'),
+        ]
+        marker = '      - name: Exercise selective recovery process-death boundaries\n'
+        for filename in ['debian-build.yml', 'windows-build.yml']:
+            with self.subTest(workflow=filename):
+                text = (WORKFLOWS / filename).read_text()
+                self.assertEqual(text.count(marker), 1)
+                block = text.split(marker, 1)[1].split('\n      - ', 1)[0]
+                self.assertIn('timeout-minutes: 20', block)
+                self.assertIn('shell: bash', block)
+                self.assertIn('set -euo pipefail', block)
+                self.assertNotIn('continue-on-error', block)
+                for crate, fixture in fixtures:
+                    self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p '
+                                  + crate + ' --lib ' + fixture + ' -- --exact --nocapture', block)
+
     def test_a_scalar_trigger_is_reported(self):
         with self.assertRaises(AssertionError):
             trigger_names('on: push\n\njobs: {}\n')
