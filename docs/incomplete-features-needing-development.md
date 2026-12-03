@@ -1,5 +1,10 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #185:** [Audit and development chunks for `4caeb73`](incomplete-feature-audit-4caeb73.md)
+accounts for merged contracts/tooling and separates remaining implementation,
+product decisions and runtime acceptance. It starts the named-case citation
+inventory extension; earlier branch updates below remain historical.
+
 **Current baseline after PR #184:** [Audit and development chunks for `57a45d3`](incomplete-feature-audit-57a45d3.md)
 separates merged selective-import journaling from pending acceptance and starts
 with a reproducible test-citation inventory. Older branch updates below are
