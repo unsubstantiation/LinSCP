@@ -1,5 +1,6 @@
 """Environment attribution guards; no device or native GUI is simulated here."""
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class AttributionTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash') and Path('/bin/sh').is_file(),
+                         'requires POSIX bash, /bin/sh and executable adb fixtures; not WSL launcher')
     def test_user_image_guard_executes_and_fails_closed(self):
         script = (ROOT / 'tools/android_release_launch_check.sh').read_text()
         # Execute the real early environment/identity checks with only adb
@@ -42,6 +45,8 @@ class AttributionTests(unittest.TestCase):
                 if expected:
                     self.assertIn('refusing an invalid test environment', result.stderr)
 
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash') and Path('/bin/sh').is_file(),
+                         'requires POSIX bash, /bin/sh and executable adb fixtures; not WSL launcher')
     def test_release_socket_verdicts_execute_against_device_fixtures(self):
         # Execute the whole shell check, not a copied decision expression.
         # adb and listener checks are fixtures, so these assert control flow,
@@ -114,6 +119,8 @@ exit 0
         self.assertIn('id: release-apk', workflow)
         self.assertNotIn('tauri -- android build', job)
 
+    @unittest.skipUnless(os.name == 'posix' and Path('/bin/sh').is_file(),
+                         'requires POSIX /bin/sh and executable PATH fixtures')
     def test_action_inputs_execute_as_independent_sh_commands(self):
         # reactivecircus runs each nonempty input line as /bin/sh -c, NOT one
         # multiline shell program. A function/continued quote must fail here.
