@@ -229,6 +229,25 @@ persisted-state matrix nor existing historical CI runs establish these new
 behaviors. No ledger status is promoted. The CI inventory now counts 759 Rust
 test attributes; the earlier 758 count precedes this additional test.
 
+### Shared-key metadata review follow-up
+
+A focused review found that legacy private-key reuse could silently keep an
+existing public key conflicting with the imported public field. The staging
+path now compares existing public text before any label backfill/reservation
+and refuses a mismatch, consistent with the desktop staging conflict policy.
+This is an exact-text comparison, not a new SSH-key parser: differing comments
+or formatting can require deliberate reconciliation. Existing key bytes and
+metadata are never overwritten to resolve the conflict.
+
+Added `legacy_shared_private_key_rejects_conflicting_public_metadata_before_backfill`:
+conflict must leave key/public bytes and the journal unchanged, create no label,
+and track no created files; a matching public field may backfill only the absent
+label, which recovery removes without changing the shared pair. This Rust
+fixture remains uncompiled/unexecuted locally. Static parity/report, CI test
+inventory (761 attributes), hygiene and whitespace checks pass. Runtime
+validation is still blocked, and draft PR #184 must remain unmerged until that
+validation is obtained.
+
 ## Runtime validation handoff
 
 Implementation and recovery fixtures were committed/pushed as `193074f` on

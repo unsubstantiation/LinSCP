@@ -13801,6 +13801,16 @@ fn stage_offlineotp_key(
     } else { derive_public_ssh_key_or_note(&key.label, &key.private_key) };
     if !key.private_key.is_empty() {
         if let Some(existing_id) = find_existing_vault_key_id(&dir, key.private_key.as_bytes(), secret_vault) {
+            // Reusing the same private bytes must not silently pair the
+            // session with a different existing public key. Check before any
+            // label backfill or journal ownership is published.
+            let public_path = dir.join(format!("{existing_id}.pub"));
+            if !effective_public.is_empty() && import_target_exists(&public_path)? {
+                let existing_public = read_bounded_key(&public_path, 32 * 1024)?;
+                if existing_public != effective_public {
+                    return Err("Imported records contain conflicting public keys for the same private key.".into());
+                }
+            }
             let label = sanitize_vault_key_label(&key.label);
             let mut files = Vec::new();
             for (suffix, value) in [("pub", effective_public.as_str()), ("label", label.as_str())] {
@@ -15730,6 +15740,44 @@ mod tests {
         assert_eq!(std::fs::read(private).unwrap(), encrypted);
         assert!(!dir.join(format!("{id}.label")).exists());
         assert!(!dir.join(format!("{id}.pub")).exists());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_shared_private_key_rejects_conflicting_public_metadata_before_backfill() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+        vault.unlock_or_setup(root.path(), "test passphrase", &NativeSecretVault::new()).unwrap();
+        let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root.path()).unwrap();
+        let dir = ensure_import_key_directory(root.path()).unwrap();
+        let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let private = dir.join(format!("{id}.key.vault"));
+        let public = dir.join(format!("{id}.pub"));
+        let encrypted = vault.seal_local_blob(b"same private fixture").unwrap();
+        std::fs::write(&private, &encrypted).unwrap();
+        std::fs::write(&public, b"ssh-ed25519 existing-public").unwrap();
+        linscp_engine::backup::prepare_selective_merge(root.path(), &vault, &lock).unwrap();
+        let before = std::fs::read(root.path().join(".full-restore-journal")).unwrap();
+        let mut key = SshKeyRecord { label: "new label".into(), public_key: "ssh-ed25519 conflicting-public".into(),
+            private_key: "same private fixture".into(), host: String::new(), port: 0,
+            username: String::new(), password: String::new() };
+        let mut created = Vec::new();
+        let error = stage_offlineotp_key(root.path(), &key, &vault, &mut created, Some(&lock)).unwrap_err();
+        assert!(error.contains("conflicting public keys"), "{error}");
+        assert!(created.is_empty());
+        assert!(!dir.join(format!("{id}.label")).exists());
+        assert_eq!(std::fs::read(&private).unwrap(), encrypted);
+        assert_eq!(std::fs::read(&public).unwrap(), b"ssh-ed25519 existing-public");
+        assert_eq!(std::fs::read(root.path().join(".full-restore-journal")).unwrap(), before);
+        // Matching public metadata still allows a missing label to be filled,
+        // with ownership limited to the new label, not the shared key pair.
+        key.public_key = "ssh-ed25519 existing-public".into();
+        stage_offlineotp_key(root.path(), &key, &vault, &mut created, Some(&lock)).unwrap();
+        assert_eq!(created, vec![dir.join(format!("{id}.label"))]);
+        assert!(linscp_engine::backup::recover_interrupted_restore(root.path(), &vault, &lock).unwrap());
+        assert!(!dir.join(format!("{id}.label")).exists());
+        assert_eq!(std::fs::read(private).unwrap(), encrypted);
+        assert_eq!(std::fs::read(public).unwrap(), b"ssh-ed25519 existing-public");
     }
 
     #[cfg(any(target_os = "linux", target_os = "android", windows))]
