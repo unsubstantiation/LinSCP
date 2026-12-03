@@ -13328,9 +13328,13 @@ fn import_offlineotp_entries_inner(
         }.map_err(|error| if transactional {
             format!("Cannot confirm imported sessions: {error}. Publication may have occurred; reopen and inspect before retrying.")
         } else { format!("Cannot save imported sessions: {error}") })?;
+        #[cfg(test)]
+        if !transactional { legacy_import_crash_boundary("sessions-published"); }
         if hostkeys_changed && !transactional {
             hostkey_cache.save_protected(&config_root.join("sshhostkeys"), secret_vault)
                 .map_err(|error| format!("Cannot save imported SSH host keys: {error}"))?;
+            #[cfg(test)]
+            legacy_import_crash_boundary("hostkeys-published");
         }
         if presets_changed && !transactional {
             preset_store.save_to_dir(config_root)
@@ -13737,6 +13741,22 @@ fn publish_import_material(
         |path| linscp_platform::sync_directory(path).map_err(|e| e.to_string()))
 }
 
+// Thread-local and test-only: unrelated parallel tests cannot arm a crash stop.
+#[cfg(test)]
+std::thread_local! {
+    static LEGACY_IMPORT_CRASH_STOP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn legacy_import_crash_boundary(boundary: &str) {
+    if LEGACY_IMPORT_CRASH_STOP.with(|stop| stop.get() == Some(boundary)) {
+        use std::io::Write as _;
+        println!("LINSCP_SERVICE_IMPORT_READY");
+        std::io::stdout().flush().unwrap();
+        loop { std::thread::park(); }
+    }
+}
+
 fn publish_import_material_with(
     root: &Path,
     vault: &dyn linscp_platform::ServiceSecretVault,
@@ -13754,14 +13774,25 @@ fn publish_import_material_with(
         names.push(name);
     }
     linscp_engine::backup::reserve_selective_merge_material(root, vault, lock, &names)?;
+    #[cfg(test)]
+    legacy_import_crash_boundary("reserved");
     for (path, bytes) in files {
         let mut file = linscp_platform::create_private_file(path).map_err(|e| e.to_string())?;
         // Track the target before write/sync, so even a partial write is owned.
         created.push(path.clone());
+        #[cfg(test)]
+        legacy_import_crash_boundary("created");
         write(&mut file, bytes)?;
+        #[cfg(test)]
+        legacy_import_crash_boundary("written");
     }
     sync(&root.join("keys"))?;
-    sync(root)
+    #[cfg(test)]
+    legacy_import_crash_boundary("keys-synced");
+    sync(root)?;
+    #[cfg(test)]
+    legacy_import_crash_boundary("material-synced");
+    Ok(())
 }
 
 fn stage_offlineotp_tls_blob(
@@ -15778,6 +15809,106 @@ mod tests {
         assert!(!dir.join(format!("{id}.label")).exists());
         assert_eq!(std::fs::read(private).unwrap(), encrypted);
         assert_eq!(std::fs::read(public).unwrap(), b"ssh-ed25519 existing-public");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    #[test]
+    fn legacy_import_process_death_recovers_service_publication_boundaries() {
+        use std::io::BufRead;
+        const ENV: &str = "LINSCP_SERVICE_IMPORT_CRASH_ROOT";
+        const SHARED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.key.vault";
+        const STAGES: [&str; 9] = ["reserved", "created", "written", "keys-synced",
+            "material-synced", "sessions-published", "hostkeys-published", "before-commit", "committed"];
+        if let Ok(root) = std::env::var(ENV) {
+            let root = Path::new(&root);
+            let requested = std::env::var("LINSCP_SERVICE_IMPORT_CRASH_STAGE").unwrap();
+            let stage = STAGES.into_iter().find(|stage| *stage == requested.as_str()).unwrap();
+            let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+            vault.unlock_or_setup(root, "crash fixture password", &NativeSecretVault::new()).unwrap();
+            let source = tempfile::tempdir().unwrap();
+            let key = source.path().join("fixture-key");
+            std::fs::write(&key, b"new private fixture").unwrap();
+            std::fs::write(source.path().join("fixture-key.pub"), b"ssh-ed25519 new-public").unwrap();
+            let mut site = StoredSite::new("imported", ProtocolScheme::Sftp, "example.test");
+            site.private_key = Some(key.to_string_lossy().into_owned());
+            let mut store = SessionStore::new();
+            store.upsert(site);
+            let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
+            hostkeys.upsert("example.test", 22, "ssh-ed25519", "SHA256:imported").unwrap();
+            hostkeys.save_protected(&source.path().join("sshhostkeys"), &vault).unwrap();
+            let entries = offlineotp_entries_from_sessions(&store, source.path(), &vault, None, false).unwrap();
+            let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root).unwrap();
+            LEGACY_IMPORT_CRASH_STOP.with(|stop| stop.set(Some(stage)));
+            let existing = SessionStore::load_from_dir(root, &vault).unwrap();
+            backup::import_legacy_key_sessions_transactional(root, existing,
+                offlineotp_vault::ImportedCredentialVault { entries, ignored_entries: 0 },
+                &vault, None, false, &lock).unwrap();
+            panic!("service crash boundary was not reached: {stage}");
+        }
+        for stage in STAGES {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path();
+            let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+            vault.unlock_or_setup(root, "crash fixture password", &NativeSecretVault::new()).unwrap();
+            let mut existing = SessionStore::new();
+            existing.upsert(StoredSite::new("original", ProtocolScheme::Sftp, "original.test"));
+            existing.save_to_dir(root, &vault).unwrap();
+            let mut hostkeys = linscp_engine::hostkeys::HostKeyCache::new();
+            hostkeys.upsert("original.test", 22, "ssh-ed25519", "SHA256:original").unwrap();
+            hostkeys.save_protected(&root.join("sshhostkeys"), &vault).unwrap();
+            let original_hostkeys = std::fs::read(root.join("sshhostkeys")).unwrap();
+            let original = std::fs::read(root.join("sessions.ini")).unwrap();
+            std::fs::create_dir(root.join("keys")).unwrap();
+            let shared = vault.seal_local_blob(b"unrelated shared material").unwrap();
+            std::fs::write(root.join("keys").join(SHARED), &shared).unwrap();
+            drop(vault);
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::legacy_import_process_death_recovers_service_publication_boundaries", "--nocapture"])
+                .env(ENV, root).env("LINSCP_SERVICE_IMPORT_CRASH_STAGE", stage)
+                .stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (send, receive) = std::sync::mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines() {
+                    match line {
+                        Ok(line) if line.contains("LINSCP_SERVICE_IMPORT_READY") => { let _ = send.send(true); return; },
+                        Ok(_) => {},
+                        Err(_) => break,
+                    }
+                }
+                let _ = send.send(false);
+            });
+            let ready = receive.recv_timeout(std::time::Duration::from_secs(90)).unwrap_or(false);
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            reader.join().unwrap();
+            assert!(ready, "service child failed at {stage}: {status}");
+            let reopened = linscp_platform::password_vault::PasswordSecretVault::new();
+            reopened.unlock_or_setup(root, "crash fixture password", &NativeSecretVault::new()).unwrap();
+            let lock = linscp_platform::ConfigDirectoryLock::try_acquire(root).unwrap();
+            let recovered = linscp_engine::backup::recover_interrupted_restore(root, &reopened, &lock).unwrap();
+            assert_eq!(recovered, stage != "committed", "{stage}");
+            assert_eq!(std::fs::read(root.join("keys").join(SHARED)).unwrap(), shared, "{stage}");
+            let store = SessionStore::load_from_dir(root, &reopened).unwrap();
+            assert!(store.find("original").is_some(), "{stage}");
+            if stage == "committed" {
+                let imported = store.find("imported").expect("committed session must reopen");
+                let reference = imported.private_key.as_deref().expect("imported private key reference");
+                assert!(reference.starts_with(LOCAL_VAULT_KEY_PREFIX));
+                let (public, private) = read_offlineotp_keypair(reference, root, &reopened).unwrap();
+                assert_eq!(private, "new private fixture");
+                assert_eq!(public, "ssh-ed25519 new-public");
+                assert_ne!(std::fs::read(root.join("sshhostkeys")).unwrap(), original_hostkeys);
+                assert_ne!(std::fs::read(root.join("sessions.ini")).unwrap(), original);
+                assert!(std::fs::read_dir(root.join("keys")).unwrap().count() > 1);
+            } else {
+                assert!(store.find("imported").is_none(), "{stage}");
+                assert_eq!(std::fs::read(root.join("sshhostkeys")).unwrap(), original_hostkeys, "{stage}");
+                assert_eq!(std::fs::read(root.join("sessions.ini")).unwrap(), original, "{stage}");
+                assert_eq!(std::fs::read_dir(root.join("keys")).unwrap().count(), 1, "{stage}");
+            }
+            assert!(!linscp_engine::backup::recover_interrupted_restore(root, &reopened, &lock).unwrap());
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "android", windows))]

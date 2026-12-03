@@ -551,9 +551,17 @@ pub(super) fn import_legacy_key_sessions_transactional(
     linscp_engine::backup::prepare_selective_merge(root, vault, lock)?;
     let result = import_offlineotp_entries_inner(root, existing, imported, vault, selection, replace, Some(lock));
     let failure = match result {
-        Ok(counts) => match linscp_engine::backup::commit_selective_merge(root, vault, lock) {
-            Ok(()) => return Ok(counts),
-            Err(error) => format!("Cannot confirm key/session import: {error}"),
+        Ok(counts) => {
+            #[cfg(test)]
+            super::legacy_import_crash_boundary("before-commit");
+            match linscp_engine::backup::commit_selective_merge(root, vault, lock) {
+                Ok(()) => {
+                    #[cfg(test)]
+                    super::legacy_import_crash_boundary("committed");
+                    return Ok(counts);
+                },
+                Err(error) => format!("Cannot confirm key/session import: {error}"),
+            }
         },
         Err(error) => error,
     };
