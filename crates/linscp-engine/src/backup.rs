@@ -700,8 +700,9 @@ pub fn recover_interrupted_restore(
 
 /// Start undo protection for a selective legacy merge. The caller must hold
 /// both the matching process lock and exclusive in-process configuration
-/// access until commit/recovery. Material created during staging is never
-/// overwritten or removed by the journal and can remain orphaned on a crash.
+/// access until commit/recovery. Before creating material, callers must add
+/// its absent target paths with `reserve_selective_merge_material`. Recovery
+/// removes reserved new material but preserves unreserved existing keys.
 pub fn prepare_selective_merge(
     config_dir: &Path,
     vault: &dyn SecretVault,
@@ -710,6 +711,25 @@ pub fn prepare_selective_merge(
     if !vault.supports_legacy_full_backup() { return Err("Legacy merge recovery is not supported by this vault.".into()); }
     if !lock.covers_directory(config_dir) { return Err("Configuration lock does not match the merge directory.".into()); }
     crate::restore_journal::prepare(config_dir, vault, &[])
+}
+
+/// Reserve new key/TLS/metadata paths in an already-prepared selective merge.
+/// The matching process lock and exclusive in-process configuration access
+/// must remain held from prepare through commit/recovery. All requested paths
+/// must be absent, valid vault material names and not previously reserved.
+/// Call before exclusive file creation, never after. Failure forbids writing
+/// any requested target, even if journal publication may have occurred.
+/// Existing/shared material is not owned by this API and must not be replaced.
+pub fn reserve_selective_merge_material(
+    config_dir: &Path,
+    vault: &dyn SecretVault,
+    lock: &linscp_platform::ConfigDirectoryLock,
+    key_names: &[String],
+) -> Result<(), String> {
+    if !vault.supports_legacy_full_backup() || !lock.covers_directory(config_dir) {
+        return Err("Configuration lock or vault does not match the merge directory.".into());
+    }
+    crate::restore_journal::reserve_new_material(config_dir, vault, key_names)
 }
 
 /// Finish a protected legacy merge after all changes are written. Failure
