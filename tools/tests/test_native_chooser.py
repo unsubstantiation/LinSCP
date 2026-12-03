@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from native_chooser import select_existing_file
+from native_chooser import select_existing_file, enter_verified_path
 
 
 class NativeChooserTests(unittest.TestCase):
@@ -48,6 +48,58 @@ class NativeChooserTests(unittest.TestCase):
                 self.run_selection(target.name, 2)
             self.assertEqual(self.events.count('open'), 2)
             self.assertEqual(self.events.count('notice'), 1)
+
+    def test_verified_entry_observes_focus_and_value_before_acceptance(self):
+        events = []
+        widget = object()
+        path = '/fixture/backup with spaces.lscpbak'
+        def wait():
+            events.append('wait-location')
+            return widget
+        def write(obj, value):
+            self.assertIs(obj, widget)
+            self.assertEqual(value, path)
+            events.append('set')
+            return True
+        def read(obj):
+            self.assertIs(obj, widget)
+            events.append('read')
+            return path
+        enter_verified_path(path,
+            focus_chooser=lambda: events.append('focus'),
+            reveal_location=lambda: events.append('reveal'), wait_location=wait,
+            set_location=write, read_location=read, accept=lambda: events.append('accept'))
+        self.assertEqual(events, ['focus', 'reveal', 'wait-location', 'set', 'read', 'accept'])
+
+    def test_verified_entry_never_accepts_missing_refused_or_mismatched_input(self):
+        for missing, writable, actual in [(True, True, '/backup'), (False, False, '/backup'),
+                                           (False, True, '/wrong')]:
+            with self.subTest(missing=missing, writable=writable, actual=actual):
+                accepted = []
+                with self.assertRaisesRegex(RuntimeError, 'chooser location widget'):
+                    enter_verified_path('/backup', focus_chooser=lambda: None,
+                        reveal_location=lambda: None, wait_location=lambda: None if missing else object(),
+                        set_location=lambda obj, value: writable, read_location=lambda obj: actual,
+                        accept=lambda: accepted.append(True))
+                self.assertEqual(accepted, [])
+
+    def test_failed_verified_entry_retries_full_selection_without_accepting_wrong_path(self):
+        with tempfile.NamedTemporaryFile() as target:
+            expected = str(pathlib.Path(target.name).resolve())
+            events = []
+            reads = iter(['/wrong', expected])
+            def enter(value):
+                enter_verified_path(value, focus_chooser=lambda: events.append('focus'),
+                    reveal_location=lambda: events.append('reveal'), wait_location=lambda: object(),
+                    set_location=lambda obj, text: True, read_location=lambda obj: next(reads),
+                    accept=lambda: events.append('accept'))
+            selected = select_existing_file(target.name,
+                open_chooser=lambda: events.append('open'), enter_path=enter,
+                wait_closed=lambda: events.append('closed'), dismiss=lambda: events.append('dismiss'),
+                notice=lambda message: events.append('notice'))
+            self.assertEqual(selected, pathlib.Path(expected))
+            self.assertEqual(events, ['open', 'focus', 'reveal', 'notice', 'dismiss',
+                                      'open', 'focus', 'reveal', 'accept', 'closed'])
 
     def test_missing_or_directory_target_never_opens_chooser(self):
         with tempfile.TemporaryDirectory() as root:

@@ -26,3 +26,23 @@ def select_existing_file(path, *, open_chooser, enter_path, wait_closed, dismiss
                    'retrying open, absolute path entry and acceptance once')
             dismiss()
     raise ValueError('attempts must be positive')
+
+
+def enter_verified_path(path, *, focus_chooser, reveal_location, wait_location,
+                        set_location, read_location, accept):
+    """Enter a filename only after observing the focused location widget.
+
+    Callbacks keep AT-SPI out of unit tests. wait_location must be bounded and
+    scoped to the chooser, and return its focused editable location widget.
+    Acceptance is forbidden if entry failed or the value differs.
+    """
+    focus_chooser()
+    reveal_location()
+    entry = wait_location()
+    if entry is None:
+        raise RuntimeError('chooser location widget was not found')
+    if not set_location(entry, path):
+        raise RuntimeError('chooser location widget refused path entry')
+    if read_location(entry) != path:
+        raise RuntimeError('chooser location widget did not retain the requested path')
+    accept()
