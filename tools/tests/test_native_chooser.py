@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from native_chooser import select_existing_file, enter_verified_path
+from native_chooser import select_existing_file, enter_verified_path, focused_location_entry
 
 
 class NativeChooserTests(unittest.TestCase):
@@ -100,6 +100,44 @@ class NativeChooserTests(unittest.TestCase):
             self.assertEqual(selected, pathlib.Path(expected))
             self.assertEqual(events, ['open', 'focus', 'reveal', 'notice', 'dismiss',
                                       'open', 'focus', 'reveal', 'accept', 'closed'])
+
+    def test_location_selector_rejects_unrelated_stale_and_ambiguous_fields(self):
+        class Node:
+            def __init__(self, name='Location:', role='entry', focused=True, editable=True, stale=False):
+                self.name, self.role = name, role
+                self.focused, self.editable, self.stale = focused, editable, stale
+                self.queries = 0
+            def getRoleName(self):
+                if self.stale:
+                    raise RuntimeError('defunct node')
+                return self.role
+            def getState(self):
+                return self
+            def contains(self, state):
+                self.asserted_state = state
+                return self.focused
+            def queryEditableText(self):
+                self.queries += 1
+                if not self.editable:
+                    raise RuntimeError('not editable')
+                return self
+
+        password = Node(role='password text')
+        search = Node(name='Search')
+        unfocused = Node(focused=False)
+        stale = Node(stale=True)
+        readonly = Node(editable=False)
+        distractors = [password, search, unfocused, stale, readonly]
+        self.assertIsNone(focused_location_entry(distractors, 'focused'))
+        for obj in [password, search, unfocused, stale]:
+            self.assertEqual(obj.queries, 0)
+        for name in ['Location', 'Location:', ' Location: ']:
+            with self.subTest(name=name):
+                valid = Node(name=name, role='text')
+                self.assertIs(focused_location_entry(iter(distractors + [valid]), 'focused'), valid)
+                self.assertEqual(valid.asserted_state, 'focused')
+        self.assertIsNone(focused_location_entry([Node(), Node()], 'focused'))
+        self.assertIsNone(focused_location_entry([], 'focused'))
 
     def test_missing_or_directory_target_never_opens_chooser(self):
         with tempfile.TemporaryDirectory() as root:

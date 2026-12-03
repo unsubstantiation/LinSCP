@@ -46,3 +46,24 @@ def enter_verified_path(path, *, focus_chooser, reveal_location, wait_location,
     if read_location(entry) != path:
         raise RuntimeError('chooser location widget did not retain the requested path')
     accept()
+
+
+def focused_location_entry(candidates, focused_state):
+    """Find one focused editable GTK Location node in a chooser subtree.
+
+    The caller supplies only showing descendants of the intended chooser.
+    Missing, stale or ambiguous candidates must not authorize path entry.
+    Do not query editable/text interfaces on unrelated or password fields.
+    """
+    matches = []
+    for obj in candidates:
+        try:
+            if (obj.getRoleName() in ('entry', 'text')
+                    and (obj.name or '').strip().rstrip(':').strip() == 'Location'
+                    and obj.getState().contains(focused_state)):
+                obj.queryEditableText()
+                matches.append(obj)
+        except Exception:
+            # AT-SPI nodes may disappear while Ctrl+L changes the subtree.
+            continue
+    return matches[0] if len(matches) == 1 else None

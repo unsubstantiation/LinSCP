@@ -7,7 +7,7 @@ The binary is copied into a disposable writable portable application directory.
 import os, subprocess, time, sys, tempfile, shutil
 from pathlib import Path
 import pyatspi
-from native_chooser import select_existing_file, enter_verified_path
+from native_chooser import select_existing_file, enter_verified_path, focused_location_entry
 root = Path(tempfile.mkdtemp(prefix='linscp-atspi-', dir=os.environ.get('RUNNER_TEMP'))).resolve()
 home = root / 'home'; home.mkdir(exist_ok=True)
 appdir = root / 'app'; appdir.mkdir(exist_ok=True)
@@ -138,16 +138,7 @@ try:
         def focused_location():
             # Ctrl+L creates/focuses the GTK location entry asynchronously.
             # Restrict the search to this chooser and never inspect passwords.
-            for obj in nodes(chooser):
-                try:
-                    if (obj.getRoleName() in ('entry', 'text')
-                        and (obj.name or '').rstrip(':').strip() == 'Location'
-                        and obj.getState().contains(pyatspi.STATE_FOCUSED)):
-                        obj.queryEditableText()
-                        return obj
-                except Exception:
-                    pass
-            return None
+            return focused_location_entry(nodes(chooser), pyatspi.STATE_FOCUSED)
 
         def accept_chooser():
             button = wait_for(lambda: next((obj for obj in nodes(chooser)

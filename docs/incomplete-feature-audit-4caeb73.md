@@ -204,3 +204,21 @@ fixture false-positive risk but remains source-only until Rust execution.
 For this Rust-assertion-only follow-up, parity/report, CI inventory, hygiene and
 whitespace gates pass. The prior 336-test Python result is not a Rust verdict;
 the full Python suite was not rerun for this follow-up. PR #186 stays draft.
+
+#### Exercise actual accessibility field selection logic
+
+Extracted the native fixture's `focused_location_entry` predicate into its
+AT-SPI-independent helper module, and made the real fixture call that helper.
+It requires exactly one focused editable Location entry/text node among the
+showing chooser descendants supplied by the caller; ambiguity now returns no
+selection rather than choosing the first node. Names accept the existing
+English Location/Location-colon spellings and surrounding whitespace. Stale,
+read-only, unfocused, search and password fields cannot authorize entry; no
+editable interface is queried for an unrelated/password field. A regression
+fixture exercises these branches against node doubles, including two matching
+nodes. This tests selector control flow, not GTK accessibility fidelity or
+window focus behavior; the native CI gate remains open.
+
+Selector follow-up validation: eight chooser tests and full Python suite
+**337 tests, OK (12 skipped)**; syntax, hygiene and whitespace checks pass.
+No Rust or native GTK execution was performed.
