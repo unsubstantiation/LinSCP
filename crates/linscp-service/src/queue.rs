@@ -557,7 +557,22 @@ pub struct QueuedTransferTask {
     pub job: QueueJob,
 }
 
+// Eligibility is a current-state hint, not permission to skip execution-time
+// source/destination checks. Missing or unreadable owned staging is not reusable.
+fn transfer_retryable(status: &str, cleanup_started: bool, staging: Option<&Path>) -> bool {
+    matches!(status, "failed" | "cancelled") && !cleanup_started
+        && staging.is_none_or(Path::exists)
+}
+
 impl QueuedTransferTask {
+    fn is_retryable(&self) -> bool {
+        let staging = match &self.job {
+            QueueJob::RemoteUpload { cleanup_path: Some(path), .. } => Some(path.as_path()),
+            _ => None,
+        };
+        transfer_retryable(&self.status, self.cleanup_started, staging)
+    }
+
     pub fn as_json(&self) -> Value {
         let progress = if self.status == "completed" {
             100.0
@@ -600,7 +615,7 @@ impl QueuedTransferTask {
             "speed_bps": self.speed_bps,
             "error": self.error,
             "cleanup_error": self.cleanup_error,
-            "retryable": !self.cleanup_started,
+            "retryable": self.is_retryable(),
         })
     }
 
@@ -876,16 +891,7 @@ impl QueueManager {
         {
             let mut g = self.inner.lock().expect("queue mutex");
             if let Some(t) = g.tasks.iter_mut().find(|t| t.id == id) {
-                if (t.status == "failed" || t.status == "cancelled") && !t.cleanup_started {
-                    if let QueueJob::RemoteUpload {
-                        cleanup_path: Some(ref p),
-                        ..
-                    } = t.job
-                    {
-                        if !p.exists() {
-                            return false;
-                        }
-                    }
+                if t.is_retryable() {
                     t.status = "queued".to_string();
                     t.bytes_done = 0;
                     t.speed_bps = 0;
@@ -908,16 +914,7 @@ impl QueueManager {
         {
             let mut g = self.inner.lock().expect("queue mutex");
             for t in &mut g.tasks {
-                if (t.status == "failed" || t.status == "cancelled") && !t.cleanup_started {
-                    if let QueueJob::RemoteUpload {
-                        cleanup_path: Some(ref p),
-                        ..
-                    } = t.job
-                    {
-                        if !p.exists() {
-                            continue;
-                        }
-                    }
+                if t.is_retryable() {
                     t.status = "queued".to_string();
                     t.bytes_done = 0;
                     t.speed_bps = 0;
@@ -2917,6 +2914,53 @@ mod xml_log_reporting {
         assert_eq!(path, broken);
         assert!(reported.contains("Cannot create XML log directory"), "{reported}");
         assert!(queue.take_xml_log_failure().is_none(), "a reason is handed over once");
+    }
+}
+
+#[cfg(test)]
+mod retry_eligibility_tests {
+    use super::*;
+
+    #[test]
+    fn retry_requires_failed_or_cancelled_status_and_untouched_cleanup() {
+        for status in ["queued", "running", "completed", "failed", "cancelled", "unknown"] {
+            for cleanup in [false, true] {
+                assert_eq!(transfer_retryable(status, cleanup, None),
+                    matches!(status, "failed" | "cancelled") && !cleanup, "{status}/{cleanup}");
+            }
+        }
+    }
+
+    #[test]
+    fn owned_staging_must_still_exist_and_cleanup_cannot_be_reversed() {
+        let temp = tempfile::tempdir().unwrap();
+        let stage = temp.path().join("stage");
+        assert!(!transfer_retryable("failed", false, Some(&stage)));
+        std::fs::write(&stage, b"staged bytes").unwrap();
+        assert!(transfer_retryable("failed", false, Some(&stage)));
+        assert!(transfer_retryable("cancelled", false, Some(&stage)));
+        assert!(!transfer_retryable("failed", true, Some(&stage)));
+        std::fs::remove_file(&stage).unwrap();
+        assert!(!transfer_retryable("failed", false, Some(&stage)));
+    }
+
+    #[test]
+    fn queue_snapshot_reports_the_same_lifecycle_eligibility() {
+        let mut task = QueuedTransferTask {
+            id: 1, tab_id: None, direction: "local".into(), label: "fixture".into(),
+            source: "source".into(), destination: "target".into(), status: "queued".into(),
+            bytes_done: 0, bytes_total: 0, speed_bps: 0, error: None,
+            cleanup_started: false, cleanup_stage_removed: false, cleanup_done: false,
+            cleanup_error: None, cancel_flag: Arc::new(AtomicBool::new(false)),
+            job: QueueJob::LocalCopyOrMove { source: "source".into(), target: "target".into(),
+                move_item: false, policy: ConflictPolicy::Ask, flags: TransferFlags::default() },
+        };
+        for status in ["queued", "running", "completed", "failed", "cancelled"] {
+            task.status = status.into();
+            assert_eq!(task.as_json()["retryable"], matches!(status, "failed" | "cancelled"));
+        }
+        task.cleanup_started = true;
+        assert_eq!(task.as_json()["retryable"], false);
     }
 }
 

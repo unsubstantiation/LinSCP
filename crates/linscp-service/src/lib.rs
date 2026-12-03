@@ -23632,6 +23632,22 @@ mod tests {
         assert_eq!(row["retryable"], true);
         assert_eq!(std::fs::read(&stage).unwrap(), b"source");
         assert_eq!(session.bytes_of("/item").as_deref(), Some(b"other owner".as_slice()));
+        // A retained failure is only retryable while its owned staging still
+        // exists. Snapshots and both retry entry points must agree even when
+        // the source disappears after the original transfer failed.
+        std::fs::remove_file(&stage).unwrap();
+        let missing = svc.queue.snapshot().0.pop().unwrap();
+        assert_eq!(missing["retryable"], false, "{missing}");
+        assert!(!svc.queue.retry(id));
+        assert_eq!(svc.queue.retry_all_failed(), 0);
+        let still_failed = svc.queue.snapshot().0.pop().unwrap();
+        assert_eq!(still_failed["status"], "Failed");
+        assert_eq!(still_failed["error"], row["error"]);
+        assert_eq!(session.bytes_of("/item").as_deref(), Some(b"other owner".as_slice()));
+        // Restore only this fixture's original bytes. Eligibility is a current
+        // existence check, not a source-identity or content-integrity promise.
+        std::fs::write(&stage, b"source").unwrap();
+        assert_eq!(svc.queue.snapshot().0[0]["retryable"], true);
         session.docs.lock().unwrap().remove("/item");
         assert!(svc.queue.retry(id));
         for _ in 0..200 { if !svc.queue.has_unfinished_work() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
