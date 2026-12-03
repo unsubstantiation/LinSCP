@@ -106,3 +106,21 @@ no GUI evidence or ledger status was promoted. Final parity/report, CI inventory
 (767 Rust attributes), hygiene, frontend/platform conversion and whitespace
 checks pass. New Rust fixtures and endpoint behavior remain uncompiled and
 unexecuted locally. Source-based review, not runtime certification.
+
+### Chunk 1 integration follow-up
+
+Extended the existing service failed-upload fixture to remove its owned stage
+after failure and require `retryable: false`, refusal by single retry and zero
+accepted tasks from retry-all. The task must retain its Failed status/error,
+and the competitor's remote destination bytes must remain unchanged. Restoring
+only this fixture's original stage bytes must restore eligibility and preserve
+the existing successful retry/cleanup path. This explicitly checks dynamic
+snapshot/controller agreement, not just the pure predicate. Existence is not
+source authentication; no content-identity guarantee is added.
+
+For this Rust-fixture-only follow-up, parity/report consistency, CI inventory,
+hygiene and whitespace checks pass. The full Python suite was not rerun; its
+previous 339-test result does not compile/run this Rust case. Required runtime:
+`cargo test -p linscp-service queue_failed_upload_keeps_staging -- --nocapture`,
+plus the retry eligibility and full queue suites listed above. Rust execution
+remains pending because Cargo/rustc are unavailable locally.
