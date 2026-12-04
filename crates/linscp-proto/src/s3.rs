@@ -65,6 +65,21 @@ pub struct MultipartCheckpoint {
     pub completed_part_sha256: BTreeMap<u32, String>,
 }
 
+fn confirm_multipart_response(xml: &str, bucket: &str, key: &str) -> Result<(), ProtoError> {
+    reject_xxe_declarations(xml)?;
+    let document = roxmltree::Document::parse(xml)
+        .map_err(|_| ProtoError::Transport("S3 multipart completion response is malformed; destination may exist.".into()))?;
+    let root = document.root_element();
+    let field = |name| root.children().find(|n| n.is_element() && n.tag_name().name() == name).and_then(|n| n.text());
+    if root.tag_name().name() != "CompleteMultipartUploadResult"
+        || field("Bucket") != Some(bucket) || field("Key") != Some(key)
+        || field("ETag").is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(ProtoError::Transport("S3 multipart completion was not confirmed for the requested object; destination may exist.".into()));
+    }
+    Ok(())
+}
+
 impl MultipartCheckpoint {
     // Only the exact contiguous part set verified by this attempt may be
     // completed. Persisted sidecars are not authority for extra remote parts.
@@ -1577,6 +1592,9 @@ impl S3Session {
             self.cfg.resume_store.remove(&store_id).await?;
             return Err(completion_error);
         }
+        // Preserve the checkpoint on an ambiguous success response. Do not
+        // infer publication or automatically delete/abort a completed object.
+        confirm_multipart_response(&xml, bucket, key)?;
         self.cfg.resume_store.remove(&store_id).await.map_err(|e| ProtoError::Transport(format!("S3 object was uploaded, but its checkpoint could not be removed: {e}")))?;
         Ok(transferred)
     }
@@ -2708,6 +2726,15 @@ mod cleanup_sampling_tests {
         let vault = std::sync::Arc::new(TestVault::default());
         let first = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
         let checkpoint = super::MultipartCheckpoint { bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "upload-secret".into(), total_size: 42, part_size: 8, completed_parts: Default::default(), completed_part_sha256: Default::default() };
+        let confirmed = "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k&amp;x</Key><ETag>etag</ETag></CompleteMultipartUploadResult>";
+        assert!(super::confirm_multipart_response(confirmed, "b", "k&x").is_ok());
+        assert!(super::confirm_multipart_response(confirmed, "other", "k&x").is_err());
+        assert!(super::confirm_multipart_response(confirmed, "b", "other").is_err());
+        for body in ["", "<unrelated/>", "<Error><Code>InternalError</Code></Error>",
+            "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k</Key></CompleteMultipartUploadResult>",
+            "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k</Key><ETag> </ETag></CompleteMultipartUploadResult>"] {
+            assert!(super::confirm_multipart_response(body, "b", "k").is_err());
+        }
         let mut manifest = checkpoint.clone();
         assert!(manifest.completion_xml(0).is_err());
         assert!(manifest.completion_xml(10_001).is_err());

@@ -148,3 +148,28 @@ Process-death checkpoint validation: 349 Python tests passed (12 skipped);
 parity/report, hygiene, CI inventory and whitespace checks passed. Cargo/rustc
 remain unavailable; the subprocess fixture is not compiled or executed locally.
 Its named desktop CI commands are configured, not reported as passing runs.
+
+## Continuation: confirm S3 completion before clearing checkpoint
+
+The internal resumed-multipart path previously accepted any successful HTTP
+response body not containing the literal `<Error>` string. It now parses XML
+with the existing XXE declaration guard, requires CompleteMultipartUploadResult,
+matching decoded Bucket/Key and a nonempty ETag before clearing the checkpoint
+and returning success. Malformed, missing-identity or mismatched successful
+responses retain the checkpoint and report an unconfirmed destination instead
+of claiming completion or issuing a new destructive cleanup based on that
+ambiguous body. Existing definitive HTTP/error-response handling is unchanged.
+A future resume route still needs explicit reconciliation before reusing a
+possibly completed upload ID; retention alone is not safe automatic replay.
+
+Extended the existing checkpoint fixture with valid entity-decoded identity,
+wrong bucket/key, unrelated/error XML, missing/empty ETag and malformed input
+assertions. Updated the mock S3 completion response to return the protocol's
+Bucket/Key identity fields rather than only an ETag. No live server or new GUI
+resume route is claimed. This stricter confirmation may reject nonconforming
+S3-compatible servers that omit required result fields, by design.
+
+Completion-confirmation validation: 349 Python tests passed (12 skipped);
+parity/report, hygiene and whitespace passed. Rust source and integration
+fixture remain uncompiled/unexecuted locally. Required additionally:
+`cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture`.

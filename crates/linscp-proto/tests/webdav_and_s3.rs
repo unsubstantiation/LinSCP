@@ -954,6 +954,8 @@ async fn handle_mock_s3(
             }
             let vid = format!("v{}", guard.next_ver);
             guard.next_ver += 1;
+            let escape = |value: &str| value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            let completion = format!("<CompleteMultipartUploadResult><Bucket>{}</Bucket><Key>{}</Key><ETag>\"final\"</ETag></CompleteMultipartUploadResult>", escape(&bucket), escape(&key));
             guard
                 .buckets
                 .entry(bucket)
@@ -967,7 +969,7 @@ async fn handle_mock_s3(
                 });
             return (
                 StatusCode::OK,
-                "<CompleteMultipartUploadResult><ETag>\"final\"</ETag></CompleteMultipartUploadResult>",
+                completion,
             )
                 .into_response();
         }
