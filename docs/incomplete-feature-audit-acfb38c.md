@@ -8,6 +8,12 @@ This source-led refresh supersedes the ordering in the
 implementation, unexecuted acceptance and optional scope. It is a bounded audit,
 not an exhaustive security or parity certification.
 
+Its chunks 1–7 have since been merged as `3300b352`; that merge did not compile,
+and the repair is `e8bfe7b`. The current statement of what is still incomplete -
+including what the merge demonstrated about branch verification - is the
+[e8bfe7b audit](incomplete-feature-audit-e8bfe7b.md). This document remains the
+chunk-by-chunk record and the source of its own evidence claims.
+
 ## Landed prerequisites — do not relist as missing
 
 PR #192 fixed first-use S3 sidecar adoption; added strict multipart initiation
