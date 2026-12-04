@@ -6646,8 +6646,31 @@ impl CommanderService {
                 }
             }
         }
-        if spec.raw_fields.get("s3_session_token").is_some_and(|token| !token.is_empty()) {
-            return api_error(400, "Saving S3 session tokens is not supported; supply the token when connecting instead.");
+        // A temporary AWS credential survives a restart only if the user asked
+        // for it: the token is stored in the same vault-sealed session store as
+        // the secret key, is never returned to the page (`has_s3_session_token`
+        // instead), and is never exported, because the interchange format has no
+        // field for it. An empty value clears it, which is how the remember
+        // switch drops the other secrets; an absent value keeps what the stored
+        // site holds, since `parse_gui_session_spec` already merged it in.
+        let typed_s3_token = session_val.get("s3_session_token")
+            .and_then(Value::as_str)
+            .is_some_and(|token| !token.trim().is_empty());
+        if let Some(raw) = spec.raw_fields.get("s3_session_token").cloned() {
+            let token = raw.trim();
+            // Converting the site to another protocol drops the inherited token
+            // instead of failing the save; a token typed for a non-S3 session is
+            // a mistake the user has to see.
+            if typed_s3_token && spec.session.protocol != linscp_types::ProtocolScheme::S3 {
+                return api_error(400, "An S3 session token requires an S3 session.");
+            }
+            if token.is_empty() || spec.session.protocol != linscp_types::ProtocolScheme::S3 {
+                spec.raw_fields.remove("s3_session_token");
+            } else if token.len() > 4096 || token.chars().any(char::is_control) {
+                return api_error(400, "An S3 session token must be 4096 bytes or fewer with no control characters.");
+            } else {
+                spec.raw_fields.insert("s3_session_token".to_string(), token.to_string());
+            }
         }
         let mut stored = tabs::build_stored_site_for_save(&final_name, &spec);
         if let Some(old) = store.find(&final_name) {
@@ -12781,7 +12804,7 @@ fn offlineotp_entries_from_sessions(
             return Err(format!("Cannot export '{}' because it contains S3 credentials on a non-S3 session.", site.name));
         }
         if site.extra_fields.get("s3_session_token").is_some_and(|token| !token.is_empty()) {
-            return Err(format!("Cannot export '{}' because LinSCP does not persist S3 session tokens in saved sessions.", site.name));
+            return Err(format!("Cannot export '{}' because the interchange format has no field for a saved S3 session token.", site.name));
         }
         for (key, value) in &site.extra_fields {
             if !value.is_empty() && is_local_path_vault_field(key)
@@ -17507,6 +17530,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("linscp-s3-secrets-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let svc = CommanderService::new(root.clone(), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
         let body = json!({"name": "s3-test", "session": {"protocol": "s3", "host": "example.test", "s3_access_key": "access", "s3_secret_key": "secret", "s3_session_token": "token"}});
         let (spec, clean) = tabs::parse_gui_session_spec(&body["session"], None, &root, svc.secret_vault.as_ref()).unwrap();
         assert_eq!(spec.session.username, "access");
@@ -17514,12 +17538,80 @@ mod tests {
         assert!(clean.get("s3_secret_key").is_none());
         assert!(clean.get("s3_session_token").is_none());
         let reply = svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/sessions/save".into(), body });
-        assert_eq!(reply.status, 400);
+        assert_eq!(reply.status, 200, "{}", reply.payload);
         let mut site = tabs::build_stored_site_for_save("old", &spec);
         site.extra_fields.insert("s3_secret_key".into(), "legacy secret".into());
         let view = tabs::stored_site_to_gui_json(&site);
         assert!(view.get("s3_secret_key").is_none());
         assert!(view.get("s3_session_token").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A saved STS token is a credential the user opted to remember: it round
+    /// trips through the sealed session store, is never handed to the page, an
+    /// absent field keeps it, and an explicit empty value clears it.
+    #[test]
+    fn saved_s3_session_token_round_trips_and_clears_explicitly() {
+        let root = std::env::temp_dir().join(format!("linscp-s3-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let svc = CommanderService::new(root.clone(), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let save = |token: Option<&str>| {
+            let mut session = json!({"protocol": "s3", "host": "example.test",
+                "s3_access_key": "access", "s3_secret_key": "secret"});
+            if let Some(token) = token {
+                session["s3_session_token"] = json!(token);
+            }
+            svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/sessions/save".into(),
+                body: json!({"name": "s3-token", "session": session}) })
+        };
+        let stored_token = || SessionStore::load_from_dir(&root, svc.secret_vault.as_ref())
+            .unwrap()
+            .find("s3-token")
+            .and_then(|site| site.extra_fields.get("s3_session_token").cloned());
+
+        let reply = save(Some("  sts-token-value  "));
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert_eq!(stored_token().as_deref(), Some("sts-token-value"));
+
+        let site = SessionStore::load_from_dir(&root, svc.secret_vault.as_ref())
+            .unwrap()
+            .find("s3-token").cloned().expect("saved site");
+        let view = tabs::stored_site_to_gui_json(&site);
+        assert!(view.get("s3_session_token").is_none(), "the page must never receive the token");
+        assert_eq!(view.get("has_s3_session_token").and_then(Value::as_bool), Some(true));
+
+        // Re-saving the form without touching the field keeps the stored token.
+        let reply = save(None);
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert_eq!(stored_token().as_deref(), Some("sts-token-value"));
+
+        // The remember switch sends an empty value when it drops secrets.
+        let reply = save(Some(""));
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert_eq!(stored_token(), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn invalid_s3_session_tokens_are_refused_before_anything_is_stored() {
+        let root = std::env::temp_dir().join(format!("linscp-s3-token-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let svc = CommanderService::new(root.clone(), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let save = |protocol: &str, token: &str| {
+            svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/sessions/save".into(),
+                body: json!({"name": "s3-token-bad", "session": {"protocol": protocol,
+                    "host": "example.test", "s3_access_key": "access", "s3_secret_key": "secret",
+                    "s3_session_token": token}}) })
+        };
+        assert_eq!(save("s3", &"x".repeat(4097)).status, 400);
+        assert_eq!(save("s3", "line\nbreak").status, 400);
+        assert_eq!(save("sftp", "sts-token-value").status, 400);
+        assert!(SessionStore::load_from_dir(&root, svc.secret_vault.as_ref())
+            .unwrap()
+            .find("s3-token-bad")
+            .is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 

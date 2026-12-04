@@ -172,21 +172,25 @@ lifecycle view and does not restate its findings.
 
 ## 4. Temporary S3 session tokens
 
-Temporary credentials (`s3_session_token`, an STS token) are the only
-credential class that reaches LinSCP and cannot be stored.
+Temporary credentials (`s3_session_token`, an STS token) are stored only when
+the user keeps them on a saved site. The decision is deliberate: the session
+form already offers the field, the alternative is retyping a long token for
+every connection, and the value is sealed by the same vault that protects the
+secret key. Export, which hands a session to another application, still refuses
+a token because the interchange format has no field for one.
 
 | Stage | Behaviour | Source |
 | --- | --- | --- |
 | Entry | Supplied per connection in the session dialog or raw `S3SessionToken` setting; kept as `Zeroizing<String>` | `crates/linscp-proto/src/s3.rs`, `crates/linscp-engine/src/url_and_raw.rs` |
 | Use | Sent as the signed `x-amz-security-token` header on every S3 request, so it participates in Signature V4 | `S3Session::request` signing path |
 | Display | Stripped from session JSON before the page sees it (`tabs.rs` redaction and `has_s3_session_token` instead of the value) | `crates/linscp-service/src/tabs.rs` |
-| Save | Refused: "Saving S3 session tokens is not supported; supply the token when connecting instead." | `crates/linscp-service/src/lib.rs` (`/api/sessions/save`) |
-| Export | Refused: the session cannot be exported while a token is present | `/api/backup/export`/key export paths |
+| Save | Accepted on an S3 session, trimmed, at most 4096 bytes and free of control characters; an absent field keeps the stored token, an empty value clears it (the remember switch's rule) | `crates/linscp-service/src/lib.rs` (`/api/sessions/save`) |
+| Export | Refused: "the interchange format has no field for a saved S3 session token" | `/api/backup/export`/key export paths |
 | Memory lifetime | Zeroized on drop, but the token lives inside the `S3Session` for as long as the tab, a queued transfer, a retained upload capture or a pending conflict decision holds that session | `S3Config::session_token`, queue job `Arc<dyn RemoteSession>` |
 
 | # | Threat | Actors | Control in source | Residual risk |
 | --- | --- | --- | --- | --- |
-| T4.1 | Token persisted to disk and outliving the credential's validity | A6 | Save and export refuse it; nothing writes it to configuration | A crash dump or swap can still contain it; that is an OS-level exposure. |
+| T4.1 | Token persisted to disk and outliving the credential's validity | A6 | Persistence is opt-in per saved site, the value lives only in the vault-sealed session store, export refuses it, and the remember switch clears it. An expired stored token fails authentication instead of being used | A saved token is as durable as the vault: a leaked vault password exposes it alongside every other stored secret. A crash dump or swap can still contain it; that is an OS-level exposure. |
 | T4.2 | Token leaked to the page, a log or argv | A1, A6 | Redacted from session JSON; supplied over IPC/in-process, not argv; `Zeroizing` on drop | Log redaction is not independently reviewed; treat action logs as sensitive. |
 | T4.3 | Token keeps working after the tab appears closed | A3, A6 | Closing the tab drops the session and cancels its queue work; queue cleanup removes retained captures | A pending conflict operation or a running transfer holds the session until it is decided or finishes; the token remains usable for that window. |
 | T4.4 | Expired token surfaces as a confusing failure | None | Requests fail with the server's authentication error; there is no silent refresh | Expected: LinSCP cannot refresh an STS token without the user's credential source. |
@@ -205,8 +209,10 @@ credential class that reaches LinSCP and cannot be stored.
   the session, decide or cancel pending conflict operations, then revoke the
   token at the identity provider. Revoking first is safe: in-flight requests
   fail.
-- **Persistence.** None. No configuration, backup, export, session store or log
-  is allowed to contain it by design; the refusals above are the enforcement.
+- **Persistence.** Opt-in per saved site. The sealed session store holds it next
+  to the secret key, so an encrypted full backup carries it and an export never
+  does. Nothing else writes it: not logs, not argv, not diagnostics. Clearing the
+  remember switch on the session form removes the stored value.
 - **Retention of evidence.** The refusal paths are covered by host tests; no
   live STS acceptance (real token, real expiry behaviour, credential-provider
   interoperability) exists.
@@ -220,8 +226,9 @@ credential class that reaches LinSCP and cannot be stored.
    the same-user process is trusted; the controls stop other users, remote
    parties and accidents, not a local adversary with memory access.
 3. **Secrets are never in argv, and are not persisted unless the vault holds
-   them.** S3 session tokens and Kerberos credentials are the two classes that
-   never persist; stored session credentials are the class that does.
+   them.** Kerberos credentials never persist. S3 session tokens persist only
+   inside the sealed session store of a site the user chose to keep them on, and
+   never in an export.
 4. **Deletion is user-driven.** No timer expires stored credentials, sessions or
    backups. Only relays, pending conflict decisions and staged material expire on
    their own.
