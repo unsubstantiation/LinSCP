@@ -168,3 +168,11 @@ asserting zero network publication and nonretryable Unknown recovery. Added exac
 nonempty Linux/Windows acceptance gates and workflow regression coverage for the
 new store, scope/index, recovery endpoints and internal queue fixtures. These are
 new source fixtures, not yet execution evidence or power-loss proof.
+
+Chunk-3 local results: 356 Python tests passed (12 skipped); static checks passed
+(795 Rust attributes). Pushed source checkpoint 7c3beea, then attempted Debian,
+Windows and Android workflow dispatches against arena/2d5de61e-linscp. All returned
+HTTP 403 Resource not accessible by integration; no run created. No local Rust
+or native/device/power-fault execution is available. **Chunk 3 remains blocked
+on authorized runtime execution**, with details in the linked acceptance record.
+No merge, signing/trigger guard relaxation or capability promotion performed.

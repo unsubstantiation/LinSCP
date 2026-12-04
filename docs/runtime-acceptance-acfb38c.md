@@ -83,3 +83,26 @@ under the earlier runtime-acceptance-ac42a98.md procedure, never on user data.
 Local Cargo/rustc, native GUI/device/power-fault infrastructure are unavailable.
 Configured gates/source fixtures and Python/GUI mocks do not satisfy this runtime
 gate. Branch dispatch results and local validation are recorded below when known.
+
+## Changed-branch validation and dispatch outcome
+
+Source checkpoint: 7c3beea (following b953fdb), pushed to
+arena/2d5de61e-linscp. Local Python suite: 356 passed, 12 skipped; parity/report,
+hygiene, CI inventory (795 Rust attributes) and whitespace checks passed. Ledger
+unchanged at 78/187 verified; no runtime promotion. No UI implementation changed
+in this increment; chunk 2's UI results remain separately recorded.
+
+Attempted each authorized workflow dispatch against this branch:
+
+| Workflow | Outcome |
+| --- | --- |
+| debian-build.yml | HTTP 403 Resource not accessible by integration; no run created. |
+| windows-build.yml | HTTP 403 Resource not accessible by integration; no run created. |
+| android-build.yml | HTTP 403 Resource not accessible by integration; no run created. |
+
+Chunk 3 is blocked on an authorized Actions operator/runtime environment, not
+complete. Request an authorized dispatch/review with branch/ref and resulting
+run/commit IDs; do not merge just to obtain CI, relax branch/signing guards or
+supply credentials in chat. Android branch diagnostics may intentionally omit
+signed-master-only acceptance; such skipped jobs do not satisfy device acceptance.
+No new Rust, native GUI, physical device, live S3 or power-loss result is claimed.
