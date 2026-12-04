@@ -17954,12 +17954,20 @@ mod tests {
         let id = open.payload["tab"]["id"].as_u64().unwrap();
         let request = |names: Value| ApiEnvelope { method: "POST".into(), path: "/api/transfer/upload".into(), body: json!({"tab": id, "local_dir": left, "remote_dir": right, "names": names}) };
         let decide = |operation: &str, decision: &str| ApiEnvelope { method: "POST".into(), path: "/api/transfer/conflict-decision".into(), body: json!({"operation_id": operation, "decision": decision}) };
+        // Finished tasks stay listed until they are cleared, so "nothing was
+        // queued" means nothing queued or running.
+        let active = |service: &CommanderService| -> usize {
+            service.queue.snapshot().0.iter()
+                .filter(|task| matches!(task["status"].as_str(), Some("Queued") | Some("Running")))
+                .count()
+        };
         // One conflict (a.txt) plus one clean file (b.txt): retained, and
         // neither job is queued yet.
         let pending = svc.dispatch_async(request(json!(["a.txt", "b.txt"]))).await;
         assert_eq!(pending.status, 202, "{}", pending.payload);
         let op = pending.payload["pending_conflict_operation"].as_str().unwrap().to_string();
         assert_eq!(pending.payload["conflicts"], json!(["a.txt"]));
+        assert_eq!(active(&svc), 0);
         assert!(svc.queue.snapshot().0.is_empty());
         assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"old a");
         // The pending operation is listed for polling.
@@ -17991,7 +17999,7 @@ mod tests {
         let op3 = pending3.payload["pending_conflict_operation"].as_str().unwrap().to_string();
         let cancelled = svc.dispatch_async(decide(&op3, "cancel")).await;
         assert_eq!(cancelled.status, 200, "{}", cancelled.payload);
-        assert!(svc.queue.snapshot().0.is_empty());
+        assert_eq!(active(&svc), 0);
         assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"old again");
         // A destination that changed after the conflict was reported keeps
         // the operation pending with a refreshed identity.
@@ -18001,7 +18009,7 @@ mod tests {
         let stale = svc.dispatch_async(decide(&op4, "overwrite")).await;
         assert_eq!(stale.status, 409, "{}", stale.payload);
         assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"changed meanwhile");
-        assert!(svc.queue.snapshot().0.is_empty());
+        assert_eq!(active(&svc), 0);
         // The refreshed identity can then be approved.
         let decided4 = svc.dispatch_async(decide(&op4, "overwrite")).await;
         assert_eq!(decided4.status, 200, "{}", decided4.payload);
