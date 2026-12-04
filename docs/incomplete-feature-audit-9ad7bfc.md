@@ -22,19 +22,67 @@ written, and between them they compile more than they look like:
 | Run | Job | What it actually compiles |
 |-----|-----|---------------------------|
 | `47387899187` | X2Go KDrive over SSH — success | `cargo test -p linscp-proto --test live_x2go`: the `linscp-proto` **library** (not its `cfg(test)` module), against a real KDrive fixture |
+| `47387898894` | Windows (MSVC) — **failure** | compiles the whole workspace and runs the named cases; fails at step 11, see §0.1 |
+| `47387899011` | Debian build — **failure** | compiles every crate and runs the full `linscp-service` suite with `--skip live_`; the one failure is the same case, on Linux |
 | `47387898950` | Cross-OS backup portability — success on all four legs | `cargo test -p linscp-engine --lib …` and `cargo test -p linscp-service --lib …`: the engine and **service lib test targets**, so every `#[test]` in `linscp-service` type-checks, on Linux and Windows |
 
 So the fourteen merged commits are no longer unbuilt: the service crate's test
 target compiles, which is what the new rename, delete, priority and mock cases
 live in, and the proto library compiles, which is where the relay changes are.
 
-Three runs were still in progress: `47387898747` Android, `47387898894` Windows,
-`47387899011` Debian. Those are the ones that run the suites end to end —
+`47387898747` Android was still in progress; it runs the same service suite on a
+Linux host, so it is expected to fail the same case by the same reasoning, and its
+result was not in when this was written. Those are the ones that run the suites end to end —
 `cargo test -p linscp-service -- --test-threads=1 --skip live_` runs the whole
 service suite on the Debian job and again on the Android job's Linux host, and
 `cargo test -p linscp-proto` compiles and runs the proto `cfg(test)` module the
 KDrive integration test does not reach. Until they finish, the relay's own two
 cases and the full service suite have compiled only in the sense above.
+
+### 0.1 `master` is red, and the cause is diagnosed
+
+Both build jobs failed at `9ad7bfce`, on the same case and for the same reason:
+the Debian job (`47387899011`, "Linux checks & unit tests") and the Windows job
+(`47387898894`) each report
+`tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown`
+as the only failure in the filtered `cargo test -p linscp-service` invocation.
+Two platforms failing identically is what makes the fixture, not the platform,
+the suspect. On Windows the failure also takes eight steps with it: step 11
+fails and steps 12–19 are skipped — the workspace unit tests, the Python harness
+suite, the Windows symlink probe, the Tauri build, three smoke tests and the
+artifact upload.
+
+The failing case is `tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown`,
+which panics at `crates/linscp-service/src/lib.rs:26874` on
+`assert_eq!(empty.status, 200)` with `400`. The cause is in the fixture, not in
+the handler: `upload_recovery_async` (`lib.rs:1928`) requires a connected S3 tab
+whose `captured_upload_scope()` is `Some`, and the crate's `MockSession`
+implements only the trait's required methods, so `captured_upload_scope()` falls
+back to its default `None` (`crates/linscp-proto/src/lib.rs:338`). The handler
+correctly refuses with 400 and the case asserts 200. All three cases in that step
+build targets with `session_scope: sha256_hex(b"fixture session scope")` and none
+of them can set that scope on the session.
+
+**The red predates PR #194 in a different form.** At `3300b352` the Debian job
+failed to *compile* the service crate — nine cargo invocations with `E0425:
+cannot find function insert_remote_tab`, `E0433: cannot find type MockSession`,
+`E0425: cannot find type ProtoError` (run `47331718528`, job `145036762195`) — so
+these cases had never run, and could not. `e8bfe7b`, merged by #194, repaired that
+compile; this runtime failure is what was hiding behind it. That is worth stating
+plainly: the merge improved master from "does not build" to "builds, and one case
+fails", not from green to red.
+
+**One consequence worth naming:** because step 11 fails, the Windows step that
+reports whether the runner can create a symbolic link never runs. The
+`gui.local-symlink` row says that probe "has not run yet" without saying why; this
+is why. A single red case keeps another row's evidence unreachable.
+
+**Fix shape (not applied here, because it is development and not audit):** give
+`MockSession` a scope — a field, a setter, and an override of
+`captured_upload_scope` — then set it to `sha256_hex(b"fixture session scope")` in
+the three cases. Until that lands, retained upload recovery has no passing
+evidence on any platform, and it is the only feature in this audit whose
+implementation exists, whose routes exist, and whose tests cannot even reach them.
 
 ## 1. Development backlog — code that does not exist or is knowingly limited
 
@@ -173,6 +221,11 @@ is what future work is planned from.
   Corrected in `docs/feature-development-chunks.md` along with the citation.
 
 ## Summary
+
+**`master` is red.** One case fails on both Linux and Windows because the service
+crate's `MockSession` cannot answer `captured_upload_scope()`, and eight downstream
+Windows steps are skipped behind it. The cause and the fix are in §0.1; the red
+is older than PR #194, which turned a compile failure into this runtime one.
 
 Of 119 tracked capabilities, **no capability is missing-but-wanted**: every
 `missing` row is a deliberate exclusion. The development work that remains is
