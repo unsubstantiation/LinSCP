@@ -137,8 +137,9 @@ work. Grouped by what is missing:
   `platform.cmake-linux` are Linux-only by nature, so the ledger's
   "every platform it ships on" rule can never be met; `platform.conversion-completeness`
   is a repository-text guard, so Android evidence is a category error;
-  `platform.debian-package` cannot test migration because the project publishes
-  no releases to migrate from.
+  `platform.debian-package` cannot test migration yet: the project published its
+  first release, `v2026-12-3`, on 2026-12-02, and it ships no `.deb`, so there is
+  no older package to migrate from.
 - **Thin Android evidence.** 22 verified rows cite the page (`gui`) and nothing
   else on Android; 23 rows have that shape in total, including one partial. The
   service suite does run in that job, but on its Linux host, which the ledger
@@ -206,6 +207,12 @@ Wrong statements, not missing features, with what happened to each:
 - **Fixed — `feature-development-chunks.md`** said `/api/queue/priority` had
   "nothing behind the route". That was wrong: `Queue::prioritize` implements
   top/bottom/up/down, and the wording now cites the case that drives it.
+- **Fixed — three documents said the repository publishes no releases.**
+  `platform.debian-package`'s row, `feature-development-chunks.md` and
+  `feature-development-triage.md` all rested on that; the repository published
+  `v2026-12-3` ("First Release") on 2026-12-02, carrying an APK, `linscp-gui` and
+  `linscp-gui.exe`, and no `.deb`. The row's gap survives - there is still no
+  older package - but its reason is now the one that holds.
 - **Open — `transfer.presets`** cites `live-dav`, which is not runnable on any
   platform. Allowed for a partial row, but it should say so in place rather than
   leave a reader to check the registry.
