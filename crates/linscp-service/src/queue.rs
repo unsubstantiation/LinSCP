@@ -1256,6 +1256,9 @@ impl QueueManager {
                 delete_source,
                 flags,
             } => {
+                if *delete_source && crate::is_saf_path(&local_dest.to_string_lossy()) {
+                    return Err(crate::GRANTED_FOLDER_MOVE_UNSUPPORTED.to_string());
+                }
                 let entry = if let Some(ref vid) = flags.version_id {
                     session
                         .s3_stat_version(remote_path, vid)
@@ -2449,6 +2452,9 @@ fn execute_local_item_fs(
     if cancel.load(Ordering::SeqCst) {
         return Err("Cancelled by user.".to_string());
     }
+    if move_item && (crate::is_saf_path(source) || crate::is_saf_path(target)) {
+        return Err(crate::GRANTED_FOLDER_MOVE_UNSUPPORTED.to_string());
+    }
     let src = fs.stat(source).map_err(|e| format!("Cannot inspect '{source}': {e}"))?;
     if src.is_symlink {
         let verb = if move_item { "move" } else { "copy" };
@@ -2458,13 +2464,9 @@ fn execute_local_item_fs(
         if policy != ConflictPolicy::Ask {
             return Err("Local moves require a new destination and a non-symlink source.".to_string());
         }
-        // Every granted move is a copy that deletes its source: queue jobs
-        // always carry the same leaf on both sides, so a provider-side
-        // rename could only ever retarget a name onto itself. Same-directory
-        // renames are `/api/local/rename`'s job, which renames directly.
-        // The move deletes its source once the copy has published, so a
-        // destination this could not look at is the one case where guessing
-        // "nothing there" costs the user data on both sides.
+        // SAF endpoints were rejected above. This legacy native-only helper
+        // path is not provider move authority; production native jobs use
+        // execute_local_item's same-filesystem move instead.
         match destination_state(fs, target) {
             DestinationState::Present(_) => {
                 return Err(format!("Destination '{target}' already exists."));

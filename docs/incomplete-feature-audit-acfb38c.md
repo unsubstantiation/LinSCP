@@ -199,3 +199,29 @@ Chunk-4 preparation validation: 363 Python tests passed (12 skipped); parity,
 hygiene, CI inventory (795 Rust attributes) and whitespace checks passed. No
 real dependency resolution or build/reproducibility result is inferred. The
 existing Debian step already executes the expanded resolution-review suite.
+
+## Chunk 5 provider-safe move audit
+
+Closed destructive transfer bypasses rather than enabling a capability the
+Android provider cannot implement. Local-pane SAF/native, native/SAF and SAF/SAF
+moves and remote downloads into SAF now refuse at API and worker boundaries;
+the existing SAF upload move refusal remains. Publication-risk consent does
+not authorize deletion. Copies remain available, while explicit manual deletes
+and same-pane renames are unchanged. GUI refusal explains copy/verify/manual
+delete, and emulator expectations now require source retention and no publication.
+
+Authored Rust regressions cover local file/tree route refusal, remote protocol
+refusal with/without consent, and directly enqueued worker jobs. They have not
+run: cargo/rustc remain unavailable, branch Actions dispatch remains blocked,
+and no new provider/device run has been obtained. DocumentsContract's ordinary
+delete cannot atomically compare an immutable version and delete; the versioned
+provider trait still defaults to Unsupported. Real provider-safe moves and device
+acceptance remain blocked, not implemented by stat/hash followed by delete.
+
+Validation: `npm test --prefix ui` passed (159 module tests, client suite, 182
+localization checks); full Python discovery passed 363 tests with 12 skipped.
+Parity inventory, repository hygiene, CI test inventory (796 Rust attributes),
+and diff whitespace checks passed. These static/host checks do not execute Rust
+or establish provider guarantees. The initial Python run caught stale generated
+inventory links and missing explicit DocumentsProvider gap wording; both were
+corrected before the passing rerun.

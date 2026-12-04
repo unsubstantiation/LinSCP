@@ -879,6 +879,7 @@
   "Move {count} file(s) to {destination}?\n\nThe source is removed only after its transfer completes successfully.": "Move {count} file(s) to {destination}?\n\nThe source is removed only after its transfer completes successfully.",
   "Move {count} item(s) to {destination}?\n\nLocal moves require a new destination on the same filesystem.": "Move {count} item(s) to {destination}?\n\nLocal moves require a new destination on the same filesystem.",
   "Move {count} item(s) to {destination}?\n\nThe source is removed only after its copy completes successfully.": "Move {count} item(s) to {destination}?\n\nThe source is removed only after its copy completes successfully.",
+  "Moving into or out of an Android granted folder is unsupported; copy the item and delete the source manually after verifying it.": "Moving into or out of an Android granted folder is unsupported; copy the item and delete the source manually after verifying it.",
   "Multipart threshold:": "Multipart threshold:",
   "N/A": "N/A",
   "NLA (Network Level Authentication)": "NLA (Network Level Authentication)",

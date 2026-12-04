@@ -5668,6 +5668,13 @@ impl CommanderService {
                 return ApiReply { status: 409, payload: json!({"success": false, "error": "FTP/SFTP resume requires confirmation of source-change risk", "best_effort_resume_risk": true}) };
             }
             let local = match resolve_contained(&local_dir, name) { Ok(path) => PathBuf::from(path), Err(error) => return api_error(400, error) };
+            // Publication-risk consent is not source-version/delete authority.
+            // Refuse before any provider publication or remote source lookup.
+            if move_item && !tab.is_local && is_saf_path(&local.to_string_lossy()) {
+                return api_error(400, if upload { GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED }
+                    else { GRANTED_FOLDER_MOVE_UNSUPPORTED });
+            }
+
             if !upload && !tab.is_local && is_saf_path(&local.to_string_lossy()) && !resume
                 && !body.get("accept_saf_publication_risk").and_then(Value::as_bool).unwrap_or(false)
             {
@@ -5681,6 +5688,10 @@ impl CommanderService {
             };
             let (source, destination) = if upload { (local.to_string_lossy().into_owned(), other.clone()) } else { (other.clone(), local.to_string_lossy().into_owned()) };
             if tab.is_local && source == destination { return api_error(400, "Source and destination are the same file"); }
+            if tab.is_local && move_item && (is_saf_path(&source) || is_saf_path(&destination)) {
+                return api_error(400, GRANTED_FOLDER_MOVE_UNSUPPORTED);
+            }
+
             if tab.is_local && is_saf_path(&destination) && !body.get("accept_saf_publication_risk").and_then(Value::as_bool).unwrap_or(false) {
                 return ApiReply { status: 409, payload: json!({"success": false, "error": "Granted-folder publication requires confirmation of overwrite and partial-file risks", "saf_publication_risk": true}) };
             }
@@ -5744,9 +5755,6 @@ impl CommanderService {
             }
             if !parsed_mask.is_empty() && !parsed_mask.accepts(name, is_dir, size, src_mtime.max(0) as u64, name) {
                 continue;
-            }
-            if move_item && upload && !tab.is_local && is_saf_path(&local.to_string_lossy()) {
-                return api_error(400, GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED);
             }
             if (resume || append) && is_dir { return api_error(400, "Resume and append are supported only for individual files."); }
             if (resume || append) && is_saf_path(&local.to_string_lossy()) { return api_error(400, VERIFIED_RESUME_OR_APPEND_UNSUPPORTED_FOR_GRANTED_FOLDERS); }
@@ -12148,6 +12156,8 @@ pub(crate) const EDITOR_SYMLINK_OVERWRITE_REFUSED: &str =
     "Refusing to overwrite a symbolic link from the editor.";
 pub(crate) const GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED: &str =
     "Moving from an Android granted folder to a remote session is unsupported; copy the file and delete it manually after verifying it.";
+pub(crate) const GRANTED_FOLDER_MOVE_UNSUPPORTED: &str =
+    "Moving into or out of an Android granted folder is unsupported; copy the item and delete the source manually after verifying it.";
 pub(crate) const HOME_DIRECTORY_UNDETERMINED: &str =
     "Cannot determine the home directory.";
 pub(crate) const LEGACY_FULL_BACKUP_RESTORE_UNSUPPORTED: &str =
@@ -23103,544 +23113,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(tmp);
     }
 
-    /// Granted moves are copies that delete their source: across trees, to
-    /// a plain pane, and onto an existing name (refused). A link nested in
-    /// a moved directory fails the task by name while the source survives.
+    /// Copy remains available; provider-involved moves cannot use ordinary
+    /// copy/delete as a substitute for version-bound move guarantees.
     #[tokio::test]
-    async fn saf_local_move_copies_then_deletes_across_trees() {
-        let tmp = std::env::temp_dir().join(format!("linscp-saf-move-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let right = tmp.join("right");
-        std::fs::create_dir_all(&right).unwrap();
-        let bridge = Arc::new(MockBridge::with_file("gone.txt", b"moving bytes"));
-        bridge.add_file(&MockBridge::doc_uri("clash.txt"), b"stays");
-        std::fs::write(right.join("clash.txt"), b"taken").unwrap();
-        let fs = NativeLocalFs::with_saf(bridge.clone());
-        let svc = CommanderService::new(tmp.join("config"), Arc::new(fs));
-        let open = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": SAF_GRANTED_DIR, "other_local_dir": right}}) }).await;
-        assert_eq!(open.status, 200, "{}", open.payload);
-        let id = open.payload["tab"]["id"].as_u64().unwrap();
-        let request = |name: &str| ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(), body: json!({"tab": id, "direction": "upload", "local_dir": SAF_GRANTED_DIR, "remote_dir": right, "names": [name]}) };
-        // Granted pane to plain pane: the bytes land, the source is gone.
-        let moved = svc.dispatch_async(request("gone.txt")).await;
-        assert_eq!(moved.status, 200, "{}", moved.payload);
-        wait_for_task(&svc, "Completed").await;
-        assert_eq!(std::fs::read(right.join("gone.txt")).unwrap(), b"moving bytes".to_vec());
-        assert!(bridge.bytes_of("gone.txt").is_none(), "the bridge no longer holds the source");
-        // A move onto an existing name refuses before anything is queued.
-        let clash = svc.dispatch_async(request("clash.txt")).await;
-        assert_eq!(clash.status, 409, "{}", clash.payload);
-        assert!(clash.payload["error"].as_str().unwrap_or("").contains("Moves require a new destination"), "{}", clash.payload);
-        // An over-cap move refuses at enqueue time like a copy.
-        let big = vec![0u8; (linscp_platform::MAX_SAF_DOCUMENT_BYTES + 1) as usize];
-        bridge.add_file(&format!("{SAF_GRANTED_DIR}/document/big.bin"), &big);
-        let refused = svc.dispatch_async(request("big.bin")).await;
-        assert_eq!(refused.status, 400, "{}", refused.payload);
-        assert!(refused.payload["error"].as_str().unwrap_or("").contains("larger than a granted folder can carry"), "{}", refused.payload);
-        // Granted tree to granted tree.
-        let open_other = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": SAF_GRANTED_DIR, "other_local_dir": SAF_OTHER_TREE}}) }).await;
-        assert_eq!(open_other.status, 200, "{}", open_other.payload);
-        let other_id = open_other.payload["tab"]["id"].as_u64().unwrap();
-        let moved_tree = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(), body: json!({"tab": other_id, "direction": "upload", "local_dir": SAF_GRANTED_DIR, "remote_dir": SAF_OTHER_TREE, "names": ["clash.txt"], "accept_saf_publication_risk": true}) }).await;
-        assert_eq!(moved_tree.status, 200, "{}", moved_tree.payload);
-        wait_for_task(&svc, "Completed").await;
-        let other_doc = format!("{SAF_OTHER_TREE}/document/clash.txt");
-        assert_eq!(bridge.bytes_of_uri(&other_doc).as_deref(), Some(b"stays".as_slice()), "the other tree holds the move");
-        assert!(bridge.bytes_of("clash.txt").is_none(), "the source tree no longer holds it");
-        // A link nested in a moved directory fails the task by name. Unix-only:
-        // creating the link needs a privilege the Windows suite cannot grant
-        // itself, so asserting its creation there would fail the run.
-        if cfg!(unix) {
-            std::fs::create_dir_all(tmp.join("linked")).unwrap();
-            std::fs::write(tmp.join("linked/real.txt"), b"real").unwrap();
-            let open_link = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": tmp.join("linked"), "other_local_dir": right}}) }).await;
-            let link_id = open_link.payload["tab"]["id"].as_u64().unwrap();
-            let link = svc.dispatch(ApiEnvelope { method: "POST".into(), path: "/api/local/link".into(), body: json!({"tab": link_id, "target": "real.txt", "name": "alias.txt"}) });
-            assert_eq!(link.status, 200, "{}", link.payload);
-            let open_parent = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": tmp, "other_local_dir": SAF_GRANTED_DIR}}) }).await;
-            let parent_id = open_parent.payload["tab"]["id"].as_u64().unwrap();
-            let moved_dir = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(), body: json!({"tab": parent_id, "direction": "upload", "local_dir": tmp, "remote_dir": SAF_GRANTED_DIR, "names": ["linked"], "accept_saf_publication_risk": true}) }).await;
-            assert_eq!(moved_dir.status, 200, "{}", moved_dir.payload);
-            let failed = wait_for_task(&svc, "Failed").await;
-            assert!(failed["error"].as_str().unwrap_or("").contains("symbolic link"), "{}", failed);
-            assert!(tmp.join("linked/real.txt").is_file(), "the source survives a failed move");
-        }
-        let _ = std::fs::remove_dir_all(tmp);
-    }
-
-    use async_trait::async_trait;
-    use linscp_proto::{ProgressCallback, ProtoError, RemoteSession, TransferRequest};
-    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-    /// One in-memory remote file or directory for the session-transfer tests.
-    struct MockRemoteDoc {
-        bytes: Vec<u8>,
-        is_dir: bool,
-        mtime: i64,
-    }
-
-    /// In-memory `RemoteSession` for the session-transfer tests: paths are
-    /// absolute `/`-joined names, uploads record the offered mtime so the
-    /// tests see the staged stamps, and unneeded operations fail like a
-    /// server that refuses them.
-    struct MockSession {
-        docs: Mutex<HashMap<String, MockRemoteDoc>>,
-        /// Whether the connection this session runs on is gone, which is what
-        /// a host that was told to shut down leaves behind.
-        lost: Mutex<bool>,
-        scheme_override: Mutex<Option<ProtocolScheme>>,
-        editor_etag_override: Mutex<Option<String>>,
-        editor_change_on_read: Mutex<Option<String>>,
-        editor_etag_missing: Mutex<bool>,
-        editor_conditions_unsupported: Mutex<bool>,
-        copy_unsupported: Mutex<bool>,
-        create_competitor_on_exclusive: Mutex<bool>,
-        mutate_local_after_upload: Mutex<Option<PathBuf>>,
-        obstruct_staging_after_upload: Mutex<Option<(PathBuf, PathBuf)>>,
-        fail_remove: Mutex<Option<String>>,
-        /// One path whose `stat` fails, which is how a case asks for a check that
-        /// could not be made rather than an absent file.
-        fail_stat: Mutex<Option<String>>,
-        listing_injection: Mutex<Option<(String, String)>>,
-        reported_sizes: Mutex<HashMap<String, u64>>,
-        perms: Mutex<HashMap<String, String>>,
-        modes: Mutex<HashMap<String, u32>>,
-        symlinks: Mutex<Vec<(String, String)>>,
-        locks: Mutex<HashMap<String, String>>,
-        props: Mutex<HashMap<(String, String), String>>,
-        s3_versions: Mutex<HashMap<(String, String), Vec<u8>>>,
-    }
-
-    impl MockSession {
-        /// The strong ETag every mock document answers to.
-        const ETAG: &'static str = "\"mock-etag\"";
-
-        fn new() -> Self {
-            let session = MockSession {
-                docs: Mutex::new(HashMap::new()),
-                lost: Mutex::new(false),
-                scheme_override: Mutex::new(None),
-                editor_etag_override: Mutex::new(None),
-                editor_change_on_read: Mutex::new(None),
-                editor_etag_missing: Mutex::new(false),
-                editor_conditions_unsupported: Mutex::new(false),
-                copy_unsupported: Mutex::new(false),
-                create_competitor_on_exclusive: Mutex::new(false),
-                mutate_local_after_upload: Mutex::new(None),
-                obstruct_staging_after_upload: Mutex::new(None),
-                fail_remove: Mutex::new(None),
-                fail_stat: Mutex::new(None),
-                listing_injection: Mutex::new(None),
-                reported_sizes: Mutex::new(HashMap::new()),
-                perms: Mutex::new(HashMap::new()),
-                modes: Mutex::new(HashMap::new()),
-                symlinks: Mutex::new(Vec::new()),
-                locks: Mutex::new(HashMap::new()),
-                props: Mutex::new(HashMap::new()),
-                s3_versions: Mutex::new(HashMap::new()),
-            };
-            session.add_dir("/");
-            session
-        }
-
-        fn set_scheme(&self, scheme: ProtocolScheme) {
-            *self.scheme_override.lock().expect("m") = Some(scheme);
-        }
-
-        fn set_copy_unsupported(&self, unsupported: bool) {
-            *self.copy_unsupported.lock().expect("m") = unsupported;
-        }
-
-        fn set_permissions_str(&self, path: &str, perms: &str) {
-            self.perms.lock().expect("m").insert(path.to_string(), perms.to_string());
-        }
-
-        fn mode_of(&self, path: &str) -> Option<u32> {
-            self.modes.lock().expect("m").get(path).copied()
-        }
-
-        fn symlinks_created(&self) -> Vec<(String, String)> {
-            self.symlinks.lock().expect("m").clone()
-        }
-
-        /// Ends the connection the way a host that shut down does: the session
-        /// object is still there, and nothing will answer over it again.
-        fn end_connection(&self) {
-            *self.lost.lock().expect("m") = true;
-        }
-
-        fn add_file(&self, path: &str, content: &[u8]) {
-            self.docs.lock().expect("m").insert(path.to_string(), MockRemoteDoc { bytes: content.to_vec(), is_dir: false, mtime: 0 });
-        }
-
-        fn add_dir(&self, path: &str) {
-            self.docs.lock().expect("m").insert(path.to_string(), MockRemoteDoc { bytes: Vec::new(), is_dir: true, mtime: 0 });
-        }
-
-        fn bytes_of(&self, path: &str) -> Option<Vec<u8>> {
-            self.docs.lock().expect("m").get(path).filter(|doc| !doc.is_dir).map(|doc| doc.bytes.clone())
-        }
-
-        fn mtime_of(&self, path: &str) -> Option<i64> {
-            self.docs.lock().expect("m").get(path).map(|doc| doc.mtime)
-        }
-
-        fn leaf_of(path: &str) -> &str {
-            path.rsplit('/').next().unwrap_or(path)
-        }
-
-        fn parent_of(path: &str) -> &str {
-            match path.rsplit_once('/') {
-                Some(("", _)) | None => "/",
-                Some((parent, _)) => parent,
+    async fn saf_local_moves_refuse_before_queueing_and_preserve_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        std::fs::write(plain.join("native.txt"), b"native source").unwrap();
+        std::fs::create_dir(plain.join("folder")).unwrap();
+        std::fs::write(plain.join("folder/leaf.txt"), b"native leaf").unwrap();
+        let bridge = Arc::new(MockBridge::with_file("source.txt", b"provider source"));
+        bridge.add_dir(&MockBridge::doc_uri("folder"));
+        bridge.add_file(&format!("{}/document/leaf.txt", MockBridge::doc_uri("folder")), b"provider leaf");
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::with_saf(bridge.clone())));
+        let native = plain.to_string_lossy().into_owned();
+        for (left, right, direction, name) in [
+            (SAF_GRANTED_DIR, native.as_str(), "upload", "source.txt"),
+            (SAF_GRANTED_DIR, SAF_OTHER_TREE, "upload", "source.txt"),
+            (native.as_str(), SAF_GRANTED_DIR, "upload", "native.txt"),
+            (native.as_str(), SAF_GRANTED_DIR, "download", "source.txt"),
+            (SAF_GRANTED_DIR, native.as_str(), "download", "native.txt"),
+            (SAF_GRANTED_DIR, SAF_OTHER_TREE, "upload", "folder"),
+            (native.as_str(), SAF_OTHER_TREE, "upload", "folder"),
+        ] {
+            let opened = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(),
+                body: json!({"session": {"protocol": "local", "local_dir": left, "other_local_dir": right}}) }).await;
+            assert_eq!(opened.status, 200, "{}", opened.payload);
+            let tab = opened.payload["tab"]["id"].as_u64().unwrap();
+            for consent in [false, true] {
+                let reply = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(),
+                    body: json!({"tab": tab, "direction": direction, "local_dir": left, "remote_dir": right,
+                        "names": [name], "accept_saf_publication_risk": consent}) }).await;
+                assert_eq!(reply.status, 400, "{left}/{right}/{direction}: {}", reply.payload);
+                assert_eq!(reply.payload["error"], GRANTED_FOLDER_MOVE_UNSUPPORTED);
+                assert!(svc.queue.snapshot().0.is_empty());
             }
         }
-
-        fn entry_for(path: &str, doc: &MockRemoteDoc) -> FileEntry {
-            FileEntry { name: Self::leaf_of(path).to_string(), size: doc.bytes.len() as u64, is_dir: doc.is_dir, is_symlink: false, broken_link: false, date: String::new(), mtime: doc.mtime, permissions: String::new(), owner: None, group: None }
-        }
-
-        fn missing(path: &str) -> ProtoError {
-            ProtoError::Transport(format!("No such file or directory: '{path}'."))
-        }
-
-        async fn serve(&self, path: &str, offset: u64, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            let bytes = self.bytes_of(path).ok_or_else(|| Self::missing(path))?;
-            let from = offset.min(bytes.len() as u64) as usize;
-            sink.write_all(&bytes[from..]).await.map_err(|e| ProtoError::Transport(e.to_string()))?;
-            let sent = (bytes.len() - from) as u64;
-            if let Some(report) = progress { report(sent, bytes.len() as u64); }
-            Ok(sent)
-        }
-
-        async fn store(&self, path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            let mut bytes = Vec::new();
-            source.read_to_end(&mut bytes).await.map_err(|e| ProtoError::Transport(e.to_string()))?;
-            let sent = bytes.len() as u64;
-            let mtime = if opts.preserve_time { opts.mtime.unwrap_or(0) } else { 0 };
-            if let Some(mode) = opts.permissions {
-                self.modes.lock().expect("m").insert(path.to_string(), mode);
-            }
-            self.docs.lock().expect("m").insert(path.to_string(), MockRemoteDoc { bytes, is_dir: false, mtime });
-            if let Some(local) = self.mutate_local_after_upload.lock().expect("m").take() {
-                std::fs::write(local, b"changed while uploading").expect("mutate local fixture");
-            }
-            if let Some((batch, saved)) = self.obstruct_staging_after_upload.lock().unwrap().take() {
-                std::fs::rename(&batch, saved).unwrap();
-                std::fs::write(batch, b"not a directory").unwrap();
-            }
-            if let Some(report) = progress { report(sent, sent); }
-            Ok(sent)
-        }
-    }
-
-    #[async_trait]
-    impl RemoteSession for MockSession {
-        fn scheme(&self) -> ProtocolScheme {
-            self.scheme_override.lock().expect("m").unwrap_or(ProtocolScheme::Dav)
-        }
-
-        fn captured_upload_scope(&self) -> Option<String> {
-            (self.scheme() == ProtocolScheme::S3)
-                .then(|| linscp_crypto::digests::sha256_hex(b"fixture session scope"))
-        }
-
-        fn connection_lost(&self) -> bool { *self.lost.lock().expect("m") }
-
-        async fn pwd(&self) -> Result<String, ProtoError> { Ok("/".to_string()) }
-
-        async fn stat(&self, remote_path: &str) -> Result<Option<FileEntry>, ProtoError> {
-            if self.fail_stat.lock().expect("m").as_deref() == Some(remote_path) {
-                return Err(ProtoError::Transport(format!(
-                    "stat '{remote_path}' was obstructed: simulated interruption"
-                )));
-            }
-            let docs = self.docs.lock().expect("m");
-            let perms = self.perms.lock().expect("m");
-            Ok(docs.get(remote_path).map(|doc| {
-                let mut entry = Self::entry_for(remote_path, doc);
-                if let Some(size) = self.reported_sizes.lock().unwrap().get(remote_path) { entry.size = *size; }
-                if let Some(p) = perms.get(remote_path) {
-                    entry.permissions = p.clone();
-                }
-                entry
-            }))
-        }
-
-        async fn list_dir(&self, remote_path: &str) -> Result<Vec<FileEntry>, ProtoError> {
-            let docs = self.docs.lock().expect("m");
-            let perms = self.perms.lock().expect("m");
-            let mut paths: Vec<String> = docs.keys()
-                .filter(|path| Self::parent_of(path) == remote_path && path.as_str() != remote_path)
-                .cloned().collect();
-            paths.sort();
-            let mut entries: Vec<FileEntry> = paths
-                .iter()
-                .map(|path| {
-                    let mut entry = Self::entry_for(path, &docs[path]);
-                    if let Some(size) = self.reported_sizes.lock().unwrap().get(path) { entry.size = *size; }
-                    if let Some(p) = perms.get(path) {
-                        entry.permissions = p.clone();
-                    }
-                    entry
-                })
-                .collect();
-            if let Some((dir, name)) = self.listing_injection.lock().expect("m").as_ref() {
-                if dir == remote_path {
-                    let doc = MockRemoteDoc { bytes: Vec::new(), is_dir: false, mtime: 0 };
-                    let mut entry = Self::entry_for(name, &doc);
-                    entry.name = name.clone();
-                    entries.push(entry);
-                }
-            }
-            Ok(entries)
-        }
-
-        async fn mkdir(&self, remote_path: &str) -> Result<(), ProtoError> {
-            let mut docs = self.docs.lock().expect("m");
-            if docs.contains_key(remote_path) {
-                return Err(ProtoError::Transport(format!("Cannot create directory '{remote_path}': it already exists.")));
-            }
-            docs.insert(remote_path.to_string(), MockRemoteDoc { bytes: Vec::new(), is_dir: true, mtime: 0 });
-            Ok(())
-        }
-
-        async fn remove_file(&self, remote_path: &str) -> Result<(), ProtoError> {
-            if self.fail_remove.lock().expect("m").as_deref() == Some(remote_path) {
-                return Err(ProtoError::Transport(format!("Not found while deleting '{remote_path}': simulated interruption")));
-            }
-            let mut docs = self.docs.lock().expect("m");
-            match docs.get(remote_path) {
-                Some(doc) if !doc.is_dir => { docs.remove(remote_path); Ok(()) }
-                _ => Err(Self::missing(remote_path)),
-            }
-        }
-
-        async fn remove_dir(&self, remote_path: &str) -> Result<(), ProtoError> {
-            let prefix = format!("{}/", remote_path.trim_end_matches('/'));
-            let mut docs = self.docs.lock().expect("m");
-            if !docs.contains_key(remote_path) { return Err(Self::missing(remote_path)); }
-            docs.retain(|key, _| key.as_str() != remote_path && !key.as_str().starts_with(prefix.as_str()));
-            Ok(())
-        }
-
-        async fn rename(&self, from: &str, to: &str) -> Result<(), ProtoError> {
-            let mut docs = self.docs.lock().expect("m");
-            let doc = docs.remove(from).ok_or_else(|| Self::missing(from))?;
-            docs.insert(to.to_string(), doc);
-            Ok(())
-        }
-
-        async fn copy_file(&self, from: &str, to: &str) -> Result<(), ProtoError> {
-            if *self.copy_unsupported.lock().expect("m") {
-                return Err(ProtoError::UnsupportedCapability("copy-data", self.scheme()));
-            }
-            let mut docs = self.docs.lock().expect("m");
-            let doc = docs.get(from).ok_or_else(|| Self::missing(from))?;
-            if doc.is_dir { return Err(ProtoError::Transport(format!("Cannot copy directory '{from}' as a file."))); }
-            let bytes = doc.bytes.clone();
-            let mtime = doc.mtime;
-            docs.insert(to.to_string(), MockRemoteDoc { bytes, is_dir: false, mtime });
-            Ok(())
-        }
-
-        async fn symlink(&self, target: &str, link_path: &str) -> Result<(), ProtoError> {
-            match self.scheme() {
-                ProtocolScheme::Sftp | ProtocolScheme::Scp | ProtocolScheme::Ssh => {
-                    self.symlinks
-                        .lock()
-                        .expect("m")
-                        .push((target.to_string(), link_path.to_string()));
-                    Ok(())
-                }
-                other => Err(ProtoError::UnsupportedCapability("symlink", other)),
-            }
-        }
-
-        async fn chmod(&self, remote_path: &str, mode: u32) -> Result<(), ProtoError> {
-            self.modes.lock().expect("m").insert(remote_path.to_string(), mode);
-            Ok(())
-        }
-
-        async fn set_mtime(&self, remote_path: &str, mtime: i64) -> Result<(), ProtoError> {
-            let mut docs = self.docs.lock().expect("m");
-            let doc = docs.get_mut(remote_path).ok_or_else(|| Self::missing(remote_path))?;
-            doc.mtime = mtime;
-            Ok(())
-        }
-
-        async fn checksum(&self, algorithm: &str, remote_path: &str) -> Result<String, ProtoError> {
-            let bytes = self.bytes_of(remote_path).ok_or_else(|| Self::missing(remote_path))?;
-            let alg = linscp_crypto::digests::DigestAlgorithm::parse(algorithm)
-                .unwrap_or(linscp_crypto::digests::DigestAlgorithm::Sha256);
-            Ok(linscp_crypto::digests::compute_digest_hex(alg, &bytes))
-        }
-
-        async fn download(&self, remote_path: &str, opts: TransferRequest, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            self.serve(remote_path, opts.resume_offset, sink, progress).await
-        }
-
-        async fn download_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            if *self.editor_conditions_unsupported.lock().unwrap() { return Err(ProtoError::UnsupportedCapability("conditional download", self.scheme())); }
-            if let Some(changed) = self.editor_change_on_read.lock().unwrap().take() {
-                *self.editor_etag_override.lock().unwrap() = Some(changed);
-            }
-            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
-            if etag != tag { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional download refused."))); }
-            self.serve(remote_path, opts.resume_offset, sink, progress).await
-        }
-
-        async fn dav_stat_with_etag(&self, remote_path: &str) -> Result<(Option<FileEntry>, Option<String>), ProtoError> {
-            Ok((self.stat(remote_path).await?, Some(Self::ETAG.to_string())))
-        }
-
-        async fn dav_move_if_match(&self, from: &str, to: &str, etag: &str, _is_dir: bool) -> Result<(), ProtoError> {
-            if etag != Self::ETAG {
-                return Err(ProtoError::Transport(format!(
-                    "Remote file '{from}' changed; conditional move refused."
-                )));
-            }
-            self.rename(from, to).await
-        }
-
-        async fn dav_get_etag(&self, remote_path: &str) -> Result<(Option<String>, bool), ProtoError> {
-            if *self.editor_etag_missing.lock().unwrap() { return Ok((None, false)); }
-            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
-            Ok((Some(tag), !self.docs.lock().unwrap().contains_key(remote_path)))
-        }
-
-        async fn s3_get_etag(&self, remote_path: &str) -> Result<Option<String>, ProtoError> {
-            if !self.docs.lock().unwrap().contains_key(remote_path) { return Ok(None); }
-            Ok(Some(self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string())))
-        }
-
-        async fn dav_lock(&self, remote_path: &str, _timeout_secs: u32) -> Result<String, ProtoError> {
-            let tok = format!("opaquelocktoken:mock:{}", remote_path.trim_matches('/'));
-            self.locks.lock().expect("m").insert(remote_path.to_string(), tok.clone());
-            Ok(tok)
-        }
-
-        async fn dav_unlock(&self, remote_path: &str, token: Option<&str>) -> Result<(), ProtoError> {
-            let mut locks = self.locks.lock().expect("m");
-            match locks.get(remote_path).cloned() {
-                Some(held) if token.is_none_or(|t| t == held) => {
-                    locks.remove(remote_path);
-                    Ok(())
-                }
-                _ => Err(ProtoError::Transport("No matching WebDAV lock token.".to_string())),
-            }
-        }
-
-        async fn dav_active_lock_token(&self, remote_path: &str) -> Result<Option<String>, ProtoError> {
-            Ok(self.locks.lock().expect("m").get(remote_path).cloned())
-        }
-
-        async fn dav_set_property(
-            &self,
-            remote_path: &str,
-            name: &str,
-            value: &str,
-        ) -> Result<(), ProtoError> {
-            self.props
-                .lock()
-                .expect("m")
-                .insert((remote_path.to_string(), name.to_string()), value.to_string());
-            Ok(())
-        }
-
-        async fn dav_get_property(
-            &self,
-            remote_path: &str,
-            name: &str,
-        ) -> Result<Option<String>, ProtoError> {
-            Ok(self
-                .props
-                .lock()
-                .expect("m")
-                .get(&(remote_path.to_string(), name.to_string()))
-                .cloned())
-        }
-
-        async fn dav_remove_property(
-            &self,
-            remote_path: &str,
-            name: &str,
-        ) -> Result<(), ProtoError> {
-            self.props
-                .lock()
-                .expect("m")
-                .remove(&(remote_path.to_string(), name.to_string()));
-            Ok(())
-        }
-
-        async fn s3_stat_version(&self, remote_path: &str, version_id: &str) -> Result<Option<FileEntry>, ProtoError> {
-            let versions = self.s3_versions.lock().expect("m");
-            Ok(versions.get(&(remote_path.to_string(), version_id.to_string())).map(|bytes| {
-                Self::entry_for(remote_path, &MockRemoteDoc { bytes: bytes.clone(), is_dir: false, mtime: 0 })
-            }))
-        }
-
-        async fn s3_restore_version(
-            &self,
-            remote_path: &str,
-            version_id: &str,
-        ) -> Result<(), ProtoError> {
-            let bytes = self
-                .s3_versions
-                .lock()
-                .expect("m")
-                .get(&(remote_path.to_string(), version_id.to_string()))
-                .cloned()
-                .ok_or_else(|| {
-                    ProtoError::Transport(format!("Missing S3 version '{version_id}' for '{remote_path}'."))
-                })?;
-            self.docs.lock().expect("m").insert(
-                remote_path.to_string(),
-                MockRemoteDoc {
-                    bytes,
-                    is_dir: false,
-                    mtime: 1_777_000_000,
-                },
-            );
-            Ok(())
-        }
-
-        async fn remove_if_match(&self, remote_path: &str, etag: &str) -> Result<(), ProtoError> {
-            if etag != Self::ETAG { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional delete refused."))); }
-            self.remove_file(remote_path).await
-        }
-
-        async fn upload(&self, remote_path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            self.store(remote_path, opts, source, progress).await
-        }
-
-        async fn upload_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            if *self.editor_conditions_unsupported.lock().unwrap() { return Err(ProtoError::UnsupportedCapability("conditional overwrite", self.scheme())); }
-            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
-            if etag != tag || !self.docs.lock().unwrap().contains_key(remote_path) {
-                return Err(ProtoError::Transport("Conditional upload refused: target changed or disappeared.".into()));
-            }
-            self.store(remote_path, opts, source, progress).await
-        }
-
-        async fn upload_exclusive(&self, remote_path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
-            if std::mem::take(&mut *self.create_competitor_on_exclusive.lock().expect("m")) {
-                self.add_file(remote_path, b"concurrent owner");
-            }
-            if self.docs.lock().expect("m").contains_key(remote_path) {
-                return Err(ProtoError::Transport(format!("Remote file '{remote_path}' already exists.")));
-            }
-            self.store(remote_path, opts, source, progress).await
-        }
-    }
-
-    /// Opens a remote tab against `session` without dialling anywhere: the
-    /// tab row is inserted directly, so session transfers run the real
-    /// preflight and worker against the mock.
-    fn insert_remote_tab(service: &CommanderService, session: Arc<MockSession>, local_dir: &str) -> u64 {
-        let tab = TabRuntime { id: 7, name: "mock".to_string(), site_name: None, is_local: false, connected: true, local_dir: local_dir.to_string(), remote_dir: "/".to_string(), other_local_dir: String::new(), observed_hostkey: String::new(), hostkey_role: "destination".to_string(), hostkey_changed: false, error: String::new(), spec: None, session_json: json!({"protocol": "dav"}), remote: Some(session) };
-        service.state.lock().expect("state mutex").tabs.insert(tab.id, tab);
-        7
+        assert_eq!(bridge.bytes_of("source.txt").unwrap(), b"provider source");
+        assert_eq!(std::fs::read(plain.join("native.txt")).unwrap(), b"native source");
+        assert_eq!(std::fs::read(plain.join("folder/leaf.txt")).unwrap(), b"native leaf");
+        assert!(!plain.join("source.txt").exists());
+        assert!(bridge.bytes_of("native.txt").is_none());
+        assert!(bridge.bytes_of_uri(&format!("{SAF_OTHER_TREE}/document/source.txt")).is_none());
     }
 
     #[tokio::test]
@@ -24324,8 +23839,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(tmp);
     }
 
-    /// A WebDAV move into a granted folder stages the download, publishes
-    /// across the bridge, then deletes the remote source by ETag.
+    /// A version-specific S3 copy still requires publication-risk consent;
+    /// consent does not authorize a provider-involved move.
     #[tokio::test]
     async fn saf_s3_version_download_requires_publication_risk_consent() {
         let _leak_lock = SAF_STAGE_LEAK_LOCK.lock().expect("saf stage lock");
@@ -24351,27 +23866,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saf_webdav_move_to_granted_folder_deletes_remote_source() {
-        let _leak_lock = SAF_STAGE_LEAK_LOCK.lock().expect("saf stage lock");
-        let tmp = std::env::temp_dir().join(format!("linscp-saf-move-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
+    async fn saf_remote_moves_to_granted_folder_refuse_without_deleting_source() {
+        let tmp = tempfile::tempdir().unwrap();
         let bridge = Arc::new(MockBridge::with_file("seed.txt", b"seed"));
-        let fs = NativeLocalFs::with_saf(bridge.clone());
-        let svc = CommanderService::new(tmp.join("config"), Arc::new(fs));
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::with_saf(bridge.clone())));
         let session = Arc::new(MockSession::new());
-        session.add_file("/gone.txt", b"moving down");
-        let id = insert_remote_tab(&svc, session.clone(), SAF_GRANTED_DIR);
-        let refused = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(), body: json!({"tab": id, "direction": "download", "local_dir": SAF_GRANTED_DIR, "remote_dir": "/", "names": ["gone.txt"]}) }).await;
-        assert_eq!(refused.status, 409, "{}", refused.payload);
-        assert_eq!(refused.payload["saf_publication_risk"], true);
-        assert!(svc.queue.snapshot().0.is_empty());
-        assert!(session.stat("/gone.txt").await.unwrap().is_some());
-        let moved = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(), body: json!({"tab": id, "direction": "download", "local_dir": SAF_GRANTED_DIR, "remote_dir": "/", "names": ["gone.txt"], "accept_saf_publication_risk": true}) }).await;
-        assert_eq!(moved.status, 200, "{}", moved.payload);
-        wait_for_task(&svc, "Completed").await;
-        assert_eq!(bridge.bytes_of("gone.txt").as_deref(), Some(b"moving down".as_slice()), "the granted folder holds the move");
-        assert!(session.stat("/gone.txt").await.unwrap().is_none(), "the remote source is deleted");
-        let _ = std::fs::remove_dir_all(tmp);
+        session.add_file("/gone.txt", b"source retained");
+        let tab = insert_remote_tab(&svc, session.clone(), SAF_GRANTED_DIR);
+        for scheme in [ProtocolScheme::Dav, ProtocolScheme::Davs, ProtocolScheme::Webdav,
+            ProtocolScheme::Webdavs, ProtocolScheme::S3, ProtocolScheme::Sftp,
+            ProtocolScheme::Ftp, ProtocolScheme::Ftps, ProtocolScheme::Ftpes,
+            ProtocolScheme::Scp, ProtocolScheme::Ssh] {
+            session.set_scheme(scheme);
+            for consent in [false, true] {
+                let reply = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(),
+                    body: json!({"tab": tab, "direction": "download", "local_dir": SAF_GRANTED_DIR,
+                        "remote_dir": "/", "names": ["gone.txt"], "accept_saf_publication_risk": consent}) }).await;
+                assert_eq!(reply.status, 400, "{scheme:?}: {}", reply.payload);
+                assert_eq!(reply.payload["error"], GRANTED_FOLDER_MOVE_UNSUPPORTED);
+                assert!(svc.queue.snapshot().0.is_empty());
+                assert_eq!(session.bytes_of("/gone.txt").unwrap(), b"source retained");
+                assert!(bridge.bytes_of("gone.txt").is_none());
+            }
+        }
     }
 
     /// Synchronization plans and applies against a granted folder: a preview
@@ -26363,6 +25880,44 @@ mod tests {
                 assert_eq!(session.bytes_of("/source.txt"), expected);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn provider_move_worker_guards_refuse_direct_jobs_without_deletion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let native = tmp.path().join("native.txt");
+        std::fs::write(&native, b"native source").unwrap();
+        let bridge = Arc::new(MockBridge::with_file("source.txt", b"provider source"));
+        let svc = CommanderService::new(tmp.path().join("cfg"), Arc::new(NativeLocalFs::with_saf(bridge.clone())));
+        let session = Arc::new(MockSession::new());
+        session.add_file("/remote.txt", b"remote source");
+        let grant_source = PathBuf::from(MockBridge::doc_uri("source.txt"));
+        let grant_dest = PathBuf::from(MockBridge::doc_uri("destination.txt"));
+        let mut ids = Vec::new();
+        for (source, target) in [(grant_source, tmp.path().join("copy.txt")), (native.clone(), grant_dest.clone())] {
+            ids.push(svc.queue.enqueue(None, "local", "move".into(), source.to_string_lossy().into_owned(),
+                target.to_string_lossy().into_owned(), 1, false, queue::QueueJob::LocalCopyOrMove {
+                    source, target, move_item: true, policy: queue::ConflictPolicy::Ask,
+                    flags: Default::default() }));
+        }
+        ids.push(svc.queue.enqueue(None, "download", "move".into(), "/remote.txt".into(),
+            grant_dest.to_string_lossy().into_owned(), 1, false, queue::QueueJob::RemoteDownload {
+                session: session.clone(), remote_path: "/remote.txt".into(), local_dest: grant_dest,
+                allow_overwrite: false, delete_source: true, flags: Default::default() }));
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while svc.queue.has_unfinished_work() { tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        }).await.unwrap();
+        for id in ids {
+            let tasks = svc.queue.snapshot().0;
+            let task = tasks.iter().find(|task| task["id"].as_u64() == Some(id)).unwrap();
+            assert_eq!(task["status"], "Failed", "{task}");
+            assert!(task["error"].as_str().unwrap().contains(GRANTED_FOLDER_MOVE_UNSUPPORTED), "{task}");
+        }
+        assert_eq!(std::fs::read(native).unwrap(), b"native source");
+        assert_eq!(bridge.bytes_of("source.txt").unwrap(), b"provider source");
+        assert_eq!(session.bytes_of("/remote.txt").unwrap(), b"remote source");
+        assert!(bridge.bytes_of("destination.txt").is_none());
+        assert!(!tmp.path().join("copy.txt").exists());
     }
 
     #[tokio::test]

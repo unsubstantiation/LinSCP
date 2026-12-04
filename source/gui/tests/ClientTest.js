@@ -3388,9 +3388,9 @@ function options(id) {
   const confirmsBefore = confirmMessages.length;
   const movesBefore = posted('/api/transfer/move');
   await window.moveToOtherPane();
-  check('a granted folder is offered moves',
-    confirmMessages.length === confirmsBefore + 1 &&
-      posted('/api/transfer/move') === movesBefore + 1,
+  check('a granted folder refuses unsafe moves without an approval prompt',
+    confirmMessages.length === confirmsBefore &&
+      posted('/api/transfer/move') === movesBefore && lastLogLine().includes('copy the item'),
     lastLogLine());
 
   const chmodsBefore = posted('/api/local/chmod');
@@ -3438,9 +3438,9 @@ function options(id) {
   const localConfirmsBefore = confirmMessages.length;
   const localMovesBefore = posted('/api/transfer/move');
   await window.moveToOtherPane();
-  check('a local tab offers moves out of a granted folder',
-    confirmMessages.length === localConfirmsBefore + 1 &&
-      posted('/api/transfer/move') === localMovesBefore + 1,
+  check('a local tab refuses unsafe moves out of a granted folder',
+    confirmMessages.length === localConfirmsBefore &&
+      posted('/api/transfer/move') === localMovesBefore && lastLogLine().includes('copy the item'),
     lastLogLine());
   responses['/api/status'] = savedStatusForLocalTab;
   await window.refreshStatus();

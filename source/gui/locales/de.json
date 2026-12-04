@@ -879,6 +879,7 @@
   "Move {count} file(s) to {destination}?\n\nThe source is removed only after its transfer completes successfully.": "{count} Datei(en) nach {destination} verschieben?\n\nDie Quelle wird erst nach erfolgreichem Übertragen entfernt.",
   "Move {count} item(s) to {destination}?\n\nLocal moves require a new destination on the same filesystem.": "{count} Eintrag/Einträge nach {destination} verschieben?\n\nLokale Verschiebungen erfordern ein neues Ziel auf demselben Dateisystem.",
   "Move {count} item(s) to {destination}?\n\nThe source is removed only after its copy completes successfully.": "{count} Eintrag(e) nach {destination} verschieben?\n\nDie Quelle wird erst nach erfolgreichem Kopieren entfernt.",
+  "Moving into or out of an Android granted folder is unsupported; copy the item and delete the source manually after verifying it.": "Verschieben in oder aus einem freigegebenen Android-Ordner wird nicht unterstützt; kopieren Sie das Element und löschen Sie die Quelle nach der Überprüfung manuell.",
   "Multipart threshold:": "Multipart-Schwellenwert:",
   "N/A": "k. A.",
   "NLA (Network Level Authentication)": "NLA (Authentifizierung auf Netzwerkebene)",
