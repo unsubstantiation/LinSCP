@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -122,6 +122,15 @@ pub enum QueueJob {
         dst_path: String,
         move_item: bool,
         staging_root: PathBuf,
+    },
+    // A recursive delete that runs on the queue instead of inside the request
+    // that asked for it: a dropped connection leaves a retryable row rather
+    // than a request that died, and a retry continues from the entries that are
+    // still there. `removed` is the count the current pass has deleted.
+    RemoteTreeDelete {
+        session: Arc<dyn RemoteSession>,
+        path: String,
+        removed: Arc<AtomicU64>,
     },
     SyncRun {
         session: Arc<dyn RemoteSession>,
@@ -644,8 +653,13 @@ impl QueuedTransferTask {
             }),
             _ => None,
         };
+        let delete_removed = match &self.job {
+            QueueJob::RemoteTreeDelete { removed, .. } => Some(removed.load(Ordering::Relaxed)),
+            _ => None,
+        };
         json!({
             "upload_publication_state": publication_state,
+            "delete_removed": delete_removed,
             "id": self.id,
             "tab_id": self.tab_id,
             "direction": self.direction,
@@ -1004,6 +1018,9 @@ impl QueueManager {
                     t.speed_bps = 0;
                     t.error = None;
                     t.cancel_flag = Arc::new(AtomicBool::new(false));
+                    if let QueueJob::RemoteTreeDelete { removed, .. } = &t.job {
+                        removed.store(0, Ordering::SeqCst);
+                    }
                     ok = true;
                 }
             }
@@ -1277,6 +1294,21 @@ impl QueueManager {
 
         let result = match &task.job {
             QueueJob::CleanupOnly { .. } => Err("Cleanup-only queue entries cannot be executed.".into()),
+            QueueJob::RemoteTreeDelete { session, path, removed } => {
+                removed.store(0, Ordering::SeqCst);
+                delete_remote_tree(session.as_ref(), path, 0, removed.as_ref())
+                    .await
+                    .map_err(|error| {
+                        // The walk is depth-first and stops at the first failure,
+                        // so what is left is exactly what a retry deletes.
+                        format!(
+                            "Deleting '{path}' stopped with {} entries already deleted; the \
+                             tree may be partially deleted. {error} Entries after the failed \
+                             one were not attempted; retrying continues where this pass \
+                             stopped.",
+                            removed.load(Ordering::SeqCst))
+                    })
+            }
             QueueJob::CapturedUpload { session, target, operation } => {
                 let mut operation = operation.lock().await;
                 if task.cancel_flag.load(Ordering::SeqCst) {
@@ -2981,7 +3013,8 @@ pub async fn delete_remote_recursive_quiet(
     session: &dyn RemoteSession,
     remote_path: &str,
 ) -> Result<(), String> {
-    delete_remote_tree(session, remote_path, 0).await.map_err(|error| {
+    let counter = AtomicU64::new(0);
+    delete_remote_tree(session, remote_path, 0, &counter).await.map_err(|error| {
         // Depth-first, one entry at a time: the first failure leaves the rest of
         // that directory (and everything after it) untouched. Say so, and say
         // what a retry does, instead of reporting only that something failed.
@@ -2997,6 +3030,7 @@ async fn delete_remote_tree(
     session: &dyn RemoteSession,
     remote_path: &str,
     depth: usize,
+    removed: &AtomicU64,
 ) -> Result<(), String> {
     if depth > 64 {
         return Err(format!("Directory nesting limit exceeded at '{remote_path}'."));
@@ -3009,10 +3043,12 @@ async fn delete_remote_tree(
         return Ok(());
     };
     if entry.is_symlink || !entry.is_dir {
-        return session
+        session
             .remove_file(remote_path)
             .await
-            .map_err(|e| format!("Cannot delete '{remote_path}': {e}"));
+            .map_err(|e| format!("Cannot delete '{remote_path}': {e}"))?;
+        removed.fetch_add(1, Ordering::Relaxed);
+        return Ok(());
     }
     let children = session
         .list_dir(remote_path)
@@ -3036,18 +3072,21 @@ async fn delete_remote_tree(
         }
         let child_path = join_remote_path(remote_path, &child.name);
         if child.is_dir && !child.is_symlink {
-            Box::pin(delete_remote_tree(session, &child_path, depth + 1)).await?;
+            Box::pin(delete_remote_tree(session, &child_path, depth + 1, removed)).await?;
         } else {
             session
                 .remove_file(&child_path)
                 .await
                 .map_err(|e| format!("Cannot delete '{child_path}': {e}"))?;
+            removed.fetch_add(1, Ordering::Relaxed);
         }
     }
     session
         .remove_dir(remote_path)
         .await
-        .map_err(|e| format!("Cannot remove the emptied directory '{remote_path}': {e}"))
+        .map_err(|e| format!("Cannot remove the emptied directory '{remote_path}': {e}"))?;
+    removed.fetch_add(1, Ordering::Relaxed);
+    Ok(())
 }
 
 #[cfg(test)]

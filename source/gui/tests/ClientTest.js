@@ -551,6 +551,11 @@ function options(id) {
   // still win, and the canvas cannot live under the hidden terminal modal.
   {
     const terminalCalls = [];
+    /* The window is its own document, so it polls the transfer route rather
+     * than sharing the commander's queue state. This fixture is what that poll
+     * sees: one running upload to begin with, nothing once the case flips it. */
+    let transferRows = [{ status: 'Running', direction: 'upload', label: 'upload.bin',
+      percent: 42, bytes_done: 512 * 1024, bytes_total: 1024 * 1024, speed_bps: 256 * 1024 }];
     const terminalPage = new JSDOM(html, {
       url: 'http://localhost:8080/', runScripts: 'dangerously', pretendToBeVisual: true,
       beforeParse(host) {
@@ -561,6 +566,8 @@ function options(id) {
             terminalCalls.push(args.envelope);
             if (String(args.envelope.path).startsWith('/api/terminal/text'))
               return { status: 200, payload: { success: true, text: 'history\ncurrent' } };
+            if (String(args.envelope.path) === '/api/transfers')
+              return { status: 200, payload: { success: true, transfers: transferRows, paused: false } };
             return { status: 200, payload: { success: true, alive: true } };
           }
         };
@@ -581,6 +588,24 @@ function options(id) {
     check('the injected terminal label survives unrelated window metadata',
       terminalCalls.some(call => call && call.path === '/api/terminal/input' && call.body.terminal === 'term-separate'),
       JSON.stringify(terminalCalls));
+
+    /* A transfer line beside the shell, never in it: the strip is its own
+     * element, so a repaint of the emulated screen cannot erase it and it
+     * cannot overwrite a cell the remote shell wrote. */
+    const transferStrip = terminalPage.window.document.querySelector('.terminal-transfer-line');
+    check('a running transfer shows one line beside the terminal canvas',
+      !!transferStrip && transferStrip.textContent === '↑ upload.bin 42% 512.0 KiB/1.0 MiB 256.0 KiB/s' &&
+        transferStrip.style.display !== 'none' &&
+        terminalPage.window.document.body.classList.contains('terminal-transfer-visible'),
+      transferStrip && transferStrip.textContent);
+    check('the transfer line is not painted into the terminal screen',
+      !!child && !child.contains(transferStrip) && child.previousElementSibling === transferStrip);
+    transferRows = [];
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    check('an idle queue hides the strip and gives the screen its row back',
+      transferStrip.style.display === 'none' && transferStrip.textContent === '' &&
+        !terminalPage.window.document.body.classList.contains('terminal-transfer-visible'),
+      `${transferStrip.style.display}|${transferStrip.textContent}`);
 
     /* The canvas selection is the model's, so the window's own shortcuts have
      * to reach it: Ctrl+Shift+C reads the selection, Ctrl+Shift+V pastes the

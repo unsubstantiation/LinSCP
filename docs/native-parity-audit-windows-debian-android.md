@@ -671,7 +671,7 @@ four `tools/tests` files: `test_android_application_id.py`, `test_android_releas
 | `gui-security`, `gui-local`, `gui-search`, `gui-browser-upload`, `gui-local-editor`, `gui-desktop-uri`, `gui-shell` — 7 Python suites | **no** | **fail en masse** (measured) | they import `source/gui/linscp_gui.py`, a 116-line docstring shim exporting four helpers and nothing else. Measured: `ShellIntegrationTest` 12 run / 12 failed; `LocalWorkspaceTest` 26 run / 26 errors + 8 skipped (`module 'linscp_gui' has no attribute validate_workspace_name`); `SecurityTest` 124 run / 123 failed. **All three exit 0 anyway**, and each prints `evidence: suite=… platform=linux ran=N failed=N` — a line that reads like evidence regardless of the numbers. |
 | `platform-conversion`, `wayland-compatibility`, `translation-tests`, `backup` | **no** | **pass** (exit 0) | real, but Linux-shaped checks of repo state; `wayland-compatibility` cannot mean anything on Windows |
 | `ui-transport` (TransportAndPlatform.test.mjs) | **yes**, all 3 (`npm test`) | passes | real, host-agnostic unit tests of the bundle |
-| `powershell`, `dotnet` | — | — | `automation/test_psmodule.py` and `automation/test_dotnet.py` **do not exist**. No capability cites them (both rows are `missing`), so the checker stays quiet. |
+| `powershell`, `dotnet` | — | — | Both keys pointed at files that **did not exist** (`automation/test_psmodule.py`, `automation/test_dotnet.py`). No capability cited them, so the checker stayed quiet; the keys are now dropped and a case fails if a key ever names a file outside the tree. |
 
 **Net effect:** of 24 suites cited for every platform, **3 run on all three** (`gui`,
 `gui-localization`, `ui-transport` — all via `npm --prefix ui test`), **1 runs on two** (`service`:

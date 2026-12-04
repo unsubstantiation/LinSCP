@@ -76,14 +76,14 @@ Named, per-site and rule-selected presets change transfer settings. The queue re
 
 **Area:** Transfers · **Status:** partial
 
-Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the embedded terminal window owns a status strip beside the canvas, fed by `transferStatusLine` (ui/src/platform/transfer-status.ts), which reads the same rows the transfer queue renders - arrow, name, percent, bytes done/total, rate, and how many transfers are behind the shown one. It is a sibling element, not painted cells: text injected into the emulated grid would overwrite what the remote shell owns.
+Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the terminal window polls `/api/transfers`, `transferStatusLine` (ui/src/platform/transfer-status.ts) turns the queue rows into one line - arrow, name, percent, bytes done of total, rate, and how many transfers are behind it - and `TerminalWindow.setTransferStatus` shows it in a strip between the canvas and the toolbar, giving the screen exactly the strip's height while it is visible. The strip is a sibling element, never painted cells, so it cannot overwrite what the remote shell owns; the line carries no words, only arrows and units, so it reads the same in every locale.
 
-**Next:** The page's queue poller does not call `TerminalWindow.setTransferStatus` yet, so nothing feeds the strip in a running window; and no host has rendered it. The reading is covered by six node cases in ui/tests/TransferStatus.test.mjs, which this workspace ran, but the ledger cites no suite until a platform job has run them.
+**Next:** Implemented and passing on Linux, not yet verified: the ledger only marks a row verified when every platform it ships on has run its cases, and the Windows and Android jobs have not run these. The page case is also jsdom: no real terminal window has rendered a line yet, which is the one thing a screenshot or a host run would settle.
 
 **Acceptance criteria:**
 
-- [ ] Wire the page's existing queue poll to the terminal window's status strip, and hide it when nothing is running.
-- [ ] Record one rendered line on a host and cite that run, instead of this workspace's local run.
+- [ ] Run ui-transfer-status and the gui case in the Windows and Android jobs, and cite those runs.
+- [ ] Record one rendered line in a real terminal window on a host with a live transfer.
 
 ## sync.one-way
 
@@ -284,7 +284,7 @@ The optional GUI XML action log uses the upstream session namespace and operatio
 
 automation/LinscpAutomationClient.cs implements the same channel for .NET: `AutomationClient.Send(configDir, method, path, bodyJson)` (docs/automation-channel.md).
 
-**Next:** The client has not been compiled or executed: no dotnet in this workspace, and the suite this row used to cite (`automation/test_dotnet.py`) is not in this tree.
+**Next:** The client has not been compiled or executed: no dotnet in this workspace. Nothing in this tree builds or runs it - there is no harness and no suite key - so the only evidence for the channel is the platform cases that cover its transport.
 
 **Acceptance criteria:**
 
@@ -296,7 +296,7 @@ automation/LinscpAutomationClient.cs implements the same channel for .NET: `Auto
 
 automation/LinSCP.Automation.psm1 implements the channel in PowerShell: read the endpoint file, present the token, send one base64 envelope, decode the reply payload (docs/automation-channel.md).
 
-**Next:** The module has not been executed: no pwsh in this workspace, and the suite this row used to cite (`automation/test_psmodule.py`) is not in this tree. The transport it speaks is covered by platform cases; the module itself is unverified.
+**Next:** The module has not been executed: no pwsh in this workspace. Nothing in this tree runs it - there is no harness and no suite key - so the only evidence for the channel is the platform cases that cover the transport it speaks.
 
 **Acceptance criteria:**
 
@@ -537,12 +537,14 @@ Symbolic links can be created in a local pane, not just over SFTP: the other pan
 
 **Area:** GUI · **Status:** partial
 
-Remote deletes walk the selected tree, unlink symlinks without following them, reject unsafe server-provided child names, and report errors per selected name. A missing top-level entry is treated as already deleted. Partial failures are included in the service response and shown in the GUI error log; a failed child operation never counts the whole tree as deleted.
+Remote deletes walk the selected tree, unlink symlinks without following them, reject unsafe server-provided child names, and report errors per selected name. A missing top-level entry is treated as already deleted. Partial failures are included in the service response and shown in the GUI error log; a failed child operation never counts the whole tree as deleted. A selected directory now goes through `/api/remote/delete` with `recursive: true`, which enqueues a `RemoteTreeDelete` row instead of holding the walk inside the request: the row reports how many entries this pass deleted, a failure says where it stopped and that the rest was not attempted, and retrying continues from what is left. The page asks for the queued form only when the selection contains a directory; a file list still answers in one reply.
 
-**Next:** Recursive remote deletion is not transactional and can leave a partially deleted tree. Linux loopback WebDAV and a packaged Android emulator deliberately drop TCP during a child delete and verify the partial result; Windows uses a mock failure. Physical devices and production-server interruption remain unverified.
+**Next:** Recursive remote deletion is not transactional and can leave a partially deleted tree; that warning stays. The queued path is written but its case has not run - this workspace has no Rust toolchain - and the page's directory branch has not been exercised against a real session, so no host has yet seen a stopped delete row retried to completion. Linux loopback WebDAV and a packaged Android emulator deliberately drop TCP during a child delete and verify the partial result through the older inline path; Windows uses a mock failure. Physical devices and production-server interruption remain unverified.
 
 **Acceptance criteria:**
 
+- [ ] Run the service cases, including the queued tree delete, and cite the run.
+- [ ] Drop the connection during a queued tree delete on one real server per protocol family and retry it to completion.
 - [ ] Exercise interruption against other production-like servers and physical devices; retain the non-transactional warning.
 
 ## gui.server-monitor

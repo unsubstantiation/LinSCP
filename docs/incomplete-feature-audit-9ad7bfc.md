@@ -183,9 +183,12 @@ not build, or have no build target). Eight partial rows still name one of them �
 correctly, as a pointer to the case that *would* cover the row if the suite
 returned. Those rows need replacement cases, not patience.
 
-Two more suite keys are dead in a quieter way: `CASE_SOURCES` maps `powershell`
+Two more suite keys were dead in a quieter way: `CASE_SOURCES` mapped `powershell`
 and `dotnet` to `automation/test_psmodule.py` and `automation/test_dotnet.py`, and
-neither file is in this tree. No platform lists them as unrunnable, so the
+neither file has ever been in this tree. Both keys are now gone and
+`tools/tests/test_parity_inventory.py` fails if a key ever names a file that is
+not there, so the registry can no longer promise a harness the tree does not
+have. No platform lists them as unrunnable, so the
 registry implies they could run. They cannot be flagged the way the eight suites
 above are — the checker refuses to let a platform flag a suite it does not list —
 so the repair is a registry decision (add the keys with descriptions, or drop
@@ -236,12 +239,13 @@ Wrong statements, not missing features, with what happened to each:
   `v2026-12-3` ("First Release") on 2026-12-02, carrying an APK, `linscp-gui` and
   `linscp-gui.exe`, and no `.deb`. The row's gap survives - there is still no
   older package - but its reason is now the one that holds.
-- **Open — two suite keys name files that do not exist.** `CASE_SOURCES` maps
-  `powershell` and `dotnet` to `automation/test_psmodule.py` and
-  `automation/test_dotnet.py`; neither is in this tree. Because a platform may
-  only flag suites it lists, they cannot be marked unrunnable without a registry
-  change, so no row cites them and the trap stays until the keys are added
-  properly or dropped.
+- **Closed — two suite keys named files that did not exist.** `CASE_SOURCES`
+  mapped `powershell` and `dotnet` to `automation/test_psmodule.py` and
+  `automation/test_dotnet.py`; neither was in this tree, and because no row cited
+  them nothing failed. Both keys are dropped, and a case in
+  `tools/tests/test_parity_inventory.py` now fails when a key names a file that
+  is not in the tree. The wrappers themselves still have no harness: they are
+  run by hand, if at all.
 - **Open — `transfer.presets`** cites `live-dav`, which is not runnable on any
   platform. Allowed for a partial row, but it should say so in place rather than
   leave a reader to check the registry.
