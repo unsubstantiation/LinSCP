@@ -3140,6 +3140,45 @@ function options(id) {
     window.__TAURI_INTERNALS__.invoke = originalInvoke;
     responses['/api/transfers'] = pendingTransfer;
     await window.refreshQueue();
+
+    // The queue tab caption is visible while another dock tab is selected, so
+    // it counts the decisions waiting for an answer.
+    responses['/api/transfers'] = Object.assign({}, savedTransfers, {
+      pending_conflicts: [
+        { operation_id: 'conflict-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', tab_id: 1, direction: 'upload', conflicts: ['a.txt'], can_rename: true },
+        { operation_id: 'conflict-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', tab_id: 1, direction: 'upload', conflicts: ['b.txt'], can_rename: true }
+      ]
+    });
+    await window.refreshQueue();
+    check('the queue tab counts pending overwrite decisions',
+      /to decide/.test(text('tabQueueBtn')) && text('tabQueueBtn').includes('2') &&
+      doc.getElementById('pendingConflictList').children.length === 2,
+      text('tabQueueBtn'));
+    // "Cancel all" abandons retained decisions as well as queued work; a
+    // decision left behind would keep offering an overwrite nobody wants.
+    const cancelPosts = [];
+    const originalCancelInvoke = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const envelope = args && args.envelope;
+      if (envelope && envelope.path === '/api/transfer/conflict-decision') {
+        cancelPosts.push(envelope.body);
+        return { status: 200, payload: { success: true, cancelled: true } };
+      }
+      return originalCancelInvoke(cmd, args);
+    };
+    responses['/api/transfers'] = savedTransfers;
+    await window.cancelAllTasks();
+    check('Cancel all abandons every pending conflict decision',
+      cancelPosts.length === 2 &&
+      cancelPosts.every(body => body.decision === 'cancel') &&
+      cancelPosts.map(body => body.operation_id).sort().join() ===
+        'conflict-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,conflict-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      JSON.stringify(cancelPosts));
+    window.__TAURI_INTERNALS__.invoke = originalCancelInvoke;
+    responses['/api/transfers'] = pendingTransfer;
+    await window.refreshQueue();
+    check('the queue tab drops the pending count once decisions are gone',
+      text('tabQueueBtn') === 'Transfer Queue (2)', text('tabQueueBtn'));
   }
 
   // A transfer the service answers with a retained decision never triggers the

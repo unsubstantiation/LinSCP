@@ -254,7 +254,9 @@ pending operations also expire after 15 minutes, are dropped when their tab
 closes, and are superseded by a direct `overwrite` retry of the same names. The
 queue panel polls `/api/transfers` (which now lists `pending_conflicts` with the
 conflicted names and whether rename applies) and renders the decision buttons
-instead of a synchronous prompt.
+instead of a synchronous prompt. The queue tab caption counts the decisions
+waiting for an answer while another dock tab is selected, and "Cancel all"
+abandons pending decisions as well as queued work.
 
 Execution-time identity revalidation is enforced on both sides of the queue.
 Each conflicted destination's `size:mtime:kind` identity is captured when the
@@ -284,7 +286,9 @@ pending-conflict rendering, the decision request and the absence of a
 synchronous prompt for a retained decision.
 
 Validation: `npm test --prefix ui` passed (module, client and 182 localization
-checks, including the three new pending-decision client checks); full Python
+checks, including the pending-decision client checks for rendering, the
+operation-scoped decision request, the absence of a synchronous prompt, the tab
+caption count and "Cancel all" abandoning retained decisions); full Python
 discovery passed 363 tests with 12 skipped after regenerating the parity
 inventory for the changed page line anchors; repository hygiene, shared-frontend
 routing, CI test inventory (798 Rust attributes) and diff whitespace checks

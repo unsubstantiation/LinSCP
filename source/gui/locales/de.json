@@ -1539,6 +1539,7 @@
   "Total sent: {bytes}": "Insgesamt gesendet: {bytes}",
   "Transfer Presets": "Übertragungsvorlagen",
   "Transfer Queue (0)": "Übertragungswarteschlange (0)",
+  "Transfer Queue ({count} · {pending} to decide)": "Übertragungswarteschlange ({count} · {pending} zu entscheiden)",
   "Transfer Queue ({count})": "Übertragungswarteschlange ({count})",
   "Transfer mode:": "Übertragungsmodus:",
   "Transfer only files that are newer": "Nur neuere Dateien übertragen",

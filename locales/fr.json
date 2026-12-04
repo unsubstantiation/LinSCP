@@ -2001,6 +2001,7 @@
     "Total sent: {bytes}": "Total envoyé : {bytes}",
     "Transfer Presets": "Préréglages de transfert",
     "Transfer Queue (0)": "File de transferts (0)",
+    "Transfer Queue ({count} · {pending} to decide)": "File de transferts ({count} · {pending} à décider)",
     "Transfer Queue ({count})": "File de transferts ({count})",
     "Transfer mode:": "Mode de transfert :",
     "Transfer only files that are newer": "Ne transférer que les fichiers plus récents",
