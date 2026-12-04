@@ -411,6 +411,15 @@ impl Drop for SshJumpTunnel {
     }
 }
 
+/// How many relayed streams the external-desktop forward will hold at once.
+///
+/// The listener takes unauthenticated loopback clients - any local process can
+/// connect while the forward is open - and every relayed stream holds an SSH
+/// channel, so an unbounded accept loop would let one local process exhaust the
+/// connection's channels and starve the user's own sessions. Real viewers open a
+/// handful of streams; the SOCKS5h relay above caps at 128 for the same reason.
+const MAX_LOCAL_FORWARD_CLIENTS: usize = 64;
+
 /// Loopback (`127.0.0.1:<port>`) port-forwarding relay backed by an active
 /// `SshConnection`, used for external remote-desktop viewers (e.g. Android
 /// RDP/VNC/SPICE viewers) over SSH tunnels with an automatic idle lease.
@@ -504,6 +513,12 @@ where
                         break;
                     };
                     let _ = stream.set_nodelay(true);
+                    // Refuse beyond the cap instead of queuing: a viewer that
+                    // needs more than this is not a viewer, and the stream is
+                    // closed by being dropped here.
+                    if clients.len() >= MAX_LOCAL_FORWARD_CLIENTS {
+                        continue;
+                    }
                     deadline = tokio::time::Instant::now() + idle_lease;
                     let connect_fn = Arc::clone(&connector);
                     let counter = Arc::clone(&accept_clients);
@@ -767,6 +782,51 @@ mod tests {
             "the client must see end-of-stream or a reset, got {closed:?}"
         );
         let _ = server.await;
+    }
+
+    /// The forward is unauthenticated, so it must not relay an unbounded number
+    /// of loopback streams: each one holds an SSH channel for as long as it runs
+    /// and could starve the user's own sessions. The connector here never
+    /// resolves, so every accepted stream keeps its slot and the cap is
+    /// deterministic rather than a race against fast clients.
+    #[tokio::test]
+    async fn local_forward_relay_refuses_streams_beyond_its_client_cap() {
+        let relay = start_local_forward_relay_with_connector(
+            std::time::Duration::from_secs(60),
+            move || async move {
+                std::future::pending::<()>().await;
+                unreachable!("the connector must stay pending for the whole case")
+            },
+        )
+        .await
+        .expect("start local forward relay");
+
+        let mut held = Vec::new();
+        for _ in 0..MAX_LOCAL_FORWARD_CLIENTS {
+            held.push(
+                tokio::net::TcpStream::connect(("127.0.0.1", relay.local_port()))
+                    .await
+                    .expect("connect to relay"),
+            );
+        }
+        // Give the accept loop the chance to take them all before asking for one
+        // more, so the extra connection meets a full set rather than an empty one.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        let mut extra = tokio::net::TcpStream::connect(("127.0.0.1", relay.local_port()))
+            .await
+            .expect("connect to relay");
+        let mut buf = [0u8; 8];
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(5), extra.read(&mut buf))
+            .await
+            .expect("the cap must close the stream beyond it");
+        assert!(
+            matches!(closed, Ok(0) | Err(_)),
+            "a stream beyond the cap must be closed, got {closed:?}"
+        );
+
+        drop(held);
+        relay.shutdown().await;
     }
 
     /// The external desktop viewer forward has no authentication of its own: any
