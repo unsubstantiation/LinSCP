@@ -194,3 +194,29 @@ that excludes all writers and stale queue references. Errors can leave both
 marker and capture for inspection, never permission to republish. Queue/UI routes,
 list/recover indexing, independent identity persistence and supported-server
 acceptance are not implemented by these engine APIs.
+
+### Internal queue adapter and UI state
+
+QueueJob::CapturedUpload now executes the bound engine operation. It holds an
+async operation guard, observes cancellation while the network future runs,
+drops the future on cancellation and persists Unknown if Publishing had begun.
+A dropped request may still publish remotely; the queue preserves the incomplete
+publication diagnostic rather than hiding it behind a generic cancellation.
+Cancellation before publication leaves Prepared. Retry eligibility requires both
+the ordinary queue lifecycle checks and an available Prepared operation; busy,
+unknown and terminal records never authorize another request. The API snapshot
+exposes only a fixed publication-state code, never capture bytes or identifiers.
+
+The shared GUI renders localized prepared/active/confirmed/unknown/verified
+explanations and a captured-upload retry blocker. Unknown and unrecognized codes
+cannot become markup. A verified destination does not say this operation owned
+publication. There are no GUI reconciliation/retirement buttons yet.
+
+This adapter is internal: no public endpoint creates a CapturedUpload job and
+the existing GUI resume refusal remains. A production route must persist the
+canonical target/nonce independently, derive and validate session scope against
+trusted reconnected session configuration, enumerate/recover records safely and
+schedule blocking vault/storage work away from the UI executor. Durable queue
+indexing, cancellation/server/native acceptance and explicit reconciliation UI
+are still required before capability enablement. Queue clear does not retire
+capture records automatically.

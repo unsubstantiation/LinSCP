@@ -24,6 +24,7 @@ use linscp_engine::transfer::{
     upload_directory_recursive, upload_single_file, TransferFlags,
 };
 use linscp_engine::xml_log::SessionLogger;
+use linscp_engine::upload_operation::{UploadOperation, UploadTarget, PublicationState};
 use linscp_platform::gui_os::create_local_symlink;
 use linscp_platform::{saf_document_too_large, LocalFs, MAX_SAF_DOCUMENT_BYTES};
 use linscp_platform::terminal::{
@@ -63,6 +64,13 @@ pub struct LocalConflictError {
 
 #[derive(Clone)]
 pub enum QueueJob {
+    // Internal adapter only: callers must validate the authenticated session
+    // scope against target before enqueueing. No public resume route yet.
+    CapturedUpload {
+        session: Arc<dyn RemoteSession>,
+        target: UploadTarget,
+        operation: Arc<tokio::sync::Mutex<UploadOperation>>,
+    },
     // Only a cleanup diagnostic remains; no remote session or credentials.
     CleanupOnly { path: PathBuf },
     RemoteDownload {
@@ -158,7 +166,7 @@ fn sync_apply_failure(error: &str, save_result: Result<(), String>) -> String {
 // A cancellation must not hide a potentially committed move or an unsaved
 // synchronization baseline: both require explicit recovery before retrying.
 fn failure_requires_attention(error: &str) -> bool {
-    error.starts_with("Move incomplete:") || error.starts_with("Synchronization baseline save failed")
+    error.starts_with("Captured upload incomplete:") || error.starts_with("Move incomplete:") || error.starts_with("Synchronization baseline save failed")
 }
 
 // Cancellation can race with an operation or a cleanup failure. Do not discard
@@ -172,7 +180,7 @@ fn cancellation_message(job: &QueueJob, error: &str) -> String {
                 " Some synchronization operations may already have completed; inspect both sides before retrying.",
         QueueJob::RemoteDownload { flags, .. } if flags.merge_directories =>
                 " A merge that had begun publication may have left files in the destination.",
-        QueueJob::RemoteUpload { .. } | QueueJob::StagedRemoteTransfer { .. } =>
+        QueueJob::CapturedUpload { .. } | QueueJob::RemoteUpload { .. } | QueueJob::StagedRemoteTransfer { .. } =>
                 " A partial or completed remote destination or temporary file may remain; inspect it before retrying.",
         QueueJob::LocalCopyOrMove { .. } =>
                 " A directory operation may have left changes at the destination; inspect it before retrying.",
@@ -520,7 +528,8 @@ async fn upload_new_remote_tree(
 
 fn task_supports_cancellation(job: &QueueJob) -> bool {
     match job {
-        QueueJob::LocalCopyOrMove { .. }
+        QueueJob::CapturedUpload { .. }
+        | QueueJob::LocalCopyOrMove { .. }
         | QueueJob::StagedRemoteTransfer { .. }
         | QueueJob::KeepUpToDate { .. }
         | QueueJob::SyncRun { .. } => true,
@@ -586,7 +595,16 @@ impl QueuedTransferTask {
             QueueJob::RemoteUpload { cleanup_path: Some(path), .. } => Some(path.as_path()),
             _ => None,
         };
-        transfer_retry_blocked_reason(&self.status, self.cleanup_started, staging)
+        let lifecycle = transfer_retry_blocked_reason(&self.status, self.cleanup_started, staging);
+        if lifecycle.is_some() { return lifecycle; }
+        if let QueueJob::CapturedUpload { operation, .. } = &self.job {
+            // Busy/unknown state is never permission to repeat publication.
+            return match operation.try_lock() {
+                Ok(operation) if operation.state() == PublicationState::Prepared => None,
+                _ => Some("captured_upload_requires_review"),
+            };
+        }
+        None
     }
 
     pub fn as_json(&self) -> Value {
@@ -613,7 +631,21 @@ impl QueuedTransferTask {
         } else {
             self.direction.clone()
         };
+        let publication_state = match &self.job {
+            QueueJob::CapturedUpload { operation, .. } => Some(match operation.try_lock() {
+                Ok(operation) => match operation.state() {
+                    PublicationState::Prepared => "prepared",
+                    PublicationState::Publishing => "publishing",
+                    PublicationState::Published => "published",
+                    PublicationState::Unknown => "unknown",
+                    PublicationState::DestinationVerified => "destination_verified",
+                },
+                Err(_) => "busy",
+            }),
+            _ => None,
+        };
         json!({
+            "upload_publication_state": publication_state,
             "id": self.id,
             "tab_id": self.tab_id,
             "direction": self.direction,
@@ -1185,6 +1217,37 @@ impl QueueManager {
 
         let result = match &task.job {
             QueueJob::CleanupOnly { .. } => Err("Cleanup-only queue entries cannot be executed.".into()),
+            QueueJob::CapturedUpload { session, target, operation } => {
+                let mut operation = operation.lock().await;
+                if task.cancel_flag.load(Ordering::SeqCst) {
+                    return Err("Cancelled by user.".into());
+                }
+                // Dropping an in-flight publication future does not roll back a
+                // request. Persist Unknown after cancellation, retaining bytes.
+                let outcome = {
+                    let publication = operation.publish_create_only(target, session.as_ref());
+                    tokio::pin!(publication);
+                    loop {
+                        tokio::select! {
+                            result = &mut publication => break Some(result),
+                            _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                                if task.cancel_flag.load(Ordering::SeqCst) { break None; }
+                            }
+                        }
+                    }
+                };
+                match outcome {
+                    Some(Ok(_)) => Ok(()),
+                    Some(Err(error)) => Err(format!("Captured upload incomplete: {error}")),
+                    None => {
+                        let saved = if operation.state() == PublicationState::Publishing {
+                            operation.finish_publication(false)
+                        } else { Ok(()) };
+                        Err(format!("Captured upload incomplete: cancelled; destination may exist. Capture retained for inspection.{}",
+                            saved.err().map(|e| format!(" State persistence failed: {e}")).unwrap_or_default()))
+                    }
+                }
+            },
             QueueJob::RemoteDownload {
                 session,
                 remote_path,

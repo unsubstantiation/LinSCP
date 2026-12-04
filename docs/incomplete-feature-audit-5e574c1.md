@@ -260,3 +260,26 @@ Network/lifecycle increment validation: 355 Python tests passed (12 skipped);
 parity, hygiene, CI inventory (782 Rust attributes) and whitespace passed. New
 Rust/network fixtures remain uncompiled/unexecuted locally. No runtime acceptance
 or new GUI/SAF capability is claimed.
+
+### Internal queue worker and shared UI integration
+
+Added CapturedUpload queue variant executing the engine publication barrier and
+create-only network method. Cancellation during the future persists Unknown when
+publication began; diagnostics remain attention-required. Retry decisions require
+a nonbusy Prepared operation as well as normal lifecycle eligibility. Queue
+snapshots expose fixed publication-state codes; shared UI renders localized
+states and a specific retry refusal without interpreting unknown codes as HTML.
+
+Added a service worker fixture for confirmed vs competitor-conflict publication,
+state snapshots, capture retention and retry refusal. Client tests cover Unknown,
+DestinationVerified and hostile unknown state codes; four source locales and
+generated unified catalogs updated. No public enqueue/recovery/reconciliation
+route added: durable target/nonce index, authenticated reconnected session scope,
+recovery listing and explicit reconcile/retire UI remain unfinished. Existing GUI
+resume refusal is still enforced. Clearing the queue does not delete captures.
+
+Queue/UI increment validation: full UI suite passed (typecheck, build, Node/client
+and 182 localization checks); 355 Python tests passed (12 skipped); translation,
+parity, hygiene, CI inventory (783 Rust attributes) and whitespace checks passed.
+Changed Rust/worker fixture remains uncompiled/unexecuted locally; passing UI
+mocks are not network/native acceptance. No capability promotion.
