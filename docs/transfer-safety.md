@@ -118,7 +118,9 @@ copies). The decision revalidates each destination's size/mtime/kind identity,
 so a destination that changed since the conflict was reported keeps the
 operation pending instead of approving whatever replaced it. An approved
 overwrite also carries that identity into the queue, and the worker refuses to
-run it if the destination changed again before execution. Pending operations
+run it if the destination changed again before execution. The approval stays
+bound to its queued task, so retrying a failed or cancelled overwrite re-checks
+the same identity rather than becoming an unbound overwrite. Pending operations
 expire after 15 minutes, are dropped with their tab, and release staged drop
 copies then. Directory conflicts, merge approvals, granted-folder publication
 risk and FTP rename risk keep their separate confirmations.

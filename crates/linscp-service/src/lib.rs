@@ -5547,17 +5547,26 @@ impl CommanderService {
         if overwrite == "overwrite" {
             // A direct overwrite retry supersedes a retained decision for the
             // same tab, direction and names; otherwise the pending operation
-            // would linger and offer a decision for work already queued.
+            // would linger and offer a decision for work already queued. The
+            // superseded operation's staged copies are released like any other
+            // abandoned decision.
             let mut wanted: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
             wanted.sort_unstable();
             let direction = if upload { "upload" } else { "download" };
-            if let Ok(mut map) = self.pending_conflicts.lock() {
-                map.retain(|_, op| {
-                    if op.tab_id != id || op.direction != direction { return true; }
+            let stale: Vec<String> = match self.pending_conflicts.lock() {
+                Ok(map) => map.iter().filter(|(_, op)| {
+                    if op.tab_id != id || op.direction != direction { return false; }
                     let mut have: Vec<&str> = op.jobs.iter().map(|job| job.name.as_str()).collect();
                     have.sort_unstable();
-                    have != wanted
-                });
+                    have == wanted
+                }).map(|(key, _)| key.clone()).collect(),
+                Err(_) => Vec::new(),
+            };
+            for key in stale {
+                let superseded = self.pending_conflicts.lock().ok().and_then(|mut map| map.remove(&key));
+                if let Some(op) = superseded {
+                    for pending in &op.jobs { self.cleanup_pending_job(op.tab_id, &pending.job); }
+                }
             }
         }
         let mut jobs = Vec::new();
@@ -7645,11 +7654,21 @@ impl CommanderService {
         for pending in op.jobs.iter_mut().filter(|pending| pending.conflict) {
             let destination = pending.destination.clone();
             let current = self.current_destination_identity(&pending.job, &destination).await;
-            match (&current, &pending.identity) {
+            // Compare against owned copies: the destination identity is
+            // rewritten below, and matching across a borrow of the field would
+            // hold it for the whole match.
+            let expected = pending.identity.clone();
+            match (current.as_deref(), expected.as_deref()) {
                 (Some(current), Some(expected)) if current == expected => {}
-                (Some(current), None) => { pending.identity = Some(current.clone()); }
+                // The identity could not be read when the conflict was shown.
+                // Bind the approval to what is there now; the worker revalidates
+                // it again before overwriting.
+                (Some(current), None) => pending.identity = Some(current.to_string()),
                 (None, None) => {}
-                _ => { pending.identity = current.clone(); changed = true; }
+                _ => {
+                    pending.identity = current.clone();
+                    changed = true;
+                }
             }
         }
         if changed {
@@ -7662,16 +7681,23 @@ impl CommanderService {
             return ApiReply { status: 409, payload: json!({"success": false, "error": "Destination changed since the conflict was reported", "conflicts": conflicts, "conflict_versions": versions, "pending_conflict_operation": op_id}) };
         }
         // Overlap and self-copy guards are re-run at decision time: the
-        // filesystem may have changed since the jobs were prepared.
+        // filesystem may have changed since the jobs were prepared. The refusal
+        // is collected first so the operation can be re-inserted without moving
+        // it out from under the iteration.
+        let mut overlap_error: Option<String> = None;
         for pending in op.jobs.iter().filter(|pending| matches!(pending.job, queue::QueueJob::LocalCopyOrMove { .. })) {
             if let queue::QueueJob::LocalCopyOrMove { source, target, .. } = &pending.job {
                 let parent = target.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
                 let policy = if decision == "rename" { queue::ConflictPolicy::Rename } else { queue::ConflictPolicy::Overwrite };
                 if let Err(error) = queue::check_local_conflicts_and_overlap(std::slice::from_ref(source), &parent, policy) {
-                    self.pending_conflicts.lock().expect("pending conflicts").insert(op_id, op);
-                    return api_error(400, error.message);
+                    overlap_error = Some(error.message);
+                    break;
                 }
             }
+        }
+        if let Some(message) = overlap_error {
+            self.pending_conflicts.lock().expect("pending conflicts").insert(op_id, op);
+            return api_error(400, message);
         }
         let PendingConflictOperation { tab_id, direction, priority, jobs, .. } = op;
         let mut queued = 0usize;

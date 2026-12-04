@@ -723,6 +723,10 @@ struct QueueState {
     // keyed by task id. The worker revalidates it at execution time: an
     // overwrite approval covers only the destination that was shown to the
     // user, never whatever happens to be there when the task runs.
+    //
+    // The binding lives as long as the task does, so a retry (which reuses the
+    // task and its id) cannot outrun the approval it inherited. It is dropped
+    // when the finished task is cleared.
     expected_destinations: std::collections::HashMap<u64, String>,
 }
 
@@ -952,7 +956,6 @@ impl QueueManager {
         let mut changed = false;
         {
             let mut g = self.inner.lock().expect("queue mutex");
-            g.expected_destinations.remove(&id);
             if let Some(t) = g.tasks.iter_mut().find(|t| t.id == id) {
                 if t.status == "queued" {
                     t.cancel_flag.store(true, Ordering::SeqCst);
@@ -1183,7 +1186,6 @@ impl QueueManager {
                     t.speed_bps = 0;
                     if clean { t.cleanup_staging(); }
                 }
-                g.expected_destinations.remove(&task.id);
                 g.worker_active = false;
             }
             self.broadcast_snapshot();

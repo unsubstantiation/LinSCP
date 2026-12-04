@@ -38,14 +38,27 @@ No capability-ledger promotion is implied by this schedule.
 
 ## Baseline CI observation
 
-At inspection all following runs targeted exactly acfb38c and remained in
-progress. No success or failure is inferred:
+At inspection all following runs targeted exactly acfb38c and were in progress.
+They have since completed **successfully**, and that is the baseline only:
 
-- Debian run `47295427830`: Linux checks `144913689344`, package `144913688905`.
-- Windows run `47295427770`: MSVC `144913688766`.
-- Android run `47295427697`: signed producer `144913689488`; unsigned diagnostic
-  `144913691433` skipped, not a device verdict.
-- Backup portability `47295427714` and X2Go `47295427705` also in progress.
+- Debian run `47295427830`: "Linux checks & unit tests" success, "Debian package
+  (.deb)" success.
+- Windows run `47295427770`: Windows (MSVC) success.
+- Android run `47295427697`: signed release APK success, "Signed release APK on a
+  user-build image" success, unsigned diagnostic skipped - still not a device
+  verdict.
+- Backup portability `47295427714`: export (Linux, Windows) and import (Windows,
+  Linux) legs success.
+- X2Go KDrive run `47295427705`: "Ubuntu KDrive over SSH" success.
+
+These runs execute acfb38c, not this branch. They establish that the baseline
+compiles and its suites pass, so a later failure on this branch is attributable
+to the changes here; they are not evidence that this branch's new Rust compiles,
+and they include no device, provider or durability-fault execution of the new
+code. A dispatch of `debian-build.yml` against `arena/2d5de61e-linscp` was tried
+again and still returns HTTP 403 "Resource not accessible by integration", so no
+workflow can be started for this branch; the workflows trigger on pushes to
+`master` or manual dispatch only, so a pull request would not run them either.
 
 Local Cargo/rustc are absent. Older baseline results are historical, not execution
 of this branch. Existing GUI/Python checks are bounded source/mock evidence.
@@ -249,11 +262,16 @@ conflict is reported and compared again at decision time; a change keeps the
 operation pending with the refreshed identity and answers `409` with the new
 versions, never an approval of the new file. An approved overwrite carries that
 identity into the queue, and the worker re-reads it before the local copy/move,
-remote download or remote upload runs, failing the task if anything changed.
-Overlap, self-copy and no-overwrite guards are unchanged and are re-run at
-decision time, and directory/mask conflicts still need their own merge answer.
-Chunk 5 remains in force: granted-folder transfers still refuse moves on both
-sides, and provider-safe moves are not enabled by any of this.
+remote download or remote upload runs, failing the task if anything changed. The
+binding lives as long as the task, so retrying a failed or cancelled overwrite
+re-checks the same identity instead of turning into an unbound overwrite, and it
+is dropped only when the finished task is cleared. A direct `overwrite` retry
+that supersedes a pending operation also releases that operation's staged drop
+copies, as cancelling or letting it expire does. Overlap, self-copy and
+no-overwrite guards are unchanged and are re-run at decision time, and
+directory/mask conflicts still need their own merge answer. Chunk 5 remains in
+force: granted-folder transfers still refuse moves on both sides, and
+provider-safe moves are not enabled by any of this.
 
 Authored Rust regressions cover retention with no queue entry, polling, skip,
 cancel, overwrite, unknown/expired operations, refreshed identities after a
