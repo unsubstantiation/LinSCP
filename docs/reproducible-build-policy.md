@@ -6,8 +6,7 @@ and binary reproducibility remain pending.
 LinSCP distributes applications. The intended next step is a reviewed, tracked
 workspace Cargo.lock and locked dependency resolution for tests and release
 builds, not an independently floating graph on every platform. No lockfile is
-fabricated in this change: Cargo/rustc and the crates.io index are unavailable
-in the editing environment. Enabling --locked without a real generated lock
+fabricated in this change: Cargo/rustc are unavailable in the editing environment. Enabling --locked without a real generated lock
 would break all builds without improving reproducibility.
 
 ## Implemented prerequisite
@@ -55,3 +54,41 @@ Signing timestamps, APK signatures, packaging metadata and platform toolchains
 must be accounted for separately; equal lock hashes do not prove equal binaries.
 Record exact commands, input identities and output hashes, not only build success.
 No reproducible-build or supply-chain certification is claimed by this increment.
+
+## Chunk 3 follow-up after 5e574c1
+
+`tools/review_cargo_resolutions.py` (Python 3.11+) verifies downloaded resolution
+bytes against schema, SHA-256, independently supplied commit/run and tool
+identities. It compares package name/version/source identities, checksums and
+dependency edges, rejecting duplicate package identities. It never resolves,
+copies to the root lock or modifies an input. Exit 0 means equal package graphs,
+1 reports differences, 2 refuses invalid inputs. Equality is not approval:
+Cargo must still validate the full lock, including any metadata outside the
+compared package graph, and reviewers must audit dependencies and toolchains.
+Manifest hashes are integrity checks, not cryptographic attestations; choose
+trusted run/artifact identities independently.
+
+Baseline artifacts discovered through the GitHub API:
+
+| Platform | Run | Artifact ID | Name |
+| --- | --- | --- | --- |
+| Linux | 47275172476 | 15813460762 | cargo-resolution-test-Linux |
+| Windows | 47275172550 | 15813511082 | cargo-resolution-build-Windows |
+| Android host | 47275172488 | 15813326143 | cargo-resolution-build-Linux |
+
+All were unexpired when inspected. Downloads via `gh run download` failed at
+redirected blob storage (EOF under this environment's outbound host restrictions).
+No lock bytes were obtained or reviewed; no tracked lock/--locked adoption is
+claimed. An authorized environment with artifact access can download each into
+separate directories and run:
+
+```sh
+python3 tools/review_cargo_resolutions.py \
+  --commit 5e574c103b4226d457174cfd4bbab13d634f8819 \
+  --input linux /path/to/linux 47275172476 \
+  --input windows /path/to/windows 47275172550 \
+  --input android /path/to/android 47275172488 > resolution-review.json
+```
+
+Treat the JSON as a review aid, not a merge gate or a certification. Follow the
+adoption and clean-build acceptance above before enforcing locked builds.

@@ -122,3 +122,13 @@ HTTPS regression gates and strict integration-test result enforcement. Local
 Python suite: 350 tests passed (12 skipped). Actual fixed-branch Rust/native,
 Android and external power-loss acceptance remain pending; configured gates are
 not successful runs.
+
+## Chunk 3 adoption-review prerequisite
+
+Added a non-mutating resolution integrity/package-graph comparison tool and
+five regression tests, explicitly executed in Debian CI. Full local suite:
+355 passed (12 skipped). Three real baseline artifacts were found, but their
+blob-storage downloads failed (EOF); no lock bytes were obtained. The policy
+now records artifact/run identities, comparison command and remaining Cargo,
+source/security/license and cross-platform clean-build review gates. Root lock
+adoption and locked-build enforcement remain blocked, not implemented blindly.
