@@ -101,6 +101,7 @@ jobs:
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_repo_hygiene.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_test_execution.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_run_cargo_ci.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_record_cargo_resolution.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_test_evidence_report.py
 
       - name: Exercise selective recovery process-death boundaries
@@ -108,6 +109,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
           python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen -- --exact --nocapture
           python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently -- --exact --nocapture
           python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_import_process_death_recovers_service_publication_boundaries -- --exact --nocapture
@@ -152,6 +154,22 @@ jobs:
           export LINSCP_XML_LIVE_OUTPUT="$RUNNER_TEMP/linscp-live-schema-test.xml"
           python3 tools/run_cargo_ci.py cargo test -p linscp-service live_webdav_gui_upload_download -- --nocapture --test-threads=1
           /tmp/linscp-xmlschema/bin/python -m unittest discover -s tools/tests -p test_xml_schema.py
+
+      - name: Record Cargo dependency resolution
+        if: ${{ always() && hashFiles('Cargo.lock') != '' }}
+        shell: bash
+        run: python3 tools/record_cargo_resolution.py
+
+      - name: Upload Cargo dependency resolution
+        if: ${{ always() && hashFiles('target/dependency-resolution/resolution.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-resolution-${{ github.job }}-${{ runner.os }}
+          path: target/dependency-resolution/
+          archive: true
+          if-no-files-found: error
+          retention-days: 14
+
   build:
     name: Debian package (.deb)
     runs-on: ubuntu-24.04
@@ -536,4 +554,19 @@ jobs:
           path: target/release/linscp-gui
           if-no-files-found: error
           archive: false
+          retention-days: 14
+
+      - name: Record Cargo dependency resolution
+        if: ${{ always() && hashFiles('Cargo.lock') != '' }}
+        shell: bash
+        run: python3 tools/record_cargo_resolution.py
+
+      - name: Upload Cargo dependency resolution
+        if: ${{ always() && hashFiles('target/dependency-resolution/resolution.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-resolution-${{ github.job }}-${{ runner.os }}
+          path: target/dependency-resolution/
+          archive: true
+          if-no-files-found: error
           retention-days: 14

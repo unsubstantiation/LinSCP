@@ -49,6 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
           python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen -- --exact --nocapture
           python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently -- --exact --nocapture
           python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_import_process_death_recovers_service_publication_boundaries -- --exact --nocapture
@@ -162,4 +163,19 @@ jobs:
           path: target/release/linscp-gui.exe
           if-no-files-found: error
           archive: false
+          retention-days: 14
+
+      - name: Record Cargo dependency resolution
+        if: ${{ always() && hashFiles('Cargo.lock') != '' }}
+        shell: bash
+        run: python tools/record_cargo_resolution.py
+
+      - name: Upload Cargo dependency resolution
+        if: ${{ always() && hashFiles('target/dependency-resolution/resolution.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-resolution-${{ github.job }}-${{ runner.os }}
+          path: target/dependency-resolution/
+          archive: true
+          if-no-files-found: error
           retention-days: 14

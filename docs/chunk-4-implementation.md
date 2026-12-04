@@ -126,3 +126,25 @@ No GUI resume or conditional destination publication is enabled by this change.
 Ownership checkpoint validation: 349 Python tests passed (12 skipped); parity,
 hygiene, CI inventory and whitespace checks passed. The Rust locking path and
 fixtures remain uncompiled/unexecuted locally because Cargo/rustc are absent.
+
+## Continuation: process-death lease fixture and desktop execution gate
+
+The existing checkpoint/lease fixture now spawns a child test process on
+Linux/Windows, waits at most 60 seconds for a flushed marker after lease
+acquisition, and verifies a competing store cannot acquire ownership. The parent
+kills and reaps the child even on readiness failure, checks the sidecar remained
+byte-identical, and requires a previously constructed store to reacquire and
+reload the persisted upload ID. This tests OS process-death lock release, not
+power-loss durability or remote reconciliation. The child hook exists only in
+the test; no production environment-controlled behavior was added.
+
+Added the exact fixture to both desktop named CI gates with the existing
+exactly-one-test enforcement, and protected its command in the workflow
+regression test. The fixture's other assertions continue to cover malformed
+manifests, normal release, stale-store reload and vault lock errors. No GUI
+upload resume or SAF move capability was enabled.
+
+Process-death checkpoint validation: 349 Python tests passed (12 skipped);
+parity/report, hygiene, CI inventory and whitespace checks passed. Cargo/rustc
+remain unavailable; the subprocess fixture is not compiled or executed locally.
+Its named desktop CI commands are configured, not reported as passing runs.

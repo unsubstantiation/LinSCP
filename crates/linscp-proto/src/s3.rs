@@ -2695,6 +2695,15 @@ mod cleanup_sampling_tests {
 
     #[tokio::test]
     async fn vault_checkpoint_roundtrip_and_lock_failure() {
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(path) = std::env::var_os("LINSCP_S3_LEASE_CHILD") {
+            use std::io::Write as _;
+            let store = super::MultipartResumeStore::with_sidecar_file(path.into());
+            let _lease = store.acquire_sidecar_attempt().await.unwrap();
+            println!("LINSCP_S3_LEASE_READY");
+            std::io::stdout().flush().unwrap();
+            loop { std::thread::park(); }
+        }
         let root = tempfile::tempdir().unwrap();
         let vault = std::sync::Arc::new(TestVault::default());
         let first = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
@@ -2742,6 +2751,44 @@ mod cleanup_sampling_tests {
         let lease = writer.acquire_sidecar_attempt().await.unwrap();
         assert!(writer.get("target").await.unwrap().is_none());
         drop(lease);
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            use std::io::BufRead as _;
+            // Kill a real process that holds the sidecar lease, then require
+            // reacquisition of that same stable lock inode and persisted ID.
+            let lease = writer.acquire_sidecar_attempt().await.unwrap();
+            writer.upsert("target".into(), checkpoint.clone()).await.unwrap();
+            drop(lease);
+            let before = std::fs::read(&sidecar_path).unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure", "--nocapture"])
+                .env("LINSCP_S3_LEASE_CHILD", &sidecar_path)
+                .stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (send, receive) = std::sync::mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines() {
+                    match line {
+                        Ok(line) if line.contains("LINSCP_S3_LEASE_READY") => { let _ = send.send(true); return; },
+                        Ok(_) => {},
+                        Err(_) => break,
+                    }
+                }
+                let _ = send.send(false);
+            });
+            let ready = receive.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or(false);
+            let refused = if ready { writer.acquire_sidecar_attempt().await.is_err() } else { false };
+            // Reap even on timeout or assertion failure; never leave a holder.
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            reader.join().unwrap();
+            assert!(ready, "S3 lease child did not become ready: {status}");
+            assert!(refused, "a competing process must not acquire the lease");
+            assert_eq!(std::fs::read(&sidecar_path).unwrap(), before);
+            let lease = stale_reader.acquire_sidecar_attempt().await.unwrap();
+            assert_eq!(stale_reader.get("target").await.unwrap(), Some(checkpoint.clone()));
+            drop(lease);
+        }
         // Invalid persistence is refused before adoption, never silently
         // replaced with an empty map and a new remote upload.
         std::fs::write(&sidecar_path, b"invalid checkpoint").unwrap();
