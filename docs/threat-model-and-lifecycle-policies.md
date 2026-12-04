@@ -90,7 +90,7 @@ who can impersonate one.
 | Vault password | Never stored | 6–1024 UTF-16 units, validated on setup, unlock and change. |
 | Stored session passwords, passphrases, proxy/tunnel passwords | Session store, encrypted per field with the session master key (`linscp_crypto::encrypt_password`) | On Android the whole INI can live in an authenticated container instead (`SecretVault::read_session_ini`/`write_session_ini`). |
 | Vault SSH/TLS key material (`vaultkey://`, `vaulttls://`) | Encrypted blobs in the config directory | Decrypted only into private temporary files for the duration of one connection (`crates/linscp-engine/src/vault_material.rs`). |
-| Backups | User-chosen file | `/api/backup/export` requires an unlocked vault plus an independent backup password (12–1024 bytes, Argon2id with the same 64 MiB/three-pass parameters, AES-256-GCM with the header as AAD); plaintext key export is refused. |
+| Backups | User-chosen file | `/api/backup/export` requires an unlocked vault plus an independent backup password (6–3072 bytes, matching the vault's 6-to-1024 UTF-16-unit policy, Argon2id with the same 64 MiB/three-pass parameters, AES-256-GCM with the header as AAD); plaintext key export is refused. |
 
 ### Threats
 

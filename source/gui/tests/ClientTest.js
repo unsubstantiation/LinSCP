@@ -2598,6 +2598,26 @@ function options(id) {
       text('fullBackupStatus').includes('Full backup restored.'));
   window.closeFullBackup();
 
+  /* The backup password uses the vault's own range: the vault accepts six
+   * UTF-16 units, so the dialog must not refuse a six-byte password, and it
+   * must still stop one byte below that. */
+  window.openFullBackup();
+  const exportsBeforeFloor = calls.filter(call => call.path === '/api/backup/export').length;
+  doc.getElementById('fullBackupPassword').value = 'abc12';
+  doc.getElementById('fullBackupConfirm').value = 'abc12';
+  await window.exportFullBackup();
+  check('full backup refuses a password below the vault floor and says the range',
+    calls.filter(call => call.path === '/api/backup/export').length === exportsBeforeFloor &&
+      text('fullBackupStatus').includes('Backup password must be 6 to 3072 bytes.'));
+  doc.getElementById('fullBackupPassword').value = 'abc123';
+  doc.getElementById('fullBackupConfirm').value = 'abc123';
+  await window.exportFullBackup();
+  const floorExport = calls.filter(call => call.path === '/api/backup/export').pop();
+  check('full backup accepts the six-byte password the vault allows',
+    JSON.parse(floorExport.options.body).password === 'abc123' &&
+      text('fullBackupStatus').includes('Encrypted backup download started.'));
+  window.closeFullBackup();
+
   /* Key/Session Export: the list comes from saved sessions (reloaded on open),
    * the password must match, tunnel-only keys show the SSH key badge, and
    * only the ticked sessions are sent. */
