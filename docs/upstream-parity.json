@@ -4459,7 +4459,7 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "The client has not been compiled or executed: no dotnet in this workspace, and the suite this row used to cite (`automation/test_dotnet.py`) is not in this tree.",
+      "gap": "The client has not been compiled or executed: no dotnet in this workspace. Nothing in this tree builds or runs it - there is no harness and no suite key - so the only evidence for the channel is the platform cases that cover its transport.",
       "acceptance": [
         "Compile and run the client against a live instance on a host with dotnet, and cite the result."
       ]
@@ -4476,7 +4476,7 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "The module has not been executed: no pwsh in this workspace, and the suite this row used to cite (`automation/test_psmodule.py`) is not in this tree. The transport it speaks is covered by platform cases; the module itself is unverified.",
+      "gap": "The module has not been executed: no pwsh in this workspace. Nothing in this tree runs it - there is no harness and no suite key - so the only evidence for the channel is the platform cases that cover the transport it speaks.",
       "acceptance": [
         "Run the module against a live instance on a host with pwsh, and cite the transcript or a case."
       ]

@@ -284,7 +284,7 @@ The optional GUI XML action log uses the upstream session namespace and operatio
 
 automation/LinscpAutomationClient.cs implements the same channel for .NET: `AutomationClient.Send(configDir, method, path, bodyJson)` (docs/automation-channel.md).
 
-**Next:** The client has not been compiled or executed: no dotnet in this workspace, and the suite this row used to cite (`automation/test_dotnet.py`) is not in this tree.
+**Next:** The client has not been compiled or executed: no dotnet in this workspace. Nothing in this tree builds or runs it - there is no harness and no suite key - so the only evidence for the channel is the platform cases that cover its transport.
 
 **Acceptance criteria:**
 
@@ -296,7 +296,7 @@ automation/LinscpAutomationClient.cs implements the same channel for .NET: `Auto
 
 automation/LinSCP.Automation.psm1 implements the channel in PowerShell: read the endpoint file, present the token, send one base64 envelope, decode the reply payload (docs/automation-channel.md).
 
-**Next:** The module has not been executed: no pwsh in this workspace, and the suite this row used to cite (`automation/test_psmodule.py`) is not in this tree. The transport it speaks is covered by platform cases; the module itself is unverified.
+**Next:** The module has not been executed: no pwsh in this workspace. Nothing in this tree runs it - there is no harness and no suite key - so the only evidence for the channel is the platform cases that cover the transport it speaks.
 
 **Acceptance criteria:**
 

@@ -55,8 +55,6 @@ CASE_SOURCES = {
     "live-scp": "source/linux/tests/LiveScpTest.py",
     "gui": "source/gui/tests/ClientTest.js",
     "gui-localization": "source/gui/tests/LocalizationTest.js",
-    "powershell": "automation/test_psmodule.py",
-    "dotnet": "automation/test_dotnet.py",
     "translation-tests": "tools/tests/test_translations.py",
     "platform-conversion": "tools/tests/test_platform_conversion.py",
     "gui-distribution": "tools/tests/test_gui_distribution.py",

@@ -875,5 +875,20 @@ class InventoryTests(unittest.TestCase):
                     label + ": a verified claim still lists a missing aspect")
 
 
+class SuiteRegistryTest(unittest.TestCase):
+    """A suite key is a promise that a file can be run.
+
+    Two keys used to name `automation/test_psmodule.py` and
+    `automation/test_dotnet.py`; neither has ever been in this tree, and no row
+    cited them, so nothing failed and the registry quietly implied the wrappers
+    had a harness. A key without a file is now an error.
+    """
+
+    def test_every_suite_key_names_a_file_in_the_tree(self):
+        for suite, relative in sorted(checker.CASE_SOURCES.items()):
+            self.assertTrue((ROOT / relative).is_file(),
+                            suite + " points at " + relative + ", which is not in the tree")
+
+
 if __name__ == "__main__":
     unittest.main()
