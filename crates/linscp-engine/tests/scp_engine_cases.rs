@@ -420,7 +420,7 @@ async fn test_progress_is_reported_while_the_transfer_runs() {
     let last = Arc::new(AtomicU64::new(0));
     let seen_for_cb = Arc::clone(&seen);
     let last_for_cb = Arc::clone(&last);
-    let callback: &ProgressCallback = &move |done: u64, total: u64| {
+    let callback: &ProgressCallback = &move |_done: u64, total: u64| {
         seen_for_cb.fetch_add(1, Ordering::SeqCst);
         last_for_cb.store(total, Ordering::SeqCst);
     };

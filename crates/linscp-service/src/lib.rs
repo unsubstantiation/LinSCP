@@ -870,6 +870,36 @@ impl CommanderService {
         self.dispatch_inner(req)
     }
 
+    /// Largest envelope the local automation channel accepts. The channel is
+    /// local and one request per connection; a larger body is a mistake, or an
+    /// attempt to make the application buffer it.
+    pub const AUTOMATION_MAX_ENVELOPE: usize = 1 << 20;
+
+    /// Run one request delivered by the local automation channel: the same
+    /// envelope the page sends, from a script that holds this instance's token.
+    ///
+    /// The channel adds reach, not privilege. It dispatches through the same
+    /// `dispatch` the window uses, so a route that withholds something from the
+    /// page withholds it here too, and every guard the route carries applies
+    /// unchanged. What it cannot reach is a non-API path, or a method the local
+    /// API does not serve.
+    pub fn dispatch_automation(&self, envelope: &str) -> (u16, String) {
+        if envelope.len() > Self::AUTOMATION_MAX_ENVELOPE {
+            return automation_error(413, "An automation request must be 1 MiB or smaller.");
+        }
+        let Ok(req) = serde_json::from_str::<ApiEnvelope>(envelope) else {
+            return automation_error(400, "An automation request must be a JSON object with a method and a path.");
+        };
+        if !matches!(req.method.to_ascii_uppercase().as_str(), "GET" | "POST") {
+            return automation_error(400, "An automation request must use GET or POST.");
+        }
+        if !req.path.starts_with("/api/") {
+            return automation_error(400, "Automation requests address the local API only (/api/...).");
+        }
+        let reply = self.dispatch(req);
+        (reply.status, serde_json::json!({"status": reply.status, "payload": reply.payload}).to_string())
+    }
+
     fn dispatch_inner(&self, req: ApiEnvelope) -> ApiReply {
         if let Some(error) = self.config_dispatch_error(&req) { return error; }
         self.note_lost_connections();
@@ -6653,6 +6683,15 @@ impl CommanderService {
         // field for it. An empty value clears it, which is how the remember
         // switch drops the other secrets; an absent value keeps what the stored
         // site holds, since `parse_gui_session_spec` already merged it in.
+        // `parse_gui_session_spec` is called without a site name here, because a
+        // save must also be able to create one, so it cannot pull the stored
+        // record in for us. Without this carry-over a re-save that never touched
+        // the field would drop a credential the user asked to remember.
+        if session_val.get("s3_session_token").is_none() {
+            if let Some(token) = store.find(&final_name).and_then(|old| old.extra_fields.get("s3_session_token")) {
+                spec.raw_fields.insert("s3_session_token".to_string(), token.clone());
+            }
+        }
         let typed_s3_token = session_val.get("s3_session_token")
             .and_then(Value::as_str)
             .is_some_and(|token| !token.trim().is_empty());
@@ -14442,6 +14481,12 @@ async fn editor_etag(session: &dyn linscp_proto::RemoteSession, path: &str) -> R
     tag.filter(|tag| editor_strong_etag(tag)).ok_or_else(|| "The server did not provide a strong ETag; safe editing of this remote file is unavailable.".into())
 }
 
+/// One refusal on the automation channel, in the same `{status, payload}` shape
+/// every successful reply uses, so a client parses one form and not two.
+fn automation_error(status: u16, message: &str) -> (u16, String) {
+    (status, serde_json::json!({"status": status, "payload": {"success": false, "error": message}}).to_string())
+}
+
 fn api_error(status: u16, error: impl Into<String>) -> ApiReply {
     ApiReply { status, payload: json!({"success": false, "error": error.into()}) }
 }
@@ -18221,6 +18266,40 @@ mod tests {
         assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"changed after approval");
     }
 
+    /// The automation channel adds reach, not privilege: it runs the same
+    /// dispatch the window runs, so what it can address is decided here.
+    #[tokio::test]
+    async fn automation_envelopes_reach_the_local_api_and_nothing_else() {
+        let tmp = std::env::temp_dir().join(format!("linscp-automation-envelope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let svc = CommanderService::new(tmp.join("config"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+
+        let (status, payload) = svc.dispatch_automation(r#"{"method":"GET","path":"/api/status"}"#);
+        assert_eq!(status, 200, "{payload}");
+        assert_eq!(serde_json::from_str::<Value>(&payload).unwrap()["status"], 200);
+
+        for (envelope, expected) in [
+            (r#"{"method":"GET","path":"/etc/passwd"}"#, 400u16),
+            (r#"{"method":"DELETE","path":"/api/sessions/delete"}"#, 400),
+            (r#"{"path":"/api/status"}"#, 400),
+            ("not json", 400),
+        ] {
+            let (status, payload) = svc.dispatch_automation(envelope);
+            assert_eq!(status, expected, "{envelope}: {payload}");
+            assert!(payload.contains(r#""success":false"#), "{envelope}: {payload}");
+        }
+
+        // An envelope over the cap is refused by size, before anything parses it.
+        let huge = format!(
+            r#"{{"method":"POST","path":"/api/status","body":"{}"}}"#,
+            "a".repeat(CommanderService::AUTOMATION_MAX_ENVELOPE)
+        );
+        assert_eq!(svc.dispatch_automation(&huge).0, 413);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// The page's reorder controls post to `/api/queue/priority`, and nothing
     /// drove that route against a real queue: `Queue::prioritize` existed with no
     /// case of its own. This queues three moves, holds the queue paused, and asks
@@ -18249,7 +18328,7 @@ mod tests {
         let queued_order = |svc: &CommanderService| -> Vec<u64> {
             let (tasks, _) = svc.queue.snapshot();
             tasks.iter()
-                .filter(|task| task["status"].as_str() == Some("queued"))
+                .filter(|task| task["status"].as_str() == Some("Queued"))
                 .filter_map(|task| task["id"].as_u64())
                 .collect()
         };
@@ -23935,6 +24014,12 @@ mod tests {
         /// One path whose `stat` fails, which is how a case asks for a check that
         /// could not be made rather than an absent file.
         fail_stat: Mutex<Option<String>>,
+        /// The scope a live S3 session is captured under. The retained-upload
+        /// routes bind their listing, reconcile and retire to it, so a case that
+        /// exercises those routes has to put a scope on the session the way a
+        /// real S3 session carries one. Unset means "no verified scope", which is
+        /// the refusal the route makes.
+        captured_scope: Mutex<Option<String>>,
         listing_injection: Mutex<Option<(String, String)>>,
         reported_sizes: Mutex<HashMap<String, u64>>,
         perms: Mutex<HashMap<String, String>>,
@@ -23964,6 +24049,7 @@ mod tests {
                 obstruct_staging_after_upload: Mutex::new(None),
                 fail_remove: Mutex::new(None),
                 fail_stat: Mutex::new(None),
+                captured_scope: Mutex::new(None),
                 listing_injection: Mutex::new(None),
                 reported_sizes: Mutex::new(HashMap::new()),
                 perms: Mutex::new(HashMap::new()),
@@ -23979,6 +24065,12 @@ mod tests {
 
         fn set_scheme(&self, scheme: ProtocolScheme) {
             *self.scheme_override.lock().expect("m") = Some(scheme);
+        }
+
+        /// The verified scope an S3 session is captured under, as the retained
+        /// upload routes read it.
+        fn set_captured_upload_scope(&self, scope: &str) {
+            *self.captured_scope.lock().expect("m") = Some(scope.to_string());
         }
 
         fn set_copy_unsupported(&self, unsupported: bool) {
@@ -24072,6 +24164,10 @@ mod tests {
     impl RemoteSession for MockSession {
         fn scheme(&self) -> ProtocolScheme {
             self.scheme_override.lock().expect("m").unwrap_or(ProtocolScheme::Dav)
+        }
+
+        fn captured_upload_scope(&self) -> Option<String> {
+            self.captured_scope.lock().expect("m").clone()
         }
 
         fn connection_lost(&self) -> bool { *self.lost.lock().expect("m") }
@@ -26865,6 +26961,9 @@ mod tests {
         unlock_for_test(&svc);
         let session = Arc::new(MockSession::new());
         session.set_scheme(ProtocolScheme::S3);
+        // The route filters retained records by the live session's scope, so the
+        // session carries the same scope the fixture records were captured under.
+        session.set_captured_upload_scope(&sha256_hex(b"fixture session scope"));
         let tab = insert_remote_tab(&svc, session.clone(), &tmp.path().to_string_lossy());
         let request = |action: &str, identity: &str, confirm: bool| ApiEnvelope {
             method: "POST".into(), path: format!("/api/uploads/recovery/{action}"),
@@ -26913,6 +27012,7 @@ mod tests {
         unlock_for_test(&svc);
         let session = Arc::new(MockSession::new());
         session.set_scheme(ProtocolScheme::S3);
+        session.set_captured_upload_scope(&sha256_hex(b"fixture session scope"));
         let tab = insert_remote_tab(&svc, session, &tmp.path().to_string_lossy());
         let root = svc.config_root().join("upload-recovery");
         linscp_platform::create_private_dir(&root).unwrap();
@@ -26948,6 +27048,9 @@ mod tests {
             let operation = Arc::new(tokio::sync::Mutex::new(UploadOperation::create(root.path(), &identity, snapshot, Arc::new(vault)).unwrap()));
             let session = Arc::new(MockSession::new());
             session.set_scheme(ProtocolScheme::S3);
+            // Publication checks the live scope as well, so the session has to
+            // carry the fixture's scope even though no route is involved here.
+            session.set_captured_upload_scope(&sha256_hex(b"fixture session scope"));
             *session.create_competitor_on_exclusive.lock().unwrap() = competitor;
             let queue = queue::QueueManager::new(tokio::sync::broadcast::channel(4).0,
                 Arc::new(NativeLocalFs::new()));

@@ -74,16 +74,16 @@ Named, per-site and rule-selected presets change transfer settings. The queue re
 
 ## transfer.curl-progress
 
-**Area:** Transfers · **Status:** missing
+**Area:** Transfers · **Status:** partial
 
-Upstream rendered a live percentage line in a terminal while its CLI ran a transfer, from libcurl's progress callback. This distribution ships no CLI and no terminal progress line. The progress a user sees is the byte count the engine reports while a transfer runs, which the transfer queue renders; gui.transfer-queue-controls cites the case that produces those bytes.
+Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the embedded terminal window owns a status strip beside the canvas, fed by `transferStatusLine` (ui/src/platform/transfer-status.ts), which reads the same rows the transfer queue renders - arrow, name, percent, bytes done/total, rate, and how many transfers are behind the shown one. It is a sibling element, not painted cells: text injected into the emulated grid would overwrite what the remote shell owns.
 
-**Next:** The live terminal percentage line is not part of the GUI-only distribution: there is no CLI to render it in, and the retired live-curl and UnitTest.cpp cases that covered it need a binary this repo does not build and have no build target respectively.
+**Next:** The page's queue poller does not call `TerminalWindow.setTransferStatus` yet, so nothing feeds the strip in a running window; and no host has rendered it. The reading is covered by six node cases in ui/tests/TransferStatus.test.mjs, which this workspace ran, but the ledger cites no suite until a platform job has run them.
 
 **Acceptance criteria:**
 
-- [ ] No restoration is planned for the GUI-only distribution.
-- [ ] The progress this product does report - the byte count the engine hands the queue while an upload or a download runs - stays cited by gui.transfer-queue-controls.
+- [ ] Wire the page's existing queue poll to the terminal window's status strip, and hide it when nothing is running.
+- [ ] Record one rendered line on a host and cite that run, instead of this workspace's local run.
 
 ## sync.one-way
 
@@ -242,27 +242,28 @@ The browser editor and search enforce UTF-8 text and reject binary files, while 
 
 ## automation.command-interpreter
 
-**Area:** Automation · **Status:** missing
+**Area:** Automation · **Status:** partial
 
-The CLI and its external automation interfaces were removed in the GUI-only conversion.
+A running instance publishes an authenticated loopback channel (`<config dir>/.instance-ipc`, a 0600 record of address and 64-hex token) that accepts `REQUEST <token> <base64 envelope>` and answers `OK <status> <base64 payload>`. The envelope is the one the page sends, so a script reaches the same routes the window reaches, through the same guards. Protocol and threat model: docs/automation-channel.md.
 
-**Next:** This interface is not part of the GUI-only distribution.
+**Next:** The channel carries the envelopes the window sends and nothing above them: there is no named command vocabulary, no discovery beyond the endpoint file, and no wrapper has been executed anywhere yet (this workspace has neither pwsh nor dotnet).
 
 **Acceptance criteria:**
 
-- [ ] No restoration is planned for the GUI-only distribution.
+- [ ] A named command vocabulary over the channel, if one is wanted, with a case per command.
+- [ ] One wrapper execution on a host that has its runtime, recorded against a run.
 
 ## automation.literal-gui-command
 
-**Area:** Automation · **Status:** missing
+**Area:** Automation · **Status:** partial
 
-The CLI and its external automation interfaces were removed in the GUI-only conversion.
+Every action the page can take is an API envelope, and the automation channel dispatches that envelope unchanged (docs/automation-channel.md). What the upstream row named was invoking a GUI command literally; here the literal name is the route, not a command string.
 
-**Next:** This interface is not part of the GUI-only distribution.
+**Next:** No command-name layer exists above the routes, so a script must know the route it wants. Nothing has been executed from a wrapper yet.
 
 **Acceptance criteria:**
 
-- [ ] No restoration is planned for the GUI-only distribution.
+- [ ] A documented route-to-action table, if literal names are wanted, and a case that pins it.
 
 ## automation.xml-action-log
 
@@ -279,27 +280,27 @@ The optional GUI XML action log uses the upstream session namespace and operatio
 
 ## automation.dotnet
 
-**Area:** Automation · **Status:** missing
+**Area:** Automation · **Status:** partial
 
-The CLI and its external automation interfaces were removed in the GUI-only conversion.
+automation/LinscpAutomationClient.cs implements the same channel for .NET: `AutomationClient.Send(configDir, method, path, bodyJson)` (docs/automation-channel.md).
 
-**Next:** This interface is not part of the GUI-only distribution.
+**Next:** The client has not been compiled or executed: no dotnet in this workspace, and the suite this row used to cite (`automation/test_dotnet.py`) is not in this tree.
 
 **Acceptance criteria:**
 
-- [ ] No restoration is planned for the GUI-only distribution.
+- [ ] Compile and run the client against a live instance on a host with dotnet, and cite the result.
 
 ## automation.powershell
 
-**Area:** Automation · **Status:** missing
+**Area:** Automation · **Status:** partial
 
-The CLI and its external automation interfaces were removed in the GUI-only conversion.
+automation/LinSCP.Automation.psm1 implements the channel in PowerShell: read the endpoint file, present the token, send one base64 envelope, decode the reply payload (docs/automation-channel.md).
 
-**Next:** This interface is not part of the GUI-only distribution.
+**Next:** The module has not been executed: no pwsh in this workspace, and the suite this row used to cite (`automation/test_psmodule.py`) is not in this tree. The transport it speaks is covered by platform cases; the module itself is unverified.
 
 **Acceptance criteria:**
 
-- [ ] No restoration is planned for the GUI-only distribution.
+- [ ] Run the module against a live instance on a host with pwsh, and cite the transcript or a case.
 
 ## desktop.scheme-handlers
 
@@ -318,9 +319,9 @@ The GUI can parse a manually pasted session URL through /api/session/url, includ
 
 **Area:** Desktop integration · **Status:** missing
 
-The native GUI embeds its frontend and its engine in one executable, so there is no separate core to locate beside a running binary and no source tree to find from a build directory: the launcher lookup this row described has nothing to look up. What remains of the subject is owned elsewhere - a generated desktop entry naming the runtime prefix and its launch without a PATH lookup are platform.make-linux and platform.cmake-linux, and scheme-handler selection is desktop.scheme-handlers.
+Not applicable to this distribution: the native GUI embeds its frontend and its engine in one executable, so there is no separate core to locate beside a running binary and no source tree to find from a build directory. The launcher lookup this row described has nothing to look up, and the CSV column that matched upstream's row is recorded as absent rather than empty. What remains of the subject is owned elsewhere: platform.make-linux and platform.cmake-linux cover the desktop entry naming the runtime prefix and a launch without a PATH lookup, and desktop.scheme-handlers covers handler selection.
 
-**Next:** A separate-core launcher is not part of the GUI-only distribution. The old Python cases that drove it need the retired CLI, and the residue - menu discovery and scheme selection from a custom prefix - is tracked by the rows that own it.
+**Next:** A separate-core launcher is not a behaviour of this product, and no case of this row can ever run: the Python cases that drove it need the retired CLI. This is an exclusion, not debt; the prefix behaviour that does ship is cited by the installer rows.
 
 **Acceptance criteria:**
 
@@ -382,9 +383,9 @@ CMake wraps the native Tauri build, registers Rust and UI CTest entries, and ins
 
 **Area:** Packaging/platforms · **Status:** partial
 
-debian/rules and debian/control build a native GUI-only package with its desktop entry, icons and documentation. Linux CI builds the actual package, checks its contents, installs it and launches a window under Xvfb. A branch run passed these checks; an earlier run built and installed successfully but failed the GUI smoke without enough diagnostic output, so launch reliability is not established. The retired CLI and its man page are not packaged. CI also defines a synthetic same-payload older-version upgrade, removal and purge test; this is not a migration test from a historical release. Shell integration is per-user and is not removed by dpkg. The package job in branch run 46120074436 passed the synthetic upgrade, removal, purge and custom-prefix GIO/Xvfb smokes on Ubuntu 24.04. The separate general-check job failed on temporary workflow trigger policy; it is not evidence. The full final-review package job passed again in branch run 46124619208. The launch smoke now reports which of its causes happened instead of one sentence for all of them: it waits for the window manager to own the root window rather than sleeping a second, searches for a window belonging to the application's own pid, prints the exit status the application died with and the tail of its log, and on a timeout prints the process state, every window title on the display and available memory. Two drift cases pin those shapes and that both custom-prefix steps deliver through tools/desktop_uri_smoke.sh, so the diagnostics cannot quietly go back. The upgrade step is unchanged and still synthetic: the repository publishes no releases and the job uploads no .deb artifact, so there is no historical package to migrate from, and the job runs on ubuntu-24.04 alone.
+debian/rules and debian/control build a native GUI-only package with its desktop entry, icons and documentation. Linux CI builds the actual package, checks its contents, installs it and launches a window under Xvfb. A branch run passed these checks; an earlier run built and installed successfully but failed the GUI smoke without enough diagnostic output, so launch reliability is not established. The retired CLI and its man page are not packaged. CI also defines a synthetic same-payload older-version upgrade, removal and purge test; this is not a migration test from a historical release. Shell integration is per-user and is not removed by dpkg. The package job in branch run 46120074436 passed the synthetic upgrade, removal, purge and custom-prefix GIO/Xvfb smokes on Ubuntu 24.04. The separate general-check job failed on temporary workflow trigger policy; it is not evidence. The full final-review package job passed again in branch run 46124619208. The launch smoke now reports which of its causes happened instead of one sentence for all of them: it waits for the window manager to own the root window rather than sleeping a second, searches for a window belonging to the application's own pid, prints the exit status the application died with and the tail of its log, and on a timeout prints the process state, every window title on the display and available memory. Two drift cases pin those shapes and that both custom-prefix steps deliver through tools/desktop_uri_smoke.sh, so the diagnostics cannot quietly go back. The upgrade step is unchanged and still synthetic: the repository published its first release, `v2026-12-3`, on 2026-12-02, and it carries no `.deb` (an APK, `linscp-gui` and `linscp-gui.exe`); the job uploads no .deb artifact either, so there is still no historical package to migrate from, and the job runs on ubuntu-24.04 alone.
 
-**Next:** A same-payload synthetic version upgrade and removal passed on Ubuntu 24.04. Migration from a historical release cannot be exercised from this repository at all: it publishes no releases, so there is no older .deb to migrate from, and the job keeps no package artifact between runs. Real desktop menus and default selection are asserted headlessly by tools/desktop_uri_smoke.sh in the two custom-prefix steps, and other Debian environments are not built on - the job runs on ubuntu-24.04 alone. The intermittent GUI-launch smoke has a mechanism-level diagnosis rather than a run to point at: no run in the retained history failed that step, so the original failure could not be re-examined, and what the step discarded when it failed - the application's exit status, which process owned the window, what else was on the display - is what it now reports. The upstream CLI is deliberately omitted.
+**Next:** A same-payload synthetic version upgrade and removal passed on Ubuntu 24.04. Migration from a historical release cannot be exercised from this repository at all: the only release is the first one, published on 2026-12-02, and it ships no `.deb`, so there is no older package to migrate from, and the job keeps no package artifact between runs. Real desktop menus and default selection are asserted headlessly by tools/desktop_uri_smoke.sh in the two custom-prefix steps, and other Debian environments are not built on - the job runs on ubuntu-24.04 alone. The intermittent GUI-launch smoke has a mechanism-level diagnosis rather than a run to point at: no run in the retained history failed that step, so the original failure could not be re-examined, and what the step discarded when it failed - the application's exit status, which process owned the window, what else was on the display - is what it now reports. The upstream CLI is deliberately omitted.
 
 **Acceptance criteria:**
 
@@ -395,9 +396,9 @@ debian/rules and debian/control build a native GUI-only package with its desktop
 
 **Area:** Packaging/platforms · **Status:** missing
 
-The GUI embeds its engine and does not look up a separate PREFIX/bin/linscp core, so the lookup this row described is not a behaviour of this product. The installers' own prefix behaviour is real and is cited where it runs: Make and CMake honour PREFIX and DESTDIR, the generated desktop entry names the effective runtime prefix rather than the session PATH, and a GIO launch reaches it from a prefix with spaces and special characters that is absent from PATH - platform.make-linux and platform.cmake-linux.
+Not applicable to this distribution: the GUI embeds its engine and never looks up PREFIX/bin/linscp. The prefix behaviour that does ship is real and cited where it runs: Make and CMake honour PREFIX and DESTDIR, the generated desktop entry names the effective runtime prefix rather than the session PATH, and a GIO launch reaches it from a prefix with spaces and special characters absent from PATH (platform.make-linux, platform.cmake-linux).
 
-**Next:** A separate core to find under a prefix is not part of the GUI-only distribution. This row cited no runnable case at all: the Python cases it named need the retired CLI, and the prefix behaviour that does ship is tracked by the installer rows.
+**Next:** There is no separate core to find under a prefix, so this row has no behaviour to build and no case that could pass. This is an exclusion, not debt; the installer rows carry what ships.
 
 **Acceptance criteria:**
 
@@ -421,9 +422,9 @@ Linux provides private filesystem and configuration helpers and signal handling.
 
 **Area:** Packaging/platforms · **Status:** partial
 
-The shipped terminal is the embedded one. crates/linscp-terminal holds the screen the page renders: a VT parser that completes an escape sequence split across two socket reads instead of printing it as text, scrollback that survives a read of all text, a selection that names the cells the window drew, and a title that follows the stream. The service's bridge recognizes the shell's prompt at every byte boundary, refuses control characters and cancels on Ctrl-C. The page's own surface is asserted in jsdom: a terminal the backend refuses is reported rather than left black, closing a terminal ends the shell it was showing, and Escape inside an active terminal reaches the PTY without closing the modal. Upstream's console entry point and its separate command-line client are not part of the GUI-only distribution, and no case is planned for either. Which terminal program `terminal` starts, and how that depends on the display server, is desktop.wayland-session. The shipped bundle's terminal is asserted in every job as well, with no shell behind it: ui/tests/TerminalRenderer.test.mjs paints synthetic frames through the real renderer (every cell and the cursor, a resize reported only when the grid really changed), encodes a key into the byte sequence the shell expects, reports the session's initial grid and later window resizes in order, polls frames and paints them, closes the remote shell when its window closes, falls back to the native Tauri clipboard when the WebView denies its own, and pauses frame polling when a mobile app is hidden without killing the shell; ui/tests/TerminalInput.test.mjs drives the input attachment - a typed character reaching the shell once and leaving the field empty, Enter as a carriage return rather than the newline a textarea produces, Backspace on an empty field deleting in the shell, and an input method held until its composition commits. The frames are synthetic, so a real shell's output reaching the rendered screen is still what chunk 9 has to produce. None of this ran inside a desktop session. The terminal crate and the service bridge run in the cargo steps, the gui cases run in jsdom, and the bundle's renderer and input cases paint synthetic frames - in the Debian, Windows and Android jobs alike, with no compositor involved anywhere. The chunk-9 window smokes (Xvfb plus openbox for a prefix install, headless Weston for the package) prove that a window appears and nothing more; neither opens a terminal, so neither is evidence for this row. A real PTY behind the rendered screen stays device-only, and this workspace has no channel into a packaged WebView that could read one.
+The shipped terminal is the embedded one. crates/linscp-terminal holds the screen the page renders: a VT parser that completes an escape sequence split across two socket reads instead of printing it as text, scrollback that survives a read of all text, a selection that names the cells the window drew, and a title that follows the stream. The service's bridge recognizes the shell's prompt at every byte boundary, refuses control characters and cancels on Ctrl-C. The page's own surface is asserted in jsdom: a terminal the backend refuses is reported rather than left black, closing a terminal ends the shell it was showing, and Escape inside an active terminal reaches the PTY without closing the modal. Upstream's console entry point and its separate command-line client are not part of the GUI-only distribution, and no case is planned for either. Which terminal program `terminal` starts, and how that depends on the display server, is desktop.wayland-session. The shipped bundle's terminal is asserted in every job as well, with no shell behind it: ui/tests/TerminalRenderer.test.mjs paints synthetic frames through the real renderer (every cell and the cursor, a resize reported only when the grid really changed), encodes a key into the byte sequence the shell expects, reports the session's initial grid and later window resizes in order, polls frames and paints them, closes the remote shell when its window closes, falls back to the native Tauri clipboard when the WebView denies its own, and pauses frame polling when a mobile app is hidden without killing the shell; ui/tests/TerminalInput.test.mjs drives the input attachment - a typed character reaching the shell once and leaving the field empty, Enter as a carriage return rather than the newline a textarea produces, Backspace on an empty field deleting in the shell, and an input method held until its composition commits. The frames are synthetic, so a real shell's output reaching the rendered screen is still what chunk 9 has to produce. None of this ran inside a desktop session. The terminal crate and the service bridge run in the cargo steps, the gui cases run in jsdom, and the bundle's renderer and input cases paint synthetic frames - in the Debian, Windows and Android jobs alike, with no compositor involved anywhere. The chunk-9 window smokes (Xvfb plus openbox for a prefix install, headless Weston for the package) prove that a window appears and nothing more; neither opens a terminal, so neither is evidence for this row. A real PTY behind the rendered screen stays device-only, and this workspace has no channel into a packaged WebView that could read one. One terminal limitation is the product's own rather than a gap in evidence: a Mosh terminal needs direct UDP to the server, so the engine refuses it over an SSH jump tunnel or a TCP proxy and says to open a standard SSH terminal instead (crates/linscp-engine/src/url_and_raw.rs), and the page states the same restriction where the site option lives.
 
-**Next:** No case drives a real shell end to end. The terminal crate is the screen model, the bridge cases are the dispatch side, the page cases run in jsdom against a stubbed backend, and the bundle's renderer and input cases paint synthetic frames through the real renderer and encode real keys - so the screen, the key path and the polling are each covered on their own, and what is still missing is a PTY's own output arriving in the rendered screen. Android's citation is host-side - the terminal crate and the bundle's suites run in the Android job, and the service bridge does not run there at all - so it proves the code the APK carries behaves, not the device's terminal.
+**Next:** No case drives a real shell end to end. The terminal crate is the screen model, the bridge cases are the dispatch side, the page cases run in jsdom against a stubbed backend, and the bundle's renderer and input cases paint synthetic frames through the real renderer and encode real keys - so the screen, the key path and the polling are each covered on their own, and what is still missing is a PTY's own output arriving in the rendered screen. Android's citation is host-side - the terminal crate and the bundle's suites run in the Android job, and the service bridge does not run there at all - so it proves the code the APK carries behaves, not the device's terminal. Mosh is the exception on the same screen: it needs direct UDP reachability, so it refuses SSH jump tunnels and TCP proxies rather than quietly falling back (`crates/linscp-engine/src/url_and_raw.rs`), and the page states the limit before one is opened (`source/gui/web/index.html`).
 
 **Acceptance criteria:**
 
@@ -475,7 +476,7 @@ Opening, saving and reading properties in a granted Android folder go through Lo
 
 Copies stage or stream through LocalFs with existing conflict policies and explicit granted-destination publication-risk consent; provider publication is not atomic and can overwrite concurrent changes or leave partial documents. All transfer moves involving a granted source or destination now refuse at API and worker boundaries, regardless of consent. No provider implements atomic immutable-version conditional deletion. Explicit manual delete and same-pane rename are unchanged. Historical emulator move successes used copy-then-delete and do not validate the restricted routes.
 
-**Next:** New move refusal/retention Rust regressions and updated Android emulator scenarios await execution on this branch. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.
+**Next:** The move refusal and retention regressions run in the service suite on the Linux and Windows hosts; the updated Android emulator scenarios have not run, because the workspace suite that precedes the emulator smoke is red. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.
 
 **Acceptance criteria:**
 
@@ -487,7 +488,7 @@ Copies stage or stream through LocalFs with existing conflict policies and expli
 
 Copies stage or stream through LocalFs with existing conflict policies and explicit granted-destination publication-risk consent; provider publication is not atomic and can overwrite concurrent changes or leave partial documents. All transfer moves involving a granted source or destination now refuse at API and worker boundaries, regardless of consent. No provider implements atomic immutable-version conditional deletion. Explicit manual delete and same-pane rename are unchanged. Historical emulator move successes used copy-then-delete and do not validate the restricted routes.
 
-**Next:** New move refusal/retention Rust regressions and updated Android emulator scenarios await execution on this branch. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.
+**Next:** The move refusal and retention regressions run in the service suite on the Linux and Windows hosts; the updated Android emulator scenarios have not run, because the workspace suite that precedes the emulator smoke is red. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.
 
 **Acceptance criteria:**
 

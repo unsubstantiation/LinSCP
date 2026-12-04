@@ -1322,6 +1322,14 @@ impl ConfigDirectoryLock {
 
 const INSTANCE_IPC_FILE: &str = ".instance-ipc";
 
+/// What one automation request may carry, and the wire cap that covers its
+/// base64 expansion. Both are enforced on each side: the client refuses to
+/// send more, the server stops reading at the wire cap.
+pub const AUTOMATION_MAX_REQUEST: usize = 1 << 20;
+const AUTOMATION_MAX_WIRE: usize = (AUTOMATION_MAX_REQUEST / 3 + 1) * 4 + 128;
+
+type AutomationHandler = std::sync::Arc<dyn Fn(&str) -> (u16, String) + Send + Sync>;
+
 fn constant_time_bytes_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -1360,6 +1368,34 @@ impl SingleInstanceServer {
     where
         F: Fn(Option<String>) -> bool + Send + Sync + 'static,
     {
+        Self::start_with(config_dir, on_activate, None)
+    }
+
+    /// The same authenticated channel, plus one request/response command for
+    /// local automation. `on_request` receives the envelope text the caller
+    /// sent and returns the status and payload to send back; what it may reach
+    /// is the service's decision, not this transport's.
+    pub fn start_with_automation<F, G>(
+        config_dir: &Path,
+        on_activate: F,
+        on_request: G,
+    ) -> Result<Self, PlatformError>
+    where
+        F: Fn(Option<String>) -> bool + Send + Sync + 'static,
+        G: Fn(&str) -> (u16, String) + Send + Sync + 'static,
+    {
+        let handler: AutomationHandler = std::sync::Arc::new(on_request);
+        Self::start_with(config_dir, on_activate, Some(handler))
+    }
+
+    fn start_with<F>(
+        config_dir: &Path,
+        on_activate: F,
+        on_request: Option<AutomationHandler>,
+    ) -> Result<Self, PlatformError>
+    where
+        F: Fn(Option<String>) -> bool + Send + Sync + 'static,
+    {
         create_private_dir(config_dir)?;
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         let addr = listener.local_addr()?;
@@ -1377,11 +1413,12 @@ impl SingleInstanceServer {
 
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_thread = stop.clone();
-        let expected_line = Zeroizing::new(format!("ACTIVATE {}", token_hex.as_str()));
+        let expected_activate = Zeroizing::new(format!("ACTIVATE {}", token_hex.as_str()));
+        let expected_request = Zeroizing::new(format!("REQUEST {}", token_hex.as_str()));
         std::thread::Builder::new()
             .name("linscp-single-instance".to_string())
             .spawn(move || {
-                use std::io::{BufRead, BufReader};
+                use std::io::{BufRead, BufReader, Read, Write as _};
                 for incoming in listener.incoming() {
                     if stop_thread.load(Ordering::Acquire) {
                         break;
@@ -1389,21 +1426,52 @@ impl SingleInstanceServer {
                     let Ok(mut stream) = incoming else {
                         continue;
                     };
-                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(400)));
-                    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(400)));
+                    // A request may carry a large envelope; the cap below is what
+                    // bounds the read, so the timeout only has to stop a peer that
+                    // never finishes sending.
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
                     let mut line = Zeroizing::new(String::new());
                     let read_ok = {
-                        use std::io::Read;
-                        let mut reader = BufReader::new((&stream).take(12000));
+                        let mut reader = BufReader::new((&stream).take(AUTOMATION_MAX_WIRE as u64));
                         reader.read_line(&mut line).is_ok() && line.ends_with('\n')
                     };
                     if !read_ok { continue; }
                     let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-                    let (auth, encoded) = trimmed.split_once(' ').and_then(|(command, rest)| {
-                        let (token, payload) = rest.split_once(' ').unwrap_or((rest, ""));
-                        (command == "ACTIVATE").then_some((format!("{command} {token}"), payload))
-                    }).unwrap_or_default();
-                    if !constant_time_bytes_eq(auth.as_bytes(), expected_line.as_bytes()) { continue; }
+                    let Some((command, rest)) = trimmed.split_once(' ') else { continue; };
+                    let (token, encoded) = rest.split_once(' ').unwrap_or((rest, ""));
+                    let expected = match command {
+                        "ACTIVATE" => &expected_activate,
+                        "REQUEST" => &expected_request,
+                        _ => continue,
+                    };
+                    let auth = Zeroizing::new(format!("{command} {token}"));
+                    if !constant_time_bytes_eq(auth.as_bytes(), expected.as_bytes()) { continue; }
+                    if command == "REQUEST" {
+                        let Some(handler) = on_request.as_ref() else {
+                            // A build with no automation handler still tells a
+                            // client holding the right token why, because the
+                            // token already proves it is the user's own process.
+                            let _ = stream.write_all(b"ERR unsupported\n");
+                            let _ = stream.flush();
+                            continue;
+                        };
+                        let Some(bytes) = BASE64.decode(encoded).ok() else {
+                            let _ = stream.write_all(b"ERR bad-envelope\n");
+                            let _ = stream.flush();
+                            continue;
+                        };
+                        let Ok(envelope) = String::from_utf8(bytes) else {
+                            let _ = stream.write_all(b"ERR bad-envelope\n");
+                            let _ = stream.flush();
+                            continue;
+                        };
+                        let (status, payload) = handler(&envelope);
+                        let reply = Zeroizing::new(format!("OK {status} {}\n", BASE64.encode(payload.as_bytes())));
+                        let _ = stream.write_all(reply.as_bytes());
+                        let _ = stream.flush();
+                        continue;
+                    }
                     let url = if encoded.is_empty() { None } else {
                         let Ok(bytes) = BASE64.decode(encoded) else { continue; };
                         let Ok(value) = String::from_utf8(bytes) else { continue; };
@@ -1443,31 +1511,36 @@ pub fn try_signal_running_instance(config_dir: &Path) -> bool {
     try_signal_running_instance_with_url(config_dir, None)
 }
 
+/// Read the running instance's endpoint and token. The file is opened without
+/// following a symlink and must already be owner-only, so a token another
+/// account planted is not a token this process will use.
+fn read_instance_endpoint(config_dir: &Path) -> Option<(std::net::SocketAddr, Zeroizing<String>)> {
+    use std::io::Read;
+    let endpoint_file = config_dir.join(INSTANCE_IPC_FILE);
+    let mut file = open_private_file_no_follow(&endpoint_file).ok()?;
+    let mut contents = Zeroizing::new(String::new());
+    file.read_to_string(&mut contents).ok()?;
+    let mut parts = contents.split_whitespace();
+    let (Some(addr_str), Some(token)) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let addr = addr_str.parse::<std::net::SocketAddr>().ok()?;
+    if !addr.ip().is_loopback() {
+        return None;
+    }
+    Some((addr, Zeroizing::new(token.to_string())))
+}
+
 /// Deliver a URL in memory over the authenticated channel, never via the endpoint file.
 pub fn try_signal_running_instance_with_url(config_dir: &Path, url: Option<&str>) -> bool {
     if url.is_some_and(|value| !cli_args::is_session_url(value)) { return false; }
-    use std::io::{BufRead, BufReader, Read};
-    let endpoint_file = config_dir.join(INSTANCE_IPC_FILE);
-    let Ok(mut file) = open_private_file_no_follow(&endpoint_file) else {
+    use std::io::{BufRead, BufReader};
+    let Some((addr, token)) = read_instance_endpoint(config_dir) else {
         return false;
     };
-    let mut contents = Zeroizing::new(String::new());
-    if file.read_to_string(&mut contents).is_err() {
-        return false;
-    }
-    let mut parts = contents.split_whitespace();
-    let (Some(addr_str), Some(token)) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return false;
-    }
-    let Ok(addr) = addr_str.parse::<std::net::SocketAddr>() else {
-        return false;
-    };
-    if !addr.ip().is_loopback() {
-        return false;
-    }
     let Ok(mut stream) =
         std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(350))
     else {
@@ -1476,8 +1549,8 @@ pub fn try_signal_running_instance_with_url(config_dir: &Path, url: Option<&str>
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(350)));
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(350)));
     let msg = Zeroizing::new(match url {
-        Some(value) => format!("ACTIVATE {token} {}\n", BASE64.encode(value)),
-        None => format!("ACTIVATE {token}\n"),
+        Some(value) => format!("ACTIVATE {} {}\n", token.as_str(), BASE64.encode(value)),
+        None => format!("ACTIVATE {}\n", token.as_str()),
     });
     if stream.write_all(msg.as_bytes()).is_err() || stream.flush().is_err() {
         return false;
@@ -1485,6 +1558,65 @@ pub fn try_signal_running_instance_with_url(config_dir: &Path, url: Option<&str>
     let mut reply = String::new();
     let mut reader = BufReader::new(stream);
     reader.read_line(&mut reply).is_ok() && reply.trim() == "OK"
+}
+
+/// Send one automation request to the running instance for `config_dir` and
+/// return its status and payload.
+///
+/// This is the whole client protocol: read the endpoint file, connect to the
+/// loopback address it names, present the token, send a base64 envelope, read
+/// one line of status and one line of base64 payload. A wrapper in another
+/// language has to do the same three things and nothing else; none of them
+/// requires a build of this crate.
+pub fn automation_request(config_dir: &Path, envelope: &str) -> Result<(u16, String), PlatformError> {
+    use std::io::{BufRead, BufReader};
+    if envelope.len() > AUTOMATION_MAX_REQUEST {
+        return Err(PlatformError::Unsupported(
+            "An automation request must be 1 MiB or smaller.".to_string(),
+        ));
+    }
+    let (addr, token) = read_instance_endpoint(config_dir).ok_or_else(|| {
+        PlatformError::Unsupported(
+            "No running instance is published for this configuration directory.".to_string(),
+        )
+    })?;
+    let mut stream = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(350))?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(60)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
+    let wire = Zeroizing::new(format!("REQUEST {} {}\n", token.as_str(), BASE64.encode(envelope)));
+    stream.write_all(wire.as_bytes())?;
+    stream.flush()?;
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line)?;
+    let trimmed = status_line.trim_end_matches(&['\r', '\n'][..]).to_string();
+    if trimmed == "ERR unsupported" {
+        return Err(PlatformError::Unsupported(
+            "This build has no automation channel.".to_string(),
+        ));
+    }
+    if trimmed == "ERR bad-envelope" {
+        return Err(PlatformError::Unsupported(
+            "The instance refused the envelope as unreadable.".to_string(),
+        ));
+    }
+    let Some(status) = trimmed.strip_prefix("OK ") else {
+        return Err(PlatformError::Unsupported(
+            "The instance did not answer the automation request.".to_string(),
+        ));
+    };
+    let status = status.parse::<u16>().map_err(|_| {
+        PlatformError::Unsupported("The instance answered with a status this client cannot read.".to_string())
+    })?;
+    let mut payload_line = String::new();
+    reader.read_line(&mut payload_line)?;
+    let bytes = BASE64.decode(payload_line.trim_end_matches(&['\r', '\n'][..])).map_err(|_| {
+        PlatformError::Unsupported("The instance answered with a payload this client cannot read.".to_string())
+    })?;
+    let payload = String::from_utf8(bytes).map_err(|_| {
+        PlatformError::Unsupported("The instance answered with a payload that is not UTF-8.".to_string())
+    })?;
+    Ok((status, payload))
 }
 
 /// Creates a FIFO at `target` for tests that must prove a special file is
@@ -1612,6 +1744,96 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         drop(server);
         assert!(!try_signal_running_instance(&root));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The automation command is the documented protocol: an authenticated
+    /// envelope in, one status and one payload out. This case drives it over a
+    /// real loopback socket, the way a wrapper in another language would.
+    #[test]
+    fn automation_requests_round_trip_and_refuse_a_wrong_token() {
+        let root = std::env::temp_dir().join(format!(
+            "linscp-automation-{}-{}", std::process::id(), rand::random::<u64>()
+        ));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = seen.clone();
+        let server = SingleInstanceServer::start_with_automation(
+            &root,
+            |_url| true,
+            move |envelope| {
+                captured.lock().unwrap().push(envelope.to_string());
+                (200, r#"{"status":200,"payload":{"ok":true}}"#.to_string())
+            },
+        )
+        .unwrap();
+        let (status, payload) = automation_request(&root, r#"{"method":"GET","path":"/api/status"}"#).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(payload, r#"{"status":200,"payload":{"ok":true}}"#);
+        assert_eq!(*seen.lock().unwrap(), vec![r#"{"method":"GET","path":"/api/status"}"#.to_string()]);
+
+        // A wrong token gets no answer at all, so a process that cannot read the
+        // endpoint file cannot learn whether the channel is there.
+        let record = std::fs::read_to_string(root.join(INSTANCE_IPC_FILE)).unwrap();
+        let addr: std::net::SocketAddr = record.split_whitespace().next().unwrap().parse().unwrap();
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        stream.write_all(b"REQUEST deadbeef {\"method\":\"GET\"}\n").unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut reply = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut reply).unwrap();
+        assert!(reply.is_empty());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        drop(server);
+        // With the endpoint gone there is no instance to address, which the
+        // client reports instead of connecting to a stale address.
+        assert!(automation_request(&root, r#"{"method":"GET","path":"/api/status"}"#).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A server started for activation alone answers nothing to a request: the
+    /// token is right, and the build still has no automation channel.
+    #[test]
+    fn a_server_without_a_handler_reports_unsupported_instead_of_dropping() {
+        let root = std::env::temp_dir().join(format!(
+            "linscp-automation-absent-{}-{}", std::process::id(), rand::random::<u64>()
+        ));
+        let server = SingleInstanceServer::start(&root, || {}).unwrap();
+        let error = automation_request(&root, r#"{"method":"GET","path":"/api/status"}"#).unwrap_err();
+        assert!(error.to_string().contains("no automation channel"), "{error}");
+        drop(server);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An envelope the transport cannot read is refused before any handler runs,
+    /// and the client is told which of the two refusals it received.
+    #[test]
+    fn an_unreadable_envelope_never_reaches_the_handler() {
+        let root = std::env::temp_dir().join(format!(
+            "linscp-automation-bad-{}-{}", std::process::id(), rand::random::<u64>()
+        ));
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = calls.clone();
+        let server = SingleInstanceServer::start_with_automation(
+            &root,
+            |_url| true,
+            move |_envelope| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                (200, "{}".to_string())
+            },
+        )
+        .unwrap();
+        let record = std::fs::read_to_string(root.join(INSTANCE_IPC_FILE)).unwrap();
+        let mut parts = record.split_whitespace();
+        let addr: std::net::SocketAddr = parts.next().unwrap().parse().unwrap();
+        let token = parts.next().unwrap();
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        stream.write_all(format!("REQUEST {token} not-base64!\n").as_bytes()).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut reply = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut reply).unwrap();
+        assert_eq!(reply.trim(), "ERR bad-envelope");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        drop(server);
         let _ = std::fs::remove_dir_all(root);
     }
 

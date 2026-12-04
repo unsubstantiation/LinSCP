@@ -858,7 +858,7 @@ async fn ftp_tls_version_bounds_are_enforced_on_the_control_connection() {
 
     // A client that names TLS 1.3 on both ends gets in.
     let exact = connect_with(Some(TlsVersion::Tls13), Some(TlsVersion::Tls13)).await;
-    let mut exact = exact.expect("a client asking for TLS 1.3 must reach a TLS 1.3 server");
+    let exact = exact.expect("a client asking for TLS 1.3 must reach a TLS 1.3 server");
     upload_bytes(
         &exact,
         "/versioned.txt",

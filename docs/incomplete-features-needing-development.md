@@ -1,5 +1,17 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #194 (master `9ad7bfc`):**
+[Audit of what is still incomplete at `9ad7bfc`](incomplete-feature-audit-9ad7bfc.md)
+sorts the ledger's 47 gaps into ten development items, six blocking decisions,
+evidence only this product's own runners could produce, and two deliberate
+exclusions. The four automation interfaces now sit behind a local, authenticated
+channel (`docs/automation-channel.md`) whose wrappers have not been executed. Its finding is that nothing tracked is missing-but-wanted: the work
+that remains is concentrated in resumable recursive delete, upload resume and
+provider-safe moves, and the highest-value change is the missing `pull_request`
+compile gate rather than any feature. At that commit three of the five runs are
+red and no artifact is built; the audit's §0 names the five failing cases and
+their four causes. Every baseline below this line is historical.
+
 **Current baseline after PR #192:** [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md).
 Starts with enforced captured-upload session binding, then recovery workflows,
 runtime acceptance, lock adoption and unfinished capability work. Earlier

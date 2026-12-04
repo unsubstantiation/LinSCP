@@ -919,7 +919,12 @@ function formatCustomNumber(value: number): string {
   return abs >= 100 ? value.toFixed(0) : abs >= 1 ? value.toFixed(2) : value.toFixed(3);
 }
 
-function formatBytes(bytes: number): string {
+/**
+ * Byte counts as one short string. Exported because the terminal's transfer line
+ * reports the same numbers the monitor does, and two formatters would eventually
+ * disagree about whether a size is "1.5 MiB" or "1.50 MiB".
+ */
+export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return 'N/A';
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
   let value = bytes; let unit = 0;

@@ -623,7 +623,13 @@ fn build_native_app_with_bridge(
             if app.state::<TauriBridge>().service.has_config_lock() {
                 let app_handle = app.handle().clone();
                 let bridge = app.state::<TauriBridge>().inner().clone();
-                if let Ok(instance_guard) = linscp_platform::SingleInstanceServer::start_with_urls(
+                // The automation handler dispatches into the same service the
+                // window drives, so a script can reach exactly what the page can
+                // and nothing more. It runs on the channel's own thread, one
+                // request at a time, which is why `dispatch` (not the async
+                // variant) is the right call here.
+                let automation = bridge.clone();
+                if let Ok(instance_guard) = linscp_platform::SingleInstanceServer::start_with_automation(
                     &linscp_platform::config_dir(),
                     move |url| {
                         if let Some(url) = url {
@@ -635,6 +641,7 @@ fn build_native_app_with_bridge(
                         });
                         true
                     },
+                    move |envelope| automation.service.dispatch_automation(envelope),
                 ) {
                     app.manage(instance_guard);
                 }
