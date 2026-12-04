@@ -14,77 +14,62 @@ verified, 40 partial, 7 missing), `docs/linux-feature-inventory.md` and
 `docs/feature-development-chunks.md`. Where a row's own wording was stale or
 wrong, that is recorded in §6 rather than inherited.
 
-## 0. What the merge's `master` runs have already proved
+## 0. What the merge's own runs showed
 
-Five runs started at `9ad7bfce`. Two finished green before this audit was
-written, and between them they compile more than they look like:
+Five runs started at `9ad7bfce`. Two are green; the three that build the product
+are not, and between them they never produced an artifact:
 
-| Run | Job | What it actually compiles |
-|-----|-----|---------------------------|
-| `47387899187` | X2Go KDrive over SSH — success | `cargo test -p linscp-proto --test live_x2go`: the `linscp-proto` **library** (not its `cfg(test)` module), against a real KDrive fixture |
-| `47387898894` | Windows (MSVC) — **failure** | compiles the whole workspace and runs the named cases; fails at step 11, see §0.1 |
-| `47387899011` | Debian build — **failure** | compiles every crate and runs the full `linscp-service` suite with `--skip live_`; the one failure is the same case, on Linux |
-| `47387898950` | Cross-OS backup portability — success on all four legs | `cargo test -p linscp-engine --lib …` and `cargo test -p linscp-service --lib …`: the engine and **service lib test targets**, so every `#[test]` in `linscp-service` type-checks, on Linux and Windows |
+| Run | Job | Result | What it ran |
+|-----|-----|--------|-------------|
+| `47387899187` | X2Go KDrive integration | success | `cargo test -p linscp-proto --test live_x2go` against a real KDrive fixture: the proto **library**, not its `cfg(test)` module |
+| `47387898950` | Cross-OS backup portability | success on all four legs | `cargo test -p linscp-engine --lib` and `-p linscp-service --lib` on Linux and Windows, so both lib test targets type-check on both |
+| `47387898894` | Windows (MSVC) | **failure** | step 11 fails; steps 12–19 are skipped |
+| `47387899011` | Linux checks & unit tests | **failure** | step 12 fails; steps 13–17 are skipped |
+| `47387899011` | Debian package (.deb) | **failure** | step 8 (`dpkg-buildpackage` → `debian/rules` → `cargo test --workspace --all-targets`) fails; steps 9–16 and 19–21 are skipped |
+| `47387898747` | Signed Android release APK | **failure** | step 10 (per-crate `cargo test`) fails; steps 11–25 are skipped |
 
-So the fourteen merged commits are no longer unbuilt: the service crate's test
-target compiles, which is what the new rename, delete, priority and mock cases
-live in, and the proto library compiles, which is where the relay changes are.
+So the fourteen commits merged by #194 do compile — the service and engine lib test
+targets build on both platforms — but five of their cases fail, and the `.deb`, the
+portable Windows build and the signed APK are never produced. The skipped steps
+also include the Windows symlink probe and the Android emulator smoke, which are
+the only evidence a Windows runner and a device can give those rows.
 
-`47387898747` Android was still in progress; it runs the same service suite on a
-Linux host, so it is expected to fail the same case by the same reasoning, and its
-result was not in when this was written. Those are the ones that run the suites end to end —
-`cargo test -p linscp-service -- --test-threads=1 --skip live_` runs the whole
-service suite on the Debian job and again on the Android job's Linux host, and
-`cargo test -p linscp-proto` compiles and runs the proto `cfg(test)` module the
-KDrive integration test does not reach. Until they finish, the relay's own two
-cases and the full service suite have compiled only in the sense above.
+### 0.1 The five failures, and what each one is
 
-### 0.1 `master` is red, and the cause is diagnosed
+Only the packaging job runs the whole workspace suite; it reports `288 passed; 5
+failed` in the `linscp-service` lib target. The five, by cause:
 
-Both build jobs failed at `9ad7bfce`, on the same case and for the same reason:
-the Debian job (`47387899011`, "Linux checks & unit tests") and the Windows job
-(`47387898894`) each report
-`tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown`
-as the only failure in the filtered `cargo test -p linscp-service` invocation.
-Two platforms failing identically is what makes the fixture, not the platform,
-the suspect. On Windows the failure also takes eight steps with it: step 11
-fails and steps 12–19 are skipped — the workspace unit tests, the Python harness
-suite, the Windows symlink probe, the Tauri build, three smoke tests and the
-artifact upload.
+| Case | Assertion | Cause |
+|------|-----------|-------|
+| `retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown` | 400 where 200 is expected (`lib.rs:26874`) | `upload_recovery_async` requires a connected S3 tab whose `captured_upload_scope()` is `Some`; `MockSession` implemented only the trait's required methods, so it took the trait default `None` (`crates/linscp-proto/src/lib.rs:338`) and the handler correctly refused |
+| `retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index` | 400 where 200 is expected | the same missing scope |
+| `captured_upload_queue_reports_publication_and_refuses_unknown_retry` | `retryable` true where false is expected | no route is involved, but publication checks the live scope too, so the operation stayed `Prepared` and the row was honestly retryable — the same missing scope seen from the queue |
+| `queue_priority_reorders_queued_tasks_and_refuses_the_rest` | 0 queued where 3 are expected | the case was wrong: `QueuedTransferTask::as_json` renders statuses capitalised (`queue.rs:658`) and the case filtered on `"queued"` |
+| `saved_s3_session_token_round_trips_and_clears_explicitly` | stored token `None` where `Some("sts-token-value")` is expected | a product defect: `handle_save_session` says in its own comment that an absent token keeps the stored one, but it parses the body with `site_name = None`, so nothing carries the stored value in and the re-save wipes it |
 
-The failing case is `tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown`,
-which panics at `crates/linscp-service/src/lib.rs:26874` on
-`assert_eq!(empty.status, 200)` with `400`. The cause is in the fixture, not in
-the handler: `upload_recovery_async` (`lib.rs:1928`) requires a connected S3 tab
-whose `captured_upload_scope()` is `Some`, and the crate's `MockSession`
-implements only the trait's required methods, so `captured_upload_scope()` falls
-back to its default `None` (`crates/linscp-proto/src/lib.rs:338`). The handler
-correctly refuses with 400 and the case asserts 200. All three cases in that step
-build targets with `session_scope: sha256_hex(b"fixture session scope")` and none
-of them can set that scope on the session.
+Three are one fixture defect, one is a wrong assertion in a case added this
+session, and one is a real bug in the S3 session-token save that #194 merged.
+The filtered steps each reported a single failure because they invoke named cases
+one at a time and stop at the first: Windows step 11 and the Debian unit job's
+step 12 both name the retained-upload cases.
 
-**The red predates PR #194 in a different form.** At `3300b352` the Debian job
-failed to *compile* the service crate — nine cargo invocations with `E0425:
-cannot find function insert_remote_tab`, `E0433: cannot find type MockSession`,
-`E0425: cannot find type ProtoError` (run `47331718528`, job `145036762195`) — so
-these cases had never run, and could not. `e8bfe7b`, merged by #194, repaired that
-compile; this runtime failure is what was hiding behind it. That is worth stating
-plainly: the merge improved master from "does not build" to "builds, and one case
-fails", not from green to red.
+### 0.2 The red is older than #194, and all five are fixed on this branch
 
-**One consequence worth naming:** because step 11 fails, the Windows step that
-reports whether the runner can create a symbolic link never runs. The
-`gui.local-symlink` row says that probe "has not run yet" without saying why; this
-is why. A single red case keeps another row's evidence unreachable.
+At `3300b352`, the commit master carried before the merge, the Debian job did not
+compile the service crate at all: 54 `E0425` and 54 `E0433` (plus two each of
+`E0405` and `E0422`) across nine cargo invocations — `cannot find function
+insert_remote_tab`, `cannot find type MockSession`, `cannot find type ProtoError`
+(run `47331718528`, job `145036762195`). Those cases had never run. `e8bfe7b`,
+merged by #194, repaired the compile; this runtime set is what was behind it. The
+merge moved master from "does not build" to "builds, five cases fail" — not from
+green to red.
 
-**Fixed on this branch, not yet verified by a run.** `MockSession` now carries a
-`captured_scope` with a setter and overrides `captured_upload_scope`, and the two
-route cases that need it set the same scope their fixture records were captured
-under. That is the whole of the red: the queue case in the same step never touches
-the route and was already green. The next `master` run is what proves it, which is
-the general problem this audit keeps returning to. Until it lands, retained upload
-recovery has no passing evidence on any platform — the one feature here whose
-implementation exists, whose routes exist, and whose cases could not reach them.
+**Fixed on this branch, awaiting a run:** `MockSession` carries a `captured_scope`
+with a setter and overrides `captured_upload_scope`, and all three cases that
+publish through it set the fixture scope; the priority case reads the capitalised
+status; and `handle_save_session` carries the stored token over when the body
+omits the field. A run is the only thing that can confirm any of it, which is the
+general problem this audit keeps returning to.
 
 ## 1. Development backlog — code that does not exist or is knowingly limited
 
@@ -93,9 +78,9 @@ missing, where it lives, and what it would take.
 
 | # | Item | What ships now | What is missing | Size |
 |---|------|----------------|-----------------|------|
-| 1 | **Resumable recursive delete** (`gui.remote-delete`) | A tree delete walks children itself and reports each failure by name; the error says the rest of the directory was not attempted and that re-running continues (`delete_remote_tree`, `queue.rs:2996`; `delete_remote_local` parity added this session) | The walk is a request, not a queue entry: a dropped connection ends the pass and a large tree needs the user to restart it. No retry, no unvisited-remainder data | Medium — a `QueueJob` variant, worker arm, retry policy and a progress shape |
-| 2 | **Upload resume for SFTP/FTP** (`transfer.filepart-resume`) | Downloads stage to `.filepart` and resume; WebDAV/S3 resume conditionally; SFTP/FTP resume is best-effort with explicit per-transfer approval. GUI upload resume is refused outright (`lib.rs:12529`) | Guarded SFTP/FTP **upload** resume: a staged publication requires a fresh copy, because size/mtime cannot pin an atomic source snapshot | Large — the contract in `docs/resume-capability-contract.md` requires an owned stage/checkpoint, immutable source/part identity, concurrent ownership and conditional publication before any protocol is enabled |
-| 3 | **Snapshot-safe resume for granted folders** (`platform.android-saf-*`) | Verified resume refuses granted folders (`VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS`); append too | Any resume over SAF, and any move into or out of a granted folder (`GRANTED_FOLDER_MOVE_UNSUPPORTED`, `lib.rs:12553`) — the provider has no atomic rename to build on | Large — provider-safe move needs a documented capability contract, not a retry loop; `docs/safe-move-contract.md` is the gate |
+| 1 | **Resumable recursive delete** (`gui.remote-delete`) | A tree delete walks children itself and reports each failure by name; the error says the rest of the directory was not attempted and that re-running continues (`delete_remote_tree`, `queue.rs:2996`; the local pane's `/api/local/delete` got the same by-name reporter this session) | The walk is a request, not a queue entry: a dropped connection ends the pass and a large tree needs the user to restart it. No retry, no unvisited-remainder data | Medium — a `QueueJob` variant, worker arm, retry policy and a progress shape |
+| 2 | **Upload resume for SFTP/FTP** (`transfer.filepart-resume`) | Downloads stage to `.filepart` and resume; WebDAV/S3 resume conditionally; SFTP/FTP resume is best-effort with explicit per-transfer approval. GUI upload resume is refused outright (`lib.rs:12538`) | Guarded SFTP/FTP **upload** resume: a staged publication requires a fresh copy, because size/mtime cannot pin an atomic source snapshot | Large — the contract in `docs/resume-capability-contract.md` requires an owned stage/checkpoint, immutable source/part identity, concurrent ownership and conditional publication before any protocol is enabled |
+| 3 | **Snapshot-safe resume for granted folders** (`platform.android-saf-*`) | Verified resume refuses granted folders (`VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS`); append too | Any resume over SAF, and any move into or out of a granted folder (`GRANTED_FOLDER_MOVE_UNSUPPORTED`, `lib.rs:12562`) — the provider has no atomic rename to build on | Large — provider-safe move needs a documented capability contract, not a retry loop; `docs/safe-move-contract.md` is the gate |
 | 4 | **Editing an existing remote file outside WebDAV/S3** | The editor opens any text file and saves new names anywhere; over an existing file it saves only on WebDAV/S3, where a strong ETag is enforced | On SFTP/SCP/FTP a save over an existing file is refused with 409 `UNSAFE_REMOTE_REPLACE_UNSUPPORTED` (`lib.rs:5037`), so the only route is Save As | Large if attempted: needs a staged temp + conditional rename and a conflict rule that is honest about SFTP's weaker guarantee. The ledger records the refusal as the design (`editing.remote-editor` is *verified*), so this is a decision first (§2.4) |
 | 5 | **Incoming share: no delivery report** (`platform.android-share`) | A real `ACTION_SEND` stages its URIs, and the next `/api/shell/pending` publishes them into the pending-shell manifest and acknowledges them (`crates/linscp-tauri/src/lib.rs:109`) | Nothing tells the user a share arrived, and an abandoned `ACTION_SEND_MULTIPLE` is indistinguishable from a completed one: a share is a grant, not a delivery. Multi-document shares and the share-sheet resolver cannot be built from a shell at all | Medium — an acknowledgment/intake report the page renders, plus an emulator-visible multi-file path |
 | 6 | **Failed drop recovery** (`gui.native-path-drop`) | A drop that cannot be handed to the page now warns instead of vanishing | Whether a failed drop should be recoverable — through the pending-shell manifest (which loses the pane the user aimed at) or by a retry — is undecided, and the hand-off is neither transactional nor exactly-once | Medium after the decision; the decision is §2.2 |
@@ -154,8 +139,11 @@ work. Grouped by what is missing:
   is a repository-text guard, so Android evidence is a category error;
   `platform.debian-package` cannot test migration because the project publishes
   no releases to migrate from.
-- **Thin Android evidence.** 23 verified rows cite only the page (`gui`) on
-  Android, because the Android job does not run the service suite.
+- **Thin Android evidence.** 22 verified rows cite the page (`gui`) and nothing
+  else on Android; 23 rows have that shape in total, including one partial. The
+  service suite does run in that job, but on its Linux host, which the ledger
+  already refuses to count as Android evidence (`service` is listed not runnable
+  there). The device evidence is the emulator smoke, which is step 25.
 - **No toolchain in this workspace.** Every "has not run" note about a Rust case
   written here has the same cause. The repository's own runners do run the full
   per-crate suites on `master`, so a case written here runs one merge later — which
@@ -184,8 +172,8 @@ returned. Those rows need replacement cases, not patience.
 1. **A `pull_request` compile gate.** Today no workflow runs on a pull request —
    `tools/tests/test_workflow_triggers.py` pins every workflow to
    `{push: [master], workflow_dispatch}` and forbids `pull_request`. Those fourteen
-   commits were compiled for the first time *after* they reached `master`, and two
-   of the five runs that did it were still unfinished hours later. The safe shape is a separate
+   commits were compiled for the first time *after* they reached `master`, and
+   three of the five runs that did it failed. The safe shape is a separate
    workflow with `permissions: contents: read`, no secrets and no artifact
    publishing, and the existing assertion narrowed to the workflows that carry
    signing material. This is the single highest-value change in the repository
@@ -201,43 +189,47 @@ returned. Those rows need replacement cases, not patience.
 
 ## 6. Documentation defects found at this baseline
 
-These are wrong statements, not missing features. They matter because the ledger
-is what future work is planned from.
+Wrong statements, not missing features, with what happened to each:
 
-- **`platform.android-saf-local-copy-move` and `-session-transfers`** still say
-  the regressions "await execution on this branch". That branch merged at
-  `9ad7bfc`; "this branch" no longer refers to anything.
-- **`transfer.presets`** cites `live-dav`, which is not runnable on any platform.
-  Allowed for a partial row, but the row should say so in place rather than leave
-  a reader to check the registry.
-- **The mosh limitation is in the page and the code but not in the ledger.** The
-  page says mosh needs direct UDP and cannot traverse jump tunnels or TCP proxies
-  (`source/gui/web/index.html:1430`), the engine refuses exactly that
-  (`url_and_raw.rs:1493`), and no capability row records the limitation. A 2,000-line
-  transport with a standing connectivity restriction should be a ledger fact.
-- **`incomplete-features-needing-development.md`** still heads itself "after PR
-  #192". Two merges have landed since; its "current baseline" is historical.
-- **The queue reorder control** was described as having "nothing behind the route
-  table". That was wrong — `Queue::prioritize` implements top/bottom/up/down — and
-  it now has a service case (`queue_priority_reorders_queued_tasks_and_refuses_the_rest`).
-  Corrected in `docs/feature-development-chunks.md` along with the citation.
+- **Fixed — `platform.android-saf-local-copy-move` and `-session-transfers`** said
+  the move regressions "await execution on this branch". That branch merged at
+  `9ad7bfce`. Both rows now say what has run (the service suite on Linux and
+  Windows) and what has not (the emulator scenarios, behind a red suite).
+- **Fixed — the mosh limitation was in the page and the code but not in the
+  ledger.** `platform.terminal-and-console` now records that mosh needs direct UDP
+  reachability and refuses SSH jump tunnels and TCP proxies
+  (`crates/linscp-engine/src/url_and_raw.rs`; the page states it at
+  `source/gui/web/index.html:1430`).
+- **Fixed — `incomplete-features-needing-development.md`** headed itself "after PR
+  #192". Two merges landed since; it now opens on this audit and keeps that
+  baseline as history.
+- **Fixed — `feature-development-chunks.md`** said `/api/queue/priority` had
+  "nothing behind the route". That was wrong: `Queue::prioritize` implements
+  top/bottom/up/down, and the wording now cites the case that drives it.
+- **Open — `transfer.presets`** cites `live-dav`, which is not runnable on any
+  platform. Allowed for a partial row, but it should say so in place rather than
+  leave a reader to check the registry.
 
 ## Summary
 
-**`master` is red.** One case fails on both Linux and Windows because the service
-crate's `MockSession` cannot answer `captured_upload_scope()`, and eight downstream
-Windows steps are skipped behind it. The cause and the fix are in §0.1; the red
-is older than PR #194, which turned a compile failure into this runtime one.
+**`master` does not produce its artifacts.** Five service cases fail, from four
+causes: a mock session that cannot answer `captured_upload_scope()` (three
+cases), one wrong status comparison in a case added this session, and a re-save
+that drops a stored S3 session token. Behind them the `.deb`, the portable
+Windows build and the signed APK are never built, and the Windows symlink probe
+and the Android emulator smoke never run. The red is older than PR #194, which
+turned a compile failure into this runtime one; all five are fixed on this branch
+and await a run.
 
 Of 119 tracked capabilities, **no capability is missing-but-wanted**: every
-`missing` row is a deliberate exclusion. The development work that remains is
-concentrated in ten items (§1), and only the first three are both large and
-user-facing (resumable delete, upload resume, provider moves). Four decisions
-(§2) unblock the rest. Everything else on the 47-gap list is evidence this
-repository cannot generate — real servers, physical devices, a toolchain — or a
-suite that no longer exists.
+`missing` row is a deliberate exclusion. The development work that remains is ten
+items (§1), and the three a user meets first are resumable recursive delete
+(medium), SFTP/FTP upload resume and provider-safe moves (both large). The six
+decisions in §2 gate the rest. Everything else on the 47-gap list is evidence
+this repository cannot generate — real servers, physical devices, a toolchain — or
+a suite that no longer exists.
 
 The most valuable change is not on that list at all: without a pull-request
-compile gate, the next fourteen commits can merge unbuilt exactly as these did —
-and the evidence that they built at all arrives only afterwards, from runs nobody
-had to pass to merge them.
+compile gate the next fourteen commits can merge unbuilt exactly as these did, and
+the evidence that they built at all arrives afterwards, from runs nobody had to
+pass to merge them.

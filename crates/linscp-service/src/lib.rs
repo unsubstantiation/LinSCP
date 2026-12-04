@@ -6653,6 +6653,15 @@ impl CommanderService {
         // field for it. An empty value clears it, which is how the remember
         // switch drops the other secrets; an absent value keeps what the stored
         // site holds, since `parse_gui_session_spec` already merged it in.
+        // `parse_gui_session_spec` is called without a site name here, because a
+        // save must also be able to create one, so it cannot pull the stored
+        // record in for us. Without this carry-over a re-save that never touched
+        // the field would drop a credential the user asked to remember.
+        if session_val.get("s3_session_token").is_none() {
+            if let Some(token) = store.find(&final_name).and_then(|old| old.extra_fields.get("s3_session_token")) {
+                spec.raw_fields.insert("s3_session_token".to_string(), token.clone());
+            }
+        }
         let typed_s3_token = session_val.get("s3_session_token")
             .and_then(Value::as_str)
             .is_some_and(|token| !token.trim().is_empty());
@@ -18249,7 +18258,7 @@ mod tests {
         let queued_order = |svc: &CommanderService| -> Vec<u64> {
             let (tasks, _) = svc.queue.snapshot();
             tasks.iter()
-                .filter(|task| task["status"].as_str() == Some("queued"))
+                .filter(|task| task["status"].as_str() == Some("Queued"))
                 .filter_map(|task| task["id"].as_u64())
                 .collect()
         };
@@ -26969,6 +26978,9 @@ mod tests {
             let operation = Arc::new(tokio::sync::Mutex::new(UploadOperation::create(root.path(), &identity, snapshot, Arc::new(vault)).unwrap()));
             let session = Arc::new(MockSession::new());
             session.set_scheme(ProtocolScheme::S3);
+            // Publication checks the live scope as well, so the session has to
+            // carry the fixture's scope even though no route is involved here.
+            session.set_captured_upload_scope(&sha256_hex(b"fixture session scope"));
             *session.create_competitor_on_exclusive.lock().unwrap() = competitor;
             let queue = queue::QueueManager::new(tokio::sync::broadcast::channel(4).0,
                 Arc::new(NativeLocalFs::new()));

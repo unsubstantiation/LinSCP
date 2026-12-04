@@ -4948,7 +4948,7 @@
           "ui-terminal-input"
         ]
       },
-      "gap": "No case drives a real shell end to end. The terminal crate is the screen model, the bridge cases are the dispatch side, the page cases run in jsdom against a stubbed backend, and the bundle's renderer and input cases paint synthetic frames through the real renderer and encode real keys - so the screen, the key path and the polling are each covered on their own, and what is still missing is a PTY's own output arriving in the rendered screen. Android's citation is host-side - the terminal crate and the bundle's suites run in the Android job, and the service bridge does not run there at all - so it proves the code the APK carries behaves, not the device's terminal.",
+      "gap": "No case drives a real shell end to end. The terminal crate is the screen model, the bridge cases are the dispatch side, the page cases run in jsdom against a stubbed backend, and the bundle's renderer and input cases paint synthetic frames through the real renderer and encode real keys - so the screen, the key path and the polling are each covered on their own, and what is still missing is a PTY's own output arriving in the rendered screen. Android's citation is host-side - the terminal crate and the bundle's suites run in the Android job, and the service bridge does not run there at all - so it proves the code the APK carries behaves, not the device's terminal. Mosh is the exception on the same screen: it needs direct UDP reachability, so it refuses SSH jump tunnels and TCP proxies rather than quietly falling back (`crates/linscp-engine/src/url_and_raw.rs`), and the page states the limit before one is opened (`source/gui/web/index.html`).",
       "acceptance": [
         "Open the embedded terminal against a real shell in a desktop session and show that what the shell wrote is what the screen renders, including a prompt the bridge recognizes (chunk 9).",
         "Repeat it on a physical Android device, where the PTY and the foreground service are the device's own (chunk 11)."
@@ -5198,7 +5198,7 @@
           "platform-saf"
         ]
       },
-      "gap": "New move refusal/retention Rust regressions and updated Android emulator scenarios await execution on this branch. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
+      "gap": "The move refusal and retention regressions run in the service suite on the Linux and Windows hosts; the updated Android emulator scenarios have not run, because the workspace suite that precedes the emulator smoke is red. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
       "acceptance": [
         "Extend the existing emulator transfer and cap-refusal coverage to other document providers and physical devices, and check on a device what the host fixture models: that a failed copy leaves the destination's bytes, that a withdrawn grant is reported as a loss, and that a refusal names the document rather than its id."
       ]
@@ -5266,7 +5266,7 @@
           "service-queue"
         ]
       },
-      "gap": "New move refusal/retention Rust regressions and updated Android emulator scenarios await execution on this branch. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
+      "gap": "The move refusal and retention regressions run in the service suite on the Linux and Windows hosts; the updated Android emulator scenarios have not run, because the workspace suite that precedes the emulator smoke is red. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
       "acceptance": [
         "Extend the existing emulator transfer and cap-refusal coverage to other document providers, large-document memory pressure, concurrent writers and physical devices; keep granted-folder resume refused until safely supported, and keep publication documented as not atomic because a provider truncates a document when it opens it for writing."
       ]
