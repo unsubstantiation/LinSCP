@@ -461,11 +461,13 @@ const expression = `
     catch (error) { conflict = error.status === 409; }
     if (!conflict || (await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-down.txt')).content !== 'download into SAF') throw new Error('Existing SAF destination was not protected');
     await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/saf-move.txt', content: 'move into SAF'});
-    await runTask('/api/transfer/move', {tab, direction: 'download', local_dir: tree, remote_dir: '/', names: ['saf-move.txt'], accept_saf_publication_risk: true});
-    const moved = await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-move.txt');
-    if (moved.content !== 'move into SAF') throw new Error('SAF move bytes differ');
+    let moveRefused = false;
+    try { await invoke('POST', '/api/transfer/move', {tab, direction: 'download', local_dir: tree, remote_dir: '/', names: ['saf-move.txt'], accept_saf_publication_risk: true}); }
+    catch (error) { moveRefused = error.status === 400; }
     const listing = await invoke('GET', '/api/remote/list?tab=' + tab + '&path=' + encodeURIComponent('/'));
-    if (listing.entries?.some(entry => entry.name === 'saf-move.txt')) throw new Error('WebDAV move did not delete its source');
+    if (!moveRefused || !listing.entries?.some(entry => entry.name === 'saf-move.txt')) throw new Error('Refused WebDAV move lost its source');
+    const grantListing = await invoke('GET', '/api/local/list?tab=' + localTab + '&path=' + encodeURIComponent(tree));
+    if (grantListing.entries?.some(entry => entry.name === 'saf-move.txt')) throw new Error('Refused move published a provider document');
     await verifyAndroidRemoteEditingAndInterruptedDelete(tab);
     await verifyAndroidGrantedSafSync(tree, localTab, root, tab, runTask);
     await verifyAndroidGrantedSafNestedSync(tree, localTab, root, tab, runTask);
@@ -513,7 +515,7 @@ const expression = `
     for (const [path, extra] of [['/api/transfer/download', {}], ['/api/transfer/move', {direction: 'download'}]]) {
       let refused = false;
       try { await invoke('POST', path, {tab, local_dir: tree, remote_dir: '/', names: [remoteName], accept_saf_publication_risk: true, ...extra}); }
-      catch (error) { refused = error.status === 400 && (error.message || '').includes(remoteName) && /64 MiB/.test(error.message || ''); }
+      catch (error) { refused = error.status === 400 && (path === '/api/transfer/move' ? /Moving into or out/.test(error.message || '') : (error.message || '').includes(remoteName) && /64 MiB/.test(error.message || '')); }
       if (!refused) throw new Error('Expected over-cap WebDAV to SAF refusal from ' + path);
     }
     if ((await invoke('GET', '/api/transfers')).transfers.length !== beforeQueue) throw new Error('Over-cap SAF download was queued');
@@ -623,14 +625,16 @@ const expression = `
     await runTask('/api/transfer/upload', {tab: safTab, local_dir: tree, remote_dir: plain, names: ['provider-copy.txt']});
     if ((await invoke('GET', '/api/local/edit?tab=' + plainTab + '&path=provider-copy.txt')).content !== 'provider copy bytes') throw new Error('SAF to local copy differs');
     await invoke('POST', '/api/local/save', {tab: plainTab, path: 'plain-move.txt', content: 'plain move bytes'});
-    await runTask('/api/transfer/move', {tab: plainTab, direction: 'upload', local_dir: plain, remote_dir: tree, names: ['plain-move.txt']});
-    if ((await invoke('GET', '/api/local/edit?tab=' + safTab + '&path=plain-move.txt')).content !== 'plain move bytes') throw new Error('Local to SAF move differs');
-    const plainList = await invoke('GET', '/api/local/list?tab=' + plainTab + '&path=' + encodeURIComponent(plain));
-    if (plainList.entries?.some(entry => entry.name === 'plain-move.txt')) throw new Error('Local move source remains');
+    let nativeMoveRefused = false;
+    try { await invoke('POST', '/api/transfer/move', {tab: plainTab, direction: 'upload', local_dir: plain, remote_dir: tree, names: ['plain-move.txt'], accept_saf_publication_risk: true}); }
+    catch (error) { nativeMoveRefused = error.status === 400; }
+    if (!nativeMoveRefused || (await invoke('GET', '/api/local/edit?tab=' + plainTab + '&path=plain-move.txt')).content !== 'plain move bytes') throw new Error('Refused local move lost its source');
+    const grantList = await invoke('GET', '/api/local/list?tab=' + safTab + '&path=' + encodeURIComponent(tree));
+    if (grantList.entries?.some(entry => entry.name === 'plain-move.txt')) throw new Error('Refused local move created a destination');
     await invoke('POST', '/api/local/save', {tab: plainTab, path: 'provider-copy.txt', content: 'protected destination'});
     let refused = false;
     try { await invoke('POST', '/api/transfer/move', {tab: safTab, direction: 'upload', local_dir: tree, remote_dir: plain, names: ['provider-copy.txt']}); }
-    catch (error) { refused = error.status === 409; }
+    catch (error) { refused = error.status === 400; }
     if (!refused || (await invoke('GET', '/api/local/edit?tab=' + safTab + '&path=provider-copy.txt')).content !== 'provider copy bytes' || (await invoke('GET', '/api/local/edit?tab=' + plainTab + '&path=provider-copy.txt')).content !== 'protected destination') throw new Error('Conflicting SAF move did not preserve both files');
     await runTask('/api/transfer/upload', {tab: safTab, local_dir: tree, remote_dir: plain, names: ['editor-boundary']});
     const nested = (await invoke('POST', '/api/tabs/local', {local_dir: plain + '/editor-boundary', remote_dir: tree})).tab.id;

@@ -86,7 +86,7 @@ names the document the provider reported, falling back to the decoded URI leaf,
 so it quotes neither an opaque document id nor a percent-escaped segment: on a
 provider whose ids are opaque, neither is anything the reader could find in the
 folder they are looking at. Remote
-session downloads and moves, S3 version downloads, local-pane copies and moves,
+session downloads, S3 version downloads, local-pane copies,
 desktop drops, synchronization runs and local-to-local keep-up-to-date jobs
 require explicit per-request acknowledgement when they can publish into a granted
 folder. Native path drops into a granted folder are refused; use byte drops or
@@ -101,12 +101,29 @@ A local-to-remote file move uploads first, then checks the local source's
 metadata before deleting it. A detected change or replacement leaves the source
 in place and reports an incomplete move. This is best effort, not atomic:
 metadata can miss changes, and the pathname can change between the check and
-deletion. Use trusted directories and avoid concurrent local writers. Moves
-from Android granted folders to remote sessions are refused because the provider
-bridge does not offer conditional deletion; copy and verify before manually
-deleting the source. A remote-to-local move checks cancellation before attempting
+deletion. Use trusted directories and avoid concurrent local writers. All transfer moves involving an Android granted folder on either side are
+refused before queueing, with worker guards against direct jobs. Publication-risk
+consent cannot enable them. The bridge offers neither atomic version-bound source
+deletion nor atomic destination publication; copy and verify before manually
+deleting the source. Explicit manual delete and same-pane rename are unchanged. A remote-to-local move checks cancellation before attempting
 source deletion, but cancellation during an already-started delete cannot
 reverse it.
+
+An existing destination in the default "ask" policy is no longer refused at
+once and is not approved by a dialog the page answers on the queue's behalf: the
+service retains the prepared jobs as one pending operation and returns its
+identifier. Nothing is queued or written until the user answers for that
+operation in the queue panel (overwrite, skip, cancel, or rename for local-pane
+copies). The decision revalidates each destination's size/mtime/kind identity,
+so a destination that changed since the conflict was reported keeps the
+operation pending instead of approving whatever replaced it. An approved
+overwrite also carries that identity into the queue, and the worker refuses to
+run it if the destination changed again before execution. The approval stays
+bound to its queued task, so retrying a failed or cancelled overwrite re-checks
+the same identity rather than becoming an unbound overwrite. Pending operations
+expire after 15 minutes, are dropped with their tab, and release staged drop
+copies then. Directory conflicts, merge approvals, granted-folder publication
+risk and FTP rename risk keep their separate confirmations.
 
 - No-overwrite SFTP, WebDAV and S3 uploads use exclusive creation. An S3
   conditional upload is one buffered PUT up to 16 MiB and a multipart upload above

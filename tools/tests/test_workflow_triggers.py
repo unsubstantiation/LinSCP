@@ -267,6 +267,33 @@ class WorkflowTriggerTests(unittest.TestCase):
                     self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p '
                                   + crate + ' --lib ' + fixture + ' -- --exact --nocapture', block)
 
+    def test_captured_upload_acceptance_gates_are_exact_nonempty_and_fail_closed(self):
+        fixtures = [
+            ('linscp-engine', 'upload_operation::tests::process_death_preserves_capture_and_publication_boundaries'),
+            ('linscp-engine', 'upload_operation::tests::failed_directory_barrier_prevents_network_publication_and_recovers_unknown'),
+            ('linscp-engine', 'upload_operation::tests::wrong_or_missing_live_scope_refuses_before_network_or_state_mutation'),
+            ('linscp-engine', 'upload_operation::tests::indexed_recovery_binds_reopened_record_to_live_session_without_network'),
+            ('linscp-service', 'tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown'),
+            ('linscp-service', 'tests::retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index'),
+            ('linscp-service', 'tests::captured_upload_queue_reports_publication_and_refuses_unknown_retry'),
+        ]
+        marker = '      - name: Exercise captured upload recovery acceptance\n'
+        for name in ['debian-build.yml', 'windows-build.yml']:
+            text = (WORKFLOWS / name).read_text()
+            self.assertEqual(text.count(marker), 1)
+            block = text.split(marker, 1)[1].split('\n      - ', 1)[0]
+            self.assertIn('timeout-minutes: 20', block)
+            self.assertIn('shell: bash', block)
+            self.assertIn('set -euo pipefail', block)
+            self.assertNotIn('continue-on-error', block)
+            self.assertNotIn('if:', block)
+            for crate, fixture in fixtures:
+                self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p '
+                    + crate + ' --lib ' + fixture + ' -- --exact --nocapture', block)
+                source = 'upload_operation.rs' if crate == 'linscp-engine' else 'lib.rs'
+                rust = (WORKFLOWS.parents[1] / 'crates' / crate / 'src' / source).read_text()
+                self.assertIn('fn ' + fixture.split('::')[-1] + '(', rust)
+
     def test_a_scalar_trigger_is_reported(self):
         with self.assertRaises(AssertionError):
             trigger_names('on: push\n\njobs: {}\n')

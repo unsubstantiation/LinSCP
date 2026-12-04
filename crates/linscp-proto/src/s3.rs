@@ -39,6 +39,13 @@ use crate::{ProgressCallback, ProtoError, RateLimiter, RemoteSession, TransferRe
 pub const DEFAULT_MULTIPART_THRESHOLD: u64 = 16 * 1024 * 1024;
 pub const DEFAULT_MIN_PART_SIZE: u64 = 8 * 1024 * 1024;
 
+// Shared by checkpoint cleanup and live-session capture adoption. Never include
+// a password, secret key or bearer token in a persisted/logged scope value.
+fn endpoint_account_scope(cfg: &S3ConnectConfig, region: &str) -> String {
+    let identity = format!("{}\0{}\0{}\0{}\0{}\0{}", cfg.use_https, cfg.host.to_lowercase(), cfg.port, region, cfg.path_style, cfg.access_key_id);
+    compute_digest_hex(DigestAlgorithm::Sha256, identity.as_bytes())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3ObjectVersion {
     pub key: String,
@@ -667,8 +674,7 @@ impl S3Session {
     fn cleanup_endpoint_id(&self) -> String {
         // Hash, rather than persist, the access key identifier. Secrets and
         // session tokens are never recorded in the journal.
-        let identity = format!("{}\0{}\0{}\0{}\0{}\0{}", self.cfg.use_https, self.cfg.host.to_lowercase(), self.cfg.port, self.region, self.cfg.path_style, self.cfg.access_key_id);
-        compute_digest_hex(DigestAlgorithm::Sha256, identity.as_bytes())
+        endpoint_account_scope(&self.cfg, &self.region)
     }
 
     async fn retry_abandoned_conditional_uploads(&self) -> Result<(), ProtoError> {
@@ -1805,6 +1811,10 @@ impl RemoteSession for S3Session {
         ProtocolScheme::S3
     }
 
+    fn captured_upload_scope(&self) -> Option<String> {
+        Some(self.cleanup_endpoint_id())
+    }
+
     async fn pwd(&self) -> Result<String, ProtoError> {
         match &self.cfg.default_bucket {
             Some(b) => Ok(format!("/{b}")),
@@ -2763,6 +2773,32 @@ mod cleanup_sampling_tests {
             if self.locked.load(std::sync::atomic::Ordering::SeqCst) { return Err(linscp_platform::PlatformError::SecretVault("locked".into())); }
             Ok(Some(self.records.lock().unwrap().keys().filter(|key| key.starts_with(prefix)).cloned().collect()))
         }
+    }
+
+    #[test]
+    fn captured_upload_scope_binds_endpoint_account_and_addressing_configuration() {
+        let original = super::S3ConnectConfig {
+            use_https: true, host: "S3.example.invalid".into(), port: 443,
+            access_key_id: "fixture-access-id".into(), ..Default::default()
+        };
+        let expected = super::endpoint_account_scope(&original, "region-a");
+        assert_eq!(expected.len(), 64);
+        assert!(expected.bytes().all(|b| b.is_ascii_hexdigit()));
+        let mut changed = original.clone();
+        changed.host = original.host.to_lowercase();
+        assert_eq!(super::endpoint_account_scope(&changed, "region-a"), expected);
+        for field in 0..5 {
+            let mut changed = original.clone();
+            match field {
+                0 => changed.use_https = false,
+                1 => changed.host = "other.example.invalid".into(),
+                2 => changed.port = 8443,
+                3 => changed.path_style = !changed.path_style,
+                _ => changed.access_key_id = "different-account-id".into(),
+            }
+            assert_ne!(super::endpoint_account_scope(&changed, "region-a"), expected);
+        }
+        assert_ne!(super::endpoint_account_scope(&original, "region-b"), expected);
     }
 
     #[tokio::test]

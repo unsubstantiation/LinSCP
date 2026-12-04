@@ -23,6 +23,10 @@ The SSH config importers do not import GSSAPI delegation settings. Consult
 [authentication and IPC security](authentication-ipc-security.md) for the
 broader trust boundaries.
 
+The credential lifecycle (acquisition, use, expiry, delegation opt-in,
+persistence and revocation) is recorded in
+[threat models and lifecycle policies](threat-model-and-lifecycle-policies.md).
+
 ## Evidence and limitations
 
 The Linux CI isolated MIT Kerberos/OpenSSH fixture exercises missing

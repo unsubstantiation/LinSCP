@@ -1178,6 +1178,12 @@ async fn s3_multipart_checkpoints_are_scoped_to_the_endpoint() {
     };
     let a = S3Session::connect(connect(port_a), None, 0).await.unwrap();
     let b = S3Session::connect(connect(port_b), None, 0).await.unwrap();
+    let scope_a = a.captured_upload_scope().expect("S3 derives its live scope");
+    let scope_b = b.captured_upload_scope().expect("S3 derives its live scope");
+    assert_ne!(scope_a, scope_b, "different endpoints must not adopt each other's captures");
+    assert_eq!(scope_a.len(), 64);
+    assert!(!scope_a.contains("AKIAIOSFODNN7EXAMPLE"));
+
     let target = "/alpha-bucket/releases/shared.bin";
     let payload = vec![0x35; 20 * 1024];
     assert!(upload_bytes(&a, target, &payload, TransferRequest::default()).await.is_err());

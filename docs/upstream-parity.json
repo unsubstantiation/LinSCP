@@ -1301,7 +1301,7 @@
     }
   ],
   "linscp_additions": [
-        {
+    {
       "name": "lock / unlock / property",
       "status": "partial",
       "notes": "WebDAV locks and dead properties, covered by LiveDavTest.py against a server that implements LOCK/UNLOCK/PROPPATCH and by the unit suite's XML checks: 'lock <file> [-timeout=SECONDS]' takes an exclusive write lock and remembers its token, every later upload, delete and move of that path carries the token in the If header, 'unlock <file>' releases it, and 'property <file> -get=NAME | -set=NAME=VALUE' reads and writes one dead property in this client's own namespace. Upstream's WebDAV backend has no LOCK, UNLOCK or PROPPATCH at all, so these are LinSCP commands; a server that does not implement one answers 405 and the command says so. (live-dav needs a `linscp` binary this repo does not build and unit has no build target and cannot be compiled, so those two citations stay pointers rather than evidence. The protocol underneath them is not a pointer: `proto-dav-s3` drives LOCK, UNLOCK and dead properties against a mock server that implements them, and `proto-webdav` pins the RFC 4918 If-header and lock-token XML a later request carries the token in, both in every job. What no runnable suite drives is the command wiring this entry is about - script.rs's cmd_lock, cmd_unlock and cmd_property, the token a later upload, delete or move of that path has to carry, and the 405 answer a server that implements none of them gives - so this stays partial.)",
@@ -1559,7 +1559,7 @@
         ]
       }
     },
-        {
+    {
       "name": "S3 object versions",
       "status": "partial",
       "notes": "The LinSCP-only `versions` command lists S3 version history and delete markers. The upstream get/rm commands also accept LinSCP `-versionid=` switches for exact-version download/removal; the per-version resumable staging path prevents mixing partial downloads from different immutable IDs. Covered by live-s3. (live-s3 needs a `linscp` binary this repo does not build, so that citation stays a pointer rather than evidence. The protocol underneath it is not a pointer: `proto-dav-s3` drives ListObjectVersions, delete markers and `?versionId=` operations, with the resumable multipart path beside them, against a mock S3 in every job. What no runnable suite drives is the versions command this entry is about, or the `-versionid=` switch on get and rm and the per-version staging that keeps two versions' resumes from mixing - script.rs implements all three and nothing citable exercises them - so this stays partial.)",
@@ -1595,7 +1595,7 @@
         "versions"
       ]
     },
-        {
+    {
       "name": "backup",
       "status": "partial",
       "notes": "Full application backup as a single distribution-compatible JSON bundle (version 1, LF UTF-8, CRLF-tolerant, unwrapped base64 sessions.key) via `backup export|import <file>` in script mode; covers sessions.ini + sessions.key, workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json, restores identically on Debian, Fedora, Arch, Windows (CRLF) and Android, and is covered by the `backup` (distribution round-trip, CRLF tolerance, fail-closed) and `script` (sessions export/import) suites. Implemented in crates/linscp-engine/src/backup.rs and dispatched in script.rs. (script needs a `linscp` binary this repo does not build; the script citation is a pointer rather than evidence, and the runnable residue is backup on Linux and Windows, but Android has no runnable evidence, so this stays partial until every platform has some.)",
@@ -2439,7 +2439,7 @@
         ]
       }
     },
-        {
+    {
       "id": "transfer.ascii-automatic",
       "area": "Transfers",
       "status": "partial",
@@ -2498,7 +2498,7 @@
         "Cover remaining desired live-server behavior without depending on the removed CLI."
       ]
     },
-        {
+    {
       "id": "transfer.filepart-resume",
       "area": "Transfers",
       "status": "partial",
@@ -2580,7 +2580,7 @@
         "Exercise Android-device and relevant live-server behavior without the removed CLI."
       ]
     },
-        {
+    {
       "id": "transfer.resume-modes",
       "area": "Transfers",
       "status": "partial",
@@ -2694,7 +2694,7 @@
         ]
       }
     },
-        {
+    {
       "id": "transfer.presets",
       "area": "Transfers",
       "status": "partial",
@@ -3094,7 +3094,7 @@
         "Physical devices remain outstanding - an emulator run is not evidence about a device's own storage or lifecycle (chunk 11)."
       ]
     },
-        {
+    {
       "id": "sessions.password-at-rest",
       "area": "Sessions/configuration",
       "status": "partial",
@@ -3581,7 +3581,7 @@
         ]
       }
     },
-            {
+    {
       "id": "security.gssapi-and-tunnels",
       "area": "Security/authentication",
       "status": "partial",
@@ -3899,7 +3899,7 @@
         ]
       }
     },
-        {
+    {
       "id": "gui.native-path-drop",
       "area": "GUI",
       "status": "partial",
@@ -4143,7 +4143,7 @@
         ]
       }
     },
-        {
+    {
       "id": "editing.local-editor",
       "area": "Editing/search",
       "status": "verified",
@@ -4431,7 +4431,7 @@
         "No restoration is planned for the GUI-only distribution."
       ]
     },
-        {
+    {
       "id": "desktop.scheme-handlers",
       "area": "Desktop integration",
       "status": "partial",
@@ -4536,7 +4536,7 @@
         ]
       }
     },
-        {
+    {
       "id": "desktop.wayland-session",
       "area": "Desktop integration",
       "status": "partial",
@@ -4828,7 +4828,7 @@
         "Keep the shipped prefix behaviour cited by platform.make-linux and platform.cmake-linux, whose gui-distribution cases run in the Debian job."
       ]
     },
-        {
+    {
       "id": "platform.posix-runtime-services",
       "area": "Packaging/platforms",
       "status": "partial",
@@ -4876,7 +4876,7 @@
         "Validate Windows console control events and relevant runtime behavior on an Android device."
       ]
     },
-        {
+    {
       "id": "platform.terminal-and-console",
       "area": "Packaging/platforms",
       "status": "partial",
@@ -4953,7 +4953,7 @@
         "Repeat it on a physical Android device, where the PTY and the foreground service are the device's own (chunk 11)."
       ]
     },
-        {
+    {
       "id": "platform.linux-file-events",
       "area": "Packaging/platforms",
       "status": "partial",
@@ -5151,7 +5151,7 @@
       "id": "platform.android-saf-local-copy-move",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Local copies and moves with a granted end run on LocalFs in the queue worker: bytes cross the bridge between plain and granted panes and between two granted trees, with the same conflict policies as plain pairs. Every granted move is a copy that deletes its source (queue jobs always carry the same leaf on both sides, so a provider-side rename could only retarget a name onto itself); same-directory renames stay on the rename endpoint, which renames directly. Files over the 64 MiB document cap refuse at enqueue time and in the worker naming the file; symbolic links refuse by name; a plain target keeps the source's seconds while a granted target gets fresh stamps, and directory copies walk nested files through the bridge. The page offers transfers and moves on local tabs and still gates session transfers and moves on remote tabs. Chunked 1 MiB SAF streaming (readUriChunk/beginWriteUri/appendUriChunk and LocalFs::copy_streamed) avoids whole-file Base64/JSON heap spikes. A packaged Android emulator exercises a real external-storage provider for a nested copy from a granted folder into app storage, a move from app storage into a grant, and an existing-destination move refusal that preserves both files. The emulator also refuses a provider file one byte above the 64 MiB cap when copying it into app storage, preserving the source and leaving no destination. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. Host fixtures now model a provider that is not shared storage - opaque document ids unrelated to names, two grants, a grant withdrawn mid-operation, a document that is listed and then refused when it is opened, a size that disagrees with the bytes it hands over, two children sharing one display name and a concurrent creator that takes the requested name - so the paths only such a provider reaches are exercised on the Linux and Windows hosts and in the Android job. The fixture is a model of the contract the Kotlin adapter documents, not a third-party provider. A granted copy reads its source, and a staged download opens its stage, before the destination document is opened, because opening a granted document for writing truncates it: a source that was deleted, whose grant was withdrawn or whose provider refuses the read now fails while the destination still holds the bytes it held, instead of leaving an empty document where the copy was meant to land. An over-cap refusal names the display name the provider reported and falls back to the decoded URI leaf, so it quotes neither an opaque id nor a percent-escaped segment a reader cannot find in the folder they are looking at. A granted destination that the bridge cannot stat is still read as an empty one, and now says why in the code that does it: every MobileBridge failure arrives as PlatformError::Unsupported, so a document that is not there is indistinguishable from one that could not be read, and refusing on either would fail the first copy into every granted folder that has nothing in it yet.",
+      "notes": "Copies stage or stream through LocalFs with existing conflict policies and explicit granted-destination publication-risk consent; provider publication is not atomic and can overwrite concurrent changes or leave partial documents. All transfer moves involving a granted source or destination now refuse at API and worker boundaries, regardless of consent. No provider implements atomic immutable-version conditional deletion. Explicit manual delete and same-pane rename are unchanged. Historical emulator move successes used copy-then-delete and do not validate the restricted routes.",
       "source": [
         "crates/linscp-service/src/lib.rs",
         "crates/linscp-service/src/queue.rs",
@@ -5165,11 +5165,11 @@
       "checks": {
         "service": [
           "saf_local_copy_moves_bytes_through_the_bridge",
-          "saf_local_move_copies_then_deletes_across_trees"
+          "saf_local_moves_refuse_before_queueing_and_preserve_sources"
         ],
         "gui": [
           "a local tab offers transfers out of a granted folder",
-          "a local tab offers moves out of a granted folder"
+          "a local tab refuses unsafe moves out of a granted folder"
         ],
         "android-emulator": [
           "verifyAndroidGrantedSafLocalCopyMove",
@@ -5197,7 +5197,7 @@
           "platform-saf"
         ]
       },
-      "gap": "The emulator covers the external-storage DocumentsProvider in one granted tree, including nested copy, over-cap copy refusal and a move conflict. The copy ordering, the withdrawn grant and the naming of an over-cap refusal on an opaque-id provider are covered by a host fixture modelling that provider contract, not by a third-party provider. Two granted trees on a device, large-document memory pressure, concurrent-creator races on a device and physical devices remain unverified.",
+      "gap": "New move refusal/retention Rust regressions and updated Android emulator scenarios await execution on this branch. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
       "acceptance": [
         "Extend the existing emulator transfer and cap-refusal coverage to other document providers and physical devices, and check on a device what the host fixture models: that a failed copy leaves the destination's bytes, that a withdrawn grant is reported as a loss, and that a refusal names the document rather than its id."
       ]
@@ -5206,7 +5206,7 @@
       "id": "platform.android-saf-session-transfers",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Session transfers with a granted local side stage through private temporary files in the queue worker: uploads stage the granted source (keeping its seconds, so the remote keeps its stamps) and run the guarded upload unchanged from the stage; downloads land in a stage and publish across the bridge file by file. Trees stage and publish in both directions; merges check for existing files and refuse observed conflicts. The provider check and write are not atomic, so a concurrent writer can still have a document overwritten. Files over the 64 MiB document cap refuse at enqueue time naming the file; verified resume refuses for granted folders, since the bridge has no appends or partial files; WebDAV moves delete the remote source by ETag after the staged download publishes. The page offers transfers for granted folders on both tab kinds and selected move directions. Moving from a granted folder to a remote session is refused because the provider bridge cannot conditionally delete an unchanged source; copy and verify before manually deleting. Staging and publication stream in 1 MiB chunks via LocalFs::stage_to_file and LocalFs::publish_from_file. A packaged Android emulator test uses a DocumentsUI grant and a WebDAV fixture to upload, download, move, protect an existing destination, refuse verified resume, and transfer nested trees in both directions after explicit WebDAV directory-copy risk confirmation. The emulator refuses upload of a provider file one byte above the cap and preserves it. It also refuses download and move of an over-cap WebDAV file before queueing, leaving no provider document and preserving the remote source. A WebDAV-to-provider tree merge requires confirmation, adds a new file, and refuses an overlapping merge without replacing the existing provider file. The emulator also exercises provider-to-WebDAV merge confirmation, addition and refusal to overwrite an existing remote file. The packaged API 35 x86_64 Android emulator scenarios were rerun successfully with later code in branch run 46124619130; coverage is limited to the specific scripted provider and operations. Host fixtures now model a provider that is not shared storage - opaque document ids unrelated to names, two grants, a grant withdrawn mid-operation, a document that is listed and then refused when it is opened, a size that disagrees with the bytes it hands over, two children sharing one display name and a concurrent creator that takes the requested name - so the paths only such a provider reaches are exercised on the Linux and Windows hosts and in the Android job. The fixture is a model of the contract the Kotlin adapter documents, not a third-party provider. Publication cannot be made atomic and is now pinned as not being so: once the destination document is opened for writing it is truncated and there is no rollback, so a provider that refuses its own stream part way through leaves a document holding neither the bytes it had nor the bytes it was being given, and the folder afterwards lists an empty file with the old file's name. A document that is listed and then refused when it is opened fails the whole read and creates no destination, in that grant or in another one. The granted folder's 'only if newer' check keeps reading a refused stat as a document that is not there, and has to: the bridge answers both the same way, so refusing there would fail the first download into every folder that has nothing in it yet. The three OS-path sites beside it now refuse an item whose timestamps could not be compared. The queue's staging cleanup - the half a granted folder's private stage goes through - has three cases of its own under `service-queue`: a stage failure and a parent-removal failure each reported with their path and reason, a cleanup retry that must not delete a different file which appeared at the former staging pathname, a missing path told from an inaccessible one, and a shared batch whose sibling survives one stage's cleanup. They ran green at `0f42bca` in the Debian job's offline test step (run 46879969670, step 10), the Android job's workspace step on its Linux host (run 46879969702, step 10) and the Windows workspace run (46879969994); what they prove is the queue's cleanup on a Linux host, not a provider's.",
+      "notes": "Copies stage or stream through LocalFs with existing conflict policies and explicit granted-destination publication-risk consent; provider publication is not atomic and can overwrite concurrent changes or leave partial documents. All transfer moves involving a granted source or destination now refuse at API and worker boundaries, regardless of consent. No provider implements atomic immutable-version conditional deletion. Explicit manual delete and same-pane rename are unchanged. Historical emulator move successes used copy-then-delete and do not validate the restricted routes.",
       "source": [
         "crates/linscp-engine/src/transfer.rs",
         "crates/linscp-service/src/lib.rs",
@@ -5224,11 +5224,11 @@
         "service": [
           "saf_session_upload_stages_through_temp_files",
           "saf_session_download_stages_through_temp_files",
-          "saf_webdav_move_to_granted_folder_deletes_remote_source"
+          "saf_remote_moves_to_granted_folder_refuse_without_deleting_source"
         ],
         "gui": [
           "a granted folder is offered transfers",
-          "a granted folder is offered moves"
+          "a granted folder refuses unsafe moves without an approval prompt"
         ],
         "android-emulator": [
           "verifyAndroidGrantedSafTransfers",
@@ -5265,7 +5265,7 @@
           "service-queue"
         ]
       },
-      "gap": "Single-file transfers, move, nested tree upload/download, tree merges in both directions and over-cap upload, download and move refusals are exercised on an Android emulator with the external-storage DocumentsProvider and a WebDAV fixture. The truncated-on-open publication and the listed-then-refused document are covered by a host fixture modelling a provider that is not shared storage, which confirms the ordering and its limits but no provider's own behavior. Concurrent writers on a device, large-document memory pressure, other providers and physical devices remain unverified.",
+      "gap": "New move refusal/retention Rust regressions and updated Android emulator scenarios await execution on this branch. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
       "acceptance": [
         "Extend the existing emulator transfer and cap-refusal coverage to other document providers, large-document memory pressure, concurrent writers and physical devices; keep granted-folder resume refused until safely supported, and keep publication documented as not atomic because a provider truncates a document when it opens it for writing."
       ]
@@ -6056,7 +6056,7 @@
         ]
       }
     },
-        {
+    {
       "id": "backup.full-export-import",
       "area": "Sessions/configuration",
       "status": "partial",

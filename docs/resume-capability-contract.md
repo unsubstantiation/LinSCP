@@ -220,3 +220,45 @@ schedule blocking vault/storage work away from the UI executor. Durable queue
 indexing, cancellation/server/native acceptance and explicit reconciliation UI
 are still required before capability enablement. Queue clear does not retire
 capture records automatically.
+
+### Post-PR #192: enforced live session scope
+
+The acfb38c audit found the caller-only session-scope obligation still unenforced.
+RemoteSession::captured_upload_scope now defaults to None; S3 returns the existing
+endpoint/account checkpoint scope derived from its own live configuration.
+UploadOperation checks exact scope equality as well as S3 scheme and operation
+target identity before any publication-state write or reconciliation request.
+This supersedes earlier statements that RemoteSession cannot expose a scope for
+comparison. Test doubles must opt in explicitly; merely reporting scheme S3 no
+longer permits capture adoption. Other protocols remain default-refusing.
+
+Scope includes TLS mode, case-normalized host, port, resolved region, path style
+and access-key identifier, not secret keys or tokens. It does not replace TLS
+trust, server authorization, independent durable target/nonce indexing or review
+of how account/temporary-credential changes affect recovery policy. Production
+reconnection and public resume/recovery routes remain unimplemented.
+
+### Indexed recovery workflow after acfb38c
+
+upload_recovery::create persists canonical target/nonce metadata before its
+capture, under a separate stable index lease; it never recreates an existing
+identity. list is bounded/authenticated/no-follow and reports errors for corrupt
+or legacy unindexed captures instead of returning an empty success. Recovery
+checks the live S3 session scope before adopting a record. The caller still
+provides an already trusted/private/durable root. No password or session token
+belongs in target metadata; nonce/operation digests are not authorization tokens.
+
+Explicit /api/uploads/recovery/{list,reconcile,retire} POST endpoints require an
+unlocked vault and matching connected S3 session. Actions require confirm=true.
+The shared queue panel can list records, compare Unknown destinations without
+publication, and explicitly retire confirmed/verified captures. Empty captures
+remain manual; no action retries publication or deletes a remote/source path.
+Blocking workers retain an owned configuration-activity guard across request
+abandonment; reconciliation is bounded to 60 seconds. Retirement authenticates
+its tombstone and verifies capture absence before freeing the target index.
+
+These paragraphs supersede the earlier statement that no recovery controls or
+index exist. They do not enable public capture creation/GUI upload resume. The
+existing verified tab reconnect supplies a live session; no credentials are
+stored or automatic session dial performed. Orphan/missing-index/partial-retirement
+cases stay visible for inspection; no automatic repair or identity invention.

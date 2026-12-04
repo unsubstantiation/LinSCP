@@ -331,6 +331,12 @@ impl RateLimiter {
 #[async_trait]
 pub trait RemoteSession: Send + Sync {
     fn scheme(&self) -> ProtocolScheme;
+    /// Opaque endpoint/account scope for adopting a captured upload operation.
+    /// Implement only from this live session's trusted configuration, never from
+    /// the operation record or a UI-supplied digest. Not an authorization token;
+    /// default refusal prevents a scheme match from authorizing adoption.
+    fn captured_upload_scope(&self) -> Option<String> { None }
+
     async fn pwd(&self) -> Result<String, ProtoError>;
     async fn stat(&self, remote_path: &str) -> Result<Option<FileEntry>, ProtoError>;
     async fn list_dir(&self, remote_path: &str) -> Result<Vec<FileEntry>, ProtoError>;

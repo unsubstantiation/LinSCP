@@ -3096,6 +3096,164 @@ function options(id) {
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
 
+  // Interactive conflicts are retained by the service as operation-scoped
+  // pending decisions, so the page must not answer them with a synchronous
+  // prompt: it lists them in the queue panel and posts the decision for that
+  // one operation.
+  {
+    const pendingTransfer = responses['/api/transfers'];
+    responses['/api/transfers'] = Object.assign({}, savedTransfers, {
+      pending_conflicts: [{
+        operation_id: 'conflict-0123456789abcdef0123456789abcdef',
+        tab_id: 1, direction: 'upload', conflicts: ['dup.txt'], can_rename: false
+      }]
+    });
+    await window.refreshQueue();
+    const pendingPanel = doc.getElementById('pendingConflictList');
+    const pendingButtons = Array.from(pendingPanel.querySelectorAll('button')).map(button => button.textContent);
+    check('a pending conflict is listed with its names and decision buttons',
+      pendingPanel.textContent.includes('dup.txt') &&
+      pendingButtons.includes('Overwrite') && pendingButtons.includes('Skip') &&
+      pendingButtons.includes('Cancel') && !pendingButtons.includes('Rename'),
+      pendingPanel.textContent);
+    const decisionPosts = [];
+    const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const envelope = args && args.envelope;
+      if (envelope && envelope.path === '/api/transfer/conflict-decision') {
+        decisionPosts.push(envelope.body);
+        responses['/api/transfers'] = savedTransfers;
+        return { status: 200, payload: { success: true, queued: 1 } };
+      }
+      return originalInvoke(cmd, args);
+    };
+    const overwriteButton = Array.from(pendingPanel.querySelectorAll('button'))
+      .find(button => button.textContent === 'Overwrite');
+    overwriteButton.click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    check('choosing Overwrite posts one operation-scoped decision and clears the entry',
+      decisionPosts.length === 1 &&
+      decisionPosts[0].operation_id === 'conflict-0123456789abcdef0123456789abcdef' &&
+      decisionPosts[0].decision === 'overwrite' &&
+      doc.getElementById('pendingConflictList').children.length === 0,
+      JSON.stringify(decisionPosts));
+    window.__TAURI_INTERNALS__.invoke = originalInvoke;
+    responses['/api/transfers'] = pendingTransfer;
+    await window.refreshQueue();
+
+    // The queue tab caption is visible while another dock tab is selected, so
+    // it counts the decisions waiting for an answer.
+    responses['/api/transfers'] = Object.assign({}, savedTransfers, {
+      pending_conflicts: [
+        { operation_id: 'conflict-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', tab_id: 1, direction: 'upload', conflicts: ['a.txt'], can_rename: true },
+        { operation_id: 'conflict-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', tab_id: 1, direction: 'upload', conflicts: ['b.txt'], can_rename: true }
+      ]
+    });
+    await window.refreshQueue();
+    check('the queue tab counts pending overwrite decisions',
+      /to decide/.test(text('tabQueueBtn')) && text('tabQueueBtn').includes('2') &&
+      doc.getElementById('pendingConflictList').children.length === 2,
+      text('tabQueueBtn'));
+    // "Cancel all" abandons retained decisions as well as queued work; a
+    // decision left behind would keep offering an overwrite nobody wants.
+    const cancelPosts = [];
+    const originalCancelInvoke = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const envelope = args && args.envelope;
+      if (envelope && envelope.path === '/api/transfer/conflict-decision') {
+        cancelPosts.push(envelope.body);
+        return { status: 200, payload: { success: true, cancelled: true } };
+      }
+      return originalCancelInvoke(cmd, args);
+    };
+    responses['/api/transfers'] = savedTransfers;
+    await window.cancelAllTasks();
+    check('Cancel all abandons every pending conflict decision',
+      cancelPosts.length === 2 &&
+      cancelPosts.every(body => body.decision === 'cancel') &&
+      cancelPosts.map(body => body.operation_id).sort().join() ===
+        'conflict-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,conflict-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      JSON.stringify(cancelPosts));
+    window.__TAURI_INTERNALS__.invoke = originalCancelInvoke;
+    responses['/api/transfers'] = pendingTransfer;
+    await window.refreshQueue();
+    check('the queue tab drops the pending count once decisions are gone',
+      text('tabQueueBtn') === 'Transfer Queue (2)', text('tabQueueBtn'));
+  }
+
+  // A transfer the service answers with a retained decision never triggers the
+  // synchronous overwrite prompt or a retry that decides on the user's behalf.
+  {
+    const uploadBodies = [];
+    const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+    const confirmsBefore = confirmMessages.length;
+    const prevConfirmResult = confirmResult;
+    confirmResult = true;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const envelope = args && args.envelope;
+      if (envelope && envelope.path === '/api/transfer/upload') {
+        uploadBodies.push(envelope.body);
+        return { status: 202, payload: { success: true,
+          pending_conflict_operation: 'conflict-feedfacefeedfacefeedfacefeedface',
+          conflicts: ['a.txt'], conflict_versions: { 'a.txt': '"v1"' } } };
+      }
+      return originalInvoke(cmd, args);
+    };
+    await window.transfer('upload', ['a.txt']);
+    check('a retained conflict decision is not prompted for or retried automatically',
+      uploadBodies.length === 1 && !uploadBodies[0].overwrite &&
+      confirmMessages.length === confirmsBefore &&
+      text('toast').includes('Waiting for overwrite decision'),
+      JSON.stringify(uploadBodies));
+    confirmResult = prevConfirmResult;
+    window.__TAURI_INTERNALS__.invoke = originalInvoke;
+  }
+
+  {
+    const pageState = window.eval('state');
+    const savedTabs = pageState.tabs;
+    const savedActive = pageState.activeTab;
+    const savedConfirm = confirmResult;
+    pageState.tabs = [{ id: 77, connected: true, is_local: false }];
+    pageState.activeTab = 77;
+    const identity = 'a'.repeat(64);
+    responses['/api/uploads/recovery/list'] = { records: [
+      { identity, destination: '<img src=x onerror=alert(1)>', state: 'unknown', can_reconcile: true, can_retire: true },
+      { identity: 'b'.repeat(64), destination: '/verified', state: 'destination_verified', can_retire: true },
+      { identity: 'c'.repeat(64), destination: '/unavailable', state: '__proto__', can_reconcile: true },
+      { identity: '<svg>', destination: 'invalid', state: 'unknown', can_reconcile: true }
+    ] };
+    responses['/api/uploads/recovery/reconcile'] = { success: true };
+    responses['/api/uploads/recovery/retire'] = { success: true };
+    const before = calls.length;
+    await window.inspectRetainedUploads();
+    const panel = doc.getElementById('uploadRecoveryList');
+    check('retained uploads display inert destinations and only state-appropriate actions',
+      panel.children.length === 3 && !panel.querySelector('img,svg') &&
+      panel.textContent.includes('<img src=x onerror=alert(1)>') &&
+      panel.children[0].querySelectorAll('button').length === 1 &&
+      panel.children[1].textContent.includes('publication ownership is not established') &&
+      !panel.children[2].querySelector('button'));
+    check('listing retained uploads never publishes, reconciles or retires automatically',
+      calls.slice(before).filter(call => /uploads\/recovery\/(reconcile|retire)/.test(call.path)).length === 0);
+    const button = panel.children[0].querySelector('button');
+    confirmResult = false;
+    await button.onclick();
+    check('declining reconciliation sends no action',
+      calls.slice(before).filter(call => call.path === '/api/uploads/recovery/reconcile').length === 0);
+    confirmResult = true;
+    await button.onclick();
+    const action = calls.slice(before).find(call => call.path === '/api/uploads/recovery/reconcile');
+    const body = action && JSON.parse(action.options.body);
+    check('confirmed reconciliation sends exact record identity and originating tab',
+      body && body.identity === identity && body.tab === 77 && body.confirm === true);
+    pageState.tabs = savedTabs;
+    pageState.activeTab = savedActive;
+    confirmResult = savedConfirm;
+    for (const action of ['list', 'reconcile', 'retire']) delete responses['/api/uploads/recovery/' + action];
+    panel.textContent = '';
+  }
+
   // A remote listing is untrusted server output: the name, symlink target, date
   // and permission strings all come from the peer, so none of them may become
   // markup or an event handler in the pane.
@@ -3342,9 +3500,9 @@ function options(id) {
   const confirmsBefore = confirmMessages.length;
   const movesBefore = posted('/api/transfer/move');
   await window.moveToOtherPane();
-  check('a granted folder is offered moves',
-    confirmMessages.length === confirmsBefore + 1 &&
-      posted('/api/transfer/move') === movesBefore + 1,
+  check('a granted folder refuses unsafe moves without an approval prompt',
+    confirmMessages.length === confirmsBefore &&
+      posted('/api/transfer/move') === movesBefore && lastLogLine().includes('copy the item'),
     lastLogLine());
 
   const chmodsBefore = posted('/api/local/chmod');
@@ -3392,9 +3550,9 @@ function options(id) {
   const localConfirmsBefore = confirmMessages.length;
   const localMovesBefore = posted('/api/transfer/move');
   await window.moveToOtherPane();
-  check('a local tab offers moves out of a granted folder',
-    confirmMessages.length === localConfirmsBefore + 1 &&
-      posted('/api/transfer/move') === localMovesBefore + 1,
+  check('a local tab refuses unsafe moves out of a granted folder',
+    confirmMessages.length === localConfirmsBefore &&
+      posted('/api/transfer/move') === localMovesBefore && lastLogLine().includes('copy the item'),
     lastLogLine());
   responses['/api/status'] = savedStatusForLocalTab;
   await window.refreshStatus();

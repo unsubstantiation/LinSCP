@@ -25,7 +25,7 @@ move refusals.
 | Remote directory via local/remote transfer route | Refused |
 | S3-source staged move | Unsupported; copy support does not authorize deletion |
 | Granted-folder source to remote | Refused: bridge has no conditional source deletion |
-| Native-path drop into a grant / other SAF move combinations | Do not infer support from native paths; retain route-specific guards pending provider contract |
+| Native-path drop into a grant / other SAF move combinations | All transfer moves with a granted source or destination refuse at API and worker boundaries; copies retain existing risk consent |
 | Move with overwrite or file mask | Refused; no implicit merge or filter-then-recursive-delete |
 
 ## Required state and outcome model for extensions
@@ -100,3 +100,19 @@ cause deletion of unselected or unverified siblings.
 Do not implement a generic copy-then-delete fallback to satisfy the UI's move
 request. Unsupported safe deletion is a capability boundary, not a retryable
 network error.
+
+## Chunk 5 implementation status
+
+All transfer moves involving granted folders now refuse, including local-pane
+native/grant and grant/grant moves and remote downloads into grants. API refusal
+precedes publication consent and source lookup; workers independently refuse
+bypassed jobs before transfer or deletion. The GUI explains the copy/verify/manual
+delete alternative, and emulator scenarios now assert refusal and retention.
+Copies and explicit manual operations are unchanged. The versioned provider trait
+still defaults to Unsupported: Android DocumentsContract.deleteDocument cannot
+atomically compare an immutable version and delete. No provider capability is
+enabled, and no stat/hash-then-delete substitute is accepted.
+
+New Rust retention regressions are authored but not executed locally (no Rust
+toolchain); changed emulator scenarios also require a new device run. Historical
+successful copy-then-delete scenarios are not evidence for the restricted routes.
