@@ -3052,8 +3052,32 @@ function options(id) {
     cleanupRows[0].textContent.includes('Completed') && cleanupRows[0].textContent.includes('cleanup <img src=x> failed') &&
     !cleanupRows[0].querySelector('img') && !cleanupRows[0].textContent.includes('Retry'));
   check('partially cleaned cancellation cannot retry, but failed transfer can',
-    !cleanupRows[1].textContent.includes('Retry') && cleanupRows[1].textContent.includes('cancelled') &&
+    !cleanupRows[1].querySelector('button') && cleanupRows[1].textContent.includes('cancelled') &&
     cleanupRows[2].textContent.includes('network failure') && cleanupRows[2].textContent.includes('Retry'));
+  responses['/api/transfers'] = { paused: false, transfers: [
+    { id: 31, status: 'Failed', type: 'Upload', retryable: false, retry_blocked_reason: 'cleanup_started', error: 'original failure', cleanup_error: 'original cleanup failure' },
+    { id: 32, status: 'Cancelled', type: 'Upload', retryable: false, retry_blocked_reason: 'staging_unavailable' },
+    { id: 33, status: 'Failed', type: 'Download', retryable: false, retry_blocked_reason: '<img src=x onerror=alert(1)>' },
+    { id: 34, status: 'Failed', type: 'Download', retryable: false },
+    { id: 35, status: 'Failed', type: 'Upload', retryable: true, retry_blocked_reason: 'cleanup_started' },
+    { id: 36, status: 'Failed', type: 'Download' },
+    { id: 37, status: 'Running', type: 'Upload', retryable: false, retry_blocked_reason: 'task_not_failed_or_cancelled' }
+  ] };
+  await window.refreshQueue();
+  const blockedRows = doc.querySelectorAll('#queueList tr');
+  check('blocked retries explain cleanup and unavailable staging without replacing errors',
+    blockedRows[0].querySelector('.queue-retry-blocked').textContent.includes('staging cleanup has started') &&
+    blockedRows[0].textContent.includes('original failure') && blockedRows[0].textContent.includes('original cleanup failure') &&
+    blockedRows[1].querySelector('.queue-retry-blocked').textContent.includes('staged upload data is unavailable') &&
+    !blockedRows[0].querySelector('button') && !blockedRows[1].querySelector('button'));
+  check('unknown or missing blocker codes get inert generic help',
+    blockedRows[2].querySelector('.queue-retry-blocked').textContent === 'Retry is unavailable for this task.' &&
+    blockedRows[3].querySelector('.queue-retry-blocked').textContent === 'Retry is unavailable for this task.' &&
+    !blockedRows[2].querySelector('img') && !blockedRows[2].textContent.includes('onerror'));
+  check('eligible and legacy retries remain available and active lifecycle blockers stay quiet',
+    blockedRows[4].textContent.includes('Retry') && !blockedRows[4].querySelector('.queue-retry-blocked') &&
+    blockedRows[5].textContent.includes('Retry') && !blockedRows[5].querySelector('.queue-retry-blocked') &&
+    !blockedRows[6].querySelector('.queue-retry-blocked'));
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
 

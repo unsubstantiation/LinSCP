@@ -1,5 +1,10 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #189:** [Audit and chunks for `ac42a98`](incomplete-feature-audit-ac42a98.md)
+accounts for landed recovery coverage and the diagnosed GTK selector correction.
+Chunk one implements localized queue retry explanations. Older updates below
+retain historical baseline context and are not the current schedule.
+
 **Current baseline after PR #188:** [Audit and development chunks for `7c3d800`](incomplete-feature-audit-7c3d800.md)
 accounts for merged retry eligibility and earlier recovery/chooser/APK work.
 Chunk one adds stable retry-blocker diagnostics; older baseline updates below
