@@ -46,12 +46,17 @@ The `ac42a98` audit schedules seven chunks. Mapping, at `3300b352`:
 | 5 `R7` S3 tokens | 6 | Open decision; the refusal is deliberate (`lib.rs:6649` save, `:12783` export). |
 | 6 `R4` SAF moves | 4b | Refused by design on this branch; expansion waits on `safe-move-contract.md`. |
 | 7 `R3` resume | 4a | Open capability; waits on `resume-capability-contract.md`. |
-| 8 recursive remote delete | 4a (related) | Not re-verified in this pass. |
+| 8 recursive remote delete | 4a (related) | Narrowed: per-item failures are already reported and tested; only resumption of a huge tree is missing. |
 | 9 server monitor parsing | 7 external acceptance | Evidence only: fixtures, no real host. |
-| 10 multi-select local transfer | 5 (residual) | Not re-verified in this pass; chunk 6's `Ask` decision flow landed in #193. |
+| 10 multi-select local transfer | 5 (residual) | **Present**: both panes carry a selection set and `transfer()` sends all selected names in one request with one overwrite decision, so the row was stale. |
 | 11 Windows symlink/encoding | 7 | Evidence only, and narrower than first stated: the Windows workflow now runs and passes (job `144426177110` at `ac42a989`), so what remains is symlink-privileged coverage, not "no Windows run". |
 | 12 `Cargo.lock` | 3 | Still true: `ls Cargo.lock` fails; no lock in the tree. |
 | 13 upload-recovery routes | 2 | Evidence only; `docs/runtime-acceptance-ac42a98.md` records the ac42a98 runs, not this branch's. |
+
+Rows 1, 2, 8, 10 and 11 were re-derived against the tree while working through
+this list; 3, 5 and 7 were also re-read and their claims hold (with 3 and 5
+changed by this branch). Rows 4, 6, 9, 12 and 13 were checked at the same time
+and are accurate as written.
 
 ## What that leaves
 
