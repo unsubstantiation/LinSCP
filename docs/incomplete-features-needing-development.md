@@ -1,5 +1,15 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #194 (master `9ad7bfc`):**
+[Audit of what is still incomplete at `9ad7bfc`](incomplete-feature-audit-9ad7bfc.md)
+sorts the ledger's 47 gaps into ten development items, four blocking decisions,
+evidence only this product's own runners could produce, and seven deliberate
+exclusions. Its finding is that nothing tracked is missing-but-wanted: the work
+that remains is concentrated in resumable recursive delete, upload resume and
+provider-safe moves, and the highest-value change is the missing `pull_request`
+compile gate rather than any feature. Every baseline below this line is
+historical.
+
 **Current baseline after PR #192:** [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md).
 Starts with enforced captured-upload session binding, then recovery workflows,
 runtime acceptance, lock adoption and unfinished capability work. Earlier
