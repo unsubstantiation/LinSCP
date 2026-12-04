@@ -63,6 +63,21 @@ workflow can be started for this branch; the workflows trigger on pushes to
 Local Cargo/rustc are absent. Older baseline results are historical, not execution
 of this branch. Existing GUI/Python checks are bounded source/mock evidence.
 
+**The merge proved that limit.** Runs `47331718528` (Debian), `47331718171`
+(portability), `47331718186` (Windows) and `47331718349` (Android) executed the
+merge commit `3300b352` and failed; only the X2Go run passed. The Debian
+annotations name six errors in the service library (a lost `#[derive(Clone)]`
+that made `self.clone()` clone the reference, an unqualified `ProtocolScheme`, a
+move out of `PendingConflictJob` while its names were borrowed) and 119 in its
+test target, 190 uses of `insert_remote_tab` and 263 of `MockSession` among
+them. Those 539 lines of test support - the mocks, their imports and
+`insert_remote_tab` - had been deleted by chunk five's test rewrite, which
+replaced the old safety test and everything up to the next test with one new
+case. The repair commit restores that block without the obsolete test, moves the
+derive back, qualifies the type, owns the conflicted names and initialises
+`QueueState.expected_destinations`. It is again uncompiled here: the annotations
+describe one compiler run, not a fixed build, and only a new run can confirm it.
+
 ## Chunk one implementation
 
 Starting from the concrete missing check in UploadOperation::check_target, not

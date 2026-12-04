@@ -760,6 +760,7 @@ impl QueueManager {
                 worker_started: false,
                 worker_active: false,
                 tasks: Vec::new(),
+                expected_destinations: std::collections::HashMap::new(),
             })),
             notify: Arc::new(Notify::new()),
             event_tx,

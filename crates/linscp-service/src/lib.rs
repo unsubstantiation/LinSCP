@@ -210,7 +210,6 @@ pub const MAX_DROP_STAGING_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_DROP_STAGING_FILES: usize = 4_096;
 pub const MAX_DROP_STAGING_DEPTH: usize = 64;
 
-#[derive(Clone)]
 /// One prepared transfer job held back because its destination already
 /// exists. The job is not queued until the user decides; the decision is
 /// scoped to this operation only and never leaks into another transfer.
@@ -246,6 +245,7 @@ fn new_pending_operation_id() -> String {
     format!("conflict-{}", random.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
 }
 
+#[derive(Clone)]
 pub struct CommanderService {
     local_fs: Arc<dyn LocalFs>,
     secret_vault: Arc<dyn linscp_platform::ServiceSecretVault>,
@@ -1933,7 +1933,7 @@ impl CommanderService {
             _ => return api_error(400, "Not connected"),
         };
         let scope = match session.captured_upload_scope() {
-            Some(scope) if session.scheme() == ProtocolScheme::S3 => scope,
+            Some(scope) if session.scheme() == linscp_types::ProtocolScheme::S3 => scope,
             _ => return api_error(400, "Upload recovery requires a connected S3 session with a verified scope."),
         };
         if action != "list" && body.get("confirm").and_then(Value::as_bool) != Some(true) {
@@ -7672,7 +7672,7 @@ impl CommanderService {
             }
         }
         if changed {
-            let conflicts: Vec<&str> = op.jobs.iter().filter(|job| job.conflict).map(|job| job.name.as_str()).collect();
+            let conflicts: Vec<String> = op.jobs.iter().filter(|job| job.conflict).map(|job| job.name.clone()).collect();
             let mut versions = serde_json::Map::new();
             for pending in op.jobs.iter().filter(|job| job.conflict) {
                 if let Some(etag) = &pending.etag { versions.insert(pending.name.clone(), json!(etag)); }
@@ -23572,6 +23572,476 @@ mod tests {
         assert!(!plain.join("source.txt").exists());
         assert!(bridge.bytes_of("native.txt").is_none());
         assert!(bridge.bytes_of_uri(&format!("{SAF_OTHER_TREE}/document/source.txt")).is_none());
+    }
+
+    use async_trait::async_trait;
+    use linscp_proto::{ProgressCallback, ProtoError, RemoteSession, TransferRequest};
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+    /// One in-memory remote file or directory for the session-transfer tests.
+    struct MockRemoteDoc {
+        bytes: Vec<u8>,
+        is_dir: bool,
+        mtime: i64,
+    }
+
+    /// In-memory `RemoteSession` for the session-transfer tests: paths are
+    /// absolute `/`-joined names, uploads record the offered mtime so the
+    /// tests see the staged stamps, and unneeded operations fail like a
+    /// server that refuses them.
+    struct MockSession {
+        docs: Mutex<HashMap<String, MockRemoteDoc>>,
+        /// Whether the connection this session runs on is gone, which is what
+        /// a host that was told to shut down leaves behind.
+        lost: Mutex<bool>,
+        scheme_override: Mutex<Option<ProtocolScheme>>,
+        editor_etag_override: Mutex<Option<String>>,
+        editor_change_on_read: Mutex<Option<String>>,
+        editor_etag_missing: Mutex<bool>,
+        editor_conditions_unsupported: Mutex<bool>,
+        copy_unsupported: Mutex<bool>,
+        create_competitor_on_exclusive: Mutex<bool>,
+        mutate_local_after_upload: Mutex<Option<PathBuf>>,
+        obstruct_staging_after_upload: Mutex<Option<(PathBuf, PathBuf)>>,
+        fail_remove: Mutex<Option<String>>,
+        /// One path whose `stat` fails, which is how a case asks for a check that
+        /// could not be made rather than an absent file.
+        fail_stat: Mutex<Option<String>>,
+        listing_injection: Mutex<Option<(String, String)>>,
+        reported_sizes: Mutex<HashMap<String, u64>>,
+        perms: Mutex<HashMap<String, String>>,
+        modes: Mutex<HashMap<String, u32>>,
+        symlinks: Mutex<Vec<(String, String)>>,
+        locks: Mutex<HashMap<String, String>>,
+        props: Mutex<HashMap<(String, String), String>>,
+        s3_versions: Mutex<HashMap<(String, String), Vec<u8>>>,
+    }
+
+    impl MockSession {
+        /// The strong ETag every mock document answers to.
+        const ETAG: &'static str = "\"mock-etag\"";
+
+        fn new() -> Self {
+            let session = MockSession {
+                docs: Mutex::new(HashMap::new()),
+                lost: Mutex::new(false),
+                scheme_override: Mutex::new(None),
+                editor_etag_override: Mutex::new(None),
+                editor_change_on_read: Mutex::new(None),
+                editor_etag_missing: Mutex::new(false),
+                editor_conditions_unsupported: Mutex::new(false),
+                copy_unsupported: Mutex::new(false),
+                create_competitor_on_exclusive: Mutex::new(false),
+                mutate_local_after_upload: Mutex::new(None),
+                obstruct_staging_after_upload: Mutex::new(None),
+                fail_remove: Mutex::new(None),
+                fail_stat: Mutex::new(None),
+                listing_injection: Mutex::new(None),
+                reported_sizes: Mutex::new(HashMap::new()),
+                perms: Mutex::new(HashMap::new()),
+                modes: Mutex::new(HashMap::new()),
+                symlinks: Mutex::new(Vec::new()),
+                locks: Mutex::new(HashMap::new()),
+                props: Mutex::new(HashMap::new()),
+                s3_versions: Mutex::new(HashMap::new()),
+            };
+            session.add_dir("/");
+            session
+        }
+
+        fn set_scheme(&self, scheme: ProtocolScheme) {
+            *self.scheme_override.lock().expect("m") = Some(scheme);
+        }
+
+        fn set_copy_unsupported(&self, unsupported: bool) {
+            *self.copy_unsupported.lock().expect("m") = unsupported;
+        }
+
+        fn set_permissions_str(&self, path: &str, perms: &str) {
+            self.perms.lock().expect("m").insert(path.to_string(), perms.to_string());
+        }
+
+        fn mode_of(&self, path: &str) -> Option<u32> {
+            self.modes.lock().expect("m").get(path).copied()
+        }
+
+        fn symlinks_created(&self) -> Vec<(String, String)> {
+            self.symlinks.lock().expect("m").clone()
+        }
+
+        /// Ends the connection the way a host that shut down does: the session
+        /// object is still there, and nothing will answer over it again.
+        fn end_connection(&self) {
+            *self.lost.lock().expect("m") = true;
+        }
+
+        fn add_file(&self, path: &str, content: &[u8]) {
+            self.docs.lock().expect("m").insert(path.to_string(), MockRemoteDoc { bytes: content.to_vec(), is_dir: false, mtime: 0 });
+        }
+
+        fn add_dir(&self, path: &str) {
+            self.docs.lock().expect("m").insert(path.to_string(), MockRemoteDoc { bytes: Vec::new(), is_dir: true, mtime: 0 });
+        }
+
+        fn bytes_of(&self, path: &str) -> Option<Vec<u8>> {
+            self.docs.lock().expect("m").get(path).filter(|doc| !doc.is_dir).map(|doc| doc.bytes.clone())
+        }
+
+        fn mtime_of(&self, path: &str) -> Option<i64> {
+            self.docs.lock().expect("m").get(path).map(|doc| doc.mtime)
+        }
+
+        fn leaf_of(path: &str) -> &str {
+            path.rsplit('/').next().unwrap_or(path)
+        }
+
+        fn parent_of(path: &str) -> &str {
+            match path.rsplit_once('/') {
+                Some(("", _)) | None => "/",
+                Some((parent, _)) => parent,
+            }
+        }
+
+        fn entry_for(path: &str, doc: &MockRemoteDoc) -> FileEntry {
+            FileEntry { name: Self::leaf_of(path).to_string(), size: doc.bytes.len() as u64, is_dir: doc.is_dir, is_symlink: false, broken_link: false, date: String::new(), mtime: doc.mtime, permissions: String::new(), owner: None, group: None }
+        }
+
+        fn missing(path: &str) -> ProtoError {
+            ProtoError::Transport(format!("No such file or directory: '{path}'."))
+        }
+
+        async fn serve(&self, path: &str, offset: u64, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            let bytes = self.bytes_of(path).ok_or_else(|| Self::missing(path))?;
+            let from = offset.min(bytes.len() as u64) as usize;
+            sink.write_all(&bytes[from..]).await.map_err(|e| ProtoError::Transport(e.to_string()))?;
+            let sent = (bytes.len() - from) as u64;
+            if let Some(report) = progress { report(sent, bytes.len() as u64); }
+            Ok(sent)
+        }
+
+        async fn store(&self, path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            let mut bytes = Vec::new();
+            source.read_to_end(&mut bytes).await.map_err(|e| ProtoError::Transport(e.to_string()))?;
+            let sent = bytes.len() as u64;
+            let mtime = if opts.preserve_time { opts.mtime.unwrap_or(0) } else { 0 };
+            if let Some(mode) = opts.permissions {
+                self.modes.lock().expect("m").insert(path.to_string(), mode);
+            }
+            self.docs.lock().expect("m").insert(path.to_string(), MockRemoteDoc { bytes, is_dir: false, mtime });
+            if let Some(local) = self.mutate_local_after_upload.lock().expect("m").take() {
+                std::fs::write(local, b"changed while uploading").expect("mutate local fixture");
+            }
+            if let Some((batch, saved)) = self.obstruct_staging_after_upload.lock().unwrap().take() {
+                std::fs::rename(&batch, saved).unwrap();
+                std::fs::write(batch, b"not a directory").unwrap();
+            }
+            if let Some(report) = progress { report(sent, sent); }
+            Ok(sent)
+        }
+    }
+
+    #[async_trait]
+    impl RemoteSession for MockSession {
+        fn scheme(&self) -> ProtocolScheme {
+            self.scheme_override.lock().expect("m").unwrap_or(ProtocolScheme::Dav)
+        }
+
+        fn connection_lost(&self) -> bool { *self.lost.lock().expect("m") }
+
+        async fn pwd(&self) -> Result<String, ProtoError> { Ok("/".to_string()) }
+
+        async fn stat(&self, remote_path: &str) -> Result<Option<FileEntry>, ProtoError> {
+            if self.fail_stat.lock().expect("m").as_deref() == Some(remote_path) {
+                return Err(ProtoError::Transport(format!(
+                    "stat '{remote_path}' was obstructed: simulated interruption"
+                )));
+            }
+            let docs = self.docs.lock().expect("m");
+            let perms = self.perms.lock().expect("m");
+            Ok(docs.get(remote_path).map(|doc| {
+                let mut entry = Self::entry_for(remote_path, doc);
+                if let Some(size) = self.reported_sizes.lock().unwrap().get(remote_path) { entry.size = *size; }
+                if let Some(p) = perms.get(remote_path) {
+                    entry.permissions = p.clone();
+                }
+                entry
+            }))
+        }
+
+        async fn list_dir(&self, remote_path: &str) -> Result<Vec<FileEntry>, ProtoError> {
+            let docs = self.docs.lock().expect("m");
+            let perms = self.perms.lock().expect("m");
+            let mut paths: Vec<String> = docs.keys()
+                .filter(|path| Self::parent_of(path) == remote_path && path.as_str() != remote_path)
+                .cloned().collect();
+            paths.sort();
+            let mut entries: Vec<FileEntry> = paths
+                .iter()
+                .map(|path| {
+                    let mut entry = Self::entry_for(path, &docs[path]);
+                    if let Some(size) = self.reported_sizes.lock().unwrap().get(path) { entry.size = *size; }
+                    if let Some(p) = perms.get(path) {
+                        entry.permissions = p.clone();
+                    }
+                    entry
+                })
+                .collect();
+            if let Some((dir, name)) = self.listing_injection.lock().expect("m").as_ref() {
+                if dir == remote_path {
+                    let doc = MockRemoteDoc { bytes: Vec::new(), is_dir: false, mtime: 0 };
+                    let mut entry = Self::entry_for(name, &doc);
+                    entry.name = name.clone();
+                    entries.push(entry);
+                }
+            }
+            Ok(entries)
+        }
+
+        async fn mkdir(&self, remote_path: &str) -> Result<(), ProtoError> {
+            let mut docs = self.docs.lock().expect("m");
+            if docs.contains_key(remote_path) {
+                return Err(ProtoError::Transport(format!("Cannot create directory '{remote_path}': it already exists.")));
+            }
+            docs.insert(remote_path.to_string(), MockRemoteDoc { bytes: Vec::new(), is_dir: true, mtime: 0 });
+            Ok(())
+        }
+
+        async fn remove_file(&self, remote_path: &str) -> Result<(), ProtoError> {
+            if self.fail_remove.lock().expect("m").as_deref() == Some(remote_path) {
+                return Err(ProtoError::Transport(format!("Not found while deleting '{remote_path}': simulated interruption")));
+            }
+            let mut docs = self.docs.lock().expect("m");
+            match docs.get(remote_path) {
+                Some(doc) if !doc.is_dir => { docs.remove(remote_path); Ok(()) }
+                _ => Err(Self::missing(remote_path)),
+            }
+        }
+
+        async fn remove_dir(&self, remote_path: &str) -> Result<(), ProtoError> {
+            let prefix = format!("{}/", remote_path.trim_end_matches('/'));
+            let mut docs = self.docs.lock().expect("m");
+            if !docs.contains_key(remote_path) { return Err(Self::missing(remote_path)); }
+            docs.retain(|key, _| key.as_str() != remote_path && !key.as_str().starts_with(prefix.as_str()));
+            Ok(())
+        }
+
+        async fn rename(&self, from: &str, to: &str) -> Result<(), ProtoError> {
+            let mut docs = self.docs.lock().expect("m");
+            let doc = docs.remove(from).ok_or_else(|| Self::missing(from))?;
+            docs.insert(to.to_string(), doc);
+            Ok(())
+        }
+
+        async fn copy_file(&self, from: &str, to: &str) -> Result<(), ProtoError> {
+            if *self.copy_unsupported.lock().expect("m") {
+                return Err(ProtoError::UnsupportedCapability("copy-data", self.scheme()));
+            }
+            let mut docs = self.docs.lock().expect("m");
+            let doc = docs.get(from).ok_or_else(|| Self::missing(from))?;
+            if doc.is_dir { return Err(ProtoError::Transport(format!("Cannot copy directory '{from}' as a file."))); }
+            let bytes = doc.bytes.clone();
+            let mtime = doc.mtime;
+            docs.insert(to.to_string(), MockRemoteDoc { bytes, is_dir: false, mtime });
+            Ok(())
+        }
+
+        async fn symlink(&self, target: &str, link_path: &str) -> Result<(), ProtoError> {
+            match self.scheme() {
+                ProtocolScheme::Sftp | ProtocolScheme::Scp | ProtocolScheme::Ssh => {
+                    self.symlinks
+                        .lock()
+                        .expect("m")
+                        .push((target.to_string(), link_path.to_string()));
+                    Ok(())
+                }
+                other => Err(ProtoError::UnsupportedCapability("symlink", other)),
+            }
+        }
+
+        async fn chmod(&self, remote_path: &str, mode: u32) -> Result<(), ProtoError> {
+            self.modes.lock().expect("m").insert(remote_path.to_string(), mode);
+            Ok(())
+        }
+
+        async fn set_mtime(&self, remote_path: &str, mtime: i64) -> Result<(), ProtoError> {
+            let mut docs = self.docs.lock().expect("m");
+            let doc = docs.get_mut(remote_path).ok_or_else(|| Self::missing(remote_path))?;
+            doc.mtime = mtime;
+            Ok(())
+        }
+
+        async fn checksum(&self, algorithm: &str, remote_path: &str) -> Result<String, ProtoError> {
+            let bytes = self.bytes_of(remote_path).ok_or_else(|| Self::missing(remote_path))?;
+            let alg = linscp_crypto::digests::DigestAlgorithm::parse(algorithm)
+                .unwrap_or(linscp_crypto::digests::DigestAlgorithm::Sha256);
+            Ok(linscp_crypto::digests::compute_digest_hex(alg, &bytes))
+        }
+
+        async fn download(&self, remote_path: &str, opts: TransferRequest, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            self.serve(remote_path, opts.resume_offset, sink, progress).await
+        }
+
+        async fn download_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, sink: &mut (dyn AsyncWrite + Unpin + Send), progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            if *self.editor_conditions_unsupported.lock().unwrap() { return Err(ProtoError::UnsupportedCapability("conditional download", self.scheme())); }
+            if let Some(changed) = self.editor_change_on_read.lock().unwrap().take() {
+                *self.editor_etag_override.lock().unwrap() = Some(changed);
+            }
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            if etag != tag { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional download refused."))); }
+            self.serve(remote_path, opts.resume_offset, sink, progress).await
+        }
+
+        async fn dav_stat_with_etag(&self, remote_path: &str) -> Result<(Option<FileEntry>, Option<String>), ProtoError> {
+            Ok((self.stat(remote_path).await?, Some(Self::ETAG.to_string())))
+        }
+
+        async fn dav_move_if_match(&self, from: &str, to: &str, etag: &str, _is_dir: bool) -> Result<(), ProtoError> {
+            if etag != Self::ETAG {
+                return Err(ProtoError::Transport(format!(
+                    "Remote file '{from}' changed; conditional move refused."
+                )));
+            }
+            self.rename(from, to).await
+        }
+
+        async fn dav_get_etag(&self, remote_path: &str) -> Result<(Option<String>, bool), ProtoError> {
+            if *self.editor_etag_missing.lock().unwrap() { return Ok((None, false)); }
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            Ok((Some(tag), !self.docs.lock().unwrap().contains_key(remote_path)))
+        }
+
+        async fn s3_get_etag(&self, remote_path: &str) -> Result<Option<String>, ProtoError> {
+            if !self.docs.lock().unwrap().contains_key(remote_path) { return Ok(None); }
+            Ok(Some(self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string())))
+        }
+
+        async fn dav_lock(&self, remote_path: &str, _timeout_secs: u32) -> Result<String, ProtoError> {
+            let tok = format!("opaquelocktoken:mock:{}", remote_path.trim_matches('/'));
+            self.locks.lock().expect("m").insert(remote_path.to_string(), tok.clone());
+            Ok(tok)
+        }
+
+        async fn dav_unlock(&self, remote_path: &str, token: Option<&str>) -> Result<(), ProtoError> {
+            let mut locks = self.locks.lock().expect("m");
+            match locks.get(remote_path).cloned() {
+                Some(held) if token.is_none_or(|t| t == held) => {
+                    locks.remove(remote_path);
+                    Ok(())
+                }
+                _ => Err(ProtoError::Transport("No matching WebDAV lock token.".to_string())),
+            }
+        }
+
+        async fn dav_active_lock_token(&self, remote_path: &str) -> Result<Option<String>, ProtoError> {
+            Ok(self.locks.lock().expect("m").get(remote_path).cloned())
+        }
+
+        async fn dav_set_property(
+            &self,
+            remote_path: &str,
+            name: &str,
+            value: &str,
+        ) -> Result<(), ProtoError> {
+            self.props
+                .lock()
+                .expect("m")
+                .insert((remote_path.to_string(), name.to_string()), value.to_string());
+            Ok(())
+        }
+
+        async fn dav_get_property(
+            &self,
+            remote_path: &str,
+            name: &str,
+        ) -> Result<Option<String>, ProtoError> {
+            Ok(self
+                .props
+                .lock()
+                .expect("m")
+                .get(&(remote_path.to_string(), name.to_string()))
+                .cloned())
+        }
+
+        async fn dav_remove_property(
+            &self,
+            remote_path: &str,
+            name: &str,
+        ) -> Result<(), ProtoError> {
+            self.props
+                .lock()
+                .expect("m")
+                .remove(&(remote_path.to_string(), name.to_string()));
+            Ok(())
+        }
+
+        async fn s3_stat_version(&self, remote_path: &str, version_id: &str) -> Result<Option<FileEntry>, ProtoError> {
+            let versions = self.s3_versions.lock().expect("m");
+            Ok(versions.get(&(remote_path.to_string(), version_id.to_string())).map(|bytes| {
+                Self::entry_for(remote_path, &MockRemoteDoc { bytes: bytes.clone(), is_dir: false, mtime: 0 })
+            }))
+        }
+
+        async fn s3_restore_version(
+            &self,
+            remote_path: &str,
+            version_id: &str,
+        ) -> Result<(), ProtoError> {
+            let bytes = self
+                .s3_versions
+                .lock()
+                .expect("m")
+                .get(&(remote_path.to_string(), version_id.to_string()))
+                .cloned()
+                .ok_or_else(|| {
+                    ProtoError::Transport(format!("Missing S3 version '{version_id}' for '{remote_path}'."))
+                })?;
+            self.docs.lock().expect("m").insert(
+                remote_path.to_string(),
+                MockRemoteDoc {
+                    bytes,
+                    is_dir: false,
+                    mtime: 1_777_000_000,
+                },
+            );
+            Ok(())
+        }
+
+        async fn remove_if_match(&self, remote_path: &str, etag: &str) -> Result<(), ProtoError> {
+            if etag != Self::ETAG { return Err(ProtoError::Transport(format!("Remote file '{remote_path}' changed; conditional delete refused."))); }
+            self.remove_file(remote_path).await
+        }
+
+        async fn upload(&self, remote_path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            self.store(remote_path, opts, source, progress).await
+        }
+
+        async fn upload_if_match(&self, remote_path: &str, etag: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            if *self.editor_conditions_unsupported.lock().unwrap() { return Err(ProtoError::UnsupportedCapability("conditional overwrite", self.scheme())); }
+            let tag = self.editor_etag_override.lock().unwrap().clone().unwrap_or_else(|| Self::ETAG.to_string());
+            if etag != tag || !self.docs.lock().unwrap().contains_key(remote_path) {
+                return Err(ProtoError::Transport("Conditional upload refused: target changed or disappeared.".into()));
+            }
+            self.store(remote_path, opts, source, progress).await
+        }
+
+        async fn upload_exclusive(&self, remote_path: &str, opts: TransferRequest, source: &mut (dyn AsyncRead + Unpin + Send), _total_size: Option<u64>, progress: Option<&ProgressCallback>) -> Result<u64, ProtoError> {
+            if std::mem::take(&mut *self.create_competitor_on_exclusive.lock().expect("m")) {
+                self.add_file(remote_path, b"concurrent owner");
+            }
+            if self.docs.lock().expect("m").contains_key(remote_path) {
+                return Err(ProtoError::Transport(format!("Remote file '{remote_path}' already exists.")));
+            }
+            self.store(remote_path, opts, source, progress).await
+        }
+    }
+
+    /// Opens a remote tab against `session` without dialling anywhere: the
+    /// tab row is inserted directly, so session transfers run the real
+    /// preflight and worker against the mock.
+    fn insert_remote_tab(service: &CommanderService, session: Arc<MockSession>, local_dir: &str) -> u64 {
+        let tab = TabRuntime { id: 7, name: "mock".to_string(), site_name: None, is_local: false, connected: true, local_dir: local_dir.to_string(), remote_dir: "/".to_string(), other_local_dir: String::new(), observed_hostkey: String::new(), hostkey_role: "destination".to_string(), hostkey_changed: false, error: String::new(), spec: None, session_json: json!({"protocol": "dav"}), remote: Some(session) };
+        service.state.lock().expect("state mutex").tabs.insert(tab.id, tab);
+        7
     }
 
     #[tokio::test]
