@@ -3078,6 +3078,21 @@ function options(id) {
     blockedRows[4].textContent.includes('Retry') && !blockedRows[4].querySelector('.queue-retry-blocked') &&
     blockedRows[5].textContent.includes('Retry') && !blockedRows[5].querySelector('.queue-retry-blocked') &&
     !blockedRows[6].querySelector('.queue-retry-blocked'));
+  responses['/api/transfers'] = { paused: false, transfers: [
+    { id: 41, status: 'Failed', type: 'Upload', retryable: false, retry_blocked_reason: 'captured_upload_requires_review', upload_publication_state: 'unknown' },
+    { id: 42, status: 'Completed', type: 'Upload', retryable: false, upload_publication_state: 'destination_verified' },
+    { id: 43, status: 'Failed', type: 'Upload', retryable: false, upload_publication_state: '<img src=x onerror=alert(1)>' }
+  ] };
+  await window.refreshQueue();
+  const publicationRows = doc.querySelectorAll('#queueList tr');
+  check('unknown captured publication is explained without a destructive retry action',
+    publicationRows[0].textContent.includes('Upload outcome unknown') &&
+    publicationRows[0].textContent.includes('cannot be retried automatically') &&
+    !publicationRows[0].querySelector('button'));
+  check('matching bytes do not imply publication ownership and unrecognized states are inert',
+    publicationRows[1].textContent.includes('publication ownership is not established') &&
+    !publicationRows[2].querySelector('.queue-publication-state,img') &&
+    !publicationRows[2].textContent.includes('onerror'));
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
 

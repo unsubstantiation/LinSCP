@@ -630,6 +630,8 @@ struct MockS3State {
     /// successful status.
     complete_reports_error: AtomicBool,
     complete_publishes_malformed: AtomicBool,
+    ambiguous_initiation: AtomicBool,
+    duplicate_completion_identity: AtomicBool,
     mutation_requests: AtomicUsize,
     /// The byte ranges the server was asked to copy, so a case can prove a
     /// large copy really went through multipart `UploadPartCopy`.
@@ -654,6 +656,8 @@ impl MockS3State {
             pagination_mode: PaginationMode::Normal,
             complete_reports_error: AtomicBool::new(false),
             complete_publishes_malformed: AtomicBool::new(false),
+            ambiguous_initiation: AtomicBool::new(false),
+            duplicate_completion_identity: AtomicBool::new(false),
             mutation_requests: AtomicUsize::new(0),
             copy_ranges: Vec::new(),
         }
@@ -868,6 +872,9 @@ async fn handle_mock_s3(
         let uid = format!("upload-{}", guard.next_upload);
         guard.next_upload += 1;
         guard.multiparts.insert(uid.clone(), BTreeMap::new());
+        if guard.ambiguous_initiation.swap(false, Ordering::SeqCst) {
+            return (StatusCode::OK, format!("<InitiateMultipartUploadResult><Bucket>{bucket}</Bucket><Key>{key}</Key><UploadId>{uid}</UploadId><UploadId>unowned-id</UploadId></InitiateMultipartUploadResult>")).into_response();
+        }
         let xml = format!(
             "<InitiateMultipartUploadResult><Bucket>{bucket}</Bucket>\
              <Key>{key}</Key><UploadId>{uid}</UploadId></InitiateMultipartUploadResult>"
@@ -974,6 +981,10 @@ async fn handle_mock_s3(
                     is_delete_marker: false,
                     data: combined,
                 });
+            if guard.duplicate_completion_identity.swap(false, Ordering::SeqCst) {
+                return (StatusCode::OK, completion.replace("</CompleteMultipartUploadResult>",
+                    "<Key>another-object</Key></CompleteMultipartUploadResult>")).into_response();
+            }
             if guard.complete_publishes_malformed.swap(false, Ordering::SeqCst) {
                 return (StatusCode::OK, "<unconfirmed/>").into_response();
             }
@@ -1111,6 +1122,39 @@ async fn handle_mock_s3(
         }
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
     }
+}
+
+
+#[tokio::test]
+async fn s3_conditional_multipart_refuses_ambiguous_published_result() {
+    let pki = common::generate_test_tls_pki(2);
+    let state = Arc::new(Mutex::new(MockS3State::new()));
+    state.lock().await.fail_part_2_once.store(false, Ordering::SeqCst);
+    let port = spawn_https_router(Router::new().fallback(handle_mock_s3).layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)).with_state(Arc::clone(&state)), &pki).await;
+    let session = S3Session::connect(S3ConnectConfig {
+        use_https: true, host: "localhost".into(), port,
+        region: Some("us-east-1".into()), access_key_id: "AKIAIOSFODNN7EXAMPLE".into(),
+        secret_access_key: Zeroizing::new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into()),
+        path_style: true,
+        tls: TlsSettings { pinned_public_key: Some(pki.server_spki_pin.clone()),
+            ca_cert_pem: Some(pki.ca_cert_pem.clone()), ..Default::default() },
+        ..Default::default()
+    }, None, 0).await.unwrap();
+    // Exceed conditional PUT's 16 MiB cutoff so completion response authority
+    // is tested, not the independent small-object PUT path.
+    let payload = vec![0x37; 16 * 1024 * 1024 + 1];
+    let target = "/alpha-bucket/releases/conditional-ambiguous.bin";
+    state.lock().await.duplicate_completion_identity.store(true, Ordering::SeqCst);
+    let mut source = std::io::Cursor::new(&payload);
+    let error = session.upload_exclusive(target, TransferRequest::default(), &mut source,
+        Some(payload.len() as u64), None).await.unwrap_err();
+    assert!(error.to_string().contains("not confirmed for the requested object"));
+    assert!(error.to_string().contains("destination may"));
+    assert_eq!(download_bytes(&session, target, TransferRequest::default()).await.unwrap(), payload,
+        "ambiguous completion cleanup must never delete the published pathname");
+    let guard = state.lock().await;
+    assert_eq!(guard.buckets["alpha-bucket"]["releases/conditional-ambiguous.bin"].len(), 1,
+        "unconfirmed completion must not be retried automatically");
 }
 
 #[tokio::test]
@@ -1926,11 +1970,42 @@ async fn s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_f
 
     let payload: Vec<u8> = (0..(20 * 1024)).map(|i| (i % 251) as u8).collect();
 
-    // The first attempt is interrupted after its first part.
+    // First-use regression: lease acquisition must accept absent checkpoint
+    // data, but never treat an existing unsafe entry as an empty checkpoint.
+    assert!(!sidecar_path.exists());
     let store = MultipartResumeStore::with_sidecar_file(sidecar_path.clone());
     let s3 = connect_with(Arc::clone(&store), "AKIAIOSFODNN7EXAMPLE")
         .await
         .expect("connect");
+    let before_mutations = state.lock().await.mutation_requests.load(Ordering::SeqCst);
+    std::fs::create_dir(&sidecar_path).unwrap();
+    assert!(upload_bytes(&s3, "/alpha-bucket/releases/bundle.bin", &payload,
+        TransferRequest::default()).await.is_err());
+    assert!(sidecar_path.is_dir());
+    std::fs::remove_dir(&sidecar_path).unwrap();
+    #[cfg(unix)]
+    {
+        let missing_target = dir.path().join("missing-sidecar-target");
+        std::os::unix::fs::symlink(&missing_target, &sidecar_path).unwrap();
+        assert!(upload_bytes(&s3, "/alpha-bucket/releases/bundle.bin", &payload,
+            TransferRequest::default()).await.is_err());
+        assert!(std::fs::symlink_metadata(&sidecar_path).unwrap().file_type().is_symlink());
+        assert!(!missing_target.exists());
+        std::fs::remove_file(&sidecar_path).unwrap();
+    }
+    assert_eq!(state.lock().await.mutation_requests.load(Ordering::SeqCst), before_mutations,
+        "unsafe sidecar refusals must precede initiate/part/complete/abort requests");
+    assert!(!sidecar_path.exists());
+    // An ambiguous initiation may have created a remote upload, but must not
+    // authorize any part, completion or automatic abort using an unowned ID.
+    state.lock().await.ambiguous_initiation.store(true, Ordering::SeqCst);
+    let error = upload_bytes(&s3, "/alpha-bucket/releases/bundle.bin", &payload,
+        TransferRequest::default()).await.unwrap_err();
+    assert!(error.to_string().contains("no upload ID was adopted"));
+    assert_eq!(state.lock().await.mutation_requests.load(Ordering::SeqCst), before_mutations + 1);
+    assert!(!sidecar_path.exists(), "ambiguous ID must not become a persisted checkpoint");
+    // The same store must now acquire the lease and reach real UploadPart,
+    // proving failed adoption released its guard without a fixture workaround.
     let interrupted = upload_bytes(
         &s3,
         "/alpha-bucket/releases/bundle.bin",

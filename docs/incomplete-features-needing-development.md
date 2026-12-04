@@ -1,5 +1,10 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #191:** [Audit and chunks for `5e574c1`](incomplete-feature-audit-5e574c1.md)
+prioritizes the observed first-upload S3 sidecar regression, then runtime
+acceptance, reviewed locking and incomplete resume/move capabilities. Previous
+schedules below are historical.
+
 **Current baseline after PR #190:** [Audit and chunks for `3ac8283`](incomplete-feature-audit-3ac8283.md)
 accounts for landed retry explanations and actual recovery/native acceptance.
 Chunk one reports individual retry refusals. Older schedules below are historical.

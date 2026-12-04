@@ -16,11 +16,18 @@ def main():
     if not cmd:
         print('Usage: run_cargo_ci.py [--require-one-test] <command> [args...]', file=sys.stderr)
         return 2
-    if require_one_test and not (cmd[:2] == ['cargo', 'test']
-            and '--lib' in cmd and '--' in cmd
-            and '--exact' in cmd[cmd.index('--') + 1:]):
-        print('--require-one-test needs cargo test --lib with an exact test filter', file=sys.stderr)
-        return 2
+    if require_one_test:
+        separator = cmd.index('--') if '--' in cmd else len(cmd)
+        cargo_args, harness_args = cmd[:separator], cmd[separator + 1:]
+        lib_target = '--lib' in cargo_args and '--test' not in cargo_args
+        integration_target = False
+        if cargo_args.count('--test') == 1 and '--lib' not in cargo_args:
+            index = cargo_args.index('--test')
+            integration_target = index + 1 < len(cargo_args) and not cargo_args[index + 1].startswith('-')
+        if not (cmd[:2] == ['cargo', 'test'] and '--exact' in harness_args
+                and (lib_target or integration_target)):
+            print('--require-one-test needs cargo test --lib or --test TARGET with an exact test filter', file=sys.stderr)
+            return 2
     env = dict(os.environ)
     env['CARGO_TERM_COLOR'] = 'never'
     # On Windows, console commands like `npm` are .cmd shims that

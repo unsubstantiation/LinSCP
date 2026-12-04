@@ -19,6 +19,8 @@ pub mod session_store;
 pub mod sync_planner;
 pub mod text_mode;
 pub mod transfer;
+pub mod upload_snapshot;
+pub mod upload_operation;
 pub mod url_and_raw;
 pub mod xml_log;
 pub mod vault_keys;

@@ -81,3 +81,142 @@ Outcome UX must distinguish refusal, retained checkpoint, published result and
 unknown publication. Existing API/queue fields are not asserted to implement
 all these proposed distinctions. Add schema/UI work in the extension PR, with
 compatibility tests, before promising them to users.
+
+## Post-5e574c1 prerequisite: initiation authority
+
+Multipart initiation now requires the expected result root, exact bucket/key,
+and unique direct scalar Bucket/Key/UploadId fields. Empty or padded IDs,
+duplicate fields and nested IDs are refused before checkpoint adoption or part
+submission. Ambiguous initiation can leave an orphan upload on the server;
+without a trusted ID the client must not guess an abort target. Server lifecycle
+cleanup remains necessary. This is not conditional publication, immutable
+source capture, restart reconciliation or GUI capability enablement.
+
+## Immutable capture building block (not GUI integration)
+
+`linscp_engine::upload_snapshot::UploadSnapshot` captures a reader through EOF
+under a caller-selected limit capped at 16 MiB. It retains zeroizing bytes,
+computes SHA-256 over that captured sequence and exposes independent read-only
+cursors. Later changes to the original input do not change retry bytes. It
+checks cancellation before each read and before success; synchronous blocked
+reads themselves are not interruptible. Read errors, cancellation and one-byte
+limit overflow return no partial snapshot. No temporary plaintext file is made.
+
+This is **not** an atomic filesystem snapshot. Concurrent source writes during
+capture may yield a mixed sequence. The hash identifies the captured sequence,
+not a current path or permission to delete it. The caller must review that
+semantic, enforce policy and run capture off the GUI event loop. Nothing is
+persisted for restart: encrypted durable capture, ownership/retention/quota,
+recovery identity and conditional publication/reconciliation still need design
+and implementation. The helper is not wired to production upload routes and
+must not be used as evidence that GUI upload resume is implemented. Files over
+16 MiB need a separately reviewed disk-backed or filesystem-snapshot strategy.
+
+### Encrypted capture codec
+
+UploadSnapshot now offers `seal`/`restore` through an authenticated SecretVault,
+with no plaintext fallback. Its versioned domain-separated binary payload binds
+a canonical operation SHA-256, exact length, captured-byte hash and bytes.
+Restore requires the independently retained expected operation digest and checks
+ciphertext/plaintext bounds, authenticated decoding and exact content identity.
+The caller must define canonical operation identity from endpoint/account,
+destination, mode and publication condition; a digest read from the same record
+is not independent verification. Raw credentials and signed URLs must not be
+used as operation labels. The vault must bound its own decryption allocations.
+
+The codec performs no persistence, fsync, ownership locking, quota, deletion or
+publication. It does not prevent rollback to an older valid encrypted record;
+durable operation state/generation and publication reconciliation must do that.
+Capture reserves its bounded allocation once, avoiding Vec growth leaving old
+plaintext allocations behind; this is not an OS swap/core-dump protection claim.
+
+### Durable operation-state record
+
+`upload_operation::UploadOperation` now integrates the encrypted capture with an
+authenticated on-disk publication state record and stable cooperative OS lease.
+Creation refuses an existing record; reopen uses a bounded no-follow ordinary
+file read, authenticates the outer operation binding and inner capture, and
+holds the lease for the handle lifetime. The caller must provide an already
+durable, trusted app-private directory. The stable `.lock` file is never removed.
+
+`Prepared -> Publishing -> Published | Unknown` is the only forward path.
+`begin_publication` atomically replaces/syncs the record and then syncs its parent;
+it must succeed before any publication-capable request. Recovered Publishing is
+always Unknown, not resumable Prepared. A failed state write poisons the handle
+and exposes Unknown; no second attempt is permitted without reopening. Confirm
+only a strictly validated remote result; unconfirmed/cancelled attempts use
+Unknown. There is no reset API and no source-delete or automatic cleanup API.
+
+This is engine state/storage integration, **not queue/UI/network integration**.
+The queue must independently retain/derive canonical identity, call the barrier
+before the exact bound publication request, and handle finish failures as
+unconfirmed. Scope, ownership and generation still need queue integration.
+Operation digest names are per-operation: a new deliberate operation needs a new
+identity, not a reset of an old one. Authenticated storage does not prevent a
+same-account adversary replaying an older valid Prepared record. Directory
+ancestor trust, old/noncooperating clients, disk quota, retention and explicit
+unknown-outcome reconciliation remain outside this increment. Do not delete
+stable lock files or enable GUI resume on the strength of these APIs alone.
+
+### Network publication, reconciliation and explicit retention
+
+UploadTarget canonicalizes the create-only binary S3 operation scope, object path
+and unique nonce into its digest. The caller must independently bind the supplied
+session to the scope digest; RemoteSession does not expose an authenticated
+account identity to compare here. UploadOperation::publish_create_only checks the
+target digest and S3 scheme, persists Publishing, then invokes only
+upload_exclusive using the retained snapshot. It persists Published only on the
+expected confirmed byte count. Errors or a dropped in-flight future cannot make
+that operation automatically retryable. No ordinary upload or object delete is
+used as fallback. The queue still needs cancellation-aware execution integration.
+
+Explicit reconcile_destination is allowed only for nonempty Unknown operations:
+it fetches an ETag then verifies the full captured sequence with conditional
+range validation (including remote total length). Mismatch, absence, unsupported
+validation and transport failure leave Unknown. Success persists the distinct
+DestinationVerified state: matching bytes were observed, not proof this operation
+published them or that they remain unchanged. Empty-object reconciliation stays
+manual. No operation resets to Prepared and no source deletion is authorized.
+
+A stable directory quota lease serializes final-record budget checks with
+replacement and retirement among cooperating writers: at most 64 capture records
+and 256 MiB aggregate final-record bytes. This is not an OS disk quota: temporary
+replacement files, crypto buffers, unrelated files, retained tombstones/lock
+files and noncooperating writers are outside that budget. Busy quota leases fail
+closed before sending publication. There is no age-based eviction of Unknown.
+
+retire_confirmed explicitly removes only Published/DestinationVerified captures.
+It first writes and directory-syncs a compact encrypted retirement marker, then
+removes the bulky capture and syncs again. Create/open refuse any retirement
+entry, so stale callers cannot reuse that identity. Stable locks and tombstones
+remain; administrative offline retention of those needs an independent policy
+that excludes all writers and stale queue references. Errors can leave both
+marker and capture for inspection, never permission to republish. Queue/UI routes,
+list/recover indexing, independent identity persistence and supported-server
+acceptance are not implemented by these engine APIs.
+
+### Internal queue adapter and UI state
+
+QueueJob::CapturedUpload now executes the bound engine operation. It holds an
+async operation guard, observes cancellation while the network future runs,
+drops the future on cancellation and persists Unknown if Publishing had begun.
+A dropped request may still publish remotely; the queue preserves the incomplete
+publication diagnostic rather than hiding it behind a generic cancellation.
+Cancellation before publication leaves Prepared. Retry eligibility requires both
+the ordinary queue lifecycle checks and an available Prepared operation; busy,
+unknown and terminal records never authorize another request. The API snapshot
+exposes only a fixed publication-state code, never capture bytes or identifiers.
+
+The shared GUI renders localized prepared/active/confirmed/unknown/verified
+explanations and a captured-upload retry blocker. Unknown and unrecognized codes
+cannot become markup. A verified destination does not say this operation owned
+publication. There are no GUI reconciliation/retirement buttons yet.
+
+This adapter is internal: no public endpoint creates a CapturedUpload job and
+the existing GUI resume refusal remains. A production route must persist the
+canonical target/nonce independently, derive and validate session scope against
+trusted reconnected session configuration, enumerate/recover records safely and
+schedule blocking vault/storage work away from the UI executor. Durable queue
+indexing, cancellation/server/native acceptance and explicit reconciliation UI
+are still required before capability enablement. Queue clear does not retire
+capture records automatically.

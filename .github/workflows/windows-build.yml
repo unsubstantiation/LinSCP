@@ -55,6 +55,12 @@ jobs:
           python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_import_process_death_recovers_service_publication_boundaries -- --exact --nocapture
           python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback -- --exact --nocapture
 
+
+      - name: Exercise S3 checkpoint HTTPS regression
+        timeout-minutes: 15
+        shell: bash
+        run: python tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --test webdav_and_s3 s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture
+
       - name: Run the Rust workspace unit tests
         shell: bash
         run: python tools/run_cargo_ci.py cargo test --workspace

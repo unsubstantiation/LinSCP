@@ -102,6 +102,7 @@ jobs:
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_test_execution.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_run_cargo_ci.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_record_cargo_resolution.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_review_cargo_resolutions.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_test_evidence_report.py
 
       - name: Exercise selective recovery process-death boundaries
@@ -114,6 +115,12 @@ jobs:
           python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently -- --exact --nocapture
           python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_import_process_death_recovers_service_publication_boundaries -- --exact --nocapture
           python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback -- --exact --nocapture
+
+
+      - name: Exercise S3 checkpoint HTTPS regression
+        timeout-minutes: 15
+        shell: bash
+        run: python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --test webdav_and_s3 s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture
 
       - name: Exercise offline workspace unit tests
         run: |

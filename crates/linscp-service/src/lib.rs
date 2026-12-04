@@ -26034,6 +26034,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn captured_upload_queue_reports_publication_and_refuses_unknown_retry() {
+        use linscp_engine::upload_operation::{UploadOperation, UploadTarget, PublicationState};
+        use linscp_engine::upload_snapshot::UploadSnapshot;
+        use linscp_crypto::digests::sha256_hex;
+        for competitor in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let vault = linscp_platform::password_vault::PasswordSecretVault::new();
+            vault.unlock_or_setup(root.path(), "captured queue fixture", &linscp_platform::NativeSecretVault::new()).unwrap();
+            let target = UploadTarget { session_scope: sha256_hex(b"fixture session scope"),
+                remote_path: "/bucket/captured.bin".into(), nonce: sha256_hex(b"fixture nonce") };
+            let identity = target.identity().unwrap();
+            let snapshot = UploadSnapshot::capture(&mut &b"captured queue bytes"[..], 100, || false).unwrap();
+            let operation = Arc::new(tokio::sync::Mutex::new(UploadOperation::create(root.path(), &identity, snapshot, Arc::new(vault)).unwrap()));
+            let session = Arc::new(MockSession::new());
+            session.set_scheme(ProtocolScheme::S3);
+            *session.create_competitor_on_exclusive.lock().unwrap() = competitor;
+            let queue = queue::QueueManager::new(tokio::sync::broadcast::channel(4).0,
+                Arc::new(NativeLocalFs::new()));
+            let id = queue.enqueue(None, "upload", "captured fixture".into(), "capture".into(),
+                target.remote_path.clone(), 20, false, queue::QueueJob::CapturedUpload {
+                    session: session.clone(), target: target.clone(), operation: operation.clone() });
+            let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let rows = queue.snapshot().0;
+                    if let Some(row) = rows.into_iter().find(|r| r["id"] == id && matches!(r["status"].as_str(), Some("Completed" | "Failed"))) {
+                        break row;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }).await.unwrap();
+            assert_eq!(result["retryable"], false);
+            if competitor {
+                assert_eq!(result["status"], "Failed");
+                assert_eq!(result["upload_publication_state"], "unknown");
+                assert_eq!(result["retry_blocked_reason"], "captured_upload_requires_review");
+                assert!(!queue.retry(id));
+                assert_eq!(operation.lock().await.state(), PublicationState::Unknown);
+                assert_eq!(session.bytes_of(&target.remote_path).unwrap(), b"concurrent owner");
+            } else {
+                assert_eq!(result["status"], "Completed");
+                assert_eq!(result["upload_publication_state"], "published");
+                assert_eq!(session.bytes_of(&target.remote_path).unwrap(), b"captured queue bytes");
+            }
+            assert!(root.path().join(format!("{identity}.upload")).is_file());
+        }
+    }
+
+    #[tokio::test]
     async fn upload_resume_contract_refuses_all_protocol_families_without_mutation() {
         let tmp = tempfile::tempdir().unwrap();
         let local = tmp.path().join("local");

@@ -89,6 +89,30 @@ fn confirm_multipart_response(xml: &str, bucket: &str, key: &str) -> Result<(), 
     Ok(())
 }
 
+
+// An initiation response establishes authority to send subsequent parts to an
+// upload ID. Never adopt an ID from a different object or an ambiguous wrapper.
+fn confirm_multipart_initiation(xml: &str, bucket: &str, key: &str) -> Result<String, ProtoError> {
+    reject_xxe_declarations(xml)?;
+    let invalid = || ProtoError::Transport("S3 multipart initiation was not confirmed for the requested object; no upload ID was adopted.".into());
+    let document = roxmltree::Document::parse(xml).map_err(|_| invalid())?;
+    let root = document.root_element();
+    let field = |name| {
+        let mut nodes = root.children().filter(|n| n.is_element() && n.tag_name().name() == name);
+        let first = nodes.next()?;
+        if nodes.next().is_some() || first.children().any(|n| n.is_element()) { return None; }
+        first.text()
+    };
+    if root.tag_name().name() != "InitiateMultipartUploadResult"
+        || field("Bucket") != Some(bucket) || field("Key") != Some(key)
+    {
+        return Err(invalid());
+    }
+    let upload_id = field("UploadId").filter(|id| !id.trim().is_empty() && *id == id.trim())
+        .ok_or_else(invalid)?;
+    Ok(upload_id.to_owned())
+}
+
 impl MultipartCheckpoint {
     fn ensure_resumable(&self) -> Result<(), ProtoError> {
         if self.completion_started {
@@ -223,8 +247,15 @@ impl MultipartResumeStore {
         file.try_lock_exclusive().map_err(|_| ProtoError::Transport("S3 checkpoint is in use by another upload attempt.".into()))?;
         // A separately constructed store may have cached a previous upload ID.
         // Refresh only under the ownership lock, before any remote mutation.
-        let entries = match linscp_platform::open_private_file_no_follow(path) {
-            Ok(input) => {
+        let entries = match std::fs::symlink_metadata(path) {
+            // The no-follow opener deliberately erases OS error kinds, so
+            // inspect absence separately while holding the ownership lease.
+            // A dangling link is present here and must still be refused.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(_) => return Err(ProtoError::Transport("Cannot inspect S3 checkpoint under ownership lock.".into())),
+            Ok(_) => {
+                let input = linscp_platform::open_private_file_no_follow(path)
+                    .map_err(|_| ProtoError::Transport("Cannot open S3 checkpoint under ownership lock.".into()))?;
                 const LIMIT: u64 = 16 * 1024 * 1024;
                 let mut bytes = Zeroizing::new(Vec::new());
                 std::io::Read::take(input, LIMIT + 1).read_to_end(&mut bytes)
@@ -235,8 +266,6 @@ impl MultipartResumeStore {
                 serde_json::from_slice(&bytes)
                     .map_err(|_| ProtoError::Transport("Invalid S3 checkpoint under ownership lock.".into()))?
             }
-            Err(linscp_platform::PlatformError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-            Err(_) => return Err(ProtoError::Transport("Cannot open S3 checkpoint under ownership lock.".into())),
         };
         *self.entries.lock().await = entries;
         Ok(Some(file))
@@ -1144,14 +1173,7 @@ impl S3Session {
             let status = response.status();
             let body = response.text().await.map_err(|e| ProtoError::Transport(format!("S3 multipart completion response was not confirmed: {e}")))?;
             if status.as_u16() != 200 { return Err(parse_s3_error_xml(status, &body)); }
-            reject_xxe_declarations(&body)?;
-            let document = roxmltree::Document::parse(&body).map_err(|e| ProtoError::Transport(format!("Malformed S3 completion response: {e}")))?;
-            let root = document.root_element();
-            let confirmed_bucket = root.children().find(|n| n.is_element() && n.tag_name().name() == "Bucket").and_then(|n| n.text());
-            let confirmed_key = root.children().find(|n| n.is_element() && n.tag_name().name() == "Key").and_then(|n| n.text());
-            if root.tag_name().name() != "CompleteMultipartUploadResult" || confirmed_bucket != Some(bucket.as_str()) || confirmed_key != Some(key.as_str()) {
-                return Err(ProtoError::Transport("S3 multipart completion was not confirmed for the requested object; destination may exist.".to_string()));
-            }
+            confirm_multipart_response(&body, &bucket, &key)?;
             Ok(transferred)
         }.await;
         match result {
@@ -1687,19 +1709,7 @@ impl S3Session {
         if !status.is_success() {
             return Err(parse_s3_error_xml(status, &xml));
         }
-        reject_xxe_declarations(&xml)?;
-        let doc = roxmltree::Document::parse(&xml)
-            .map_err(|e| ProtoError::Transport(format!("Malformed CreateMultipartUpload XML: {e}")))?;
-        let upload_id = doc
-            .descendants()
-            .find(|n| n.is_element() && n.tag_name().name() == "UploadId")
-            .and_then(|n| n.text())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                ProtoError::Transport("CreateMultipartUpload XML missing UploadId.".to_string())
-            })?
-            .to_string();
+        let upload_id = confirm_multipart_initiation(&xml, bucket, key)?;
 
         Ok(MultipartCheckpoint {
             bucket: bucket.to_string(),
@@ -2770,6 +2780,22 @@ mod cleanup_sampling_tests {
         let vault = std::sync::Arc::new(TestVault::default());
         let first = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
         let checkpoint = super::MultipartCheckpoint { bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "upload-secret".into(), total_size: 42, part_size: 8, completed_parts: Default::default(), completed_part_sha256: Default::default(), completion_started: false };
+        let initiation = "<InitiateMultipartUploadResult><Bucket>b</Bucket><Key>k&amp;x</Key><UploadId>owned-id</UploadId></InitiateMultipartUploadResult>";
+        assert_eq!(super::confirm_multipart_initiation(initiation, "b", "k&x").unwrap(), "owned-id");
+        assert!(super::confirm_multipart_initiation(initiation, "other", "k&x").is_err());
+        assert!(super::confirm_multipart_initiation(initiation, "b", "other").is_err());
+        for field in ["Bucket", "Key", "UploadId"] {
+            let duplicate = initiation.replace("</InitiateMultipartUploadResult>",
+                &format!("<{field}>other</{field}></InitiateMultipartUploadResult>"));
+            assert!(super::confirm_multipart_initiation(&duplicate, "b", "k&x").is_err());
+        }
+        for replacement in ["", " ", " owned-id ", "<nested>owned-id</nested>"] {
+            let invalid = initiation.replace("owned-id", replacement);
+            assert!(super::confirm_multipart_initiation(&invalid, "b", "k&x").is_err());
+        }
+        let wrapped = format!("<Wrapper>{initiation}</Wrapper>");
+        assert!(super::confirm_multipart_initiation(&wrapped, "b", "k&x").is_err());
+        assert!(super::confirm_multipart_initiation("not XML", "b", "k&x").is_err());
         let confirmed = "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k&amp;x</Key><ETag>etag</ETag></CompleteMultipartUploadResult>";
         assert!(super::confirm_multipart_response(confirmed, "b", "k&x").is_ok());
         assert!(super::confirm_multipart_response(confirmed, "other", "k&x").is_err());
@@ -2908,6 +2934,24 @@ mod cleanup_sampling_tests {
         std::fs::write(&sidecar_path, b"invalid checkpoint").unwrap();
         assert!(writer.acquire_sidecar_attempt().await.is_err());
         assert_eq!(std::fs::read(&sidecar_path).unwrap(), b"invalid checkpoint");
+        std::fs::remove_file(&sidecar_path).unwrap();
+        let lease = writer.acquire_sidecar_attempt().await.unwrap();
+        assert!(writer.get("target").await.unwrap().is_none());
+        assert!(!sidecar_path.exists(), "lease acquisition must not create checkpoint data");
+        drop(lease);
+        #[cfg(unix)]
+        {
+            let absent = root.path().join("absent-target.json");
+            std::os::unix::fs::symlink(&absent, &sidecar_path).unwrap();
+            assert!(writer.acquire_sidecar_attempt().await.is_err(), "dangling sidecar is not missing");
+            assert!(std::fs::symlink_metadata(&sidecar_path).unwrap().file_type().is_symlink());
+            assert!(!absent.exists());
+            std::fs::remove_file(&sidecar_path).unwrap();
+        }
+        std::fs::create_dir(&sidecar_path).unwrap();
+        assert!(writer.acquire_sidecar_attempt().await.is_err(), "directory sidecar must be refused");
+        std::fs::remove_dir(&sidecar_path).unwrap();
+
         first.upsert("target".into(), checkpoint.clone()).await.unwrap();
         let second = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
         assert_eq!(second.get("target").await.unwrap(), Some(checkpoint.clone()));

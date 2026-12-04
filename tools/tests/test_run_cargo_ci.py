@@ -37,6 +37,18 @@ class CargoCiTests(unittest.TestCase):
                 self.assertEqual(result, 1)
                 self.assertIn('Expected exactly one passed test', text)
 
+    def test_exact_integration_target_is_nonempty_and_forwarded(self):
+        args = ['--require-one-test', 'cargo', 'test', '--test', 'integration', 'fixture', '--', '--exact']
+        result, _, run = self.invoke('test result: ok. 1 passed; 0 failed; 0 ignored;\n', args=args)
+        self.assertEqual(result, 0)
+        self.assertEqual(run.call_args.args[0], args[1:])
+        self.assertEqual(self.invoke('test result: ok. 0 passed; 0 failed; 0 ignored;\n', args=args)[0], 1)
+        for target_args in [['--test'], ['--test', '--lib'], ['--test', 'a', '--test', 'b'],
+                            ['--lib', '--test', 'a']]:
+            result, _, run = self.invoke(args=['--require-one-test', 'cargo', 'test', *target_args, '--', '--exact'])
+            self.assertEqual(result, 2)
+            run.assert_not_called()
+
     def test_command_failures_keep_their_exit_code(self):
         result, text, _ = self.invoke('compilation failed', returncode=101)
         self.assertEqual(result, 101)
