@@ -74,7 +74,12 @@ fn confirm_multipart_response(xml: &str, bucket: &str, key: &str) -> Result<(), 
     let document = roxmltree::Document::parse(xml)
         .map_err(|_| ProtoError::Transport("S3 multipart completion response is malformed; destination may exist.".into()))?;
     let root = document.root_element();
-    let field = |name| root.children().find(|n| n.is_element() && n.tag_name().name() == name).and_then(|n| n.text());
+    let field = |name| {
+        let mut nodes = root.children().filter(|n| n.is_element() && n.tag_name().name() == name);
+        let first = nodes.next()?;
+        if nodes.next().is_some() || first.children().any(|n| n.is_element()) { return None; }
+        first.text()
+    };
     if root.tag_name().name() != "CompleteMultipartUploadResult"
         || field("Bucket") != Some(bucket) || field("Key") != Some(key)
         || field("ETag").is_none_or(|value| value.trim().is_empty())
@@ -266,6 +271,17 @@ impl MultipartResumeStore {
         Ok(())
     }
 
+    fn persist_sidecar_intent(
+        path: &Path, bytes: &[u8], sync: impl FnOnce(&Path) -> Result<(), ProtoError>,
+    ) -> Result<(), ProtoError> {
+        linscp_platform::write_private_file_atomic(path, bytes)
+            .map_err(|_| ProtoError::Transport("Cannot persist S3 completion intent; completion was not sent.".into()))?;
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        // Atomic replacement alone does not confirm persistence of the new
+        // directory entry. Do not send completion unless this barrier passes.
+        sync(parent)
+    }
+
     async fn persist_completion_intent(&self, target_id: &str, cp: &mut MultipartCheckpoint) -> Result<(), ProtoError> {
         cp.completion_started = true;
         if let Some(path) = &self.sidecar_path {
@@ -273,8 +289,10 @@ impl MultipartResumeStore {
             entries.insert(target_id.to_string(), cp.clone());
             let bytes = Zeroizing::new(serde_json::to_vec(&*entries)
                 .map_err(|_| ProtoError::Transport("Cannot encode S3 completion intent.".into()))?);
-            linscp_platform::write_private_file_atomic(path, &bytes)
-                .map_err(|_| ProtoError::Transport("Cannot persist S3 completion intent; completion was not sent.".into()))?;
+            Self::persist_sidecar_intent(path, &bytes, |parent| {
+                linscp_platform::sync_directory(parent)
+                    .map_err(|_| ProtoError::Transport("Cannot sync S3 completion intent; completion was not sent.".into()))
+            })?;
             return Ok(());
         }
         self.upsert(target_id.to_string(), cp.clone()).await
@@ -2756,6 +2774,12 @@ mod cleanup_sampling_tests {
         assert!(super::confirm_multipart_response(confirmed, "b", "k&x").is_ok());
         assert!(super::confirm_multipart_response(confirmed, "other", "k&x").is_err());
         assert!(super::confirm_multipart_response(confirmed, "b", "other").is_err());
+        for replacement in ["<Bucket>b</Bucket><Bucket>other</Bucket>",
+            "<Bucket>b</Bucket><Bucket>b</Bucket>", "<Bucket><Nested>b</Nested></Bucket>"] {
+            let ambiguous = confirmed.replace("<Bucket>b</Bucket>", replacement);
+            assert!(super::confirm_multipart_response(&ambiguous, "b", "k&x").is_err());
+        }
+
         for body in ["", "<unrelated/>", "<Error><Code>InternalError</Code></Error>",
             "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k</Key></CompleteMultipartUploadResult>",
             "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k</Key><ETag> </ETag></CompleteMultipartUploadResult>"] {
@@ -2770,6 +2794,15 @@ mod cleanup_sampling_tests {
         legacy.as_object_mut().unwrap().remove("completion_started");
         let legacy: super::MultipartCheckpoint = serde_json::from_value(legacy).unwrap();
         assert!(!legacy.completion_started);
+        let barrier_path = root.path().join("barrier.json");
+        let intent_bytes = serde_json::to_vec(&persisted).unwrap();
+        let result = super::MultipartResumeStore::persist_sidecar_intent(&barrier_path, &intent_bytes, |parent| {
+            assert_eq!(parent, root.path());
+            Err(crate::ProtoError::Transport("injected directory sync failure".into()))
+        });
+        assert!(result.is_err(), "failed directory barrier must forbid completion");
+        let retained: super::MultipartCheckpoint = serde_json::from_slice(&std::fs::read(&barrier_path).unwrap()).unwrap();
+        assert!(retained.ensure_resumable().is_err());
         let intent_path = root.path().join("completion.json");
         let intent_store = super::MultipartResumeStore::with_sidecar_file(intent_path.clone());
         let intent_lease = intent_store.acquire_sidecar_attempt().await.unwrap();

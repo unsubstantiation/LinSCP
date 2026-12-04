@@ -242,3 +242,28 @@ unconfirmed-publication replay against the HTTPS fixture. No lock adoption,
 repeatable binary comparison, GUI resume enablement or production SAF provider
 acceptance is included. This branch requires authorized CI; prior dispatch
 attempt returned integration HTTP 403. Do not merge solely to get tests.
+
+## PR review continuation: intent directory barrier and unambiguous response
+
+The completion-intent sidecar now requires explicit parent-directory sync after
+atomic replacement and before sending completion. The generic atomic writer
+syncs file contents but does not itself promise that directory barrier. An
+injected failure fixture checks that persistence reports failure while leaving
+the intent-marked bytes available for conservative replay refusal. No completion
+request may follow a failed barrier. This adds a durability boundary, not proof
+of hardware power-loss behavior; vault-backed durability remains its backend's
+contract.
+
+Completion response fields must now each occur once and contain no child
+elements; duplicate Bucket/Key/ETag or nested identity text cannot authorize
+checkpoint removal. Added duplicate/conflicting/nested Bucket assertions to the
+existing fixture. A conforming single-field response remains accepted.
+
+Attempted authorized Debian manual dispatch on this PR branch again: HTTP 403
+Resource not accessible by integration, no run created. No workflow guard was
+changed. PR #191 still needs Rust compilation/runtime acceptance externally.
+
+Review checkpoint: 349 Python tests passed (12 skipped); parity/report,
+hygiene, inventory and whitespace checks passed. Rust remains uncompiled and
+unexecuted locally; the added injected-failure assertion is source coverage,
+not a reported runtime result.
