@@ -2982,7 +2982,14 @@ pub async fn delete_remote_recursive_quiet(
     remote_path: &str,
 ) -> Result<(), String> {
     delete_remote_tree(session, remote_path, 0).await.map_err(|error| {
-        format!("Deletion of '{remote_path}' failed; the tree may be partially deleted: {error}")
+        // Depth-first, one entry at a time: the first failure leaves the rest of
+        // that directory (and everything after it) untouched. Say so, and say
+        // what a retry does, instead of reporting only that something failed.
+        format!(
+            "Deletion of '{remote_path}' failed; the tree may be partially deleted. \
+             {error}. Entries after the failed one in the same directory were not \
+             attempted; running the deletion again continues where it stopped."
+        )
     })
 }
 
@@ -2994,19 +3001,23 @@ async fn delete_remote_tree(
     if depth > 64 {
         return Err(format!("Directory nesting limit exceeded at '{remote_path}'."));
     }
-    let Some(entry) = session.stat(remote_path).await.map_err(|e| e.to_string())? else {
+    let Some(entry) = session
+        .stat(remote_path)
+        .await
+        .map_err(|e| format!("Cannot inspect '{remote_path}' before deleting it: {e}"))?
+    else {
         return Ok(());
     };
     if entry.is_symlink || !entry.is_dir {
         return session
             .remove_file(remote_path)
             .await
-            .map_err(|e| e.to_string());
+            .map_err(|e| format!("Cannot delete '{remote_path}': {e}"));
     }
     let children = session
         .list_dir(remote_path)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Cannot list '{remote_path}'; nothing inside it was deleted: {e}"))?;
     if children.len() > 100_000 {
         return Err(format!("Directory entry limit exceeded at '{remote_path}'."));
     }
@@ -3030,13 +3041,13 @@ async fn delete_remote_tree(
             session
                 .remove_file(&child_path)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format!("Cannot delete '{child_path}': {e}"))?;
         }
     }
     session
         .remove_dir(remote_path)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("Cannot remove the emptied directory '{remote_path}': {e}"))
 }
 
 #[cfg(test)]
