@@ -537,12 +537,14 @@ Symbolic links can be created in a local pane, not just over SFTP: the other pan
 
 **Area:** GUI · **Status:** partial
 
-Remote deletes walk the selected tree, unlink symlinks without following them, reject unsafe server-provided child names, and report errors per selected name. A missing top-level entry is treated as already deleted. Partial failures are included in the service response and shown in the GUI error log; a failed child operation never counts the whole tree as deleted.
+Remote deletes walk the selected tree, unlink symlinks without following them, reject unsafe server-provided child names, and report errors per selected name. A missing top-level entry is treated as already deleted. Partial failures are included in the service response and shown in the GUI error log; a failed child operation never counts the whole tree as deleted. A selected directory now goes through `/api/remote/delete` with `recursive: true`, which enqueues a `RemoteTreeDelete` row instead of holding the walk inside the request: the row reports how many entries this pass deleted, a failure says where it stopped and that the rest was not attempted, and retrying continues from what is left. The page asks for the queued form only when the selection contains a directory; a file list still answers in one reply.
 
-**Next:** Recursive remote deletion is not transactional and can leave a partially deleted tree. Linux loopback WebDAV and a packaged Android emulator deliberately drop TCP during a child delete and verify the partial result; Windows uses a mock failure. Physical devices and production-server interruption remain unverified.
+**Next:** Recursive remote deletion is not transactional and can leave a partially deleted tree; that warning stays. The queued path is written but its case has not run - this workspace has no Rust toolchain - and the page's directory branch has not been exercised against a real session, so no host has yet seen a stopped delete row retried to completion. Linux loopback WebDAV and a packaged Android emulator deliberately drop TCP during a child delete and verify the partial result through the older inline path; Windows uses a mock failure. Physical devices and production-server interruption remain unverified.
 
 **Acceptance criteria:**
 
+- [ ] Run the service cases, including the queued tree delete, and cite the run.
+- [ ] Drop the connection during a queued tree delete on one real server per protocol family and retry it to completion.
 - [ ] Exercise interruption against other production-like servers and physical devices; retain the non-transactional warning.
 
 ## gui.server-monitor

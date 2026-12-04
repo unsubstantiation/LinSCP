@@ -3433,6 +3433,41 @@ impl CommanderService {
         if directory.chars().any(char::is_control) {
             return api_error(400, "The directory must not contain control characters.");
         }
+        // A tree delete walks an unknown number of entries, so it belongs on the
+        // queue: a dropped connection then leaves a row that can be retried and
+        // continues from what is left, instead of a request that died midway.
+        // Asking for it is explicit; a single name keeps the immediate answer.
+        if body.get("recursive").and_then(Value::as_bool).unwrap_or(false) {
+            let mut queued = Vec::new();
+            let mut task_ids = Vec::new();
+            let mut rejected = Vec::new();
+            for raw in names {
+                let name = match ops::validate_leaf_name(&raw) {
+                    Ok(name) => name,
+                    Err(error) => { rejected.push(json!({"name": raw, "error": error})); continue; }
+                };
+                let path = format!("{}/{}", directory.trim_end_matches('/'), name);
+                let job = queue::QueueJob::RemoteTreeDelete {
+                    session: Arc::clone(&session),
+                    path: path.clone(),
+                    removed: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                };
+                task_ids.push(self.queue.enqueue(Some(id), "delete", format!("Delete {name}"),
+                    path, String::new(), 0, false, job));
+                queued.push(name);
+            }
+            if queued.is_empty() {
+                let reason = rejected.iter()
+                    .filter_map(|row| row.get("error").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                return api_error(400, reason);
+            }
+            return ApiReply { status: 200, payload: json!({
+                "success": true, "queued": queued, "task_ids": task_ids,
+                "failed": rejected,
+            }) };
+        }
         let mut removed = Vec::new();
         let mut failed = Vec::new();
         for raw in names {
@@ -24882,6 +24917,53 @@ mod tests {
         let reply = svc.dispatch_async(request(json!(["already-gone"]))).await;
         assert_eq!(reply.status, 200, "{}", reply.payload);
         assert_eq!(reply.payload["deleted"], json!(["already-gone"]));
+    }
+
+    /* A tree delete is an unknown number of round trips. Held inside the
+     * request, one dropped connection lost the whole pass and the user had to
+     * start the tree again with no record of what was left. On the queue the
+     * failure is a row that says where it stopped and a retry that continues
+     * from there; the count is reported per pass, so it never adds a retried
+     * pass to the one before it. */
+    #[tokio::test]
+    async fn a_queued_tree_delete_reports_where_it_stopped_and_the_retry_finishes_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let session = Arc::new(MockSession::new());
+        let id = insert_remote_tab(&svc, Arc::clone(&session), "/");
+        session.add_dir("/tree");
+        session.add_dir("/tree/sub");
+        session.add_file("/tree/a.txt", b"a");
+        session.add_file("/tree/b.txt", b"b");
+        session.add_file("/tree/sub/c.txt", b"c");
+        *session.fail_remove.lock().unwrap() = Some("/tree/b.txt".to_string());
+        let reply = svc.dispatch_async(ApiEnvelope {
+            method: "POST".into(), path: "/api/remote/delete".into(),
+            body: json!({"tab": id, "names": ["tree"], "recursive": true}),
+        }).await;
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert_eq!(reply.payload["queued"], json!(["tree"]));
+        let task_id = reply.payload["task_ids"][0].as_u64().expect("the queued delete names its row");
+        let failed = wait_for_task(&svc, "Failed").await;
+        assert_eq!(failed["direction"], "delete");
+        assert_eq!(failed["delete_removed"], 1, "a.txt was deleted before b.txt failed");
+        let error = failed["error"].as_str().unwrap();
+        assert!(error.contains("1 entries already deleted"), "{error}");
+        assert!(error.contains("retrying continues"), "{error}");
+        assert!(failed["retry_blocked_reason"].is_null(), "a stopped delete is retryable: {failed}");
+        assert!(session.bytes_of("/tree/a.txt").is_none());
+        assert_eq!(session.bytes_of("/tree/b.txt"), Some(b"b".to_vec()));
+        assert!(session.stat("/tree").await.unwrap().is_some());
+
+        // The same tree, once the interruption is gone: the retry deletes what
+        // the first pass left and the count starts over instead of summing.
+        *session.fail_remove.lock().unwrap() = None;
+        assert!(svc.queue.retry(task_id));
+        let done = wait_for_task(&svc, "Completed").await;
+        assert_eq!(done["delete_removed"], 4, "b.txt, c.txt, sub and tree");
+        assert!(session.bytes_of("/tree/b.txt").is_none());
+        assert!(session.bytes_of("/tree/sub/c.txt").is_none());
+        assert!(session.stat("/tree").await.unwrap().is_none());
     }
 
     /* The embedded shell and a tab's session run over one connection, so a

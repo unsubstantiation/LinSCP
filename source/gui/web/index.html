@@ -4999,7 +4999,20 @@
         })
       : names;
     const payload = target === 'remote' ? { tab: tabId(), names: items } : { tab: tabId(), names: items };
+    // A directory is an unknown number of entries, so the walk belongs on the
+    // queue where a dropped connection leaves a row that can be retried; a
+    // plain file list still deletes inline and answers in one reply.
+    const hasDirectory = target === 'remote' && items.some(item => item && item.is_dir);
+    if (hasDirectory) payload.recursive = true;
     const result = await apiPost(endpoint, payload);
+    if (result.success && Array.isArray(result.queued) && result.queued.length) {
+      // The row is the answer, so the queue is shown growing instead of a toast
+      // claiming the entries are gone. One later refresh shows what the pass
+      // removed; a failure leaves a row that says where it stopped.
+      refreshQueue();
+      setTimeout(() => { refreshPanes(target); }, 1500);
+      return;
+    }
     if (!result.success) {
       toast(errorMessage(result.error, t("Cannot delete.")), true);
     } else if (Array.isArray(result.failed) && result.failed.length) {
