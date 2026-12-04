@@ -64,8 +64,8 @@ pub struct LocalConflictError {
 
 #[derive(Clone)]
 pub enum QueueJob {
-    // Internal adapter only: callers must validate the authenticated session
-    // scope against target before enqueueing. No public resume route yet.
+    // Internal adapter only: execution validates live session scope against
+    // target before persisting intent or sending requests. No public resume route.
     CapturedUpload {
         session: Arc<dyn RemoteSession>,
         target: UploadTarget,

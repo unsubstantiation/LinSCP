@@ -34,9 +34,10 @@ pub enum PublicationState {
 /// Canonical create-only binary S3 publication identity. `session_scope` is an
 /// independently derived digest of endpoint/account selection (never secrets),
 /// and `nonce` is a fresh random 256-bit operation ID retained by the queue.
-/// The caller must bind the supplied session to this scope; RemoteSession does
-/// not expose a trustworthy account identity for this module to compare.
-#[derive(Clone)]
+/// The operation additionally requires equality with the supplied live session's
+/// captured_upload_scope before any publication or reconciliation request.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UploadTarget {
     pub session_scope: String,
     pub remote_path: String,
@@ -194,7 +195,8 @@ impl UploadOperation {
     }
 
     fn check_target(&self, target: &UploadTarget, session: &dyn RemoteSession) -> Result<(), String> {
-        if session.scheme() != ProtocolScheme::S3 || target.identity()? != self.identity {
+        if session.scheme() != ProtocolScheme::S3 || target.identity()? != self.identity
+            || session.captured_upload_scope().as_deref() != Some(target.session_scope.as_str()) {
             return Err("Upload session/target does not match the bound S3 operation.".into());
         }
         Ok(())
@@ -202,7 +204,7 @@ impl UploadOperation {
 
     /// Integrates the durable barrier with create-only publication. Never calls
     /// ordinary upload, deletes a remote object or retries an unknown outcome.
-    /// The caller must validate session_scope before supplying this session.
+    /// Session scope is validated before persisting intent or sending requests.
     pub async fn publish_create_only(&mut self, target: &UploadTarget, session: &dyn RemoteSession) -> Result<u64, String> {
         self.check_target(target, session)?;
         self.begin_publication()?;
@@ -302,12 +304,15 @@ mod tests {
 
     struct PublicationFixture {
         calls: std::sync::atomic::AtomicUsize,
+        reads: std::sync::atomic::AtomicUsize,
         lost_reply: bool,
         matching: bool,
+        scope: Option<String>,
     }
     #[async_trait::async_trait]
     impl RemoteSession for PublicationFixture {
         fn scheme(&self) -> ProtocolScheme { ProtocolScheme::S3 }
+        fn captured_upload_scope(&self) -> Option<String> { self.scope.clone() }
         async fn pwd(&self) -> Result<String, linscp_proto::ProtoError> { unreachable!() }
         async fn stat(&self, _: &str) -> Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError> { unreachable!() }
         async fn list_dir(&self, _: &str) -> Result<Vec<linscp_types::FileEntry>, linscp_proto::ProtoError> { unreachable!() }
@@ -329,7 +334,7 @@ mod tests {
             assert_eq!(bytes, b"retained source bytes");
             if self.lost_reply { Err(linscp_proto::ProtoError::Transport("lost publication reply".into())) } else { Ok(size.unwrap()) }
         }
-        async fn s3_get_etag(&self, _: &str) -> Result<Option<String>, linscp_proto::ProtoError> { Ok(Some("\"fixture-etag\"".into())) }
+        async fn s3_get_etag(&self, _: &str) -> Result<Option<String>, linscp_proto::ProtoError> { self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Ok(Some("\"fixture-etag\"".into())) }
         async fn verify_prefix_if_match(&self, _: &str, _: &str, prefix_len: u64, total_len: u64, _: &mut (dyn tokio::io::AsyncRead + Unpin + Send), _: Option<&str>, _: u32) -> Result<(), linscp_proto::ProtoError> {
             assert_eq!(prefix_len, total_len);
             if self.matching { Ok(()) } else { Err(linscp_proto::ProtoError::Transport("changed bytes".into())) }
@@ -344,7 +349,7 @@ mod tests {
                 remote_path: "/bucket/file".into(), nonce: sha256_hex(b"fixture nonce") };
             let id = target.identity().unwrap();
             let mut operation = UploadOperation::create(root.path(), &id, capture(), vault.clone()).unwrap();
-            let session = PublicationFixture { calls: Default::default(), lost_reply, matching: true };
+            let session = PublicationFixture { reads: Default::default(), calls: Default::default(), lost_reply, matching: true, scope: Some(target.session_scope.clone()) };
             let mut wrong = target.clone();
             wrong.remote_path.push_str("-other");
             assert!(operation.publish_create_only(&wrong, &session).await.is_err());
@@ -352,7 +357,7 @@ mod tests {
             assert_eq!(operation.publish_create_only(&target, &session).await.is_err(), lost_reply);
             if lost_reply {
                 assert_eq!(operation.state(), PublicationState::Unknown);
-                let mismatch = PublicationFixture { calls: Default::default(), lost_reply: true, matching: false };
+                let mismatch = PublicationFixture { reads: Default::default(), calls: Default::default(), lost_reply: true, matching: false, scope: Some(target.session_scope.clone()) };
                 assert!(operation.reconcile_destination(&target, &mismatch).await.is_err());
                 assert_eq!(operation.state(), PublicationState::Unknown);
                 operation.reconcile_destination(&target, &session).await.unwrap();
@@ -369,6 +374,55 @@ mod tests {
             assert!(!root.path().join(format!("{id}.upload")).exists());
             assert!(root.path().join(format!("{id}.lock")).exists());
         }
+    }
+
+    #[tokio::test]
+    async fn wrong_or_missing_live_scope_refuses_before_network_or_state_mutation() {
+        let (root, vault, _) = fixture();
+        let target = UploadTarget { session_scope: sha256_hex(b"expected endpoint/account"),
+            remote_path: "/bucket/file".into(), nonce: sha256_hex(b"scope refusal fixture nonce") };
+        let identity = target.identity().unwrap();
+        let mut operation = UploadOperation::create(root.path(), &identity, capture(), vault).unwrap();
+        let path = root.path().join(format!("{identity}.upload"));
+        for unknown in [false, true] {
+            if unknown {
+                operation.begin_publication().unwrap();
+                operation.finish_publication(false).unwrap();
+            }
+            let before = std::fs::read(&path).unwrap();
+            let state = operation.state();
+            for scope in [None, Some(sha256_hex(b"different endpoint/account"))] {
+                let session = PublicationFixture { reads: Default::default(), calls: Default::default(),
+                    lost_reply: false, matching: true, scope };
+                assert!(operation.publish_create_only(&target, &session).await.is_err());
+                assert!(operation.reconcile_destination(&target, &session).await.is_err());
+                assert_eq!(session.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+                assert_eq!(session.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+                assert_eq!(operation.state(), state);
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn indexed_recovery_binds_reopened_record_to_live_session_without_network() {
+        let (root, vault, _) = fixture();
+        let target = UploadTarget { session_scope: sha256_hex(b"indexed recovery scope"),
+            remote_path: "/bucket/file".into(), nonce: sha256_hex(b"indexed recovery nonce") };
+        let identity = target.identity().unwrap();
+        drop(crate::upload_recovery::create(root.path(), &target, capture(), vault.clone()).unwrap());
+        let before = std::fs::read(root.path().join(format!("{identity}.upload"))).unwrap();
+        for scope in [None, Some(sha256_hex(b"wrong scope"))] {
+            let session = PublicationFixture { reads: Default::default(), calls: Default::default(), lost_reply: false, matching: true, scope };
+            assert!(crate::upload_recovery::open_for_session(root.path(), &identity, &session, vault.clone()).is_err());
+            assert_eq!(session.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert_eq!(session.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        }
+        let session = PublicationFixture { reads: Default::default(), calls: Default::default(), lost_reply: false, matching: true, scope: Some(target.session_scope.clone()) };
+        let (restored, operation) = crate::upload_recovery::open_for_session(root.path(), &identity, &session, vault).unwrap();
+        assert_eq!(restored.nonce, target.nonce);
+        assert_eq!(operation.state(), PublicationState::Prepared);
+        assert_eq!(std::fs::read(root.path().join(format!("{identity}.upload"))).unwrap(), before);
     }
 
     #[test]

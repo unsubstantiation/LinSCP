@@ -1,6 +1,11 @@
 # Incomplete features and the development they need
 
-**Current baseline after PR #191:** [Audit and chunks for `5e574c1`](incomplete-feature-audit-5e574c1.md)
+**Current baseline after PR #192:** [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md).
+Starts with enforced captured-upload session binding, then recovery workflows,
+runtime acceptance, lock adoption and unfinished capability work. Earlier
+schedules below are historical.
+
+**Historical baseline after PR #191:** [Audit and chunks for `5e574c1`](incomplete-feature-audit-5e574c1.md)
 prioritizes the observed first-upload S3 sidecar regression, then runtime
 acceptance, reviewed locking and incomplete resume/move capabilities. Previous
 schedules below are historical.

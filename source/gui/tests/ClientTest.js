@@ -3096,6 +3096,52 @@ function options(id) {
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
 
+  // Recovery is explicit, session-scoped and never an automatic publish action.
+  {
+    const pageState = window.eval('state');
+    const savedTabs = pageState.tabs;
+    const savedActive = pageState.activeTab;
+    const savedConfirm = confirmResult;
+    pageState.tabs = [{ id: 77, connected: true, is_local: false }];
+    pageState.activeTab = 77;
+    const identity = 'a'.repeat(64);
+    responses['/api/uploads/recovery/list'] = { records: [
+      { identity, destination: '<img src=x onerror=alert(1)>', state: 'unknown', can_reconcile: true, can_retire: true },
+      { identity: 'b'.repeat(64), destination: '/verified', state: 'destination_verified', can_retire: true },
+      { identity: 'c'.repeat(64), destination: '/unavailable', state: '__proto__', can_reconcile: true },
+      { identity: '<svg>', destination: 'invalid', state: 'unknown', can_reconcile: true }
+    ] };
+    responses['/api/uploads/recovery/reconcile'] = { success: true };
+    responses['/api/uploads/recovery/retire'] = { success: true };
+    const before = calls.length;
+    await window.inspectRetainedUploads();
+    const panel = doc.getElementById('uploadRecoveryList');
+    check('retained uploads display inert destinations and only state-appropriate actions',
+      panel.children.length === 3 && !panel.querySelector('img,svg') &&
+      panel.textContent.includes('<img src=x onerror=alert(1)>') &&
+      panel.children[0].querySelectorAll('button').length === 1 &&
+      panel.children[1].textContent.includes('publication ownership is not established') &&
+      !panel.children[2].querySelector('button'));
+    check('listing retained uploads never publishes, reconciles or retires automatically',
+      calls.slice(before).filter(call => /uploads\/recovery\/(reconcile|retire)/.test(call.path)).length === 0);
+    const button = panel.children[0].querySelector('button');
+    confirmResult = false;
+    await button.onclick();
+    check('declining reconciliation sends no action',
+      calls.slice(before).filter(call => call.path === '/api/uploads/recovery/reconcile').length === 0);
+    confirmResult = true;
+    await button.onclick();
+    const action = calls.slice(before).find(call => call.path === '/api/uploads/recovery/reconcile');
+    const body = action && JSON.parse(action.options.body);
+    check('confirmed reconciliation sends exact record identity and originating tab',
+      body && body.identity === identity && body.tab === 77 && body.confirm === true);
+    pageState.tabs = savedTabs;
+    pageState.activeTab = savedActive;
+    confirmResult = savedConfirm;
+    for (const action of ['list', 'reconcile', 'retire']) delete responses['/api/uploads/recovery/' + action];
+    panel.textContent = '';
+  }
+
   // A remote listing is untrusted server output: the name, symlink target, date
   // and permission strings all come from the peer, so none of them may become
   // markup or an event handler in the pane.

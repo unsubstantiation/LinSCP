@@ -1076,6 +1076,9 @@ impl CommanderService {
             ("POST", "/api/sync/run") => Box::pin(self.sync_run_async(req.body)).await,
             ("POST", "/api/transfer/drop") => self.handle_transfer_drop(req.body).await,
             ("POST", "/api/transfer/drop-dir") => self.handle_transfer_drop_dir(req.body).await,
+            ("POST", "/api/uploads/recovery/list") => self.upload_recovery_async(req.body, "list").await,
+            ("POST", "/api/uploads/recovery/reconcile") => self.upload_recovery_async(req.body, "reconcile").await,
+            ("POST", "/api/uploads/recovery/retire") => self.upload_recovery_async(req.body, "retire").await,
             ("POST", "/api/transfer/upload") => self.queue_transfer_async(req.body, true, false).await,
             ("POST", "/api/transfer/download") => self.queue_transfer_async(req.body, false, false).await,
             ("POST", "/api/transfer/move") => {
@@ -1873,6 +1876,89 @@ impl CommanderService {
                 ApiReply { status: 200, payload: json!({"success": true, "path": resolved, "entries": entries}) }
             }
             Err(error) => api_error(400, error.to_string()),
+        }
+    }
+
+    // Recovery never publishes, reconnects automatically or deletes a remote
+    // object. All vault/filesystem work runs on a blocking worker, including
+    // persistence surrounding explicitly requested read-only reconciliation.
+    async fn upload_recovery_async(&self, body: Value, action: &'static str) -> ApiReply {
+        let config = self.config_root();
+        let tab_id = match tabs::parse_tab_id_value(body.get("tab")) {
+            Some(id) => id, None => return api_error(400, "No active tab"),
+        };
+        let session = match self.state.lock().expect("state mutex").tabs.get(&tab_id).cloned() {
+            Some(tab) if tab.connected && !tab.is_local => match tab.remote {
+                Some(session) => session, None => return api_error(400, "Not connected"),
+            },
+            _ => return api_error(400, "Not connected"),
+        };
+        let scope = match session.captured_upload_scope() {
+            Some(scope) if session.scheme() == ProtocolScheme::S3 => scope,
+            _ => return api_error(400, "Upload recovery requires a connected S3 session with a verified scope."),
+        };
+        if action != "list" && body.get("confirm").and_then(Value::as_bool) != Some(true) {
+            return api_error(400, "Explicit confirmation is required for upload recovery actions.");
+        }
+        let identity = body.get("identity").and_then(Value::as_str).unwrap_or("").to_string();
+        let root = config.join("upload-recovery");
+        let service_vault = self.secret_vault.clone();
+        // Keep an owned activity permit even if the requesting future is
+        // dropped. Never await a second read permit behind a queued writer.
+        let activity = match self.config_activity.clone().try_read_owned() {
+            Ok(permit) => permit, Err(_) => return api_error(503, "Configuration is busy; try again."),
+        };
+        let runtime = tokio::runtime::Handle::current();
+        let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+            let _activity = activity;
+            if !matches!(service_vault.status(&config), Ok("unlocked")) {
+                return Err("Unlock the vault to inspect retained uploads.".into());
+            }
+            let vault: Arc<dyn linscp_platform::SecretVault> = service_vault;
+            use linscp_engine::upload_recovery;
+            use linscp_engine::upload_operation::{UploadOperation, PublicationState};
+            if action == "list" {
+                match std::fs::symlink_metadata(&root) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(json!({"records": []})),
+                    Err(error) => return Err(error.to_string()),
+                    Ok(_) => {},
+                }
+                let mut rows = Vec::new();
+                for (id, target) in upload_recovery::list(&root, vault.as_ref())? {
+                    if target.session_scope != scope { continue; }
+                    let status = match UploadOperation::open(&root, &id, vault.clone()) {
+                        Ok(operation) => match operation.state() {
+                            PublicationState::Prepared => "prepared",
+                            PublicationState::Publishing | PublicationState::Unknown => "unknown",
+                            PublicationState::Published => "published",
+                            PublicationState::DestinationVerified => "destination_verified",
+                        },
+                        Err(_) => "unavailable",
+                    };
+                    rows.push(json!({"identity": id, "destination": target.remote_path, "state": status,
+                        "can_reconcile": status == "unknown", "can_retire": matches!(status, "published" | "destination_verified")}));
+                }
+                return Ok(json!({"records": rows}));
+            }
+            let (target, mut operation) = upload_recovery::open_for_session(&root, &identity, session.as_ref(), vault.clone())?;
+            match action {
+                "reconcile" => runtime.block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(60),
+                        operation.reconcile_destination(&target, session.as_ref())).await
+                        .map_err(|_| "Upload reconciliation timed out; outcome remains unknown.".to_string())?
+                })?,
+                "retire" => {
+                    operation.retire_confirmed()?;
+                    upload_recovery::remove_retired_target(&root, &identity, vault.as_ref())?;
+                },
+                _ => return Err("Unsupported upload recovery action.".into()),
+            }
+            Ok(json!({"success": true}))
+        }).await;
+        match result {
+            Ok(Ok(payload)) => ApiReply { status: 200, payload },
+            Ok(Err(error)) => api_error(409, error),
+            Err(error) => api_error(500, format!("Upload recovery worker failed: {error}")),
         }
     }
 
@@ -23254,6 +23340,11 @@ mod tests {
             self.scheme_override.lock().expect("m").unwrap_or(ProtocolScheme::Dav)
         }
 
+        fn captured_upload_scope(&self) -> Option<String> {
+            (self.scheme() == ProtocolScheme::S3)
+                .then(|| linscp_crypto::digests::sha256_hex(b"fixture session scope"))
+        }
+
         fn connection_lost(&self) -> bool { *self.lost.lock().expect("m") }
 
         async fn pwd(&self) -> Result<String, ProtoError> { Ok("/".to_string()) }
@@ -26031,6 +26122,83 @@ mod tests {
         assert!(saved_path.is_file());
         let export_dir_mode_after = gui_os::stat_extended(&export_dir).unwrap().mode & 0o777;
         assert_eq!(export_dir_mode_after, export_dir_mode_before);
+    }
+
+    #[tokio::test]
+    async fn retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown() {
+        use linscp_engine::upload_operation::UploadTarget;
+        use linscp_engine::upload_snapshot::UploadSnapshot;
+        use linscp_crypto::digests::sha256_hex;
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("cfg"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        session.set_scheme(ProtocolScheme::S3);
+        let tab = insert_remote_tab(&svc, session.clone(), &tmp.path().to_string_lossy());
+        let request = |action: &str, identity: &str, confirm: bool| ApiEnvelope {
+            method: "POST".into(), path: format!("/api/uploads/recovery/{action}"),
+            body: json!({"tab": tab, "identity": identity, "confirm": confirm}),
+        };
+        let empty = svc.dispatch_async(request("list", "", false)).await;
+        assert_eq!(empty.status, 200);
+        assert_eq!(empty.payload["records"], json!([]));
+        let root = svc.config_root().join("upload-recovery");
+        linscp_platform::create_private_dir(&root).unwrap();
+        linscp_platform::sync_directory(&svc.config_root()).unwrap();
+        let target = UploadTarget { session_scope: sha256_hex(b"fixture session scope"),
+            remote_path: "/bucket/retained".into(), nonce: sha256_hex(b"retained route fixture") };
+        let identity = target.identity().unwrap();
+        let snapshot = UploadSnapshot::capture(&mut &b"captured"[..], 10, || false).unwrap();
+        let mut operation = linscp_engine::upload_recovery::create(&root, &target, snapshot, svc.secret_vault.clone()).unwrap();
+        operation.begin_publication().unwrap();
+        drop(operation);
+        let mut other = target.clone();
+        other.session_scope = sha256_hex(b"different account/endpoint");
+        drop(linscp_engine::upload_recovery::create(&root, &other,
+            UploadSnapshot::capture(&mut &b"other"[..], 10, || false).unwrap(), svc.secret_vault.clone()).unwrap());
+        let listing = svc.dispatch_async(request("list", "", false)).await;
+        assert_eq!(listing.status, 200, "{}", listing.payload);
+        assert_eq!(listing.payload["records"].as_array().unwrap().len(), 1);
+        assert_eq!(listing.payload["records"][0]["state"], "unknown");
+        assert!(listing.payload["records"][0].get("nonce").is_none());
+        let path = root.join(format!("{identity}.upload"));
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(svc.dispatch_async(request("reconcile", &identity, false)).await.status, 400);
+        assert_eq!(svc.dispatch_async(request("retire", &identity, true)).await.status, 409);
+        assert_eq!(svc.dispatch_async(request("retire", &other.identity().unwrap(), true)).await.status, 409);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        session.set_scheme(ProtocolScheme::Sftp);
+        assert_eq!(svc.dispatch_async(request("reconcile", &identity, true)).await.status, 400);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index() {
+        use linscp_engine::upload_operation::UploadTarget;
+        use linscp_engine::upload_snapshot::UploadSnapshot;
+        use linscp_crypto::digests::sha256_hex;
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("cfg"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        session.set_scheme(ProtocolScheme::S3);
+        let tab = insert_remote_tab(&svc, session, &tmp.path().to_string_lossy());
+        let root = svc.config_root().join("upload-recovery");
+        linscp_platform::create_private_dir(&root).unwrap();
+        linscp_platform::sync_directory(&svc.config_root()).unwrap();
+        let target = UploadTarget { session_scope: sha256_hex(b"fixture session scope"), remote_path: "/bucket/retained".into(), nonce: sha256_hex(b"retirement route fixture") };
+        let id = target.identity().unwrap();
+        let mut operation = linscp_engine::upload_recovery::create(&root, &target,
+            UploadSnapshot::capture(&mut &b"captured"[..], 10, || false).unwrap(), svc.secret_vault.clone()).unwrap();
+        operation.begin_publication().unwrap();
+        operation.finish_publication(true).unwrap(); // Fixture-confirmed publication.
+        drop(operation);
+        let reply = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/uploads/recovery/retire".into(), body: json!({"tab": tab, "identity": id, "confirm": true}) }).await;
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert!(!root.join(format!("{id}.upload")).exists());
+        assert!(!root.join(format!("{id}.target")).exists());
+        assert!(root.join(format!("{id}.retired")).exists());
+        assert!(root.join(format!("{id}.lock")).exists());
     }
 
     #[tokio::test]

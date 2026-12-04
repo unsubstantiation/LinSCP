@@ -1,0 +1,159 @@
+# Incomplete-feature audit after PR #192
+
+Baseline: `acfb38cb24223a89fa5289f13f738d0315136242`.
+Branch: `arena/2d5de61e-linscp`. Audit date: 2026-12-02.
+
+This source-led refresh supersedes the ordering in the
+[5e574c1 audit](incomplete-feature-audit-5e574c1.md). It distinguishes missing
+implementation, unexecuted acceptance and optional scope. It is a bounded audit,
+not an exhaustive security or parity certification.
+
+## Landed prerequisites — do not relist as missing
+
+PR #192 fixed first-use S3 sidecar adoption; added strict multipart initiation
+and completion validation, exact/nonempty HTTPS desktop gates, resolution review
+tooling, bounded immutable upload capture, authenticated capture codec and durable
+operation state/ownership, create-only network publication, explicit conditional
+reconciliation, cooperative capture quotas/retirement markers, internal queue
+execution/cancellation and localized publication-state UI. Tests and contracts
+are not public feature enablement: GUI upload resume and SAF moves stay refused.
+Capture is capped at 16 MiB and identifies captured bytes, not a point-in-time
+filesystem snapshot or permission to delete the original source.
+
+## Ordered development chunks
+
+| Chunk | Priority/type | Remaining work and completion criteria |
+| --- | --- | --- |
+| **1. Enforce session binding** | P1 safety prerequisite | UploadOperation currently checks S3 scheme and target digest, not whether the supplied session actually matches target.session_scope. Add a default-refusing RemoteSession scope API; implement it from S3 configuration; require equality before publication and read-only reconciliation. Wrong/missing scope must cause zero protocol requests or state writes. Do not expose a public resume route. |
+| **2. Recovery index and user workflows** | P2 implementation | Durable canonical target/nonce index, bounded authenticated recovery listing, trusted session reconnection, explicit reconcile/retire endpoints and UI, off-executor vault/storage work and cancellation tests. Existing internal worker/state display is not missing; it is not reachable through a public resume route. Preserve Unknown and terminal outcomes, retirement markers and independent identity validation. Account for tombstone/lock retention, transient space and empty-file reconciliation; current quota covers final capture records only. |
+| **3. Runtime/native/device acceptance** | P1 evidence, parallel | Execute exact fixed-commit unit/HTTPS/full suites, internal worker and negative scope fixtures, Linux/Windows native tests, signed APK and same-artifact Android checks. Add actual process-death and durability-fault execution for the new operation store; drop/reopen mocks are insufficient. Physical SAF, supported real servers and separate isolated power-loss acceptance remain. Do not weaken security gates or merge merely to obtain CI. |
+| **4. Reviewed dependency lock adoption** | P2 build implementation/evidence | Download authentic per-platform resolution artifacts, validate provenance and compare graphs; review sources/licenses/security/MSRV with Cargo; reconcile and commit a genuine workspace lock, enforce locked direct/Tauri builds, then compare clean unsigned payloads with pinned tools. Capture/comparison tools alone do not provide reproducibility. |
+| **5. Provider-safe moves** | P2 capability | Real atomic version-bound SAF reads/deletes, durable destination/source identity and unknown-delete reconciliation, cancellation and physical-provider acceptance. Existing default-refusing contracts do not implement provider guarantees. No stat/hash/delete emulation. Directory/masked variants need separate per-leaf ownership and recovery. |
+| **6. Interactive conflicts** | P2 queue/UI | Ask currently refuses rather than retaining a pending decision. Add operation-scoped decision state, cancellation, polling/UI and execution-time identity revalidation. Keep overlap/self-copy/no-overwrite guards. |
+| **7. Optional scope and interoperability** | Product/evidence | Threat models and lifecycle policies for viewer/tunnel combinations, credentials, GSSAPI/Android Kerberos and temporary S3-token persistence; production-server/proxy/AD/file-manager/upgrade/device acceptance and independent review. No plaintext or argv-password shortcuts. |
+
+Recursive SCP wire streams, retired standalone CLI/.NET/PowerShell, additional
+languages and multi-user deployment remain product choices, not approved backlog.
+No capability-ledger promotion is implied by this schedule.
+
+## Baseline CI observation
+
+At inspection all following runs targeted exactly acfb38c and remained in
+progress. No success or failure is inferred:
+
+- Debian run `47295427830`: Linux checks `144913689344`, package `144913688905`.
+- Windows run `47295427770`: MSVC `144913688766`.
+- Android run `47295427697`: signed producer `144913689488`; unsigned diagnostic
+  `144913691433` skipped, not a device verdict.
+- Backup portability `47295427714` and X2Go `47295427705` also in progress.
+
+Local Cargo/rustc are absent. Older baseline results are historical, not execution
+of this branch. Existing GUI/Python checks are bounded source/mock evidence.
+
+## Chunk one implementation
+
+Starting from the concrete missing check in UploadOperation::check_target, not
+another generic parser hardening increment. S3 already derives a SHA-256 scope
+from TLS mode, lowercased host, port, resolved region, path style and access-key
+identifier for its checkpoint/cleanup ownership. Reuse that identity without
+exposing raw keys, passwords or session tokens. Secret rotation retaining the
+same access-key ID is not a new account identity; TLS trust/server authentication
+and server-side authorization remain necessary. A digest is not an authorization
+token or proof of immutable remote state. Other protocols default to no scope.
+
+Validation and implementation results will be recorded below after execution.
+
+### Chunk one checkpoint
+
+Implemented RemoteSession::captured_upload_scope with default None and an S3
+implementation reusing the existing endpoint/account hash (no checkpoint hash
+format migration). UploadOperation::check_target now enforces equality before
+persisting publication intent, initiating exclusive upload, requesting an ETag
+or conditionally verifying destination content. Mock sessions opt in explicitly.
+
+Added a negative engine fixture: absent/different scope with both Prepared and
+Unknown records requires zero upload/ETag requests, unchanged in-memory state
+and byte-identical encrypted record. Existing positive publish/reconcile fixtures
+now supply matching scope. Added S3 configuration tests covering endpoint,
+account, TLS, port, resolved region and addressing style changes, plus hostname
+case normalization; HTTPS endpoint-isolation fixture checks differing live scope
+digests without exposing an access-key identifier.
+
+Local validation: 355 Python tests passed (12 skipped); parity/report, hygiene,
+CI inventory (785 Rust attributes) and whitespace checks passed. Verification
+ledger remains 78/187, with 119 granular capabilities / 47 capability gaps. No
+runtime promotion. Rust changes/new fixtures remain uncompiled/unexecuted locally
+because Cargo/rustc are absent. No new CI run or public capability is claimed.
+At a later annotation check the baseline jobs listed above still reported no
+failure annotations; absence of annotations is not a passing result.
+
+## Chunk 2 recovery workflow implementation
+
+Added upload_recovery, a separate authenticated target/nonce index with a stable
+index lease. Creation writes and directory-syncs target metadata before creating
+the capture; it never replaces an existing or retired identity. Discovery scans
+at most 1024 directory entries and 64 target/capture records with bounded 16 KiB
+no-follow reads, authenticates the target domain and recomputes filename identity.
+Corrupt/unsafe/missing target indexes are errors, not empty success or permission
+to recreate a capture. Target-only interrupted creations remain inspectable but
+cannot be adopted without their capture. Recovery checks the live session scope
+before reopening an operation. No stored credentials or automatic reconnect.
+
+Added explicit async service endpoints:
+
+- POST /api/uploads/recovery/list: requires an unlocked vault and connected,
+  scope-providing S3 session; returns only that scope's destination/state/actions.
+- POST /api/uploads/recovery/reconcile: requires identity and confirm=true;
+  conditional read-only comparison, bounded to 60 seconds. Unknown cannot reset
+  to Prepared; timeout/failure is not success.
+- POST /api/uploads/recovery/retire: requires identity and confirm=true; only
+  terminal confirmed/verified captures can retire. Authenticated tombstone and
+  capture deletion barriers precede removal of the small target index entry.
+  Stable lock/tombstone identities remain nonreusable.
+
+Vault/filesystem work runs on blocking workers. An owned configuration-activity
+permit survives abandonment of the requesting future; acquisition is nonblocking
+to avoid a nested-read deadlock behind an exclusive writer. Existing config and
+vault gates remain. No operation publishes through these recovery endpoints.
+
+The shared GUI now has an explicit Inspect retained uploads control, inert
+bounded rendering of destination/state and confirmed reconcile/retire actions.
+Unknown cannot offer retire even if a malformed reply says otherwise. Unknown
+state codes/prototype names do not become prose or HTML. All new text is localized
+in the four supported languages. Existing manual verified tab reconnection is
+used; the recovery feature does not implement a second reconnect mechanism.
+
+New fixtures cover persisted target/nonce discovery, interrupted index creation,
+corrupt/misnamed/missing indexes, scope-bound reopening, service filtering and
+confirmation, Unknown retention, authenticated retirement/index cleanup and
+hostile GUI destinations/states. GUI tests also require no action on listing or
+declined confirmation. Source implementation is not runtime/native acceptance.
+
+Still not enabled: public upload-resume/capture-creation route. Production capture
+producers must use indexed creation and durable trusted root initialization;
+legacy captures lacking an index require manual inspection, never guessed target
+adoption. Orphan-target cleanup, failed-retirement residual cleanup and long-term
+lock/tombstone compaction require explicit quiesced administrative policy. Empty
+capture reconciliation remains manual. No rollback-resistance or OS disk-quota
+claim is added. These limitations must remain visible before broader enablement.
+
+### Baseline CI update (not this branch)
+
+Runs 47295427830 (Debian), 47295427770 (Windows), 47295427697 (Android),
+47295427714 (backup) and 47295427705 (X2Go) now report completed/success for
+acfb38c. This supersedes the earlier in-progress observation only. It is not
+execution of this branch's session-scope or recovery-workflow changes and does
+not independently establish every physical-device/power-loss requirement.
+
+### Chunk 2 validation checkpoint
+
+Full shared UI suite passed (typecheck/build, Node/client and 182 localization
+checks), including explicit-action/inert-rendering recovery cases. Full Python
+suite: 355 passed, 12 skipped. The first Python run caught a dynamically built
+recovery URL that the endpoint checker could not verify; changed to explicit
+literal routes and reran the full suite successfully. Parity, hygiene, shared
+frontend routing, translations, CI inventory and whitespace checks passed.
+Added discovery quota/scan-limit fixtures alongside the recovery tests. Rust
+changes remain uncompiled/unexecuted locally; the passing baseline CI runs above
+must not be relabeled as execution of this new source. Chunk 3 runtime acceptance
+is required before claiming these recovery workflows production-validated.
