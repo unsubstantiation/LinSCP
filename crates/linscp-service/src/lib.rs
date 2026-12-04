@@ -18221,6 +18221,79 @@ mod tests {
         assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"changed after approval");
     }
 
+    /// The page's reorder controls post to `/api/queue/priority`, and nothing
+    /// drove that route against a real queue: `Queue::prioritize` existed with no
+    /// case of its own. This queues three moves, holds the queue paused, and asks
+    /// for each position, including the two that must be refused.
+    #[tokio::test]
+    async fn queue_priority_reorders_queued_tasks_and_refuses_the_rest() {
+        let tmp = std::env::temp_dir().join(format!("linscp-queue-priority-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let left = tmp.join("left");
+        let right = tmp.join("right");
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::create_dir_all(&right).unwrap();
+        for name in ["one.txt", "two.txt", "three.txt"] {
+            std::fs::write(left.join(name), b"queued").unwrap();
+        }
+        let svc = CommanderService::new(tmp.join("config"), Arc::new(NativeLocalFs::new()));
+        let open = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": left, "other_local_dir": right}}) }).await;
+        assert_eq!(open.status, 200, "{}", open.payload);
+        let id = open.payload["tab"]["id"].as_u64().unwrap();
+        // Held paused, so every task stays queued and none of them touches a file.
+        svc.queue.pause();
+        for name in ["one.txt", "two.txt", "three.txt"] {
+            let queued = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/move".into(), body: json!({"tab": id, "direction": "upload", "local_dir": left, "remote_dir": right, "names": [name]}) }).await;
+            assert_eq!(queued.status, 200, "{name}: {}", queued.payload);
+        }
+        let queued_order = |svc: &CommanderService| -> Vec<u64> {
+            let (tasks, _) = svc.queue.snapshot();
+            tasks.iter()
+                .filter(|task| task["status"].as_str() == Some("queued"))
+                .filter_map(|task| task["id"].as_u64())
+                .collect()
+        };
+        let start = queued_order(&svc);
+        assert_eq!(start.len(), 3, "three moves must be queued: {start:?}");
+        let prioritize = |task: u64, position: &str| ApiEnvelope {
+            method: "POST".into(),
+            path: "/api/queue/priority".into(),
+            body: json!({"task_id": task, "position": position}),
+        };
+
+        // "top" takes the last task to the front; "bottom" returns it.
+        let moved = svc.dispatch_async(prioritize(start[2], "top")).await;
+        assert_eq!(moved.status, 200, "{}", moved.payload);
+        assert_eq!(queued_order(&svc), vec![start[2], start[0], start[1]]);
+        let moved = svc.dispatch_async(prioritize(start[2], "bottom")).await;
+        assert_eq!(moved.status, 200, "{}", moved.payload);
+        assert_eq!(queued_order(&svc), vec![start[0], start[1], start[2]]);
+
+        // "up" and "down" move one place, and the ends are no-ops rather than
+        // errors: the control stays usable at the boundary.
+        let moved = svc.dispatch_async(prioritize(start[2], "up")).await;
+        assert_eq!(moved.status, 200, "{}", moved.payload);
+        assert_eq!(queued_order(&svc), vec![start[0], start[2], start[1]]);
+        let moved = svc.dispatch_async(prioritize(start[0], "up")).await;
+        assert_eq!(moved.status, 200, "{}", moved.payload);
+        assert_eq!(queued_order(&svc), vec![start[0], start[2], start[1]]);
+        let moved = svc.dispatch_async(prioritize(start[2], "down")).await;
+        assert_eq!(moved.status, 200, "{}", moved.payload);
+        assert_eq!(queued_order(&svc), vec![start[0], start[1], start[2]]);
+
+        // An unknown task and an unknown position are refused, not silently ignored.
+        let unknown_task = svc.dispatch_async(prioritize(u64::MAX, "top")).await;
+        assert_eq!(unknown_task.status, 400, "{}", unknown_task.payload);
+        let unknown_position = svc.dispatch_async(prioritize(start[0], "sideways")).await;
+        assert_eq!(unknown_position.status, 400, "{}", unknown_position.payload);
+        assert_eq!(queued_order(&svc), vec![start[0], start[1], start[2]], "a refused request must not reorder anything");
+
+        for task in queued_order(&svc) {
+            let _ = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/queue/cancel".into(), body: json!({"task_id": task}) }).await;
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// Both local panes delete through the same reporter, and it names entries
     /// the way the remote path does: a partly failed batch answers 200 with
     /// `deleted` and `failed` by name, and a batch that deleted nothing stays a
