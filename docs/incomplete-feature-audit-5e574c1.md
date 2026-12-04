@@ -132,3 +132,22 @@ blob-storage downloads failed (EOF); no lock bytes were obtained. The policy
 now records artifact/run identities, comparison command and remaining Cargo,
 source/security/license and cross-platform clean-build review gates. Root lock
 adoption and locked-build enforcement remain blocked, not implemented blindly.
+
+## Chunk 4a prerequisite: validate multipart initiation authority
+
+Tightened initiation response parsing before checkpoint adoption: expected root,
+exact bucket/key and unique direct scalar fields, rejecting empty/padded IDs.
+Unit cases cover changed object identity, duplicate/nested fields and wrappers.
+HTTPS fixture injects a duplicate ID and asserts only initiation mutated the
+server, with no sidecar adoption; a subsequent ordinary attempt still proceeds.
+Ambiguous initiation can orphan a server upload; no unsafe guessed abort added.
+
+This bounded increment does not complete 4a or 4b: GUI resume stays refused;
+immutable native snapshot strategy, conditional publication, durable unknown
+outcome reconciliation and queue/UI schema integration remain. Real SAF atomic
+version/read/delete and durable move recovery are still absent; default-refusing
+provider contracts remain unchanged. No capability ledger promotion.
+
+Chunk-4 increment validation: 355 Python tests passed (12 skipped); parity
+report, hygiene, CI inventory and whitespace checks passed. Changed Rust
+assertions remain uncompiled/unexecuted locally; no runtime result is inferred.

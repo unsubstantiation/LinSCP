@@ -630,6 +630,7 @@ struct MockS3State {
     /// successful status.
     complete_reports_error: AtomicBool,
     complete_publishes_malformed: AtomicBool,
+    ambiguous_initiation: AtomicBool,
     mutation_requests: AtomicUsize,
     /// The byte ranges the server was asked to copy, so a case can prove a
     /// large copy really went through multipart `UploadPartCopy`.
@@ -654,6 +655,7 @@ impl MockS3State {
             pagination_mode: PaginationMode::Normal,
             complete_reports_error: AtomicBool::new(false),
             complete_publishes_malformed: AtomicBool::new(false),
+            ambiguous_initiation: AtomicBool::new(false),
             mutation_requests: AtomicUsize::new(0),
             copy_ranges: Vec::new(),
         }
@@ -868,6 +870,9 @@ async fn handle_mock_s3(
         let uid = format!("upload-{}", guard.next_upload);
         guard.next_upload += 1;
         guard.multiparts.insert(uid.clone(), BTreeMap::new());
+        if guard.ambiguous_initiation.swap(false, Ordering::SeqCst) {
+            return (StatusCode::OK, format!("<InitiateMultipartUploadResult><Bucket>{bucket}</Bucket><Key>{key}</Key><UploadId>{uid}</UploadId><UploadId>unowned-id</UploadId></InitiateMultipartUploadResult>")).into_response();
+        }
         let xml = format!(
             "<InitiateMultipartUploadResult><Bucket>{bucket}</Bucket>\
              <Key>{key}</Key><UploadId>{uid}</UploadId></InitiateMultipartUploadResult>"
@@ -1952,6 +1957,14 @@ async fn s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_f
     assert_eq!(state.lock().await.mutation_requests.load(Ordering::SeqCst), before_mutations,
         "unsafe sidecar refusals must precede initiate/part/complete/abort requests");
     assert!(!sidecar_path.exists());
+    // An ambiguous initiation may have created a remote upload, but must not
+    // authorize any part, completion or automatic abort using an unowned ID.
+    state.lock().await.ambiguous_initiation.store(true, Ordering::SeqCst);
+    let error = upload_bytes(&s3, "/alpha-bucket/releases/bundle.bin", &payload,
+        TransferRequest::default()).await.unwrap_err();
+    assert!(error.to_string().contains("no upload ID was adopted"));
+    assert_eq!(state.lock().await.mutation_requests.load(Ordering::SeqCst), before_mutations + 1);
+    assert!(!sidecar_path.exists(), "ambiguous ID must not become a persisted checkpoint");
     // The same store must now acquire the lease and reach real UploadPart,
     // proving failed adoption released its guard without a fixture workaround.
     let interrupted = upload_bytes(

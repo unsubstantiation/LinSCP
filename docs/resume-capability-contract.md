@@ -81,3 +81,13 @@ Outcome UX must distinguish refusal, retained checkpoint, published result and
 unknown publication. Existing API/queue fields are not asserted to implement
 all these proposed distinctions. Add schema/UI work in the extension PR, with
 compatibility tests, before promising them to users.
+
+## Post-5e574c1 prerequisite: initiation authority
+
+Multipart initiation now requires the expected result root, exact bucket/key,
+and unique direct scalar Bucket/Key/UploadId fields. Empty or padded IDs,
+duplicate fields and nested IDs are refused before checkpoint adoption or part
+submission. Ambiguous initiation can leave an orphan upload on the server;
+without a trusted ID the client must not guess an abort target. Server lifecycle
+cleanup remains necessary. This is not conditional publication, immutable
+source capture, restart reconciliation or GUI capability enablement.
