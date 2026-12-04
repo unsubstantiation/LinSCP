@@ -8054,21 +8054,86 @@ impl CommanderService {
     /// out of the panel, a rename); `overwrite` is only ever set from an answer
     /// the page collected. A refused move says which name is taken, so the page
     /// can ask about that one instead of guessing at the error text.
+    /// A sibling name the replacement can be parked under while the source moves.
+    fn parked_replacement_path(to: &Path) -> Option<PathBuf> {
+        let name = to.file_name()?.to_string_lossy().to_string();
+        for attempt in 0..8u8 {
+            let mut rnd = [0u8; 8];
+            rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut rnd);
+            let candidate = to.with_file_name(format!(
+                ".{name}.linscp-replace-{}-{attempt}-{}",
+                std::process::id(),
+                linscp_crypto::digests::hex_encode(&rnd),
+            ));
+            if std::fs::symlink_metadata(&candidate).is_err() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
     fn rename_local_path(from: &Path, to: &Path, overwrite: bool) -> Result<(), String> {
         if from == to {
             return Ok(());
         }
-        if overwrite && std::fs::symlink_metadata(to).is_ok() {
-            std::fs::remove_file(to)
-                .map_err(|error| format!("Cannot replace '{}': {error}", to.display()))?;
+        // Replacing gives up the destination only once the source has moved.
+        // Removing it first and then asking for a no-replace move loses it
+        // whenever that move fails - a filesystem that cannot do
+        // RENAME_NOREPLACE answers EINVAL, and a permission or cross-device
+        // failure does the same - which is the one outcome a user who asked to
+        // replace an entry must not get. Park it beside its own name instead,
+        // restore it if the move fails, and delete it only after the source is
+        // in place.
+        let mut parked: Option<PathBuf> = None;
+        if overwrite && std::fs::symlink_metadata(from).is_err() && std::fs::symlink_metadata(to).is_ok() {
+            // Nothing will move; leave the destination alone rather than park
+            // and restore it for a rename that cannot happen.
+            return Err(format!("Cannot rename '{}': it does not exist.", from.display()));
         }
-        linscp_platform::gui_os::rename_no_replace(from, to).map_err(|error| {
+        if overwrite && std::fs::symlink_metadata(to).is_ok() {
+            let parked_path = Self::parked_replacement_path(to)
+                .ok_or_else(|| format!("Cannot replace '{}': no free name beside it.", to.display()))?;
+            std::fs::rename(to, &parked_path)
+                .map_err(|error| format!("Cannot replace '{}': {error}", to.display()))?;
+            parked = Some(parked_path);
+        }
+        let moved = linscp_platform::gui_os::rename_no_replace(from, to).map_err(|error| {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 format!("{}:conflict", to.display())
             } else {
                 error.to_string()
             }
-        })
+        });
+        if let Err(error) = moved {
+            if let Some(parked_path) = parked {
+                // Put back what was there, but never by replacing something that
+                // appeared while the move was failing.
+                if linscp_platform::gui_os::rename_no_replace(&parked_path, to).is_err() {
+                    return Err(format!(
+                        "{error}. The entry it was replacing is kept at '{}'.",
+                        parked_path.display()
+                    ));
+                }
+            }
+            return Err(error);
+        }
+        if let Some(parked_path) = parked {
+            let is_dir = std::fs::symlink_metadata(&parked_path)
+                .map(|meta| meta.is_dir())
+                .unwrap_or(false);
+            let removed = if is_dir {
+                std::fs::remove_dir_all(&parked_path)
+            } else {
+                std::fs::remove_file(&parked_path)
+            };
+            if let Err(error) = removed {
+                return Err(format!(
+                    "Renamed to '{}', but the entry the rename replaced could not be removed: {error}",
+                    to.display()
+                ));
+            }
+        }
+        Ok(())
     }
     fn handle_local_chmod(&self, body: Value) -> ApiReply {
         let tab_id = body.get("tab").and_then(|v| if v.is_number() { v.as_u64()} else { v.as_str().and_then(|s| s.parse().ok()) });
@@ -18186,6 +18251,60 @@ mod tests {
             assert_eq!(nothing.status, 400, "{route}: {}", nothing.payload);
             assert!(nothing.payload["error"].as_str().unwrap().contains("absent.txt"), "{route}: {}", nothing.payload);
         }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Replacing a destination must not cost the user that destination when the
+    /// move fails. The source here does not exist, so the move cannot happen: the
+    /// entry the rename was asked to replace has to survive untouched, and no
+    /// parked copy may be left beside it.
+    #[cfg(any(target_os = "linux", windows))]
+    #[tokio::test]
+    async fn local_rename_overwrite_keeps_the_destination_when_the_move_fails() {
+        let tmp = std::env::temp_dir().join(format!("linscp-rename-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("keep.txt"), b"keep me").unwrap();
+        let svc = CommanderService::new(tmp.join("config"), Arc::new(NativeLocalFs::new()));
+        let open = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": tmp, "other_local_dir": tmp}}) }).await;
+        assert_eq!(open.status, 200, "{}", open.payload);
+        let id = open.payload["tab"]["id"].as_u64().unwrap();
+        let refused = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/local/rename".into(), body: json!({"tab": id, "old_name": "absent.txt", "new_name": "keep.txt", "overwrite": true}) }).await;
+        assert_ne!(refused.status, 200, "{}", refused.payload);
+        assert_eq!(std::fs::read(tmp.join("keep.txt")).unwrap(), b"keep me");
+        let leftovers: Vec<String> = std::fs::read_dir(&tmp).unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains("linscp-replace"))
+            .collect();
+        assert!(leftovers.is_empty(), "a parked copy was left behind: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The successful half: the destination ends up holding the source's
+    /// content, the source is gone, and the parked copy is not left behind.
+    #[cfg(any(target_os = "linux", windows))]
+    #[tokio::test]
+    async fn local_rename_overwrite_replaces_and_leaves_nothing_parked() {
+        let tmp = std::env::temp_dir().join(format!("linscp-rename-replace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("source.txt"), b"new content").unwrap();
+        std::fs::write(tmp.join("target.txt"), b"old content").unwrap();
+        let svc = CommanderService::new(tmp.join("config"), Arc::new(NativeLocalFs::new()));
+        let open = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": tmp, "other_local_dir": tmp}}) }).await;
+        assert_eq!(open.status, 200, "{}", open.payload);
+        let id = open.payload["tab"]["id"].as_u64().unwrap();
+        let renamed = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/local/rename".into(), body: json!({"tab": id, "old_name": "source.txt", "new_name": "target.txt", "overwrite": true}) }).await;
+        assert_eq!(renamed.status, 200, "{}", renamed.payload);
+        assert_eq!(std::fs::read(tmp.join("target.txt")).unwrap(), b"new content");
+        assert!(!tmp.join("source.txt").exists());
+        let names: Vec<String> = std::fs::read_dir(&tmp).unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name != "config")
+            .collect();
+        assert_eq!(names, vec!["target.txt".to_string()], "unexpected leftovers: {names:?}");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
