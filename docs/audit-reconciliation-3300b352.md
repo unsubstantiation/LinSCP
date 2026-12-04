@@ -80,6 +80,26 @@ What remains divides cleanly:
    only in-memory cleanup (`:6704`, `:6722`). A crash leaves orphans and possibly
    added metadata — `R2`'s failure mode in a flow `R2` did not cover.
 
+## What could and could not be executed on this branch
+
+The page suite is executable in this environment and was run against this
+branch: `npm ci` in `ui/` (registry reachable), then `npm test`, which typechecks,
+builds the page and runs `node --test ui/tests/*.test.mjs`,
+`source/gui/tests/ClientTest.js` and `source/gui/tests/LocalizationTest.js`.
+Result: 159 node tests with 158 passing and none failing, the client suite's
+checks all `ok` including the two backup-password-range cases added with the
+vault-floor change, and 182 localization checks passed, on node v22.22.3. That
+covers the page and localization halves of the branch's changes; the jsdom
+"Not implemented: navigation" line the client suite prints is pre-existing noise,
+not a failure, and the run exits 0.
+
+The Rust cannot be run: no cargo or rustc exists here, and
+`tools/tests/test_workflow_triggers.py` forbids a `pull_request` trigger, so a
+branch cannot be compiled by CI either. Every Rust claim on this branch is
+therefore a source read or a tree-sitter parse, and the first compile of it will
+be on master after merge. `cargo`-dependent rows stay where they are for that
+reason, not for lack of effort.
+
 ## Method notes for the next audit
 
 * Grep without case sensitivity (`grep -rn -i`, or `rg -i`). Header names, XML
