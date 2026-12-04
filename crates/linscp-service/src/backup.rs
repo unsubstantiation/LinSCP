@@ -537,8 +537,9 @@ impl CommanderService {
 
 }
 
-/// Protect multi-file store publication. Newly staged key files can remain
-/// orphaned after interruption; the journal never deletes unknown key files.
+/// Protect multi-file store publication. Every key/metadata path this import
+/// stages is reserved in the journal before it is created, so recovery removes
+/// it; the journal never deletes a key file that it did not reserve.
 pub(super) fn import_legacy_key_sessions_transactional(
     root: &Path,
     existing: SessionStore,

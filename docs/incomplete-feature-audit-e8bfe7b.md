@@ -13,7 +13,11 @@ Method: the parity ledger (`python3 tools/check_upstream_parity.py
 --list-gaps`, 187 entries, 78 verified, 119 granular capabilities, 47 gaps),
 the audit and chunk documents, and a read of the source at this commit. No cargo
 or rustc exists in this workspace, no workflow has run against this branch, and
-no device, provider or production server is reachable from it.
+no device, provider or production server is reachable from it. Where a row can
+be settled from `master` instead, the revision is named and
+[selective-import-recovery-verification.md](selective-import-recovery-verification.md)
+records the method: workflow-run and job conclusions are retrievable, job logs
+are not.
 
 ## 1. What the merge demonstrated, and why it heads the list
 
@@ -59,7 +63,7 @@ Priorities are scheduling proposals.
 | # | Item | State | What is missing | Development needed |
 | --- | --- | --- | --- | --- |
 | 1 | S3 directory marker creation (`R1`) | Source race, unchanged | `s3.rs` stats/HEADs then PUTs the trailing-slash marker unconditionally; another writer can change it in between. | Publish the marker with `If-None-Match: *`, map a precondition failure to a conflict, and state the contract for the slashless key and prefix children, which no conditional can exclude atomically. |
-| 2 | Android/legacy selective-import recovery (`R2`) | Confirmed boundary | The legacy recovery manifest journals configuration stores but not newly staged keys/metadata, so an interrupted import can leave orphans or added metadata. | Extend the journal to key/metadata ownership and publication, or keep the weaker contract explicitly and add recovery tooling. Test crashes before and after each publication. |
+| 2 | Android/legacy selective-import recovery (`R2`) | **Closed on master** | Nothing in the import path: PR #184 journals and reserves every staged key/TLS/public/label path, #189 widened the crash matrix, and master CI compiled and ran both suites at `ac42a989`. The row in the review describes its own baseline `c01fc508`. | None here. The sibling gap that remains is the **legacy session-save** path, which still writes key material outside any journal (see [verification §6](selective-import-recovery-verification.md)). |
 | 3 | Viewer and tunnel combinations (`R5`) | Confirmed refusal | Separate-port tunneled SPICE is refused; X11/Waypipe jump forwarding is unsupported; external viewers use unauthenticated loopback forwards, driveable by any same-user process during the lease. | Decide the supported matrix, replace loopback forwarding for viewers with a viewer-specific authenticated channel, and get an independent review of the local trust boundary. |
 | 4 | GSSAPI coverage (`R6`) | Confirmed limitation | GSSAPI key exchange is unsupported, Android has no provider, destination Kerberos settings do not enable jump-host delegation. | Optional protocol work requiring threat-model approval; the isolated-KDC path that does run covers login and opt-in delegation only. |
 | 5 | Temporary S3 session tokens (`R7`) | Confirmed refusal | Saving or exporting a session token returns 400/refuses export; tokens must be retyped per connection. | Decide whether a token may persist. If yes: encrypted storage, keep/clear semantics, expiry UX and backup rules. If no: keep the refusal and say so in the dialog. |
@@ -95,7 +99,9 @@ artifacts, 7 needs production-environment and independent-review evidence.
 2. Confirm `e8bfe7b` compiles, by the first branch-triggered or master run.
 3. R1 marker contract and R7 token decision: both bounded, both
    security-relevant.
-4. R2 recovery journal.
+4. Legacy session-save material journaling: the importer is covered (see
+   [verification](selective-import-recovery-verification.md)); saving a site
+   with a key file on a file-based vault is not.
 5. R5 viewer/tunnel review, then R4/R3 design work, which are the largest.
 6. Server-monitor real-host evidence and the Windows symlink/encoding runs,
    which are cheap and raise confidence in shipped behaviour.
