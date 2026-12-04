@@ -429,6 +429,22 @@ jobs:
             python3 tools/android_emulator_ci.py smoke
             python3 tools/android_emulator_ci.py release
 
+
+      - name: Record Cargo dependency resolution
+        if: ${{ always() && hashFiles('Cargo.lock') != '' }}
+        shell: bash
+        run: python3 tools/record_cargo_resolution.py
+
+      - name: Upload Cargo dependency resolution
+        if: ${{ always() && hashFiles('target/dependency-resolution/resolution.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-resolution-${{ github.job }}-${{ runner.os }}
+          path: target/dependency-resolution/
+          archive: true
+          if-no-files-found: error
+          retention-days: 14
+
   user-build:
     name: Signed release APK on a user-build image
     # Run even when a later debug/emulator smoke fails in the producer job.

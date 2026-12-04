@@ -226,3 +226,19 @@ fixture and full integration target must run on desktop CI before acceptance.
 Replay checkpoint validation: 349 Python tests passed (12 skipped); parity,
 hygiene, inventory and whitespace checks passed. Rust integration and unit
 assertions remain uncompiled/unexecuted locally (Cargo/rustc absent).
+
+## Consolidated review handoff
+
+Final local checkpoint: full UI npm test passed (typecheck/build, Node tests,
+client harness and 182 localization checks); 349 Python tests passed with 12
+skipped. Parity/report, hygiene, CI inventory, generated translations and
+whitespace checks passed. These do not compile or execute changed Rust code.
+
+Before accepting these source changes, execute the named desktop gate and
+`cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture`, plus
+`cargo test -p linscp-service granted_folder_move_upload -- --nocapture`.
+In particular validate child-process lease contention/release and actual
+unconfirmed-publication replay against the HTTPS fixture. No lock adoption,
+repeatable binary comparison, GUI resume enablement or production SAF provider
+acceptance is included. This branch requires authorized CI; prior dispatch
+attempt returned integration HTTP 403. Do not merge solely to get tests.

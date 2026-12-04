@@ -723,7 +723,7 @@ async fn handle_mock_s3(
         return (StatusCode::FORBIDDEN, err_xml).into_response();
     }
 
-    if matches!(method, Method::PUT | Method::POST | Method::DELETE) {
+    if method == Method::PUT || method == Method::POST || method == Method::DELETE {
         state.lock().await.mutation_requests.fetch_add(1, Ordering::SeqCst);
     }
     let qmap = parse_query_map(uri.query());

@@ -331,7 +331,8 @@ class RepositoryConfigurationTests(unittest.TestCase):
             if line != release[0]:
                 self.assertIn('--debug', line)
         # Public raw APK plus a ZIP transport envelope of that same signed APK.
-        self.assertEqual(workflow.count('actions/upload-artifact'), 2, workflow)
+        self.assertEqual(workflow.count('actions/upload-artifact'), 3, workflow)
+        self.assertIn('name: cargo-resolution-${{ github.job }}-${{ runner.os }}', workflow)
         self.assertIn('name: signed-apk-user-image', workflow)
 
     def test_the_apk_checks_distinguish_debug_from_release(self):

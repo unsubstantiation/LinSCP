@@ -21,6 +21,24 @@ use crate::PlatformError;
 /// a full Base64 JSON buffer in the JVM or Rust heap.
 pub const SAF_CHUNK_BYTES: usize = 1024 * 1024;
 
+/// Bytes and a provider-issued immutable-version token captured in one read.
+/// A bridge must not construct this by reading bytes and then statting the URI.
+/// Tokens are opaque provider secrets: do not log or expose them to UI code.
+pub struct VersionedSafRead {
+    pub bytes: zeroize::Zeroizing<Vec<u8>>,
+    pub version: zeroize::Zeroizing<String>,
+}
+
+/// An atomic conditional delete's observed outcome. Unknown must never be
+/// retried destructively without reconciliation against durable operation state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConditionalSafDeleteOutcome {
+    Deleted,
+    VersionMismatch,
+    AlreadyAbsent,
+    Unknown,
+}
+
 /// Bridge implemented by the Tauri Android plugin to enumerate and operate on
 /// user-granted Storage Access Framework (`content://`) document trees without
 /// leaking JNI types into shared Rust crates.
@@ -82,6 +100,25 @@ pub trait SafBridge: Send + Sync {
     /// already there, and returns the URI the provider gave it.
     fn mkdir_uri(&self, parent_uri: &str, name: &str) -> Result<String, PlatformError>;
     fn delete_uri(&self, uri: &str) -> Result<(), PlatformError>;
+    /// Delete only the exact document version represented by a provider-issued
+    /// token captured with the copied bytes. Implementations must perform an
+    /// atomic compare/delete, not stat-then-delete, and must reject expired or
+    /// mismatched tokens. URI, size, mtime or content hash alone is not a token.
+    /// A lost reply or indeterminate provider failure must return Unknown, not
+    /// a definitive refusal. AlreadyAbsent does not prove this operation deleted
+    /// the source. No shipped provider implements this guarantee yet. Never fall back to
+    /// delete_uri on Unsupported, conflict or an unknown/lost delete response.
+    fn delete_uri_if_version(&self, _uri: &str, _version: &str) -> Result<ConditionalSafDeleteOutcome, PlatformError> {
+        Err(PlatformError::Unsupported("Provider does not support version-conditional document deletion.".into()))
+    }
+
+    /// Capture bytes and their immutable version together. Default refusal
+    /// performs no ordinary read: ordinary bytes cannot authorize deletion.
+    /// Implementations must enforce max_bytes during the read, not afterward.
+    fn read_uri_versioned(&self, _uri: &str, _max_bytes: u64) -> Result<VersionedSafRead, PlatformError> {
+        Err(PlatformError::Unsupported("Provider does not support version-bound document reads.".into()))
+    }
+
     fn rename_uri(&self, uri: &str, new_name: &str) -> Result<String, PlatformError>;
 
     /// Reads up to `length` bytes starting at `offset` from a `content://` URI.

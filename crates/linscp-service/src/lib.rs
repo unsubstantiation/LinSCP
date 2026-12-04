@@ -26113,6 +26113,19 @@ mod tests {
     async fn granted_folder_move_upload_api_refuses_before_queueing() {
         let tmp = tempfile::tempdir().unwrap();
         let bridge = Arc::new(MockBridge::with_file("source.txt", b"source"));
+        for limit in [0, 1, 1024] {
+            let result = linscp_platform::android::SafBridge::read_uri_versioned(
+                bridge.as_ref(), SAF_GRANTED_DIR, limit);
+            assert!(matches!(result, Err(linscp_platform::PlatformError::Unsupported(_))));
+            assert_eq!(bridge.bytes_of("source.txt").unwrap(), b"source");
+        }
+        for token in ["", "claimed-version", "size=6;mtime=0"] {
+            let result = linscp_platform::android::SafBridge::delete_uri_if_version(
+                bridge.as_ref(), SAF_GRANTED_DIR, token);
+            assert!(matches!(result, Err(linscp_platform::PlatformError::Unsupported(_))));
+            assert_eq!(bridge.bytes_of("source.txt").unwrap(), b"source");
+        }
+
         let svc = CommanderService::new(tmp.path().join("cfg"), Arc::new(NativeLocalFs::with_saf(bridge.clone())));
         let session = Arc::new(MockSession::new());
         let tab = insert_remote_tab(&svc, session.clone(), SAF_GRANTED_DIR);

@@ -1,5 +1,9 @@
 # Incomplete features and the development they need
 
+**Current baseline after PR #190:** [Audit and chunks for `3ac8283`](incomplete-feature-audit-3ac8283.md)
+accounts for landed retry explanations and actual recovery/native acceptance.
+Chunk one reports individual retry refusals. Older schedules below are historical.
+
 **Current baseline after PR #189:** [Audit and chunks for `ac42a98`](incomplete-feature-audit-ac42a98.md)
 accounts for landed recovery coverage and the diagnosed GTK selector correction.
 Chunk one implements localized queue retry explanations. Older updates below
