@@ -114,3 +114,11 @@ Final local validation: 349 Python tests passed (12 skipped); parity/report,
 hygiene, CI inventory and whitespace checks passed. Rust unit/integration
 assertions remain uncompiled/unexecuted locally; runtime acceptance is explicitly
 pending under chunk 2, not claimed from the Python suite.
+
+## Chunk 2 acceptance infrastructure
+
+[Runtime handoff](runtime-acceptance-5e574c1.md) now records explicit desktop
+HTTPS regression gates and strict integration-test result enforcement. Local
+Python suite: 350 tests passed (12 skipped). Actual fixed-branch Rust/native,
+Android and external power-loss acceptance remain pending; configured gates are
+not successful runs.

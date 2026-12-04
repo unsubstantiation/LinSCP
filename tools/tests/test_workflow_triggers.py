@@ -256,6 +256,13 @@ class WorkflowTriggerTests(unittest.TestCase):
                 self.assertIn('shell: bash', block)
                 self.assertIn('set -euo pipefail', block)
                 self.assertNotIn('continue-on-error', block)
+                integration_marker = '      - name: Exercise S3 checkpoint HTTPS regression\n'
+                self.assertEqual(text.count(integration_marker), 1)
+                integration = text.split(integration_marker, 1)[1].split('\n      - ', 1)[0]
+                self.assertIn('timeout-minutes: 15', integration)
+                self.assertNotIn('continue-on-error', integration)
+                self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --test webdav_and_s3 '
+                    's3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture', integration)
                 for crate, fixture in fixtures:
                     self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p '
                                   + crate + ' --lib ' + fixture + ' -- --exact --nocapture', block)
