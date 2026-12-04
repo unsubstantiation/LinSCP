@@ -122,6 +122,20 @@ jobs:
         shell: bash
         run: python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --test webdav_and_s3 s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture
 
+
+      - name: Exercise captured upload recovery acceptance
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::process_death_preserves_capture_and_publication_boundaries -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::failed_directory_barrier_prevents_network_publication_and_recovers_unknown -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::wrong_or_missing_live_scope_refuses_before_network_or_state_mutation -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::indexed_recovery_binds_reopened_record_to_live_session_without_network -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::captured_upload_queue_reports_publication_and_refuses_unknown_retry -- --exact --nocapture
+
       - name: Exercise offline workspace unit tests
         run: |
           set -euo pipefail

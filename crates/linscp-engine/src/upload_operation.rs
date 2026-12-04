@@ -262,6 +262,13 @@ impl UploadOperation {
     }
 
     fn persist(&mut self, state: PublicationState) -> Result<(), String> {
+        self.persist_with_directory_sync(state, |root| linscp_platform::sync_directory(root).map_err(|e| e.to_string()))
+    }
+
+    // Inject only the directory barrier in tests, not file replacement or
+    // encryption. Production always uses the platform durability primitive.
+    fn persist_with_directory_sync(&mut self, state: PublicationState,
+        sync_directory: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
         self.poisoned = true;
         // A failed replace/directory barrier may have persisted either state.
         // Never expose Prepared to callers after an indeterminate write.
@@ -278,8 +285,7 @@ impl UploadOperation {
         let _quota = quota_lease(root)?;
         check_quota(root, &self.path, sealed.len() as u64)?;
         linscp_platform::write_private_file_atomic(&self.path, &sealed).map_err(|e| e.to_string())?;
-        linscp_platform::sync_directory(self.path.parent().ok_or("Missing upload operation directory.")?)
-            .map_err(|e| e.to_string())?;
+        sync_directory(root)?;
         self.state = state;
         self.poisoned = false;
         Ok(())
@@ -444,6 +450,98 @@ mod tests {
         let operation = UploadOperation::create(root.path(), &id, capture(), vault.clone()).unwrap();
         assert!(operation.retire_confirmed().is_err());
         assert!(UploadOperation::open(root.path(), &id, vault).is_ok());
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn process_death_preserves_capture_and_publication_boundaries() {
+        use std::io::{BufRead as _, Write as _};
+        const TEST: &str = "upload_operation::tests::process_death_preserves_capture_and_publication_boundaries";
+        if let Some(root) = std::env::var_os("LINSCP_UPLOAD_OPERATION_CHILD_ROOT") {
+            let root = PathBuf::from(root);
+            let mode = std::env::var("LINSCP_UPLOAD_OPERATION_CHILD_MODE").unwrap();
+            let vault = PasswordSecretVault::new();
+            vault.unlock_or_setup(&root, "operation fixture password", &NativeSecretVault::new()).unwrap();
+            let id = sha256_hex(b"canonical fixture operation");
+            let mut operation = UploadOperation::open(&root, &id, Arc::new(vault)).unwrap();
+            match mode.as_str() {
+                "prepared" => {},
+                "publishing" => operation.begin_publication().unwrap(),
+                "published" | "unknown" => {
+                    operation.begin_publication().unwrap();
+                    operation.finish_publication(mode == "published").unwrap();
+                },
+                _ => panic!("invalid process-death fixture mode"),
+            }
+            println!("LINSCP_UPLOAD_OPERATION_READY");
+            std::io::stdout().flush().unwrap();
+            loop { std::thread::park(); }
+        }
+        for (mode, expected) in [
+            ("prepared", PublicationState::Prepared),
+            ("publishing", PublicationState::Unknown),
+            ("published", PublicationState::Published),
+            ("unknown", PublicationState::Unknown),
+        ] {
+            let (root, vault, id) = fixture();
+            drop(UploadOperation::create(root.path(), &id, capture(), vault.clone()).unwrap());
+            let path = root.path().join(format!("{id}.upload"));
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture"])
+                .env("LINSCP_UPLOAD_OPERATION_CHILD_ROOT", root.path())
+                .env("LINSCP_UPLOAD_OPERATION_CHILD_MODE", mode)
+                .stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (send, receive) = std::sync::mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines() {
+                    match line {
+                        Ok(line) if line.contains("LINSCP_UPLOAD_OPERATION_READY") => { let _ = send.send(true); return; },
+                        Ok(_) => {}, Err(_) => break,
+                    }
+                }
+                let _ = send.send(false);
+            });
+            let ready = receive.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or(false);
+            let refused = ready && UploadOperation::open(root.path(), &id, vault.clone()).is_err();
+            let before = if ready { std::fs::read(&path).ok() } else { None };
+            // Always kill/reap before asserting, including timeout/early failure.
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            reader.join().unwrap();
+            assert!(ready, "{mode}: child did not become ready: {status}");
+            assert!(refused, "{mode}: competing lease acquisition must refuse");
+            assert_eq!(std::fs::read(&path).unwrap(), before.unwrap());
+            let mut recovered = UploadOperation::open(root.path(), &id, vault).unwrap();
+            assert_eq!(recovered.state(), expected, "{mode}");
+            assert_eq!(recovered.snapshot().reader().into_inner(), b"retained source bytes");
+            if expected != PublicationState::Prepared {
+                assert!(recovered.begin_publication().is_err(), "{mode}: never repeat publication");
+            }
+            assert!(root.path().join(format!("{id}.lock")).exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_directory_barrier_prevents_network_publication_and_recovers_unknown() {
+        let (root, vault, _) = fixture();
+        let target = UploadTarget { session_scope: sha256_hex(b"fixture scope"),
+            remote_path: "/bucket/file".into(), nonce: sha256_hex(b"barrier failure nonce") };
+        let id = target.identity().unwrap();
+        let mut operation = UploadOperation::create(root.path(), &id, capture(), vault.clone()).unwrap();
+        let failed = operation.persist_with_directory_sync(PublicationState::Publishing,
+            |_| Err("injected directory sync failure".into()));
+        assert!(failed.is_err());
+        assert_eq!(operation.state(), PublicationState::Unknown);
+        let session = PublicationFixture { calls: Default::default(), reads: Default::default(),
+            lost_reply: false, matching: true, scope: Some(target.session_scope.clone()) };
+        assert!(operation.publish_create_only(&target, &session).await.is_err());
+        assert_eq!(session.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        drop(operation);
+        let mut recovered = UploadOperation::open(root.path(), &id, vault).unwrap();
+        assert_eq!(recovered.state(), PublicationState::Unknown);
+        assert!(recovered.publish_create_only(&target, &session).await.is_err());
+        assert_eq!(session.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]

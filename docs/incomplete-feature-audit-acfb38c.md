@@ -157,3 +157,14 @@ Added discovery quota/scan-limit fixtures alongside the recovery tests. Rust
 changes remain uncompiled/unexecuted locally; the passing baseline CI runs above
 must not be relabeled as execution of this new source. Chunk 3 runtime acceptance
 is required before claiming these recovery workflows production-validated.
+
+## Chunk 3 runtime-acceptance preparation
+
+[Runtime execution record](runtime-acceptance-acfb38c.md) separates completed
+baseline native/desktop/Android results from this changed branch. Added real
+child-process kill/reacquisition coverage at Prepared, Publishing, Published and
+Unknown operation-store boundaries, plus an injected directory-barrier failure
+asserting zero network publication and nonretryable Unknown recovery. Added exact,
+nonempty Linux/Windows acceptance gates and workflow regression coverage for the
+new store, scope/index, recovery endpoints and internal queue fixtures. These are
+new source fixtures, not yet execution evidence or power-loss proof.
