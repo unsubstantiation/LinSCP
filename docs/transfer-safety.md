@@ -109,6 +109,20 @@ deleting the source. Explicit manual delete and same-pane rename are unchanged. 
 source deletion, but cancellation during an already-started delete cannot
 reverse it.
 
+An existing destination in the default "ask" policy is no longer refused at
+once and is not approved by a dialog the page answers on the queue's behalf: the
+service retains the prepared jobs as one pending operation and returns its
+identifier. Nothing is queued or written until the user answers for that
+operation in the queue panel (overwrite, skip, cancel, or rename for local-pane
+copies). The decision revalidates each destination's size/mtime/kind identity,
+so a destination that changed since the conflict was reported keeps the
+operation pending instead of approving whatever replaced it. An approved
+overwrite also carries that identity into the queue, and the worker refuses to
+run it if the destination changed again before execution. Pending operations
+expire after 15 minutes, are dropped with their tab, and release staged drop
+copies then. Directory conflicts, merge approvals, granted-folder publication
+risk and FTP rename risk keep their separate confirmations.
+
 - No-overwrite SFTP, WebDAV and S3 uploads use exclusive creation. An S3
   conditional upload is one buffered PUT up to 16 MiB and a multipart upload above
   that; it is refused above the 5 TiB S3 object maximum, and with resume or append

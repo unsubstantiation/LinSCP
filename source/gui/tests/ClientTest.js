@@ -3096,7 +3096,80 @@ function options(id) {
   responses['/api/transfers'] = savedTransfers;
   await window.refreshQueue();
 
-  // Recovery is explicit, session-scoped and never an automatic publish action.
+  // Interactive conflicts are retained by the service as operation-scoped
+  // pending decisions, so the page must not answer them with a synchronous
+  // prompt: it lists them in the queue panel and posts the decision for that
+  // one operation.
+  {
+    const pendingTransfer = responses['/api/transfers'];
+    responses['/api/transfers'] = Object.assign({}, savedTransfers, {
+      pending_conflicts: [{
+        operation_id: 'conflict-0123456789abcdef0123456789abcdef',
+        tab_id: 1, direction: 'upload', conflicts: ['dup.txt'], can_rename: false
+      }]
+    });
+    await window.refreshQueue();
+    const pendingPanel = doc.getElementById('pendingConflictList');
+    const pendingButtons = Array.from(pendingPanel.querySelectorAll('button')).map(button => button.textContent);
+    check('a pending conflict is listed with its names and decision buttons',
+      pendingPanel.textContent.includes('dup.txt') &&
+      pendingButtons.includes('Overwrite') && pendingButtons.includes('Skip') &&
+      pendingButtons.includes('Cancel') && !pendingButtons.includes('Rename'),
+      pendingPanel.textContent);
+    const decisionPosts = [];
+    const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const envelope = args && args.envelope;
+      if (envelope && envelope.path === '/api/transfer/conflict-decision') {
+        decisionPosts.push(envelope.body);
+        responses['/api/transfers'] = savedTransfers;
+        return { status: 200, payload: { success: true, queued: 1 } };
+      }
+      return originalInvoke(cmd, args);
+    };
+    const overwriteButton = Array.from(pendingPanel.querySelectorAll('button'))
+      .find(button => button.textContent === 'Overwrite');
+    overwriteButton.click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    check('choosing Overwrite posts one operation-scoped decision and clears the entry',
+      decisionPosts.length === 1 &&
+      decisionPosts[0].operation_id === 'conflict-0123456789abcdef0123456789abcdef' &&
+      decisionPosts[0].decision === 'overwrite' &&
+      doc.getElementById('pendingConflictList').children.length === 0,
+      JSON.stringify(decisionPosts));
+    window.__TAURI_INTERNALS__.invoke = originalInvoke;
+    responses['/api/transfers'] = pendingTransfer;
+    await window.refreshQueue();
+  }
+
+  // A transfer the service answers with a retained decision never triggers the
+  // synchronous overwrite prompt or a retry that decides on the user's behalf.
+  {
+    const uploadBodies = [];
+    const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+    const confirmsBefore = confirmMessages.length;
+    const prevConfirmResult = confirmResult;
+    confirmResult = true;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const envelope = args && args.envelope;
+      if (envelope && envelope.path === '/api/transfer/upload') {
+        uploadBodies.push(envelope.body);
+        return { status: 202, payload: { success: true,
+          pending_conflict_operation: 'conflict-feedfacefeedfacefeedfacefeedface',
+          conflicts: ['a.txt'], conflict_versions: { 'a.txt': '"v1"' } } };
+      }
+      return originalInvoke(cmd, args);
+    };
+    await window.transfer('upload', ['a.txt']);
+    check('a retained conflict decision is not prompted for or retried automatically',
+      uploadBodies.length === 1 && !uploadBodies[0].overwrite &&
+      confirmMessages.length === confirmsBefore &&
+      text('toast').includes('Waiting for overwrite decision'),
+      JSON.stringify(uploadBodies));
+    confirmResult = prevConfirmResult;
+    window.__TAURI_INTERNALS__.invoke = originalInvoke;
+  }
+
   {
     const pageState = window.eval('state');
     const savedTabs = pageState.tabs;

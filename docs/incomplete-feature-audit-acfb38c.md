@@ -225,3 +225,50 @@ and diff whitespace checks passed. These static/host checks do not execute Rust
 or establish provider guarantees. The initial Python run caught stale generated
 inventory links and missing explicit DocumentsProvider gap wording; both were
 corrected before the passing rerun.
+
+## Chunk 6 interactive conflict decisions
+
+Ask mode no longer refuses a transfer because a destination exists, and no longer
+relies on the page asking before the queue is involved. The transfer endpoints
+retain the prepared jobs as one pending operation (`POST /api/transfer/upload|download`
+answers `202` with `pending_conflict_operation`), and `POST
+/api/transfer/conflict-decision` applies exactly one decision to that operation:
+`overwrite`, `skip`, `cancel`, or `rename` for local-pane copies. The decision is
+operation-scoped, so an approval can never authorize a different request.
+
+Cancellation queues nothing, releases the operation and its staged drop copies;
+pending operations also expire after 15 minutes, are dropped when their tab
+closes, and are superseded by a direct `overwrite` retry of the same names. The
+queue panel polls `/api/transfers` (which now lists `pending_conflicts` with the
+conflicted names and whether rename applies) and renders the decision buttons
+instead of a synchronous prompt.
+
+Execution-time identity revalidation is enforced on both sides of the queue.
+Each conflicted destination's `size:mtime:kind` identity is captured when the
+conflict is reported and compared again at decision time; a change keeps the
+operation pending with the refreshed identity and answers `409` with the new
+versions, never an approval of the new file. An approved overwrite carries that
+identity into the queue, and the worker re-reads it before the local copy/move,
+remote download or remote upload runs, failing the task if anything changed.
+Overlap, self-copy and no-overwrite guards are unchanged and are re-run at
+decision time, and directory/mask conflicts still need their own merge answer.
+Chunk 5 remains in force: granted-folder transfers still refuse moves on both
+sides, and provider-safe moves are not enabled by any of this.
+
+Authored Rust regressions cover retention with no queue entry, polling, skip,
+cancel, overwrite, unknown/expired operations, refreshed identities after a
+changed destination, and the worker refusing an approved overwrite whose
+destination changed while paused. Existing service tests that asserted `409` for
+file conflicts now assert the `202` pending flow. These have not run: cargo/rustc
+remain unavailable, branch Actions dispatch remains blocked, and no device or
+provider run exists. GUI coverage was added to the shared client suite for
+pending-conflict rendering, the decision request and the absence of a
+synchronous prompt for a retained decision.
+
+Validation: `npm test --prefix ui` passed (module, client and 182 localization
+checks, including the three new pending-decision client checks); full Python
+discovery passed 363 tests with 12 skipped after regenerating the parity
+inventory for the changed page line anchors; repository hygiene, shared-frontend
+routing, CI test inventory (798 Rust attributes) and diff whitespace checks
+passed. No Rust was compiled or executed here, and no new device, provider or
+CI run was obtained.

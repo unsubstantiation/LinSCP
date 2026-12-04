@@ -211,6 +211,41 @@ pub const MAX_DROP_STAGING_FILES: usize = 4_096;
 pub const MAX_DROP_STAGING_DEPTH: usize = 64;
 
 #[derive(Clone)]
+/// One prepared transfer job held back because its destination already
+/// exists. The job is not queued until the user decides; the decision is
+/// scoped to this operation only and never leaks into another transfer.
+struct PendingConflictJob {
+    name: String,
+    source: String,
+    destination: String,
+    size: u64,
+    job: queue::QueueJob,
+    conflict: bool,
+    /// Destination identity (size:mtime:kind) when the conflict was reported.
+    identity: Option<String>,
+    /// Strong ETag for WebDAV/S3 destinations, when the protocol gave one.
+    etag: Option<String>,
+}
+
+struct PendingConflictOperation {
+    id: String,
+    tab_id: u64,
+    direction: String,
+    priority: bool,
+    created: std::time::Instant,
+    jobs: Vec<PendingConflictJob>,
+}
+
+/// Pending conflict decisions expire: a decision made long after the conflict
+/// was shown would approve overwriting a destination nobody is looking at.
+const PENDING_CONFLICT_TTL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+fn new_pending_operation_id() -> String {
+    let mut random = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut random);
+    format!("conflict-{}", random.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+}
+
 pub struct CommanderService {
     local_fs: Arc<dyn LocalFs>,
     secret_vault: Arc<dyn linscp_platform::ServiceSecretVault>,
@@ -230,6 +265,8 @@ pub struct CommanderService {
     // exclusive permit, so it cannot overlap requests that began before it.
     config_activity: Arc<tokio::sync::RwLock<()>>,
     queue: queue::QueueManager,
+    /// Transfer operations held for an interactive overwrite decision.
+    pending_conflicts: Arc<Mutex<HashMap<String, PendingConflictOperation>>>,
     xml_log_lock: Arc<Mutex<()>>,
     // The XML log path a dropped record has already been reported for. Every
     // operation records, so reporting each drop would push real entries out of a
@@ -361,6 +398,7 @@ impl CommanderService {
             recovery_gate: Arc::new(std::sync::atomic::AtomicBool::new(recovery_needed)),
             config_activity: Arc::new(tokio::sync::RwLock::new(())),
             queue,
+            pending_conflicts: Arc::new(Mutex::new(HashMap::new())),
             xml_log_lock,
             xml_log_failure_reported: Arc::new(Mutex::new(None)),
             share_export_status: Arc::new(Mutex::new(share_export::ShareExportStatus::default())),
@@ -1080,6 +1118,7 @@ impl CommanderService {
             ("POST", "/api/uploads/recovery/reconcile") => self.upload_recovery_async(req.body, "reconcile").await,
             ("POST", "/api/uploads/recovery/retire") => self.upload_recovery_async(req.body, "retire").await,
             ("POST", "/api/transfer/upload") => self.queue_transfer_async(req.body, true, false).await,
+            ("POST", "/api/transfer/conflict-decision") => self.handle_conflict_decision(req.body).await,
             ("POST", "/api/transfer/download") => self.queue_transfer_async(req.body, false, false).await,
             ("POST", "/api/transfer/move") => {
                 let upload = match req.body.get("direction").and_then(Value::as_str) {
@@ -5505,6 +5544,22 @@ impl CommanderService {
         if !tab.is_local && session.is_none() { return api_error(400, "Not connected"); }
         let overwrite = body.get("overwrite").and_then(Value::as_str).unwrap_or("ask");
         if overwrite != "ask" && overwrite != "overwrite" { return api_error(400, "Unsupported overwrite policy"); }
+        if overwrite == "overwrite" {
+            // A direct overwrite retry supersedes a retained decision for the
+            // same tab, direction and names; otherwise the pending operation
+            // would linger and offer a decision for work already queued.
+            let mut wanted: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+            wanted.sort_unstable();
+            let direction = if upload { "upload" } else { "download" };
+            if let Ok(mut map) = self.pending_conflicts.lock() {
+                map.retain(|_, op| {
+                    if op.tab_id != id || op.direction != direction { return true; }
+                    let mut have: Vec<&str> = op.jobs.iter().map(|job| job.name.as_str()).collect();
+                    have.sort_unstable();
+                    have != wanted
+                });
+            }
+        }
         let mut jobs = Vec::new();
         let mut conflicts = Vec::new();
         let mut directory_conflicts = Vec::new();
@@ -5784,8 +5839,20 @@ impl CommanderService {
             }
             let is_dav_upload = !tab.is_local && upload && matches!(session.as_ref().unwrap().scheme(), linscp_types::ProtocolScheme::Dav | linscp_types::ProtocolScheme::Davs | linscp_types::ProtocolScheme::Webdav | linscp_types::ProtocolScheme::Webdavs);
             let is_s3_upload = !tab.is_local && upload && session.as_ref().unwrap().scheme() == linscp_types::ProtocolScheme::S3;
+            let mut conflict_identity: Option<String> = None;
             if exists && !is_dir && !append && overwrite == "ask" {
                 conflicts.push(name.to_string());
+                // Record which destination the user is about to be asked
+                // about. The decision revalidates this identity, and the
+                // worker revalidates it again at execution time.
+                conflict_identity = if tab.is_local || !upload {
+                    self.local_destination_identity(&destination)
+                } else {
+                    match session.as_ref().unwrap().stat(&other).await {
+                        Ok(Some(entry)) => Some(queue::destination_identity(entry.size, entry.mtime, entry.is_dir)),
+                        _ => None,
+                    }
+                };
                 let tag = if is_dav_upload {
                     match session.as_ref().unwrap().dav_get_etag(&other).await {
                         Ok((tag, false)) => tag,
@@ -5919,16 +5986,37 @@ impl CommanderService {
             } else {
                 queue::QueueJob::RemoteDownload { session: session.as_ref().unwrap().clone(), remote_path: other, local_dest: local, allow_overwrite, delete_source: move_item, flags }
             };
-            jobs.push((name.to_string(), source, destination, size, job));
+            let conflict_etag = conflict_versions.get(name).and_then(Value::as_str).map(str::to_string);
+            jobs.push((name.to_string(), source, destination, size, job, conflict_identity, conflict_etag));
         }
-        if !conflicts.is_empty() || !directory_conflicts.is_empty() { return ApiReply { status: 409, payload: json!({"success": false, "error": "Destination exists", "conflicts": conflicts, "directory_conflicts": directory_conflicts, "conflict_versions": conflict_versions}) }; }
+        if !directory_conflicts.is_empty() { return ApiReply { status: 409, payload: json!({"success": false, "error": "Destination exists", "conflicts": conflicts, "directory_conflicts": directory_conflicts, "conflict_versions": conflict_versions}) }; }
+        if !conflicts.is_empty() {
+            // Retain the prepared jobs for an interactive decision instead of
+            // refusing. Nothing is queued or overwritten until the user
+            // decides for this operation; the decision revalidates every
+            // destination identity before anything is enqueued.
+            let op_id = new_pending_operation_id();
+            let pending_jobs: Vec<PendingConflictJob> = jobs.into_iter().map(|(name, source, destination, size, job, identity, etag)| PendingConflictJob {
+                conflict: conflicts.contains(&name),
+                name, source, destination, size, job, identity, etag,
+            }).collect();
+            self.pending_conflicts.lock().expect("pending conflicts").insert(op_id.clone(), PendingConflictOperation {
+                id: op_id.clone(),
+                tab_id: id,
+                direction: if upload { "upload".to_string() } else { "download".to_string() },
+                priority: body.get("priority").and_then(Value::as_bool).unwrap_or(false),
+                created: std::time::Instant::now(),
+                jobs: pending_jobs,
+            });
+            return ApiReply { status: 202, payload: json!({"success": true, "pending_conflict_operation": op_id, "conflicts": conflicts, "conflict_versions": conflict_versions}) };
+        }
         if jobs.is_empty() { return api_error(400, "The file mask does not match any of the selected items."); }
         // A drop batch is transferred as a whole: otherwise filtered-out
         // staging files would have no queue owner and could never be cleaned.
         if body.get("__cleanup_staging").and_then(Value::as_bool) == Some(true) && jobs.len() != names.len() {
             return api_error(400, "The transfer settings exclude some dropped items; change the file mask and try again.");
         }
-        for (name, source, destination, size, job) in jobs {
+        for (name, source, destination, size, job, _, _) in jobs {
             self.queue.enqueue(Some(id), if upload { "upload" } else { "download" }, name, source, destination, size, body.get("priority").and_then(Value::as_bool).unwrap_or(false), job);
         }
         ApiReply { status: 200, payload: json!({"success": true}) }
@@ -7442,6 +7530,185 @@ impl CommanderService {
         ApiReply{ status: 200, payload: json!({"success": true})}
     }
 
+
+    /// Identity of a local destination (native path or granted folder), or
+    /// `None` when it cannot be read as present.
+    fn local_destination_identity(&self, path: &str) -> Option<String> {
+        if is_saf_path(path) {
+            self.local_fs.stat(path).ok().map(|info| queue::destination_identity(info.size, info.mtime, info.is_dir))
+        } else {
+            std::fs::symlink_metadata(path).ok().map(|meta| {
+                let mtime = meta.modified().ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64).unwrap_or(0);
+                queue::destination_identity(meta.len(), mtime, meta.is_dir())
+            })
+        }
+    }
+
+    /// Current identity of the destination a prepared job would write to.
+    async fn current_destination_identity(&self, job: &queue::QueueJob, destination: &str) -> Option<String> {
+        match job {
+            queue::QueueJob::LocalCopyOrMove { target, .. } => self.local_destination_identity(&target.to_string_lossy()),
+            queue::QueueJob::RemoteDownload { local_dest, .. } => self.local_destination_identity(&local_dest.to_string_lossy()),
+            queue::QueueJob::RemoteUpload { session, remote_dest, .. } => match session.stat(remote_dest).await {
+                Ok(Some(entry)) => Some(queue::destination_identity(entry.size, entry.mtime, entry.is_dir)),
+                _ => None,
+            },
+            _ => self.local_destination_identity(destination),
+        }
+    }
+
+    /// Release the staged copy a retained job owns, if it has one. A pending
+    /// decision owns its drop staging until it is applied or abandoned.
+    fn cleanup_pending_job(&self, tab_id: u64, job: &queue::QueueJob) {
+        if let queue::QueueJob::RemoteUpload { cleanup_path: Some(path), .. } = job {
+            self.queue.enqueue(Some(tab_id), "cleanup", "cleanup".to_string(), path.to_string_lossy().into_owned(), String::new(), 0, false, queue::QueueJob::CleanupOnly { path: path.clone() });
+        }
+    }
+
+    fn drop_pending_for_tab(&self, tab_id: u64) {
+        let dropped: Vec<PendingConflictOperation> = match self.pending_conflicts.lock() {
+            Ok(mut map) => {
+                let ids: Vec<String> = map.iter().filter(|(_, op)| op.tab_id == tab_id).map(|(id, _)| id.clone()).collect();
+                ids.into_iter().filter_map(|id| map.remove(&id)).collect()
+            }
+            Err(_) => return,
+        };
+        for op in &dropped {
+            for pending in &op.jobs { self.cleanup_pending_job(op.tab_id, &pending.job); }
+        }
+    }
+
+    fn pending_conflicts_json(&self) -> Vec<Value> {
+        let mut map = match self.pending_conflicts.lock() { Ok(map) => map, Err(_) => return Vec::new() };
+        // Expired operations release their staged drop copies through the
+        // queue's cleanup jobs instead of leaking them.
+        let expired_ids: Vec<String> = map.iter()
+            .filter(|(_, op)| op.created.elapsed() >= PENDING_CONFLICT_TTL)
+            .map(|(id, _)| id.clone()).collect();
+        let mut expired = Vec::new();
+        for expired_id in expired_ids {
+            if let Some(op) = map.remove(&expired_id) { expired.push(op); }
+        }
+        drop(map);
+        for op in &expired {
+            for pending in &op.jobs { self.cleanup_pending_job(op.tab_id, &pending.job); }
+        }
+        let mut map = match self.pending_conflicts.lock() { Ok(map) => map, Err(_) => return Vec::new() };
+        map.values().map(|op| {
+            let conflicts: Vec<&str> = op.jobs.iter().filter(|job| job.conflict).map(|job| job.name.as_str()).collect();
+            let can_rename = op.jobs.iter().filter(|job| job.conflict).all(|job| matches!(job.job, queue::QueueJob::LocalCopyOrMove { .. }));
+            json!({
+                "operation_id": op.id,
+                "tab_id": op.tab_id,
+                "direction": op.direction,
+                "conflicts": conflicts,
+                "can_rename": can_rename,
+            })
+        }).collect()
+    }
+
+    /// Apply an interactive overwrite decision to one retained operation.
+    /// The decision is scoped to this operation: it revalidates every
+    /// destination identity and the local overlap guards, then queues only
+    /// this operation's jobs. A destination that changed since the conflict
+    /// was shown keeps the operation pending with refreshed identities.
+    async fn handle_conflict_decision(&self, body: Value) -> ApiReply {
+        let op_id = match body.get("operation_id").and_then(Value::as_str) {
+            Some(value) if !value.is_empty() => value.to_string(),
+            _ => return api_error(400, "Missing conflict operation id"),
+        };
+        let decision = match body.get("decision").and_then(Value::as_str) {
+            Some(value) => value.to_ascii_lowercase(),
+            None => return api_error(400, "Missing conflict decision"),
+        };
+        if !matches!(decision.as_str(), "overwrite" | "skip" | "rename" | "cancel") {
+            return api_error(400, "Unsupported conflict decision");
+        }
+        let mut op = match self.pending_conflicts.lock().expect("pending conflicts").remove(&op_id) {
+            Some(op) => op,
+            None => return api_error(404, "Unknown or expired conflict operation"),
+        };
+        if decision == "cancel" {
+            for pending in &op.jobs { self.cleanup_pending_job(op.tab_id, &pending.job); }
+            return ApiReply { status: 200, payload: json!({"success": true, "cancelled": true}) };
+        }
+        if decision == "rename" && op.jobs.iter().any(|pending| pending.conflict && !matches!(pending.job, queue::QueueJob::LocalCopyOrMove { .. })) {
+            self.pending_conflicts.lock().expect("pending conflicts").insert(op_id, op);
+            return api_error(400, "Rename is available only for local-pane copies");
+        }
+        // Revalidate every conflicted destination against the identity the
+        // user was shown. A change refreshes the identity and keeps the
+        // operation pending; it never authorizes overwriting the new file.
+        let mut changed = false;
+        for pending in op.jobs.iter_mut().filter(|pending| pending.conflict) {
+            let destination = pending.destination.clone();
+            let current = self.current_destination_identity(&pending.job, &destination).await;
+            match (&current, &pending.identity) {
+                (Some(current), Some(expected)) if current == expected => {}
+                (Some(current), None) => { pending.identity = Some(current.clone()); }
+                (None, None) => {}
+                _ => { pending.identity = current.clone(); changed = true; }
+            }
+        }
+        if changed {
+            let conflicts: Vec<&str> = op.jobs.iter().filter(|job| job.conflict).map(|job| job.name.as_str()).collect();
+            let mut versions = serde_json::Map::new();
+            for pending in op.jobs.iter().filter(|job| job.conflict) {
+                if let Some(etag) = &pending.etag { versions.insert(pending.name.clone(), json!(etag)); }
+            }
+            self.pending_conflicts.lock().expect("pending conflicts").insert(op_id.clone(), op);
+            return ApiReply { status: 409, payload: json!({"success": false, "error": "Destination changed since the conflict was reported", "conflicts": conflicts, "conflict_versions": versions, "pending_conflict_operation": op_id}) };
+        }
+        // Overlap and self-copy guards are re-run at decision time: the
+        // filesystem may have changed since the jobs were prepared.
+        for pending in op.jobs.iter().filter(|pending| matches!(pending.job, queue::QueueJob::LocalCopyOrMove { .. })) {
+            if let queue::QueueJob::LocalCopyOrMove { source, target, .. } = &pending.job {
+                let parent = target.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+                let policy = if decision == "rename" { queue::ConflictPolicy::Rename } else { queue::ConflictPolicy::Overwrite };
+                if let Err(error) = queue::check_local_conflicts_and_overlap(std::slice::from_ref(source), &parent, policy) {
+                    self.pending_conflicts.lock().expect("pending conflicts").insert(op_id, op);
+                    return api_error(400, error.message);
+                }
+            }
+        }
+        let PendingConflictOperation { tab_id, direction, priority, jobs, .. } = op;
+        let mut queued = 0usize;
+        let mut skipped = 0usize;
+        for pending in jobs {
+            let PendingConflictJob { name, source, destination, size, mut job, conflict, identity, etag } = pending;
+            if conflict && decision == "skip" {
+                self.cleanup_pending_job(tab_id, &job);
+                skipped += 1;
+                continue;
+            }
+            if conflict {
+                match &mut job {
+                    queue::QueueJob::LocalCopyOrMove { policy, flags, .. } => {
+                        *policy = if decision == "rename" { queue::ConflictPolicy::Rename } else { queue::ConflictPolicy::Overwrite };
+                        if decision == "overwrite" { if let Some(etag) = &etag { flags.overwrite_etag = Some(etag.clone()); } }
+                    }
+                    queue::QueueJob::RemoteUpload { allow_overwrite, flags, .. } => {
+                        *allow_overwrite = true;
+                        if let Some(etag) = &etag { flags.overwrite_etag = Some(etag.clone()); }
+                    }
+                    queue::QueueJob::RemoteDownload { allow_overwrite, flags, .. } => {
+                        *allow_overwrite = true;
+                        if let Some(etag) = &etag { flags.overwrite_etag = Some(etag.clone()); }
+                    }
+                    _ => {}
+                }
+            }
+            let task_id = self.queue.enqueue(Some(tab_id), &direction, name, source, destination, size, priority, job);
+            if conflict && decision == "overwrite" {
+                if let Some(identity) = identity { self.queue.expect_destination(task_id, identity); }
+            }
+            queued += 1;
+        }
+        ApiReply { status: 200, payload: json!({"success": true, "queued": queued, "skipped": skipped}) }
+    }
+
     fn handle_list_transfers(&self) -> ApiReply {
         let (transfers, paused) = self.queue.snapshot();
         // Drained here, where the page is already looking and no lock is held:
@@ -7450,7 +7717,8 @@ impl CommanderService {
         if let Some((path, reason)) = self.queue.take_xml_log_failure() {
             self.report_xml_log_failure(&path, &reason);
         }
-        ApiReply{ status: 200, payload: json!({"transfers": transfers, "paused": paused})}
+        let pending_conflicts = self.pending_conflicts_json();
+        ApiReply{ status: 200, payload: json!({"transfers": transfers, "paused": paused, "pending_conflicts": pending_conflicts})}
     }
 
     fn handle_open_local_tab(&self, body: Value) -> ApiReply {
@@ -7572,6 +7840,7 @@ impl CommanderService {
         if g.active_tab_id == Some(tab_id) { g.active_tab_id = g.tabs.keys().next().cloned(); }
         drop(g);
         self.queue.cancel_for_tab(tab_id);
+        self.drop_pending_for_tab(tab_id);
         drop(ended_viewer);
         for entry in closed_edits {
             entry.closed.store(true, std::sync::atomic::Ordering::Release);
@@ -17591,7 +17860,8 @@ mod tests {
         assert_eq!(std::fs::read(right.join("data.txt")).unwrap(), b"test content");
         std::fs::write(right.join("data.txt"), b"do not overwrite").unwrap();
         let conflict = svc.dispatch_async(request()).await;
-        assert_eq!(conflict.status, 409);
+        assert_eq!(conflict.status, 202, "{}", conflict.payload);
+        assert!(conflict.payload["pending_conflict_operation"].as_str().is_some());
         assert_eq!(std::fs::read(right.join("data.txt")).unwrap(), b"do not overwrite");
         let approved_existing = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/upload".into(), body: json!({"tab": id, "local_dir": left, "remote_dir": right, "names": ["data.txt"], "overwrite": "overwrite"}) }).await;
         assert_eq!(approved_existing.status, 200, "{}", approved_existing.payload);
@@ -17635,6 +17905,118 @@ mod tests {
         assert!(failed, "approval for existing destinations must not apply to new files");
         assert_eq!(std::fs::read(right.join("approved-new.txt")).unwrap(), b"concurrent data");
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// Interactive conflicts are retained as operation-scoped pending
+    /// decisions: nothing is queued until the user decides, decisions apply
+    /// only to their own operation, and a destination that changed since the
+    /// conflict was shown keeps the operation pending with a refreshed
+    /// identity instead of authorizing an overwrite of the new file.
+    #[tokio::test]
+    async fn pending_conflict_decisions_are_operation_scoped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let left = tmp.path().join("left");
+        let right = tmp.path().join("right");
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::create_dir_all(&right).unwrap();
+        std::fs::write(left.join("a.txt"), b"new a").unwrap();
+        std::fs::write(left.join("b.txt"), b"new b").unwrap();
+        std::fs::write(right.join("a.txt"), b"old a").unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let open = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": left, "other_local_dir": right}}) }).await;
+        assert_eq!(open.status, 200, "{}", open.payload);
+        let id = open.payload["tab"]["id"].as_u64().unwrap();
+        let request = |names: Value| ApiEnvelope { method: "POST".into(), path: "/api/transfer/upload".into(), body: json!({"tab": id, "local_dir": left, "remote_dir": right, "names": names}) };
+        let decide = |operation: &str, decision: &str| ApiEnvelope { method: "POST".into(), path: "/api/transfer/conflict-decision".into(), body: json!({"operation_id": operation, "decision": decision}) };
+        // One conflict (a.txt) plus one clean file (b.txt): retained, and
+        // neither job is queued yet.
+        let pending = svc.dispatch_async(request(json!(["a.txt", "b.txt"]))).await;
+        assert_eq!(pending.status, 202, "{}", pending.payload);
+        let op = pending.payload["pending_conflict_operation"].as_str().unwrap().to_string();
+        assert_eq!(pending.payload["conflicts"], json!(["a.txt"]));
+        assert!(svc.queue.snapshot().0.is_empty());
+        assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"old a");
+        // The pending operation is listed for polling.
+        let listed = svc.dispatch(ApiEnvelope { method: "GET".into(), path: "/api/transfers".into(), body: json!({}) });
+        assert_eq!(listed.payload["pending_conflicts"][0]["operation_id"], op);
+        assert_eq!(listed.payload["pending_conflicts"][0]["conflicts"], json!(["a.txt"]));
+        // Skip queues only the clean file; the conflicted one is untouched.
+        let decided = svc.dispatch_async(decide(&op, "skip")).await;
+        assert_eq!(decided.status, 200, "{}", decided.payload);
+        assert_eq!(decided.payload["queued"], 1);
+        assert_eq!(decided.payload["skipped"], 1);
+        wait_for_task(&svc, "Completed").await;
+        assert_eq!(std::fs::read(right.join("b.txt")).unwrap(), b"new b");
+        assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"old a");
+        // Unknown operations are refused without side effects.
+        let unknown = svc.dispatch_async(decide("conflict-nope", "cancel")).await;
+        assert_eq!(unknown.status, 404);
+        // Overwrite on a fresh conflict replaces after revalidation.
+        let pending2 = svc.dispatch_async(request(json!(["a.txt"]))).await;
+        assert_eq!(pending2.status, 202, "{}", pending2.payload);
+        let op2 = pending2.payload["pending_conflict_operation"].as_str().unwrap().to_string();
+        let decided2 = svc.dispatch_async(decide(&op2, "overwrite")).await;
+        assert_eq!(decided2.status, 200, "{}", decided2.payload);
+        wait_for_task(&svc, "Completed").await;
+        assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"new a");
+        // Cancel queues nothing and leaves the destination alone.
+        std::fs::write(right.join("a.txt"), b"old again").unwrap();
+        let pending3 = svc.dispatch_async(request(json!(["a.txt"]))).await;
+        let op3 = pending3.payload["pending_conflict_operation"].as_str().unwrap().to_string();
+        let cancelled = svc.dispatch_async(decide(&op3, "cancel")).await;
+        assert_eq!(cancelled.status, 200, "{}", cancelled.payload);
+        assert!(svc.queue.snapshot().0.is_empty());
+        assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"old again");
+        // A destination that changed after the conflict was reported keeps
+        // the operation pending with a refreshed identity.
+        let pending4 = svc.dispatch_async(request(json!(["a.txt"]))).await;
+        let op4 = pending4.payload["pending_conflict_operation"].as_str().unwrap().to_string();
+        std::fs::write(right.join("a.txt"), b"changed meanwhile").unwrap();
+        let stale = svc.dispatch_async(decide(&op4, "overwrite")).await;
+        assert_eq!(stale.status, 409, "{}", stale.payload);
+        assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"changed meanwhile");
+        assert!(svc.queue.snapshot().0.is_empty());
+        // The refreshed identity can then be approved.
+        let decided4 = svc.dispatch_async(decide(&op4, "overwrite")).await;
+        assert_eq!(decided4.status, 200, "{}", decided4.payload);
+        wait_for_task(&svc, "Completed").await;
+        assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"new a");
+    }
+
+    /// An approved overwrite is bound to the destination identity shown to
+    /// the user: if the destination changes after the decision but before
+    /// the worker runs, execution refuses instead of overwriting the new
+    /// file.
+    #[tokio::test]
+    async fn approved_overwrite_revalidates_destination_at_execution() {
+        let tmp = tempfile::tempdir().unwrap();
+        let left = tmp.path().join("left");
+        let right = tmp.path().join("right");
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::create_dir_all(&right).unwrap();
+        std::fs::write(left.join("a.txt"), b"new a").unwrap();
+        std::fs::write(right.join("a.txt"), b"old a").unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        let open = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": left, "other_local_dir": right}}) }).await;
+        assert_eq!(open.status, 200, "{}", open.payload);
+        let id = open.payload["tab"]["id"].as_u64().unwrap();
+        let pending = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/upload".into(), body: json!({"tab": id, "local_dir": left, "remote_dir": right, "names": ["a.txt"]}) }).await;
+        assert_eq!(pending.status, 202, "{}", pending.payload);
+        let op = pending.payload["pending_conflict_operation"].as_str().unwrap().to_string();
+        svc.queue.pause();
+        let decided = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/transfer/conflict-decision".into(), body: json!({"operation_id": op, "decision": "overwrite"}) }).await;
+        assert_eq!(decided.status, 200, "{}", decided.payload);
+        std::fs::write(right.join("a.txt"), b"changed after approval").unwrap();
+        svc.queue.resume();
+        let mut failed = false;
+        for _ in 0..200 {
+            let (tasks, _) = svc.queue.snapshot();
+            if tasks.first().and_then(|t| t["status"].as_str()) == Some("Failed") { failed = true; break; }
+            if tasks.first().and_then(|t| t["status"].as_str()) == Some("Completed") { panic!("changed destination was overwritten"); }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(failed, "changed destination must reject the approved overwrite");
+        assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"changed after approval");
     }
 
     #[cfg(any(target_os = "linux", windows))]
@@ -18152,7 +18534,7 @@ mod tests {
         // Capture the initial ETag, then change the object while the approved
         // request is queued; If-Match must preserve the concurrent contents.
         let conflict = svc.dispatch_async(request("/api/transfer/upload", json!({"tab": id, "local_dir": local, "remote_dir": "/photos", "names": ["upload.txt"]}))).await;
-        assert_eq!(conflict.status, 409, "{}", conflict.payload);
+        assert_eq!(conflict.status, 202, "{}", conflict.payload);
         let versions = conflict.payload["conflict_versions"].clone();
         assert!(versions["upload.txt"].as_str().is_some());
         svc.queue.pause();
@@ -18650,7 +19032,7 @@ mod tests {
         assert!(!std::fs::read_dir(remote).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".linscp-upload-")));
         std::fs::write(local.join("up.txt"), b"replacement").unwrap();
         let conflict = svc.dispatch_async(request(json!({"tab": id, "local_dir": local, "remote_dir": "/", "names": ["up.txt"], "accept_ftp_rename_risk": true}))).await;
-        assert_eq!(conflict.status, 409);
+        assert_eq!(conflict.status, 202, "{}", conflict.payload);
         assert_eq!(conflict.payload["conflicts"], json!(["up.txt"]));
         let idx = svc.queue.snapshot().0.len();
         let upload = svc.dispatch_async(request(json!({"tab": id, "local_dir": local, "remote_dir": "/", "names": ["up.txt"], "accept_ftp_rename_risk": true, "overwrite": "overwrite"}))).await;
@@ -19768,7 +20150,7 @@ mod tests {
         // must cause the conditional PUT to fail without changing its contents.
         let conflict_body = || json!({"tab": id, "local_dir": local, "remote_dir": "/", "names": ["upload.txt"]});
         let conflict = svc.dispatch_async(request("/api/transfer/upload", conflict_body())).await;
-        assert_eq!(conflict.status, 409, "{}", conflict.payload);
+        assert_eq!(conflict.status, 202, "{}", conflict.payload);
         let versions = conflict.payload["conflict_versions"].clone();
         assert!(versions["upload.txt"].as_str().is_some());
         svc.queue.pause();

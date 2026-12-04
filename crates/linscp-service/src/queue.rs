@@ -719,6 +719,18 @@ struct QueueState {
     // True through post-task staging cleanup, even after status changes.
     worker_active: bool,
     tasks: Vec<QueuedTransferTask>,
+    // Destination identity approved by an interactive conflict decision,
+    // keyed by task id. The worker revalidates it at execution time: an
+    // overwrite approval covers only the destination that was shown to the
+    // user, never whatever happens to be there when the task runs.
+    expected_destinations: std::collections::HashMap<u64, String>,
+}
+
+/// Canonical identity of a destination at the moment a conflict was shown:
+/// size, modification time and kind. Compared again at decision time and at
+/// execution time; any change invalidates the approval.
+pub fn destination_identity(size: u64, mtime: i64, is_dir: bool) -> String {
+    format!("{size}:{mtime}:{}", if is_dir { "dir" } else { "file" })
 }
 
 #[derive(Clone)]
@@ -822,6 +834,45 @@ impl QueueManager {
         (list, g.paused)
     }
 
+    /// Bind a queued overwrite to the destination identity the user approved.
+    /// The worker refuses to overwrite anything else, even if the task is
+    /// retried or the destination is replaced after the decision.
+    pub fn expect_destination(&self, id: u64, identity: String) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.expected_destinations.insert(id, identity);
+        }
+    }
+
+    fn expected_destination(&self, id: u64) -> Option<String> {
+        self.inner.lock().ok().and_then(|g| g.expected_destinations.get(&id).cloned())
+    }
+
+    /// Identity of a local destination (native path or granted folder), or
+    /// `None` when it cannot be read as present.
+    fn local_destination_identity(&self, path: &str) -> Option<String> {
+        if crate::is_saf_path(path) {
+            self.local_fs.stat(path).ok().map(|info| destination_identity(info.size, info.mtime, info.is_dir))
+        } else {
+            std::fs::symlink_metadata(path).ok().map(|meta| {
+                let mtime = meta.modified().ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64).unwrap_or(0);
+                destination_identity(meta.len(), mtime, meta.is_dir())
+            })
+        }
+    }
+
+    /// Execution-time revalidation of an approved overwrite. Returns the
+    /// refusal when the destination is not the one that was approved.
+    fn check_expected_local_destination(&self, task_id: u64, path: &str) -> Result<(), String> {
+        let Some(expected) = self.expected_destination(task_id) else { return Ok(()) };
+        match self.local_destination_identity(path) {
+            Some(current) if current == expected => Ok(()),
+            Some(_) => Err("Destination changed since overwrite was approved; refusing to overwrite.".to_string()),
+            None => Err("Destination changed since overwrite was approved: it no longer exists.".to_string()),
+        }
+    }
+
     /// Fail closed if anything is queued, executing, or still cleaning up.
     /// A caller excluding enqueue/retry concurrently may use this to refuse
     /// configuration restore while background transfers can touch files.
@@ -901,6 +952,7 @@ impl QueueManager {
         let mut changed = false;
         {
             let mut g = self.inner.lock().expect("queue mutex");
+            g.expected_destinations.remove(&id);
             if let Some(t) = g.tasks.iter_mut().find(|t| t.id == id) {
                 if t.status == "queued" {
                     t.cancel_flag.store(true, Ordering::SeqCst);
@@ -1041,6 +1093,9 @@ impl QueueManager {
         let mut failures = Vec::new();
         {
             let mut g = self.inner.lock().expect("queue mutex");
+            let finished: Vec<u64> = g.tasks.iter()
+                .filter(|t| matches!(t.status.as_str(), "completed" | "failed" | "cancelled"))
+                .map(|t| t.id).collect();
             g.tasks.retain_mut(|t| {
                 if !matches!(t.status.as_str(), "completed" | "failed" | "cancelled") { return true; }
                 t.cleanup_staging();
@@ -1049,6 +1104,7 @@ impl QueueManager {
                     true
                 } else { false }
             });
+            for id in finished { g.expected_destinations.remove(&id); }
         }
         self.broadcast_snapshot();
         failures
@@ -1127,6 +1183,7 @@ impl QueueManager {
                     t.speed_bps = 0;
                     if clean { t.cleanup_staging(); }
                 }
+                g.expected_destinations.remove(&task.id);
                 g.worker_active = false;
             }
             self.broadcast_snapshot();
@@ -1272,6 +1329,7 @@ impl QueueManager {
                         .map_err(|e| e.to_string())?
                         .ok_or_else(|| format!("Remote item '{remote_path}' does not exist."))?
                 };
+                self.check_expected_local_destination(task.id, &local_dest.to_string_lossy())?;
                 let saf_dest = crate::is_saf_path(&local_dest.to_string_lossy());
                 if saf_dest {
                     // Permissive on a refused stat, and it has to stay that way:
@@ -1499,6 +1557,15 @@ impl QueueManager {
                 if saf_source && *delete_source {
                     return Err(crate::GRANTED_FOLDER_TO_REMOTE_MOVE_UNSUPPORTED.to_string());
                 }
+                if let Some(expected) = self.expected_destination(task.id) {
+                    let current = match session.stat(remote_dest).await.map_err(|e| e.to_string())? {
+                        Some(entry) => destination_identity(entry.size, entry.mtime, entry.is_dir),
+                        None => return Err("Destination changed since overwrite was approved: it no longer exists.".to_string()),
+                    };
+                    if current != expected {
+                        return Err("Destination changed since overwrite was approved; refusing to overwrite.".to_string());
+                    }
+                }
                 let upload_stage = if saf_source {
                     let fs = self.local_fs.clone();
                     let uri = orig_local_src.to_string_lossy().into_owned();
@@ -1570,6 +1637,7 @@ impl QueueManager {
                 policy,
                 flags,
             } => {
+                self.check_expected_local_destination(task.id, &target.to_string_lossy())?;
                 let mv = *move_item;
                 let pol = *policy;
                 let local_flags = flags.clone();

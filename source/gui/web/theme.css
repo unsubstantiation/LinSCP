@@ -988,6 +988,8 @@ table.file-table tr.selected td { color: var(--selection-text); }
 .queue-table td { padding: 2px var(--space-3); border-bottom: 1px solid var(--border); color: var(--text); font-size: var(--fs-xs); }
 .queue-table tbody tr:hover { background: var(--surface-hover); }
 .queue-table .queue-empty { padding: var(--space-2); color: var(--muted); text-align: center; }
+.pending-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: var(--space-1) 0; padding: var(--space-1) var(--space-2); border: 1px solid var(--warning); border-radius: var(--r-sm); background: var(--surface-active); color: var(--text); font-size: var(--fs-xs); }
+.pending-conflict > span { flex: 1 1 12rem; min-width: 8rem; }
 .editor-status { flex: 1; color: var(--muted); font-size: var(--fs-sm); }
 .progress { height: 6px; margin-bottom: var(--space-1); overflow: hidden; border-radius: var(--r-pill); background: var(--surface-active); }
 .progress-bar { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent-strong), var(--accent-hover)); }
