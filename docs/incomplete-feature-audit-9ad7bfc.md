@@ -77,12 +77,14 @@ reports whether the runner can create a symbolic link never runs. The
 `gui.local-symlink` row says that probe "has not run yet" without saying why; this
 is why. A single red case keeps another row's evidence unreachable.
 
-**Fix shape (not applied here, because it is development and not audit):** give
-`MockSession` a scope — a field, a setter, and an override of
-`captured_upload_scope` — then set it to `sha256_hex(b"fixture session scope")` in
-the three cases. Until that lands, retained upload recovery has no passing
-evidence on any platform, and it is the only feature in this audit whose
-implementation exists, whose routes exist, and whose tests cannot even reach them.
+**Fixed on this branch, not yet verified by a run.** `MockSession` now carries a
+`captured_scope` with a setter and overrides `captured_upload_scope`, and the two
+route cases that need it set the same scope their fixture records were captured
+under. That is the whole of the red: the queue case in the same step never touches
+the route and was already green. The next `master` run is what proves it, which is
+the general problem this audit keeps returning to. Until it lands, retained upload
+recovery has no passing evidence on any platform — the one feature here whose
+implementation exists, whose routes exist, and whose cases could not reach them.
 
 ## 1. Development backlog — code that does not exist or is knowingly limited
 

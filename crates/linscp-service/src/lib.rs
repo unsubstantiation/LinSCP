@@ -23935,6 +23935,12 @@ mod tests {
         /// One path whose `stat` fails, which is how a case asks for a check that
         /// could not be made rather than an absent file.
         fail_stat: Mutex<Option<String>>,
+        /// The scope a live S3 session is captured under. The retained-upload
+        /// routes bind their listing, reconcile and retire to it, so a case that
+        /// exercises those routes has to put a scope on the session the way a
+        /// real S3 session carries one. Unset means "no verified scope", which is
+        /// the refusal the route makes.
+        captured_scope: Mutex<Option<String>>,
         listing_injection: Mutex<Option<(String, String)>>,
         reported_sizes: Mutex<HashMap<String, u64>>,
         perms: Mutex<HashMap<String, String>>,
@@ -23964,6 +23970,7 @@ mod tests {
                 obstruct_staging_after_upload: Mutex::new(None),
                 fail_remove: Mutex::new(None),
                 fail_stat: Mutex::new(None),
+                captured_scope: Mutex::new(None),
                 listing_injection: Mutex::new(None),
                 reported_sizes: Mutex::new(HashMap::new()),
                 perms: Mutex::new(HashMap::new()),
@@ -23979,6 +23986,12 @@ mod tests {
 
         fn set_scheme(&self, scheme: ProtocolScheme) {
             *self.scheme_override.lock().expect("m") = Some(scheme);
+        }
+
+        /// The verified scope an S3 session is captured under, as the retained
+        /// upload routes read it.
+        fn set_captured_upload_scope(&self, scope: &str) {
+            *self.captured_scope.lock().expect("m") = Some(scope.to_string());
         }
 
         fn set_copy_unsupported(&self, unsupported: bool) {
@@ -24072,6 +24085,10 @@ mod tests {
     impl RemoteSession for MockSession {
         fn scheme(&self) -> ProtocolScheme {
             self.scheme_override.lock().expect("m").unwrap_or(ProtocolScheme::Dav)
+        }
+
+        fn captured_upload_scope(&self) -> Option<String> {
+            self.captured_scope.lock().expect("m").clone()
         }
 
         fn connection_lost(&self) -> bool { *self.lost.lock().expect("m") }
@@ -26865,6 +26882,9 @@ mod tests {
         unlock_for_test(&svc);
         let session = Arc::new(MockSession::new());
         session.set_scheme(ProtocolScheme::S3);
+        // The route filters retained records by the live session's scope, so the
+        // session carries the same scope the fixture records were captured under.
+        session.set_captured_upload_scope(&sha256_hex(b"fixture session scope"));
         let tab = insert_remote_tab(&svc, session.clone(), &tmp.path().to_string_lossy());
         let request = |action: &str, identity: &str, confirm: bool| ApiEnvelope {
             method: "POST".into(), path: format!("/api/uploads/recovery/{action}"),
@@ -26913,6 +26933,7 @@ mod tests {
         unlock_for_test(&svc);
         let session = Arc::new(MockSession::new());
         session.set_scheme(ProtocolScheme::S3);
+        session.set_captured_upload_scope(&sha256_hex(b"fixture session scope"));
         let tab = insert_remote_tab(&svc, session, &tmp.path().to_string_lossy());
         let root = svc.config_root().join("upload-recovery");
         linscp_platform::create_private_dir(&root).unwrap();
