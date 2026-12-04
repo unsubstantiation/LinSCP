@@ -63,6 +63,10 @@ pub struct MultipartCheckpoint {
     /// have no hashes and their parts must be sent again, not trusted.
     #[serde(default)]
     pub completed_part_sha256: BTreeMap<u32, String>,
+    /// Persisted before completion. A lost response requires reconciliation,
+    /// never automatic upload-ID adoption, abort, or a fresh overwrite.
+    #[serde(default)]
+    pub completion_started: bool,
 }
 
 fn confirm_multipart_response(xml: &str, bucket: &str, key: &str) -> Result<(), ProtoError> {
@@ -81,6 +85,13 @@ fn confirm_multipart_response(xml: &str, bucket: &str, key: &str) -> Result<(), 
 }
 
 impl MultipartCheckpoint {
+    fn ensure_resumable(&self) -> Result<(), ProtoError> {
+        if self.completion_started {
+            return Err(ProtoError::Transport("S3 multipart completion is unresolved; inspect the destination before retrying. The checkpoint was retained.".into()));
+        }
+        Ok(())
+    }
+
     // Only the exact contiguous part set verified by this attempt may be
     // completed. Persisted sidecars are not authority for extra remote parts.
     fn completion_xml(&self, verified_parts: u32) -> Result<String, ProtoError> {
@@ -253,6 +264,20 @@ impl MultipartResumeStore {
             Self::mirror_sidecar(path, &*guard);
         }
         Ok(())
+    }
+
+    async fn persist_completion_intent(&self, target_id: &str, cp: &mut MultipartCheckpoint) -> Result<(), ProtoError> {
+        cp.completion_started = true;
+        if let Some(path) = &self.sidecar_path {
+            let mut entries = self.entries.lock().await;
+            entries.insert(target_id.to_string(), cp.clone());
+            let bytes = Zeroizing::new(serde_json::to_vec(&*entries)
+                .map_err(|_| ProtoError::Transport("Cannot encode S3 completion intent.".into()))?);
+            linscp_platform::write_private_file_atomic(path, &bytes)
+                .map_err(|_| ProtoError::Transport("Cannot persist S3 completion intent; completion was not sent.".into()))?;
+            return Ok(());
+        }
+        self.upsert(target_id.to_string(), cp.clone()).await
     }
 
     async fn remove(&self, target_id: &str) -> Result<(), ProtoError> {
@@ -1423,7 +1448,9 @@ impl S3Session {
         let _attempt = self.cfg.resume_store.upload_lock.lock().await;
         let _sidecar_attempt = self.cfg.resume_store.acquire_sidecar_attempt().await?;
         let store_id = format!("{}:{bucket}/{key}", self.cleanup_endpoint_id());
-        let mut checkpoint = match self.cfg.resume_store.get(&store_id).await? {
+        let stored = self.cfg.resume_store.get(&store_id).await?;
+        if let Some(existing) = &stored { existing.ensure_resumable()?; }
+        let mut checkpoint = match stored {
             Some(existing)
                 if existing.bucket == bucket && existing.key == key
                     && total_size.is_some_and(|sz| existing.total_size == sz)
@@ -1565,6 +1592,7 @@ impl S3Session {
         }
 
         let complete_xml = checkpoint.completion_xml(verified_parts)?;
+        self.cfg.resume_store.persist_completion_intent(&store_id, &mut checkpoint).await?;
 
         let qp = vec![("uploadId".to_string(), checkpoint.upload_id.clone())];
         let headers = vec![("content-type".to_string(), "application/xml".to_string())];
@@ -1581,16 +1609,7 @@ impl S3Session {
         let status = resp.status();
         let xml = resp.text().await.unwrap_or_default();
         if !status.is_success() || xml.contains("<Error>") {
-            let completion_error = parse_s3_error_xml(status, &xml);
-            if self.cfg.resume_store.vault.is_some() {
-                if let Err(abort_error) = self.abort_multipart_confirmed(bucket, key, &checkpoint.upload_id).await {
-                    return Err(ProtoError::Transport(format!("{completion_error}; {abort_error}")));
-                }
-            } else {
-                self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
-            }
-            self.cfg.resume_store.remove(&store_id).await?;
-            return Err(completion_error);
+            return Err(ProtoError::Transport(format!("S3 multipart completion was not confirmed (HTTP {status}); destination may exist and checkpoint was retained.")));
         }
         // Preserve the checkpoint on an ambiguous success response. Do not
         // infer publication or automatically delete/abort a completed object.
@@ -1681,6 +1700,7 @@ impl S3Session {
             part_size,
             completed_parts: BTreeMap::new(),
             completed_part_sha256: BTreeMap::new(),
+            completion_started: false,
         })
     }
 
@@ -2725,7 +2745,7 @@ mod cleanup_sampling_tests {
         let root = tempfile::tempdir().unwrap();
         let vault = std::sync::Arc::new(TestVault::default());
         let first = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
-        let checkpoint = super::MultipartCheckpoint { bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "upload-secret".into(), total_size: 42, part_size: 8, completed_parts: Default::default(), completed_part_sha256: Default::default() };
+        let checkpoint = super::MultipartCheckpoint { bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "upload-secret".into(), total_size: 42, part_size: 8, completed_parts: Default::default(), completed_part_sha256: Default::default(), completion_started: false };
         let confirmed = "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k&amp;x</Key><ETag>etag</ETag></CompleteMultipartUploadResult>";
         assert!(super::confirm_multipart_response(confirmed, "b", "k&x").is_ok());
         assert!(super::confirm_multipart_response(confirmed, "other", "k&x").is_err());
@@ -2735,6 +2755,34 @@ mod cleanup_sampling_tests {
             "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k</Key><ETag> </ETag></CompleteMultipartUploadResult>"] {
             assert!(super::confirm_multipart_response(body, "b", "k").is_err());
         }
+        assert!(checkpoint.ensure_resumable().is_ok());
+        let mut pending = checkpoint.clone();
+        first.persist_completion_intent("pending", &mut pending).await.unwrap();
+        let persisted = first.get("pending").await.unwrap().unwrap();
+        assert!(persisted.ensure_resumable().is_err());
+        let mut legacy = serde_json::to_value(&checkpoint).unwrap();
+        legacy.as_object_mut().unwrap().remove("completion_started");
+        let legacy: super::MultipartCheckpoint = serde_json::from_value(legacy).unwrap();
+        assert!(!legacy.completion_started);
+        let intent_path = root.path().join("completion.json");
+        let intent_store = super::MultipartResumeStore::with_sidecar_file(intent_path.clone());
+        let intent_lease = intent_store.acquire_sidecar_attempt().await.unwrap();
+        let mut intent = checkpoint.clone();
+        intent_store.persist_completion_intent("target", &mut intent).await.unwrap();
+        drop(intent_lease);
+        let reopened = super::MultipartResumeStore::with_sidecar_file(intent_path.clone());
+        let intent_lease = reopened.acquire_sidecar_attempt().await.unwrap();
+        assert!(reopened.get("target").await.unwrap().unwrap().ensure_resumable().is_err());
+        drop(intent_lease);
+        // Failure to persist must be an error, unlike best-effort ordinary
+        // progress mirroring. No completion request may follow this failure.
+        let blocker = root.path().join("not-a-directory");
+        std::fs::write(&blocker, b"blocker").unwrap();
+        let unavailable = super::MultipartResumeStore {
+            sidecar_path: Some(blocker.join("resume.json")), ..Default::default()
+        };
+        let mut intent = checkpoint.clone();
+        assert!(unavailable.persist_completion_intent("target", &mut intent).await.is_err());
         let mut manifest = checkpoint.clone();
         assert!(manifest.completion_xml(0).is_err());
         assert!(manifest.completion_xml(10_001).is_err());
@@ -2867,6 +2915,7 @@ mod cleanup_sampling_tests {
             part_size: 8,
             completed_parts: Default::default(),
             completed_part_sha256: Default::default(),
+            completion_started: false,
         };
         store
             .upsert("target".into(), checkpoint.clone())

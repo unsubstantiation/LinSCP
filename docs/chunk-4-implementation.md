@@ -173,3 +173,33 @@ Completion-confirmation validation: 349 Python tests passed (12 skipped);
 parity/report, hygiene and whitespace passed. Rust source and integration
 fixture remain uncompiled/unexecuted locally. Required additionally:
 `cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture`.
+
+## Continuation: persisted completion intent and replay refusal
+
+Added backwards-compatible `completion_started` to internal S3 checkpoints
+(default false for old records). Before sending completion, the attempt persists
+true. Sidecars use strict atomic persistence for this intent, not best-effort
+progress mirroring; persistence failure prevents sending completion. Vault stores
+use their existing protected write. In-memory stores retain intent only for the
+store lifetime and therefore do not acquire a durable restart guarantee.
+
+Checkpoint adoption now refuses unresolved intent before size/part compatibility
+handling, preventing even a changed-source retry from aborting/replacing that
+upload ID automatically. Transport loss, malformed/mismatched response or an
+HTTP/error completion response retains intent; only confirmed success removes
+the checkpoint. This conservatively retains even definite server refusals for
+manual inspection rather than guessing which failures permit replay. A crash
+after intent persistence but before send is also conservatively unresolved.
+This supersedes the earlier checkpoint note that HTTP/error completion cleanup
+was unchanged. No object-path deletion or automatic fresh-upload fallback exists.
+
+Extended the existing fixture with legacy decoding, protected-store intent,
+sidecar reopen/refusal and strict persistence failure assertions. Legacy records
+cannot retrospectively reveal an old lost completion; old clients do not honor
+the new marker. These compatibility limits remain explicit. There is not yet a
+reconciliation UI/algorithm that can safely clear the marker, so GUI upload
+resume remains refused and pending records require inspection, not blind retry.
+
+Intent checkpoint validation: 349 Python tests passed (12 skipped); static
+checks passed. Rust code remains uncompiled/unexecuted locally; required desktop
+fixture and live S3 tests must run before accepting this behavior.
