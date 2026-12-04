@@ -1,0 +1,128 @@
+# Chunk 4: resume and safe-move foundations
+
+Baseline 3ac8283; branch arena/e494ff0b-linscp. This increment starts both
+capability tracks. It does **not** enable GUI upload resume or SAF-to-remote moves.
+Those remain deliberately refused until their full contracts are implemented.
+
+## 4a: constrain S3 multipart completion to this attempt's verified parts
+
+Previously the completion XML enumerated every entry in the persisted checkpoint
+map, even if this attempt did not read/verify the corresponding part. A checkpoint
+with extra entries could therefore contribute parts outside the current source.
+Now the upload counts parts actually read and either uploaded or reused after
+matching their recorded SHA-256. Before completion it requires exactly that many
+confirmed parts, contiguous numbering from one, nonempty ETags and the S3
+10,000-part bound. XML escaping is retained. A mismatch enters the existing
+upload-error/abort policy before any CompleteMultipartUpload request. The
+original remote-copy multipart path is unchanged.
+
+Extended the existing vault-checkpoint fixture with zero/over-limit count,
+missing/extra/noncontiguous part, empty ETag and escaped-ETag assertions. These
+are source unit assertions, not live-server evidence. This protects internal
+multipart retry; it is not source snapshot authentication, cross-process
+checkpoint ownership or conditional destination publication. Existing policy
+may abort/remove a checkpoint on error; this does not establish the proposed
+GUI-resume promise to preserve an original checkpoint on every refusal.
+
+## 4b: explicit conditional provider deletion boundary
+
+Added `SafBridge::delete_uri_if_version(uri, version)` as an opt-in atomic
+provider contract, with Unsupported as the default. It must never degrade to
+stat/delete or ordinary delete. A valid implementation must compare/delete the
+exact provider-issued version associated with copied bytes; URI, size/mtime,
+user-supplied strings and a separate content hash do not supply that guarantee.
+No shipped adapter overrides it and no move route invokes it yet.
+
+The existing SAF move route fixture now asserts default refusal for empty and
+plausible-but-untrusted version strings while preserving source bytes. Existing
+route/queue preflight refusals remain unchanged. Before enabling a route, add
+version capture tied to the read, destination verification and conditional
+publication, explicit conflict/deleted/unknown-outcome results, durable recovery
+and cancellation behavior. Generic PlatformError from this default is not a
+complete future delete-outcome model. No move checkbox or inferred URI/provider
+capability was enabled.
+
+## Remaining implementation and acceptance
+
+- Resume: reviewed native source snapshot strategy, durable cross-process
+  checkpoint ownership, create-only destination publication, lost-response
+  reconciliation and queue/UI integration under `resume-capability-contract.md`.
+- Moves: actual provider atomic conditional-delete support plus token capture,
+  publication verification and honest delete-outcome state machine under
+  `safe-move-contract.md`. Providers without support stay refused. Directory,
+  masked and overwrite extensions need separate per-leaf identity manifests.
+- Run Linux/Windows Rust fixtures, a conforming S3 server and production server;
+  provider extensions additionally require real physical-device provider tests.
+
+Required initial Rust commands (not run locally: Cargo/rustc absent):
+
+```sh
+cargo test -p linscp-proto vault_checkpoint_roundtrip_and_lock_failure -- --nocapture
+cargo test -p linscp-service granted_folder_move_upload -- --nocapture
+```
+
+Validation: 349 Python tests passed (12 skipped); parity/report, hygiene,
+767-attribute CI inventory and whitespace checks passed. Rust changes remain
+uncompiled/unexecuted here. No ledger promotion or new transfer capability is
+claimed.
+
+## Continuation: version-bound reads and explicit deletion outcomes
+
+The SAF contract now includes a version-bound read returning zeroizing bytes
+and an opaque zeroizing token together, with a caller-provided size bound.
+Default behavior refuses before an ordinary read; implementers must enforce the
+bound during capture, and may not read bytes then independently stat a token.
+No Debug implementation is derived for that payload, avoiding accidental token
+or source-byte disclosure through formatting. This is not a wired JNI method
+or proof that Android DocumentsContract supplies atomic versioning.
+
+Conditional deletion now returns typed Deleted, VersionMismatch, AlreadyAbsent
+or Unknown outcomes. Lost replies must be Unknown, not treated as definitive
+refusal; AlreadyAbsent does not prove this operation performed deletion. The
+existing default still returns Unsupported and never calls ordinary delete.
+Extended the route fixture to check default versioned-read refusal at zero,
+small and larger bounds, preserving source bytes. No provider or move route is
+enabled. Durable outcome reconciliation remains required before adoption.
+
+The existing S3 checkpoint fixture additionally rejects zero/shifted part sets
+with otherwise matching map lengths, accepts the 10,000-part boundary and
+rejects a trailing unverified part. These tests remain unexecuted Rust source
+assertions here, not live S3 or provider acceptance.
+
+Continuation validation: 349 Python tests passed (12 skipped); parity/report,
+hygiene, CI inventory (767 attributes) and whitespace checks passed. Cargo/rustc
+remain absent, so neither the Rust interfaces nor expanded fixture assertions
+are locally compiled/run. The two full capability projects remain incomplete.
+
+## Continuation: cooperative sidecar ownership for internal S3 retry
+
+Sidecar-backed multipart attempts now acquire a nonblocking exclusive OS lock
+on the stable `<sidecar>.lock` sibling before checkpoint adoption or any remote
+mutation. The file is never unlinked, because replacing/unlinking its inode
+would allow independently locked owners. The existing per-store async mutex is
+retained; the OS guard is held through upload, completion/error and checkpoint
+cleanup and is released on guard drop/process exit. The entire map is serialized
+so different target IDs cannot overwrite one another's sidecar snapshots.
+
+Once locked, the attempt reloads the sidecar rather than trusting constructor
+state. Reload uses the existing no-follow private-file opener and a 16 MiB
+bound, and fails closed on unreadable/invalid/oversized persistence. Missing
+sidecar means an empty map. Errors contain no upload IDs, paths or credentials.
+This intentionally refuses a new attempt when a checkpoint cannot be safely
+adopted instead of overwriting malformed state and orphaning remote uploads.
+Existing post-write mirror-error reporting is unchanged. In-memory stores have
+no external persistence to lock; vault-backed stores retain their existing
+container/process ownership policy, not this sidecar lock.
+
+Extended the existing fixture with independently constructed stores: competing
+lease refusal, reload after a prior writer persists, reload after deletion,
+lock release/reacquisition and malformed-file preservation. These are same-process
+independent file-handle assertions; subprocess-death and Linux/Windows filesystem
+acceptance remain required. This coordinates cooperating clients only: old
+versions that ignore the lock and same-account directory replacement attacks
+are not solved. Parent directory/path trust assumptions remain unchanged.
+No GUI resume or conditional destination publication is enabled by this change.
+
+Ownership checkpoint validation: 349 Python tests passed (12 skipped); parity,
+hygiene, CI inventory and whitespace checks passed. The Rust locking path and
+fixtures remain uncompiled/unexecuted locally because Cargo/rustc are absent.
