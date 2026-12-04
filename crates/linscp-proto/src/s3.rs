@@ -223,8 +223,15 @@ impl MultipartResumeStore {
         file.try_lock_exclusive().map_err(|_| ProtoError::Transport("S3 checkpoint is in use by another upload attempt.".into()))?;
         // A separately constructed store may have cached a previous upload ID.
         // Refresh only under the ownership lock, before any remote mutation.
-        let entries = match linscp_platform::open_private_file_no_follow(path) {
-            Ok(input) => {
+        let entries = match std::fs::symlink_metadata(path) {
+            // The no-follow opener deliberately erases OS error kinds, so
+            // inspect absence separately while holding the ownership lease.
+            // A dangling link is present here and must still be refused.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(_) => return Err(ProtoError::Transport("Cannot inspect S3 checkpoint under ownership lock.".into())),
+            Ok(_) => {
+                let input = linscp_platform::open_private_file_no_follow(path)
+                    .map_err(|_| ProtoError::Transport("Cannot open S3 checkpoint under ownership lock.".into()))?;
                 const LIMIT: u64 = 16 * 1024 * 1024;
                 let mut bytes = Zeroizing::new(Vec::new());
                 std::io::Read::take(input, LIMIT + 1).read_to_end(&mut bytes)
@@ -235,8 +242,6 @@ impl MultipartResumeStore {
                 serde_json::from_slice(&bytes)
                     .map_err(|_| ProtoError::Transport("Invalid S3 checkpoint under ownership lock.".into()))?
             }
-            Err(linscp_platform::PlatformError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-            Err(_) => return Err(ProtoError::Transport("Cannot open S3 checkpoint under ownership lock.".into())),
         };
         *self.entries.lock().await = entries;
         Ok(Some(file))
@@ -2908,6 +2913,24 @@ mod cleanup_sampling_tests {
         std::fs::write(&sidecar_path, b"invalid checkpoint").unwrap();
         assert!(writer.acquire_sidecar_attempt().await.is_err());
         assert_eq!(std::fs::read(&sidecar_path).unwrap(), b"invalid checkpoint");
+        std::fs::remove_file(&sidecar_path).unwrap();
+        let lease = writer.acquire_sidecar_attempt().await.unwrap();
+        assert!(writer.get("target").await.unwrap().is_none());
+        assert!(!sidecar_path.exists(), "lease acquisition must not create checkpoint data");
+        drop(lease);
+        #[cfg(unix)]
+        {
+            let absent = root.path().join("absent-target.json");
+            std::os::unix::fs::symlink(&absent, &sidecar_path).unwrap();
+            assert!(writer.acquire_sidecar_attempt().await.is_err(), "dangling sidecar is not missing");
+            assert!(std::fs::symlink_metadata(&sidecar_path).unwrap().file_type().is_symlink());
+            assert!(!absent.exists());
+            std::fs::remove_file(&sidecar_path).unwrap();
+        }
+        std::fs::create_dir(&sidecar_path).unwrap();
+        assert!(writer.acquire_sidecar_attempt().await.is_err(), "directory sidecar must be refused");
+        std::fs::remove_dir(&sidecar_path).unwrap();
+
         first.upsert("target".into(), checkpoint.clone()).await.unwrap();
         let second = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
         assert_eq!(second.get("target").await.unwrap(), Some(checkpoint.clone()));

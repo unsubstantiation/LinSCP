@@ -1,0 +1,100 @@
+# Incomplete features after PR #191
+
+Baseline: `5e574c103b4226d457174cfd4bbab13d634f8819`.
+Branch: `arena/cdd76a5f-linscp`. Date: 2026-12-02.
+
+This bounded audit supersedes scheduling in the
+[3ac8283 audit](incomplete-feature-audit-3ac8283.md). It separates actual defects,
+unfinished capability projects, evidence gaps and optional scope. It is not
+exhaustive feature or security certification.
+
+## Already landed — not missing development
+
+PR #191 landed individual retry refusal reporting, Cargo resolution capture,
+S3 sidecar ownership/reload and process-death fixtures, exact verified completion
+manifests, completion-response validation and persisted completion-intent replay
+refusal. SAF version-bound read/delete outcome contracts exist but have no real
+provider implementation. GUI upload resume and SAF-to-remote moves remain refused.
+Do not count contracts as capability enablement, or source fixtures as execution.
+
+PRs #189–190 already delivered localized retry-blocker explanations and GTK
+unnamed-text selector support. The [ac42a98 runtime record](runtime-acceptance-ac42a98.md)
+contains actual Linux/Windows recovery/native, signed Android user-image and
+Debian acceptance. The [3ac8283 record](runtime-acceptance-3ac8283.md) records
+later desktop successes and split Android results: user-image success does not
+erase userdebug DevTools-socket refusal. Neither record validates this baseline.
+
+## Ordered chunks
+
+| Chunk | Priority / kind | Incomplete work and acceptance |
+| --- | --- | --- |
+| **1. Repair absent S3 sidecar adoption** | P1 regression | Current Linux/Windows/Android host tests fail on the first ownership acquisition. Caller expects NotFound from an opener that intentionally collapses errors. Distinguish absent sidecars without accepting dangling links or directories, preserve locked reload and run the exact fixture. **Source fix started below.** |
+| **2. Execute current recovery/native/device gates** | P1 acceptance | Rerun the corrected Rust fixture/full HTTPS integration, desktop native gates and exact signed APK checks. Diagnose baseline failures before expanding features. Userdebug socket refusal remains a distinct security/environment investigation. Power-loss testing requires isolated external infrastructure, not process kills. |
+| **3. Adopt reviewed dependency locking** | P2 build | CI now captures generated Cargo.lock plus tool/commit/hash provenance, but there is no tracked reviewed lock or locked-build policy enforcement. Retrieve/review a real generated graph, reconcile platforms with Cargo, apply --locked through direct/Tauri builds and compare clean unsigned payloads. Capture alone is not reproducibility. |
+| **4a. Finish conditional GUI upload resume** | P2 capability | Internal S3 safety primitives are not a GUI capability. Still needs source snapshot/identity strategy, conditional destination publication, durable reconciliation for completion intent and queue/UI integration. Old clients do not honor the new marker. Keep FTP/SFTP/ASCII/directory/SAF refusals until their independent contracts are satisfied. |
+| **4b. Implement actual provider-safe moves** | P2 capability | Default-refusing versioned-read/conditional-delete interfaces exist; Android DocumentsContract does not automatically supply atomic version comparison. Need real provider support, bounded capture with immutable token, verified destination, durable deleted/conflict/unknown reconciliation and cancellation. Directory/masked moves additionally need per-leaf manifests. Never substitute stat/delete. |
+| **5. Interactive queue conflicts** | P2 queue/UI | Ask refuses rather than holding a pending decision. Add decision identity/state, cancellation, polling/UI and revalidation immediately before mutation. Retain overlap/self-copy guards. |
+| **6. Optional protocol/security scope** | Product decision | Viewer/tunnel combinations, safe credential handoff, GSSAPI KEX/Android Kerberos and saved temporary S3-token persistence need approved threat models and lifecycle policies. No argv passwords or plaintext workaround. |
+| **7. External interoperability** | Evidence | Physical SAF/share/lifecycle, production servers/proxies, AD/cross-realm, file managers, upgrade variants and independent security review need exact environment/artifact results. Emulator/loopback coverage is bounded. |
+
+Retired standalone CLI/.NET/PowerShell, recursive SCP streams, extra languages
+and multi-user deployment are scope choices, not automatically approved work.
+Conditional S3 marker publication is not a prefix-wide transaction.
+
+## Concrete baseline failures
+
+All following runs target exactly 5e574c1, not this branch:
+
+- [Windows 47275172550](https://github.com/unsubstantiation/LinSCP/actions/runs/47275172550),
+  job `144847064843`: focused recovery step failed.
+- [Debian 47275172476](https://github.com/unsubstantiation/LinSCP/actions/runs/47275172476),
+  Linux job `144847064452`: focused recovery step failed. Package job
+  `144847064777` was still running at inspection; no verdict inferred.
+- [Android 47275172488](https://github.com/unsubstantiation/LinSCP/actions/runs/47275172488),
+  producer `144847064965`: host Rust suites failed. Unsigned job and user-image
+  job were skipped, not device failures or successes.
+
+REST check annotations for all three failed jobs identify
+`s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure` at
+`s3.rs:2808`, with `Cannot open S3 checkpoint under ownership lock.` Sources
+compiled remotely before this runtime panic; the changed fix here remains
+uncompiled locally (no Cargo/rustc). Backup `47275172486` and X2Go `47275172500`
+succeeded, not substitutes for the failed Rust gate.
+
+## Chunk one diagnosis and implementation
+
+`open_private_file_no_follow` intentionally maps every unsuccessful optional
+OS opener result to an Io Other error, including absence. Its caller's
+NotFound match is therefore unreachable for ordinary missing files. The lease
+fixture reaches this on its new `completion.json`; new sidecar-backed transfers
+are affected too. Do not weaken the shared opener or change the test to create
+checkpoint data as a workaround.
+
+The caller now uses symlink_metadata while holding the stable ownership lock:
+NotFound initializes the in-memory empty map, inspection errors fail closed,
+and every present entry must still pass the existing no-follow/single-link
+opener before bounded parsing. A dangling link is present, not absent. If a
+present file disappears before open, the attempt refuses rather than assuming
+empty state. Noncooperating writers/ancestor replacement remain outside this
+cooperative lock guarantee.
+
+Extended the existing fixture to check reacquisition after checkpoint removal,
+no data-file creation during lease acquisition, directory refusal and Unix
+dangling-link refusal/preservation. Existing first-attempt acquisition,
+contention, reload, corrupt-file refusal and child-death checks remain.
+No ownership/replay/intent barrier is removed and no unsupported operation enabled.
+
+Required runtime acceptance:
+
+```sh
+cargo test -p linscp-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
+cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture
+```
+
+## Validation
+
+349 Python tests passed (12 skipped). Parity/report, hygiene, CI inventory
+(767 Rust attributes) and whitespace checks passed. Ledger remains 78/187
+verified with 119 granular capabilities / 47 gaps; no verification promotion.
+No native/Rust execution of this fix is claimed. Keep failed baseline and future
+fixed-run results separate.
