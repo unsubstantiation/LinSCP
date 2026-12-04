@@ -151,3 +151,26 @@ provider contracts remain unchanged. No capability ledger promotion.
 Chunk-4 increment validation: 355 Python tests passed (12 skipped); parity
 report, hygiene, CI inventory and whitespace checks passed. Changed Rust
 assertions remain uncompiled/unexecuted locally; no runtime result is inferred.
+
+### Conditional publication response hardening
+
+The separate create-only/ETag-conditional multipart path used weaker completion
+XML parsing than resumable uploads: first matching bucket/key, no unique-field
+or ETag requirement. It now shares the strict completion validator. A new HTTPS
+fixture publishes bytes then returns duplicate object identity fields, requiring
+an unconfirmed error, preserved published destination and no automatic repeat
+publication. The test exceeds the conditional PUT cutoff and explicitly permits
+8 MiB part bodies in its bounded loopback router. This does not turn the
+existing upload-ID-only cleanup journal into durable publication reconciliation.
+
+Chunk 4 cannot be marked complete from these source increments. No production
+SAF provider implements atomic version-bound reads/deletes; emulating those
+with metadata or ordinary DocumentsContract deletion is explicitly unsafe.
+GUI source snapshot/restart/publication reconciliation and schema/UI integration
+also remain unimplemented. Native/device/server validation cannot be replaced
+with Python checks. These are outstanding implementation and acceptance work,
+not silently waived requirements or supported capabilities.
+
+Conditional-path increment validation: 355 Python tests passed, 12 skipped;
+parity/report, hygiene, CI inventory (768 attributes) and whitespace passed.
+New Rust fixture remains uncompiled/unexecuted locally. No runtime certification.

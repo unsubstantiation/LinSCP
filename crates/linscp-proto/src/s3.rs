@@ -1173,14 +1173,7 @@ impl S3Session {
             let status = response.status();
             let body = response.text().await.map_err(|e| ProtoError::Transport(format!("S3 multipart completion response was not confirmed: {e}")))?;
             if status.as_u16() != 200 { return Err(parse_s3_error_xml(status, &body)); }
-            reject_xxe_declarations(&body)?;
-            let document = roxmltree::Document::parse(&body).map_err(|e| ProtoError::Transport(format!("Malformed S3 completion response: {e}")))?;
-            let root = document.root_element();
-            let confirmed_bucket = root.children().find(|n| n.is_element() && n.tag_name().name() == "Bucket").and_then(|n| n.text());
-            let confirmed_key = root.children().find(|n| n.is_element() && n.tag_name().name() == "Key").and_then(|n| n.text());
-            if root.tag_name().name() != "CompleteMultipartUploadResult" || confirmed_bucket != Some(bucket.as_str()) || confirmed_key != Some(key.as_str()) {
-                return Err(ProtoError::Transport("S3 multipart completion was not confirmed for the requested object; destination may exist.".to_string()));
-            }
+            confirm_multipart_response(&body, &bucket, &key)?;
             Ok(transferred)
         }.await;
         match result {
