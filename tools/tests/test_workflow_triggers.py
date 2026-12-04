@@ -168,7 +168,16 @@ class WorkflowTriggerTests(unittest.TestCase):
         for filename, artifact in expected.items():
             with self.subTest(workflow=filename):
                 text = (WORKFLOWS / filename).read_text(encoding='utf-8')
-                uploads = text.split('uses: actions/upload-artifact@v7')
+                all_uploads = text.split('uses: actions/upload-artifact@v7')
+                resolution = [part.split('\n      - ', 1)[0] for part in all_uploads[1:]
+                              if 'name: cargo-resolution-' in part.split('\n      - ', 1)[0]]
+                self.assertEqual(len(resolution), 2 if filename == 'debian-build.yml' else 1)
+                for block in resolution:
+                    self.assertIn('path: target/dependency-resolution/', block)
+                    self.assertIn('archive: true', block)
+                    self.assertIn('if-no-files-found: error', block)
+                uploads = [all_uploads[0]] + [part for part in all_uploads[1:]
+                    if 'name: cargo-resolution-' not in part.split('\n      - ', 1)[0]]
                 # Public downloads remain single raw files. Android has one
                 # additional internal ZIP envelope for cross-job extraction.
                 self.assertEqual(len(uploads), 3 if filename == 'android-build.yml' else 2, filename)
@@ -231,6 +240,7 @@ class WorkflowTriggerTests(unittest.TestCase):
 
     def test_recovery_gates_keep_exact_nonempty_tests_on_both_desktop_platforms(self):
         fixtures = [
+            ('linscp-proto', 's3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure'),
             ('linscp-engine', 'restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen'),
             ('linscp-engine', 'restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently'),
             ('linscp-service', 'tests::legacy_import_process_death_recovers_service_publication_boundaries'),

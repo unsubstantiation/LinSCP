@@ -8024,7 +8024,15 @@
   }
 
   async function cancelTask(id) { const result = await apiPost('/api/queue/cancel', { task_id: id }); if (!result.success) toast(errorMessage(result.error, t('Cannot cancel the task.')), true); await refreshQueue(); }
-  async function retryTask(id) { await apiPost('/api/queue/retry', { task_id: id }); await refreshQueue(); }
+  async function retryTask(id) {
+    const result = await apiPost('/api/queue/retry', { task_id: id });
+    if (!result || !result.success) {
+      toast(errorMessage(result && result.error, t('Cannot retry failed transfers.')), true);
+    }
+    // A snapshot can become stale between rendering Retry and this request.
+    // Refresh after a refusal as well, without automatically retrying it.
+    await refreshQueue();
+  }
   async function prioritizeTask(id, position) { await apiPost('/api/queue/priority', { task_id: id, position: position || 'top' }); await refreshQueue(); }
   async function togglePause() {
     await apiPost(state.paused ? '/api/queue/resume' : '/api/queue/pause', {});

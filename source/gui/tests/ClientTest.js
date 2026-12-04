@@ -7020,6 +7020,26 @@ function options(id) {
       JSON.parse(kudPermCall.options.body).permissions === '0640');
     delete responses['/api/transfer/keepuptodate'];
 
+    // A single retry can be refused after its eligible snapshot was rendered.
+    const refreshCount = () => calls.filter(c => c.path === '/api/transfers').length;
+    const beforeRetryRefresh = refreshCount();
+    responses['/api/queue/retry'] = { success: false, error: 'staging vanished <img src=x onerror=alert(1)>' };
+    await window.retryTask(23);
+    const singleRetryCall = calls.filter(c => c.path === '/api/queue/retry').pop();
+    check('single retry reports an inert server refusal and refreshes its stale snapshot',
+      JSON.parse(singleRetryCall.options.body).task_id === 23 &&
+      refreshCount() === beforeRetryRefresh + 1 &&
+      doc.getElementById('logOutput').textContent.includes('staging vanished <img src=x onerror=alert(1)>') &&
+      !doc.getElementById('logOutput').querySelector('img'));
+    responses['/api/queue/retry'] = { success: false };
+    await window.retryTask(23);
+    check('single retry supplies localized fallback when refusal has no detail',
+      doc.getElementById('logOutput').textContent.includes('Cannot retry failed transfers.'));
+    responses['/api/queue/retry'] = { success: true };
+    const beforeSuccessRefresh = refreshCount();
+    await window.retryTask(23);
+    check('successful single retry still refreshes the queue', refreshCount() === beforeSuccessRefresh + 1);
+
     // 30. Batch Retry failed transfers (`retryAllFailedTasks`).
     responses['/api/queue/retry'] = { success: true, retried: 3 };
     await window.retryAllFailedTasks();

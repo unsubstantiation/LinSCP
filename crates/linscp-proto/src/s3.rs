@@ -63,6 +63,57 @@ pub struct MultipartCheckpoint {
     /// have no hashes and their parts must be sent again, not trusted.
     #[serde(default)]
     pub completed_part_sha256: BTreeMap<u32, String>,
+    /// Persisted before completion. A lost response requires reconciliation,
+    /// never automatic upload-ID adoption, abort, or a fresh overwrite.
+    #[serde(default)]
+    pub completion_started: bool,
+}
+
+fn confirm_multipart_response(xml: &str, bucket: &str, key: &str) -> Result<(), ProtoError> {
+    reject_xxe_declarations(xml)?;
+    let document = roxmltree::Document::parse(xml)
+        .map_err(|_| ProtoError::Transport("S3 multipart completion response is malformed; destination may exist.".into()))?;
+    let root = document.root_element();
+    let field = |name| {
+        let mut nodes = root.children().filter(|n| n.is_element() && n.tag_name().name() == name);
+        let first = nodes.next()?;
+        if nodes.next().is_some() || first.children().any(|n| n.is_element()) { return None; }
+        first.text()
+    };
+    if root.tag_name().name() != "CompleteMultipartUploadResult"
+        || field("Bucket") != Some(bucket) || field("Key") != Some(key)
+        || field("ETag").is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(ProtoError::Transport("S3 multipart completion was not confirmed for the requested object; destination may exist.".into()));
+    }
+    Ok(())
+}
+
+impl MultipartCheckpoint {
+    fn ensure_resumable(&self) -> Result<(), ProtoError> {
+        if self.completion_started {
+            return Err(ProtoError::Transport("S3 multipart completion is unresolved; inspect the destination before retrying. The checkpoint was retained.".into()));
+        }
+        Ok(())
+    }
+
+    // Only the exact contiguous part set verified by this attempt may be
+    // completed. Persisted sidecars are not authority for extra remote parts.
+    fn completion_xml(&self, verified_parts: u32) -> Result<String, ProtoError> {
+        if !(1..=10_000).contains(&verified_parts)
+            || self.completed_parts.len() != verified_parts as usize
+        {
+            return Err(ProtoError::Transport("S3 checkpoint part manifest does not match the verified source.".into()));
+        }
+        let mut xml = String::from("<CompleteMultipartUpload>");
+        for number in 1..=verified_parts {
+            let etag = self.completed_parts.get(&number).filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| ProtoError::Transport("S3 checkpoint has a missing or empty confirmed part.".into()))?;
+            xml.push_str(&format!("<Part><PartNumber>{number}</PartNumber><ETag>{}</ETag></Part>", xml_escape(etag)));
+        }
+        xml.push_str("</CompleteMultipartUpload>");
+        Ok(xml)
+    }
 }
 
 /// Thread-safe store of active multipart checkpoints (in-memory and optionally
@@ -153,6 +204,44 @@ impl MultipartResumeStore {
         (root.join(format!("s3-resume-{hash}.record")), format!("s3-resume:{hash}"))
     }
 
+    // Lock a stable sibling inode, never the atomically replaced JSON file.
+    // All cooperating stores serialize the whole sidecar map, not one target.
+    // Never unlink the lock: doing so would permit two locked inodes at once.
+    async fn acquire_sidecar_attempt(&self) -> Result<Option<std::fs::File>, ProtoError> {
+        let Some(path) = &self.sidecar_path else { return Ok(None); };
+        let mut lock_name = path.as_os_str().to_os_string();
+        lock_name.push(".lock");
+        let lock_path = PathBuf::from(lock_name);
+        let file = match linscp_platform::create_private_file(&lock_path) {
+            Ok(file) => file,
+            Err(linscp_platform::PlatformError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                linscp_platform::open_private_file_no_follow(&lock_path)
+                    .map_err(|_| ProtoError::Transport("Cannot open S3 checkpoint ownership lock.".into()))?
+            }
+            Err(_) => return Err(ProtoError::Transport("Cannot create S3 checkpoint ownership lock.".into())),
+        };
+        file.try_lock_exclusive().map_err(|_| ProtoError::Transport("S3 checkpoint is in use by another upload attempt.".into()))?;
+        // A separately constructed store may have cached a previous upload ID.
+        // Refresh only under the ownership lock, before any remote mutation.
+        let entries = match linscp_platform::open_private_file_no_follow(path) {
+            Ok(input) => {
+                const LIMIT: u64 = 16 * 1024 * 1024;
+                let mut bytes = Zeroizing::new(Vec::new());
+                std::io::Read::take(input, LIMIT + 1).read_to_end(&mut bytes)
+                    .map_err(|_| ProtoError::Transport("Cannot read S3 checkpoint under ownership lock.".into()))?;
+                if bytes.len() as u64 > LIMIT {
+                    return Err(ProtoError::Transport("S3 checkpoint exceeds the ownership read limit.".into()));
+                }
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| ProtoError::Transport("Invalid S3 checkpoint under ownership lock.".into()))?
+            }
+            Err(linscp_platform::PlatformError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(_) => return Err(ProtoError::Transport("Cannot open S3 checkpoint under ownership lock.".into())),
+        };
+        *self.entries.lock().await = entries;
+        Ok(Some(file))
+    }
+
     async fn get(&self, target_id: &str) -> Result<Option<MultipartCheckpoint>, ProtoError> {
         if let Some((root, vault)) = &self.vault {
             let (path, domain) = Self::vault_path(root, target_id);
@@ -180,6 +269,33 @@ impl MultipartResumeStore {
             Self::mirror_sidecar(path, &*guard);
         }
         Ok(())
+    }
+
+    fn persist_sidecar_intent(
+        path: &Path, bytes: &[u8], sync: impl FnOnce(&Path) -> Result<(), ProtoError>,
+    ) -> Result<(), ProtoError> {
+        linscp_platform::write_private_file_atomic(path, bytes)
+            .map_err(|_| ProtoError::Transport("Cannot persist S3 completion intent; completion was not sent.".into()))?;
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        // Atomic replacement alone does not confirm persistence of the new
+        // directory entry. Do not send completion unless this barrier passes.
+        sync(parent)
+    }
+
+    async fn persist_completion_intent(&self, target_id: &str, cp: &mut MultipartCheckpoint) -> Result<(), ProtoError> {
+        cp.completion_started = true;
+        if let Some(path) = &self.sidecar_path {
+            let mut entries = self.entries.lock().await;
+            entries.insert(target_id.to_string(), cp.clone());
+            let bytes = Zeroizing::new(serde_json::to_vec(&*entries)
+                .map_err(|_| ProtoError::Transport("Cannot encode S3 completion intent.".into()))?);
+            Self::persist_sidecar_intent(path, &bytes, |parent| {
+                linscp_platform::sync_directory(parent)
+                    .map_err(|_| ProtoError::Transport("Cannot sync S3 completion intent; completion was not sent.".into()))
+            })?;
+            return Ok(());
+        }
+        self.upsert(target_id.to_string(), cp.clone()).await
     }
 
     async fn remove(&self, target_id: &str) -> Result<(), ProtoError> {
@@ -1340,16 +1456,10 @@ impl S3Session {
             _ => min_part,
         };
 
-        // The old bucket/key-only namespace could mix checkpoints from
-        // different endpoints or accounts. Never adopt those legacy records.
-        // All container-backed stores in this process serialize attempts, not
-        // just attempts from one connection. The container file lock excludes
-        // another application process from opening the same vault.
-        static VAULT_UPLOAD_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
-        let _vault_attempt = if self.cfg.resume_store.vault.is_some() { Some(VAULT_UPLOAD_LOCK.get_or_init(|| Mutex::new(())).lock().await) } else { None };
-        let _attempt = self.cfg.resume_store.upload_lock.lock().await;
         let store_id = format!("{}:{bucket}/{key}", self.cleanup_endpoint_id());
-        let mut checkpoint = match self.cfg.resume_store.get(&store_id).await? {
+        let stored = self.cfg.resume_store.get(&store_id).await?;
+        if let Some(existing) = &stored { existing.ensure_resumable()?; }
+        let mut checkpoint = match stored {
             Some(existing)
                 if existing.bucket == bucket && existing.key == key
                     && total_size.is_some_and(|sz| existing.total_size == sz)
@@ -1378,6 +1488,7 @@ impl S3Session {
         }
 
         let mut part_number = 1u32;
+        let mut verified_parts = 0u32;
         let mut transferred = 0u64;
         let mut limiter = RateLimiter::new(opts.speed_kbytes_per_sec);
         let reported_total = total_size.unwrap_or(0);
@@ -1400,6 +1511,9 @@ impl S3Session {
                     break;
                 }
 
+                if part_number > 10_000 {
+                    return Err(ProtoError::Transport("S3 multipart upload exceeds the part limit.".into()));
+                }
                 let chunk_len = part_buf.len();
                 let digest = compute_digest_hex(DigestAlgorithm::Sha256, &part_buf);
                 if checkpoint.completed_parts.contains_key(&part_number)
@@ -1450,6 +1564,7 @@ impl S3Session {
                     limiter.consume(chunk_len).await;
                 }
 
+                verified_parts = part_number;
                 if (chunk_len as u64) < part_size {
                     break;
                 }
@@ -1466,6 +1581,7 @@ impl S3Session {
                     return Err(ProtoError::Transport("S3 upload source size changed during multipart transfer.".to_string()));
                 }
             }
+            checkpoint.completion_xml(verified_parts)?;
             Ok(())
         }
         .await;
@@ -1484,14 +1600,8 @@ impl S3Session {
             return Err(err);
         }
 
-        let mut complete_xml = String::from("<CompleteMultipartUpload>");
-        for (pnum, etag) in &checkpoint.completed_parts {
-            complete_xml.push_str(&format!(
-                "<Part><PartNumber>{pnum}</PartNumber><ETag>{}</ETag></Part>",
-                xml_escape(etag)
-            ));
-        }
-        complete_xml.push_str("</CompleteMultipartUpload>");
+        let complete_xml = checkpoint.completion_xml(verified_parts)?;
+        self.cfg.resume_store.persist_completion_intent(&store_id, &mut checkpoint).await?;
 
         let qp = vec![("uploadId".to_string(), checkpoint.upload_id.clone())];
         let headers = vec![("content-type".to_string(), "application/xml".to_string())];
@@ -1508,17 +1618,11 @@ impl S3Session {
         let status = resp.status();
         let xml = resp.text().await.unwrap_or_default();
         if !status.is_success() || xml.contains("<Error>") {
-            let completion_error = parse_s3_error_xml(status, &xml);
-            if self.cfg.resume_store.vault.is_some() {
-                if let Err(abort_error) = self.abort_multipart_confirmed(bucket, key, &checkpoint.upload_id).await {
-                    return Err(ProtoError::Transport(format!("{completion_error}; {abort_error}")));
-                }
-            } else {
-                self.abort_multipart(bucket, key, &checkpoint.upload_id).await;
-            }
-            self.cfg.resume_store.remove(&store_id).await?;
-            return Err(completion_error);
+            return Err(ProtoError::Transport(format!("S3 multipart completion was not confirmed (HTTP {status}); destination may exist and checkpoint was retained.")));
         }
+        // Preserve the checkpoint on an ambiguous success response. Do not
+        // infer publication or automatically delete/abort a completed object.
+        confirm_multipart_response(&xml, bucket, key)?;
         self.cfg.resume_store.remove(&store_id).await.map_err(|e| ProtoError::Transport(format!("S3 object was uploaded, but its checkpoint could not be removed: {e}")))?;
         Ok(transferred)
     }
@@ -1605,6 +1709,7 @@ impl S3Session {
             part_size,
             completed_parts: BTreeMap::new(),
             completed_part_sha256: BTreeMap::new(),
+            completion_started: false,
         })
     }
 
@@ -2462,6 +2567,21 @@ impl RemoteSession for S3Session {
             ));
         }
 
+        // The old bucket/key-only namespace could mix checkpoints from
+        // different endpoints or accounts. Never adopt those legacy records.
+        // All container-backed stores in this process serialize attempts, not
+        // just attempts from one connection. The container file lock excludes
+        // another application process from opening the same vault.
+        static VAULT_UPLOAD_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+        let _vault_attempt = if self.cfg.resume_store.vault.is_some() { Some(VAULT_UPLOAD_LOCK.get_or_init(|| Mutex::new(())).lock().await) } else { None };
+        let _attempt = self.cfg.resume_store.upload_lock.lock().await;
+        let _sidecar_attempt = self.cfg.resume_store.acquire_sidecar_attempt().await?;
+        // A changed source may now fall below the multipart threshold. Do
+        // not let dispatch to ordinary PUT bypass unresolved completion intent.
+        let store_id = format!("{}:{bucket}/{key}", self.cleanup_endpoint_id());
+        if let Some(existing) = self.cfg.resume_store.get(&store_id).await? {
+            existing.ensure_resumable()?;
+        }
         let use_multipart = match total_size {
             Some(sz) => sz > self.cfg.multipart_threshold,
             None => true,
@@ -2637,10 +2757,157 @@ mod cleanup_sampling_tests {
 
     #[tokio::test]
     async fn vault_checkpoint_roundtrip_and_lock_failure() {
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(path) = std::env::var_os("LINSCP_S3_LEASE_CHILD") {
+            use std::io::Write as _;
+            let store = super::MultipartResumeStore::with_sidecar_file(path.into());
+            let _lease = store.acquire_sidecar_attempt().await.unwrap();
+            println!("LINSCP_S3_LEASE_READY");
+            std::io::stdout().flush().unwrap();
+            loop { std::thread::park(); }
+        }
         let root = tempfile::tempdir().unwrap();
         let vault = std::sync::Arc::new(TestVault::default());
         let first = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
-        let checkpoint = super::MultipartCheckpoint { bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "upload-secret".into(), total_size: 42, part_size: 8, completed_parts: Default::default(), completed_part_sha256: Default::default() };
+        let checkpoint = super::MultipartCheckpoint { bucket: "private-bucket".into(), key: "private-key".into(), upload_id: "upload-secret".into(), total_size: 42, part_size: 8, completed_parts: Default::default(), completed_part_sha256: Default::default(), completion_started: false };
+        let confirmed = "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k&amp;x</Key><ETag>etag</ETag></CompleteMultipartUploadResult>";
+        assert!(super::confirm_multipart_response(confirmed, "b", "k&x").is_ok());
+        assert!(super::confirm_multipart_response(confirmed, "other", "k&x").is_err());
+        assert!(super::confirm_multipart_response(confirmed, "b", "other").is_err());
+        for replacement in ["<Bucket>b</Bucket><Bucket>other</Bucket>",
+            "<Bucket>b</Bucket><Bucket>b</Bucket>", "<Bucket><Nested>b</Nested></Bucket>"] {
+            let ambiguous = confirmed.replace("<Bucket>b</Bucket>", replacement);
+            assert!(super::confirm_multipart_response(&ambiguous, "b", "k&x").is_err());
+        }
+
+        for body in ["", "<unrelated/>", "<Error><Code>InternalError</Code></Error>",
+            "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k</Key></CompleteMultipartUploadResult>",
+            "<CompleteMultipartUploadResult><Bucket>b</Bucket><Key>k</Key><ETag> </ETag></CompleteMultipartUploadResult>"] {
+            assert!(super::confirm_multipart_response(body, "b", "k").is_err());
+        }
+        assert!(checkpoint.ensure_resumable().is_ok());
+        let mut pending = checkpoint.clone();
+        first.persist_completion_intent("pending", &mut pending).await.unwrap();
+        let persisted = first.get("pending").await.unwrap().unwrap();
+        assert!(persisted.ensure_resumable().is_err());
+        let mut legacy = serde_json::to_value(&checkpoint).unwrap();
+        legacy.as_object_mut().unwrap().remove("completion_started");
+        let legacy: super::MultipartCheckpoint = serde_json::from_value(legacy).unwrap();
+        assert!(!legacy.completion_started);
+        let barrier_path = root.path().join("barrier.json");
+        let intent_bytes = serde_json::to_vec(&persisted).unwrap();
+        let result = super::MultipartResumeStore::persist_sidecar_intent(&barrier_path, &intent_bytes, |parent| {
+            assert_eq!(parent, root.path());
+            Err(crate::ProtoError::Transport("injected directory sync failure".into()))
+        });
+        assert!(result.is_err(), "failed directory barrier must forbid completion");
+        let retained: super::MultipartCheckpoint = serde_json::from_slice(&std::fs::read(&barrier_path).unwrap()).unwrap();
+        assert!(retained.ensure_resumable().is_err());
+        let intent_path = root.path().join("completion.json");
+        let intent_store = super::MultipartResumeStore::with_sidecar_file(intent_path.clone());
+        let intent_lease = intent_store.acquire_sidecar_attempt().await.unwrap();
+        let mut intent = checkpoint.clone();
+        intent_store.persist_completion_intent("target", &mut intent).await.unwrap();
+        drop(intent_lease);
+        let reopened = super::MultipartResumeStore::with_sidecar_file(intent_path.clone());
+        let intent_lease = reopened.acquire_sidecar_attempt().await.unwrap();
+        assert!(reopened.get("target").await.unwrap().unwrap().ensure_resumable().is_err());
+        drop(intent_lease);
+        // Failure to persist must be an error, unlike best-effort ordinary
+        // progress mirroring. No completion request may follow this failure.
+        let blocker = root.path().join("not-a-directory");
+        std::fs::write(&blocker, b"blocker").unwrap();
+        let unavailable = super::MultipartResumeStore {
+            sidecar_path: Some(blocker.join("resume.json")), ..Default::default()
+        };
+        let mut intent = checkpoint.clone();
+        assert!(unavailable.persist_completion_intent("target", &mut intent).await.is_err());
+        let mut manifest = checkpoint.clone();
+        assert!(manifest.completion_xml(0).is_err());
+        assert!(manifest.completion_xml(10_001).is_err());
+        manifest.completed_parts.insert(1, "\"part&one\"".into());
+        let xml = manifest.completion_xml(1).unwrap();
+        assert!(xml.contains("&amp;"));
+        assert!(manifest.completion_xml(2).is_err());
+        manifest.completed_parts.insert(3, "extra".into());
+        assert!(manifest.completion_xml(1).is_err());
+        assert!(manifest.completion_xml(2).is_err());
+        manifest.completed_parts.remove(&3);
+        manifest.completed_parts.insert(1, " ".into());
+        assert!(manifest.completion_xml(1).is_err());
+        // Matching map length is not enough: zero-based or shifted part sets
+        // must not be sent to CompleteMultipartUpload either.
+        manifest.completed_parts.clear();
+        manifest.completed_parts.insert(0, "zero".into());
+        assert!(manifest.completion_xml(1).is_err());
+        manifest.completed_parts.clear();
+        manifest.completed_parts.insert(2, "shifted".into());
+        assert!(manifest.completion_xml(1).is_err());
+        manifest.completed_parts.clear();
+        for number in 1..=10_000 {
+            manifest.completed_parts.insert(number, "confirmed".into());
+        }
+        assert!(manifest.completion_xml(10_000).is_ok());
+        manifest.completed_parts.insert(10_001, "overflow".into());
+        assert!(manifest.completion_xml(10_000).is_err());
+
+        let sidecar_path = root.path().join("resume.json");
+        let writer = super::MultipartResumeStore::with_sidecar_file(sidecar_path.clone());
+        let stale_reader = super::MultipartResumeStore::with_sidecar_file(sidecar_path.clone());
+        let lease = writer.acquire_sidecar_attempt().await.unwrap();
+        writer.upsert("target".into(), checkpoint.clone()).await.unwrap();
+        assert!(stale_reader.acquire_sidecar_attempt().await.is_err());
+        drop(lease);
+        let lease = stale_reader.acquire_sidecar_attempt().await.unwrap();
+        assert_eq!(stale_reader.get("target").await.unwrap(), Some(checkpoint.clone()));
+        stale_reader.remove("target").await.unwrap();
+        drop(lease);
+        let lease = writer.acquire_sidecar_attempt().await.unwrap();
+        assert!(writer.get("target").await.unwrap().is_none());
+        drop(lease);
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            use std::io::BufRead as _;
+            // Kill a real process that holds the sidecar lease, then require
+            // reacquisition of that same stable lock inode and persisted ID.
+            let lease = writer.acquire_sidecar_attempt().await.unwrap();
+            writer.upsert("target".into(), checkpoint.clone()).await.unwrap();
+            drop(lease);
+            let before = std::fs::read(&sidecar_path).unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure", "--nocapture"])
+                .env("LINSCP_S3_LEASE_CHILD", &sidecar_path)
+                .stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (send, receive) = std::sync::mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines() {
+                    match line {
+                        Ok(line) if line.contains("LINSCP_S3_LEASE_READY") => { let _ = send.send(true); return; },
+                        Ok(_) => {},
+                        Err(_) => break,
+                    }
+                }
+                let _ = send.send(false);
+            });
+            let ready = receive.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or(false);
+            let refused = if ready { writer.acquire_sidecar_attempt().await.is_err() } else { false };
+            // Reap even on timeout or assertion failure; never leave a holder.
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            reader.join().unwrap();
+            assert!(ready, "S3 lease child did not become ready: {status}");
+            assert!(refused, "a competing process must not acquire the lease");
+            assert_eq!(std::fs::read(&sidecar_path).unwrap(), before);
+            let lease = stale_reader.acquire_sidecar_attempt().await.unwrap();
+            assert_eq!(stale_reader.get("target").await.unwrap(), Some(checkpoint.clone()));
+            drop(lease);
+        }
+        // Invalid persistence is refused before adoption, never silently
+        // replaced with an empty map and a new remote upload.
+        std::fs::write(&sidecar_path, b"invalid checkpoint").unwrap();
+        assert!(writer.acquire_sidecar_attempt().await.is_err());
+        assert_eq!(std::fs::read(&sidecar_path).unwrap(), b"invalid checkpoint");
         first.upsert("target".into(), checkpoint.clone()).await.unwrap();
         let second = super::MultipartResumeStore::with_vault(root.path().into(), vault.clone());
         assert_eq!(second.get("target").await.unwrap(), Some(checkpoint.clone()));
@@ -2687,6 +2954,7 @@ mod cleanup_sampling_tests {
             part_size: 8,
             completed_parts: Default::default(),
             completed_part_sha256: Default::default(),
+            completion_started: false,
         };
         store
             .upsert("target".into(), checkpoint.clone())
