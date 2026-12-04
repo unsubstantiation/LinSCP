@@ -210,3 +210,27 @@ reconciliation remain to be implemented. GUI resume/SAF moves stay refused.
 Codec increment validation: full Python suite 355 passed (12 skipped); parity,
 hygiene, CI inventory (775 Rust attributes) and whitespace checks passed. Rust
 codec/tests remain uncompiled/unexecuted locally. No capability promotion.
+
+### Durable storage and operation-state integration
+
+Added UploadOperation, combining encrypted UploadSnapshot with authenticated
+on-disk state and a stable fs2 cooperative lease. Create refuses existing entries;
+open performs bounded no-follow read and validates both operation/capture bindings.
+State writes require atomic private replacement, file sync (platform helper) and
+parent-directory sync before success. Failed writes poison the handle and expose
+Unknown. Recovered Publishing is Unknown and cannot begin again; Published and
+Unknown never reset to Prepared. Capture bytes remain available for inspection.
+
+Four new Rust tests cover contention/reopen, retained capture bytes, recovered
+publication intent, terminal outcome persistence, corrupt record preservation
+and failed-write poisoning. Drop/reopen is simulated restart, not a power-fault
+or real process-death fixture. No automatic record/lock deletion is implemented.
+Queue/UI/network integration, independent durable operation identity/generation,
+retention/quota and reconciliation are still pending. Root directory creation
+must already be durable/trusted; malicious rollback of authenticated old records
+is not solved. SAF version-bound provider work remains unavailable.
+
+Durable-operation increment validation: 355 Python tests passed (12 skipped);
+parity/report, hygiene, CI inventory (779 Rust attributes) and whitespace passed.
+Changed Rust/new dependency usage remains uncompiled/unexecuted locally; no
+fixed-branch native durability or power-loss acceptance is claimed.

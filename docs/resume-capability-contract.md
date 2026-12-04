@@ -129,3 +129,31 @@ publication. It does not prevent rollback to an older valid encrypted record;
 durable operation state/generation and publication reconciliation must do that.
 Capture reserves its bounded allocation once, avoiding Vec growth leaving old
 plaintext allocations behind; this is not an OS swap/core-dump protection claim.
+
+### Durable operation-state record
+
+`upload_operation::UploadOperation` now integrates the encrypted capture with an
+authenticated on-disk publication state record and stable cooperative OS lease.
+Creation refuses an existing record; reopen uses a bounded no-follow ordinary
+file read, authenticates the outer operation binding and inner capture, and
+holds the lease for the handle lifetime. The caller must provide an already
+durable, trusted app-private directory. The stable `.lock` file is never removed.
+
+`Prepared -> Publishing -> Published | Unknown` is the only forward path.
+`begin_publication` atomically replaces/syncs the record and then syncs its parent;
+it must succeed before any publication-capable request. Recovered Publishing is
+always Unknown, not resumable Prepared. A failed state write poisons the handle
+and exposes Unknown; no second attempt is permitted without reopening. Confirm
+only a strictly validated remote result; unconfirmed/cancelled attempts use
+Unknown. There is no reset API and no source-delete or automatic cleanup API.
+
+This is engine state/storage integration, **not queue/UI/network integration**.
+The queue must independently retain/derive canonical identity, call the barrier
+before the exact bound publication request, and handle finish failures as
+unconfirmed. Scope, ownership and generation still need queue integration.
+Operation digest names are per-operation: a new deliberate operation needs a new
+identity, not a reset of an old one. Authenticated storage does not prevent a
+same-account adversary replaying an older valid Prepared record. Directory
+ancestor trust, old/noncooperating clients, disk quota, retention and explicit
+unknown-outcome reconciliation remain outside this increment. Do not delete
+stable lock files or enable GUI resume on the strength of these APIs alone.
