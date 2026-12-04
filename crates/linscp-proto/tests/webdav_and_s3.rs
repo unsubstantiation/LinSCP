@@ -629,6 +629,8 @@ struct MockS3State {
     /// document instead of a result: the failure a server hides inside a
     /// successful status.
     complete_reports_error: AtomicBool,
+    complete_publishes_malformed: AtomicBool,
+    mutation_requests: AtomicUsize,
     /// The byte ranges the server was asked to copy, so a case can prove a
     /// large copy really went through multipart `UploadPartCopy`.
     copy_ranges: Vec<String>,
@@ -651,6 +653,8 @@ impl MockS3State {
             last_authorization: String::new(),
             pagination_mode: PaginationMode::Normal,
             complete_reports_error: AtomicBool::new(false),
+            complete_publishes_malformed: AtomicBool::new(false),
+            mutation_requests: AtomicUsize::new(0),
             copy_ranges: Vec::new(),
         }
     }
@@ -719,6 +723,9 @@ async fn handle_mock_s3(
         return (StatusCode::FORBIDDEN, err_xml).into_response();
     }
 
+    if matches!(method, Method::PUT | Method::POST | Method::DELETE) {
+        state.lock().await.mutation_requests.fetch_add(1, Ordering::SeqCst);
+    }
     let qmap = parse_query_map(uri.query());
     let decoded_path = percent_decode_str(uri.path());
     let path = decoded_path.trim_start_matches('/');
@@ -967,6 +974,9 @@ async fn handle_mock_s3(
                     is_delete_marker: false,
                     data: combined,
                 });
+            if guard.complete_publishes_malformed.swap(false, Ordering::SeqCst) {
+                return (StatusCode::OK, "<unconfirmed/>").into_response();
+            }
             return (
                 StatusCode::OK,
                 completion,
@@ -1844,7 +1854,7 @@ async fn s3_a_truncated_listing_without_a_usable_continuation_token_is_an_error(
 /// An interrupted multipart upload keeps the parts it finished in a local
 /// sidecar, so a later run resumes instead of starting over. A failure the
 /// server hides inside a successful status still fails the upload, and the
-/// unfinished upload is aborted rather than left behind. A copy of an object
+/// checkpoint is retained and cannot be replayed automatically. A copy of an object
 /// over the threshold goes through multipart `UploadPartCopy`, so the bytes
 /// never travel through this client.
 #[tokio::test]
@@ -1995,10 +2005,36 @@ async fn s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_f
         hidden.is_err(),
         "a completion error inside a successful status must fail the upload"
     );
-    assert!(
-        state.lock().await.multiparts.is_empty(),
-        "the failed multipart upload must be aborted, not left behind"
-    );
+    assert!(!state.lock().await.multiparts.is_empty(),
+        "unconfirmed completion must not automatically abort its retained upload");
+    let before_retry = std::fs::read(&sidecar_path).unwrap();
+    let mutations = state.lock().await.mutation_requests.load(Ordering::SeqCst);
+    let reopened = connect_with(MultipartResumeStore::with_sidecar_file(sidecar_path.clone()), "AKIAIOSFODNN7EXAMPLE").await.unwrap();
+    let retry = upload_bytes(&reopened, "/alpha-bucket/releases/hidden-failure.bin", &payload,
+        TransferRequest::default()).await.unwrap_err();
+    assert!(retry.to_string().contains("completion is unresolved"), "{retry}");
+    assert_eq!(state.lock().await.mutation_requests.load(Ordering::SeqCst), mutations,
+        "blocked replay must send no initiate/part/complete/abort request");
+    assert_eq!(std::fs::read(&sidecar_path).unwrap(), before_retry);
+
+    // Actual publication followed by an unusable success response is not a
+    // safe signal to retry: the destination already contains this attempt.
+    state.lock().await.complete_publishes_malformed.store(true, Ordering::SeqCst);
+    let uncertain_target = "/alpha-bucket/releases/published-unconfirmed.bin";
+    assert!(upload_bytes(&resumed, uncertain_target, &payload, TransferRequest::default()).await.is_err());
+    assert_eq!(download_bytes(&resumed, uncertain_target, TransferRequest::default()).await.unwrap(), payload);
+    let before_retry = std::fs::read(&sidecar_path).unwrap();
+    let mutations = state.lock().await.mutation_requests.load(Ordering::SeqCst);
+    let reopened = connect_with(MultipartResumeStore::with_sidecar_file(sidecar_path.clone()), "AKIAIOSFODNN7EXAMPLE").await.unwrap();
+    let small_retry = upload_bytes(&reopened, uncertain_target, b"changed source", TransferRequest::default()).await.unwrap_err();
+    assert!(small_retry.to_string().contains("completion is unresolved"), "{small_retry}");
+    // Changing the multipart source length must not enter stale-ID abort.
+    let changed_payload = vec![b'x'; payload.len() + 1];
+    let retry = upload_bytes(&reopened, uncertain_target, &changed_payload, TransferRequest::default()).await.unwrap_err();
+    assert!(retry.to_string().contains("completion is unresolved"), "{retry}");
+    assert_eq!(state.lock().await.mutation_requests.load(Ordering::SeqCst), mutations);
+    assert_eq!(std::fs::read(&sidecar_path).unwrap(), before_retry);
+    assert_eq!(download_bytes(&resumed, uncertain_target, TransferRequest::default()).await.unwrap(), payload);
 
     // A copy of an object over the threshold is a server-side multipart copy.
     upload_bytes(

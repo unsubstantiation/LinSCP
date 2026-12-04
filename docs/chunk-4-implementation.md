@@ -203,3 +203,26 @@ resume remains refused and pending records require inspection, not blind retry.
 Intent checkpoint validation: 349 Python tests passed (12 skipped); static
 checks passed. Rust code remains uncompiled/unexecuted locally; required desktop
 fixture and live S3 tests must run before accepting this behavior.
+
+## Continuation: integration replay assertions and small-PUT bypass closure
+
+Updated the existing HTTPS S3 integration fixture to expect retained unresolved
+completion rather than the obsolete automatic-abort behavior. Added a fixture
+mode that actually publishes the bytes but returns unusable XML, then reopens a
+sidecar store and verifies replay is refused, sidecar bytes/destination stay
+unchanged and the server sees zero mutating requests (including abort).
+The same assertions cover an HTTP-200 Error body with an unfinished upload.
+
+This exposed a dispatch bypass: a shorter replacement source could choose
+ordinary PUT instead of multipart and evade intent checking. Moved existing
+upload ownership guards to the shared ordinary-upload entry point and checks
+intent before choosing PUT versus multipart. Both small and multipart-sized
+changed-source attempts must be refused with no mutation in the integration
+fixture. Conditional upload/copy routes are independent explicit operations;
+this is not a universal object-lock or cross-operation identity guarantee.
+No new GUI resume support was enabled. The previously configured exact Rust
+fixture and full integration target must run on desktop CI before acceptance.
+
+Replay checkpoint validation: 349 Python tests passed (12 skipped); parity,
+hygiene, inventory and whitespace checks passed. Rust integration and unit
+assertions remain uncompiled/unexecuted locally (Cargo/rustc absent).

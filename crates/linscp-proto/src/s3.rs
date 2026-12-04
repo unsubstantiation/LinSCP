@@ -1438,15 +1438,6 @@ impl S3Session {
             _ => min_part,
         };
 
-        // The old bucket/key-only namespace could mix checkpoints from
-        // different endpoints or accounts. Never adopt those legacy records.
-        // All container-backed stores in this process serialize attempts, not
-        // just attempts from one connection. The container file lock excludes
-        // another application process from opening the same vault.
-        static VAULT_UPLOAD_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
-        let _vault_attempt = if self.cfg.resume_store.vault.is_some() { Some(VAULT_UPLOAD_LOCK.get_or_init(|| Mutex::new(())).lock().await) } else { None };
-        let _attempt = self.cfg.resume_store.upload_lock.lock().await;
-        let _sidecar_attempt = self.cfg.resume_store.acquire_sidecar_attempt().await?;
         let store_id = format!("{}:{bucket}/{key}", self.cleanup_endpoint_id());
         let stored = self.cfg.resume_store.get(&store_id).await?;
         if let Some(existing) = &stored { existing.ensure_resumable()?; }
@@ -2558,6 +2549,21 @@ impl RemoteSession for S3Session {
             ));
         }
 
+        // The old bucket/key-only namespace could mix checkpoints from
+        // different endpoints or accounts. Never adopt those legacy records.
+        // All container-backed stores in this process serialize attempts, not
+        // just attempts from one connection. The container file lock excludes
+        // another application process from opening the same vault.
+        static VAULT_UPLOAD_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+        let _vault_attempt = if self.cfg.resume_store.vault.is_some() { Some(VAULT_UPLOAD_LOCK.get_or_init(|| Mutex::new(())).lock().await) } else { None };
+        let _attempt = self.cfg.resume_store.upload_lock.lock().await;
+        let _sidecar_attempt = self.cfg.resume_store.acquire_sidecar_attempt().await?;
+        // A changed source may now fall below the multipart threshold. Do
+        // not let dispatch to ordinary PUT bypass unresolved completion intent.
+        let store_id = format!("{}:{bucket}/{key}", self.cleanup_endpoint_id());
+        if let Some(existing) = self.cfg.resume_store.get(&store_id).await? {
+            existing.ensure_resumable()?;
+        }
         let use_multipart = match total_size {
             Some(sz) => sz > self.cfg.multipart_threshold,
             None => true,
