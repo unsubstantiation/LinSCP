@@ -10,7 +10,7 @@ This audit does not restate the ledger. It answers one question the ledger's
 47 gaps do not answer on their own: **which of these need code, which need a
 decision, and which need evidence nothing in this repository can produce?** The
 machine-readable basis is `docs/upstream-parity.json` (119 capabilities: 72
-verified, 44 partial, 3 missing), `docs/linux-feature-inventory.md` and
+verified, 45 partial, 2 missing), `docs/linux-feature-inventory.md` and
 `docs/feature-development-chunks.md`. Where a row's own wording was stale or
 wrong, that is recorded in §6 rather than inherited.
 
@@ -152,13 +152,20 @@ work. Grouped by what is missing:
 
 ## 4. Deliberate scope exclusions — not gaps
 
-Three capabilities are `missing`, and each is a decision already made:
+Two capabilities are `missing`, and each is a decision already made:
 
 | Row | Why it is out of scope |
 |-----|------------------------|
-| `transfer.curl-progress` | GUI-only distribution: there is no CLI to render a terminal percentage line in |
 | `desktop.launcher-prefix` | The GUI embeds its engine, so there is no separate core to locate beside the running binary |
 | `platform.prefix-lookup` | The same reason: no `PREFIX/bin/linscp` core to find |
+
+`transfer.curl-progress` has left this list too. The line upstream drew in a
+terminal now lives in the one terminal this product has: `transferStatusLine`
+reads the rows the transfer queue already renders, and `TerminalWindow` shows it
+in a strip beside the canvas — a sibling element, not painted cells, because text
+injected into the emulated grid would overwrite what the remote shell owns. Six
+node cases cover the reading and were run in this workspace; what is missing is
+the page's poll calling it, and one rendered line on a host.
 
 The four automation interfaces have left this list and are now `partial`:
 `docs/automation-channel.md` describes an authenticated loopback channel the
@@ -250,7 +257,7 @@ and the Android emulator smoke never run. The red is older than PR #194, which
 turned a compile failure into this runtime one; all five are fixed on this branch
 and await a run.
 
-Of 119 tracked capabilities, **no capability is missing-but-wanted**: the three
+Of 119 tracked capabilities, **no capability is missing-but-wanted**: the two
 remaining `missing` rows are deliberate exclusions, and the four automation
 interfaces are now built behind a local automation channel (§4) that has never
 been run. The development work that remains is ten items (§1), and the three a user meets first are resumable recursive delete

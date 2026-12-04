@@ -74,16 +74,16 @@ Named, per-site and rule-selected presets change transfer settings. The queue re
 
 ## transfer.curl-progress
 
-**Area:** Transfers · **Status:** missing
+**Area:** Transfers · **Status:** partial
 
-Upstream rendered a live percentage line in a terminal while its CLI ran a transfer, from libcurl's progress callback. This distribution ships no CLI and no terminal progress line. The progress a user sees is the byte count the engine reports while a transfer runs, which the transfer queue renders; gui.transfer-queue-controls cites the case that produces those bytes.
+Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the embedded terminal window owns a status strip beside the canvas, fed by `transferStatusLine` (ui/src/platform/transfer-status.ts), which reads the same rows the transfer queue renders - arrow, name, percent, bytes done/total, rate, and how many transfers are behind the shown one. It is a sibling element, not painted cells: text injected into the emulated grid would overwrite what the remote shell owns.
 
-**Next:** The live terminal percentage line is not part of the GUI-only distribution: there is no CLI to render it in, and the retired live-curl and UnitTest.cpp cases that covered it need a binary this repo does not build and have no build target respectively.
+**Next:** The page's queue poller does not call `TerminalWindow.setTransferStatus` yet, so nothing feeds the strip in a running window; and no host has rendered it. The reading is covered by six node cases in ui/tests/TransferStatus.test.mjs, which this workspace ran, but the ledger cites no suite until a platform job has run them.
 
 **Acceptance criteria:**
 
-- [ ] No restoration is planned for the GUI-only distribution.
-- [ ] The progress this product does report - the byte count the engine hands the queue while an upload or a download runs - stays cited by gui.transfer-queue-controls.
+- [ ] Wire the page's existing queue poll to the terminal window's status strip, and hide it when nothing is running.
+- [ ] Record one rendered line on a host and cite that run, instead of this workspace's local run.
 
 ## sync.one-way
 

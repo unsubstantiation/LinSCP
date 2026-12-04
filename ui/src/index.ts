@@ -9,6 +9,7 @@ export * from './platform/shell.js';
 export * from './platform/terminal.js';
 export * from './platform/terminal-session.js';
 export * from './platform/terminal-window.js';
+export * from './platform/transfer-status.js';
 export * from './platform/terminal-input.js';
 export * from './platform/desktop-frame-renderer.js';
 export * from './platform/kdrive-image-decoder.js';

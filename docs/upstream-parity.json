@@ -110,7 +110,8 @@
           "proto-tunnel": "crates/linscp-proto/src/tunnel.rs - the port-forward relay's own cases: the tunnel spec parser enforces strict ports and IPv6 brackets, the local-forward relay streams both directions and shuts down when it is dropped, and the relay forwards only what was asked for, so it is not an open proxy.",
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
           "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
-          "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C."
+          "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
+          "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports"
         },
         "not_runnable": {
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -194,7 +195,8 @@
           "proto-tunnel": "crates/linscp-proto/src/tunnel.rs - the port-forward relay's own cases: the tunnel spec parser enforces strict ports and IPv6 brackets, the local-forward relay streams both directions and shuts down when it is dropped, and the relay forwards only what was asked for, so it is not an open proxy.",
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
           "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
-          "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C."
+          "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
+          "ui-transfer-status": "the same bundle suite in the Windows job's `npm test` step"
         },
         "not_runnable": {
           "engine-kerberos": "Linux-only: the test file is `#![cfg(target_os = \"linux\")]`, so it compiles to zero tests in the Windows job's `cargo test --workspace`, and no Windows step builds the KDC and privileged sshd fixture the case needs",
@@ -2799,14 +2801,17 @@
     {
       "id": "transfer.curl-progress",
       "area": "Transfers",
-      "status": "missing",
-      "notes": "Upstream rendered a live percentage line in a terminal while its CLI ran a transfer, from libcurl's progress callback. This distribution ships no CLI and no terminal progress line. The progress a user sees is the byte count the engine reports while a transfer runs, which the transfer queue renders; gui.transfer-queue-controls cites the case that produces those bytes.",
-      "source": [],
-      "checks": {},
-      "gap": "The live terminal percentage line is not part of the GUI-only distribution: there is no CLI to render it in, and the retired live-curl and UnitTest.cpp cases that covered it need a binary this repo does not build and have no build target respectively.",
+      "status": "partial",
+      "notes": "Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the embedded terminal window owns a status strip beside the canvas, fed by `transferStatusLine` (ui/src/platform/transfer-status.ts), which reads the same rows the transfer queue renders - arrow, name, percent, bytes done/total, rate, and how many transfers are behind the shown one. It is a sibling element, not painted cells: text injected into the emulated grid would overwrite what the remote shell owns.",
+      "source": [
+        "ui/src/platform/transfer-status.ts",
+        "ui/src/platform/terminal-window.ts",
+        "ui/tests/TransferStatus.test.mjs"
+      ],
+      "gap": "The page's queue poller does not call `TerminalWindow.setTransferStatus` yet, so nothing feeds the strip in a running window; and no host has rendered it. The reading is covered by six node cases in ui/tests/TransferStatus.test.mjs, which this workspace ran, but the ledger cites no suite until a platform job has run them.",
       "acceptance": [
-        "No restoration is planned for the GUI-only distribution.",
-        "The progress this product does report - the byte count the engine hands the queue while an upload or a download runs - stays cited by gui.transfer-queue-controls."
+        "Wire the page's existing queue poll to the terminal window's status strip, and hide it when nothing is running.",
+        "Record one rendered line on a host and cite that run, instead of this workspace's local run."
       ]
     },
     {

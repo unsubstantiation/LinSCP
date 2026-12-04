@@ -37,6 +37,12 @@ export interface TerminalWindowOptions {
   /** The element for the Esc/Tab/Ctrl row on a narrow window, if there is one. */
   extraKeysElement?: HTMLElement | null;
   /**
+   * The strip above the canvas that reports transfer progress, if the window has
+   * one. It is a sibling element rather than part of the painted grid: see
+   * `transfer-status.ts` for why a progress line must not go into the screen.
+   */
+  statusElement?: HTMLElement | null;
+  /**
    * Attach a keyboard to the canvas.
    *
    * A desktop window has a physical keyboard and a document-level listener
@@ -83,6 +89,26 @@ export class TerminalWindow {
   /** The terminal this window is showing, once it has one. */
   public get terminal(): string | null {
     return this.session?.terminal ?? null;
+  }
+
+  /**
+   * Show one transfer line, or hide the strip with `null`.
+   *
+   * The caller owns the polling: this window does not know how the queue is
+   * read, and a window that fetched it would double every page's traffic. An
+   * empty or missing strip is not an error - a window without one simply has
+   * nowhere to put the line, which is the desktop terminal's default.
+   */
+  public setTransferStatus(line: string | null): void {
+    const element = this.options.statusElement;
+    if (!element) return;
+    if (line === null || line.trim() === '') {
+      element.textContent = '';
+      element.style.display = 'none';
+      return;
+    }
+    element.textContent = line;
+    element.style.display = '';
   }
 
   /**

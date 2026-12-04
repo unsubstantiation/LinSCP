@@ -91,6 +91,7 @@ CASE_SOURCES = {
     "ui-server-monitor": "ui/tests/ServerMonitor.test.mjs",
     "ui-terminal-input": "ui/tests/TerminalInput.test.mjs",
     "ui-terminal-renderer": "ui/tests/TerminalRenderer.test.mjs",
+    "ui-transfer-status": "ui/tests/TransferStatus.test.mjs",
     "android-emulator": "tools/android_emulator_smoke.mjs",
     # The service's own Rust tests drive the same dispatch the three hosts call,
     # so a handler they share (the drop endpoints, remote delete) is evidenced
