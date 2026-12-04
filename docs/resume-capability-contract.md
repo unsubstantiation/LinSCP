@@ -111,3 +111,21 @@ recovery identity and conditional publication/reconciliation still need design
 and implementation. The helper is not wired to production upload routes and
 must not be used as evidence that GUI upload resume is implemented. Files over
 16 MiB need a separately reviewed disk-backed or filesystem-snapshot strategy.
+
+### Encrypted capture codec
+
+UploadSnapshot now offers `seal`/`restore` through an authenticated SecretVault,
+with no plaintext fallback. Its versioned domain-separated binary payload binds
+a canonical operation SHA-256, exact length, captured-byte hash and bytes.
+Restore requires the independently retained expected operation digest and checks
+ciphertext/plaintext bounds, authenticated decoding and exact content identity.
+The caller must define canonical operation identity from endpoint/account,
+destination, mode and publication condition; a digest read from the same record
+is not independent verification. Raw credentials and signed URLs must not be
+used as operation labels. The vault must bound its own decryption allocations.
+
+The codec performs no persistence, fsync, ownership locking, quota, deletion or
+publication. It does not prevent rollback to an older valid encrypted record;
+durable operation state/generation and publication reconciliation must do that.
+Capture reserves its bounded allocation once, avoiding Vec growth leaving old
+plaintext allocations behind; this is not an OS swap/core-dump protection claim.

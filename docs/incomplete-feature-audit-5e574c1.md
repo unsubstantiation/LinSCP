@@ -192,3 +192,21 @@ Capture increment validation: 355 Python tests passed (12 skipped); parity,
 hygiene, CI inventory (772 Rust attributes) and whitespace passed. New Rust
 module/tests remain uncompiled/unexecuted locally, so API/runtime acceptance is
 pending rather than inferred from these checks.
+
+### Chunk 4a authenticated capture recovery codec
+
+Extended UploadSnapshot with a bounded, versioned encrypted seal/restore codec
+using SecretVault and an independently supplied canonical operation SHA-256.
+Checks domain, operation binding, length and content hash after authentication;
+no plaintext/unprotected/unsupported-vault fallback. Added real crypto-backed
+roundtrip, different-operation, tamper/truncation, malformed-authenticated-record,
+size and refusing-vault tests. Capture now reserves its capped buffer once to
+avoid plaintext remnants from Vec growth reallocations.
+
+This provides encoded recovery bytes, not durable queue recovery: atomic private
+storage/ownership/generation, rollback prevention, retention/quota and publication
+reconciliation remain to be implemented. GUI resume/SAF moves stay refused.
+
+Codec increment validation: full Python suite 355 passed (12 skipped); parity,
+hygiene, CI inventory (775 Rust attributes) and whitespace checks passed. Rust
+codec/tests remain uncompiled/unexecuted locally. No capability promotion.
