@@ -9,6 +9,12 @@ inherits the row-level detail of the
 re-certify them. Where those documents describe a baseline, the ID cited here is
 theirs.
 
+Row states were re-derived against `master` in
+[audit-reconciliation-3300b352.md](audit-reconciliation-3300b352.md); rows 1
+and 2 are closed there, and rows 3-13 inherit the caveats recorded in that
+file. Audit rows that came from the 2026-12-02 review describe that review's
+baseline `c01fc508`, not this tree.
+
 Method: the parity ledger (`python3 tools/check_upstream_parity.py
 --list-gaps`, 187 entries, 78 verified, 119 granular capabilities, 47 gaps),
 the audit and chunk documents, and a read of the source at this commit. No cargo
@@ -62,7 +68,7 @@ Priorities are scheduling proposals.
 
 | # | Item | State | What is missing | Development needed |
 | --- | --- | --- | --- | --- |
-| 1 | S3 directory marker creation (`R1`) | Source race, unchanged | `s3.rs` stats/HEADs then PUTs the trailing-slash marker unconditionally; another writer can change it in between. | Publish the marker with `If-None-Match: *`, map a precondition failure to a conflict, and state the contract for the slashless key and prefix children, which no conditional can exclude atomically. |
+| 1 | S3 directory marker creation (`R1`) | **Closed on master** | Nothing: `s3.rs:2104` publishes the trailing-slash marker with `If-None-Match: *` and maps `409`/`412` to a conflict, so the preflight is no longer the only defence. PR #183 `6077dff`. | None. The residual limit is inherent: a conditional cannot exclude the distinct slashless key or prefix children. |
 | 2 | Android/legacy selective-import recovery (`R2`) | **Closed on master** | Nothing in the import path: PR #184 journals and reserves every staged key/TLS/public/label path, #189 widened the crash matrix, and master CI compiled and ran both suites at `ac42a989`. The row in the review describes its own baseline `c01fc508`. | None here. The sibling gap that remains is the **legacy session-save** path, which still writes key material outside any journal (see [verification §6](selective-import-recovery-verification.md)). |
 | 3 | Viewer and tunnel combinations (`R5`) | Confirmed refusal | Separate-port tunneled SPICE is refused; X11/Waypipe jump forwarding is unsupported; external viewers use unauthenticated loopback forwards, driveable by any same-user process during the lease. | Decide the supported matrix, replace loopback forwarding for viewers with a viewer-specific authenticated channel, and get an independent review of the local trust boundary. |
 | 4 | GSSAPI coverage (`R6`) | Confirmed limitation | GSSAPI key exchange is unsupported, Android has no provider, destination Kerberos settings do not enable jump-host delegation. | Optional protocol work requiring threat-model approval; the isolated-KDC path that does run covers login and opt-in delegation only. |
