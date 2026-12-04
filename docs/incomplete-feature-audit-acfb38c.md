@@ -176,3 +176,26 @@ HTTP 403 Resource not accessible by integration; no run created. No local Rust
 or native/device/power-fault execution is available. **Chunk 3 remains blocked
 on authorized runtime execution**, with details in the linked acceptance record.
 No merge, signing/trigger guard relaxation or capability promotion performed.
+
+## Chunk 4 dependency-lock adoption attempt
+
+Inventoried four real acfb38c resolution artifacts (Linux suites/packaging,
+Windows, Android host) on successful jobs. Fresh Linux-suite download again
+failed at blob storage with EOF; other artifact identities are recorded in the
+reproducible-build policy, not claimed downloaded. Local Cargo/rustc are absent.
+No lock bytes obtained, source/license/security review performed, root lock
+adopted or --locked enforcement enabled. Chunk 4's adoption remains blocked.
+
+Extended the existing review tool with bounded ordinary input checks, canonical
+registry checksums/full Git pins, credential-bearing source refusal and dependency
+reference consistency. It rejects relabeling the same input directory, reports
+lock-byte/tool-version equality separately from package-graph equality, and emits
+per-platform source-review inventories explicitly marked adoption_approved=false.
+Seven new Python tests cover malformed sources/checksums/pins, dependency edges,
+review inventories, credentials, alias inputs, lock/tool differences and bounds.
+These checks cannot substitute for Cargo or an actual license/security audit.
+
+Chunk-4 preparation validation: 363 Python tests passed (12 skipped); parity,
+hygiene, CI inventory (795 Rust attributes) and whitespace checks passed. No
+real dependency resolution or build/reproducibility result is inferred. The
+existing Debian step already executes the expanded resolution-review suite.
