@@ -2257,7 +2257,7 @@ body.terminal-only {
   overflow: hidden;
   background: var(--terminal-bg);
 }
-body.terminal-only > *:not(.terminal-window-screen):not(.terminal-window-ended):not(.terminal-window-toolbar):not(#terminalHelpModal.open) {
+body.terminal-only > *:not(.terminal-window-screen):not(.terminal-window-ended):not(.terminal-window-toolbar):not(.terminal-transfer-line):not(#terminalHelpModal.open) {
   display: none !important;
 }
 .terminal-help-grid {
@@ -2316,6 +2316,27 @@ body.terminal-only > *:not(.terminal-window-screen):not(.terminal-window-ended):
   background: var(--terminal-bg);
 }
 .terminal-window-toolbar .btn { flex: none; }
+/* The transfer line sits between the canvas and the toolbar, and the screen
+ * gives up exactly its height while it is showing: an overlay would cover the
+ * bottom row of the shell, which is where a prompt usually is. */
+.terminal-transfer-line {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 42px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+body.terminal-transfer-visible .terminal-window-screen { inset: 0 0 66px; }
 .terminal-copy-status { color: var(--banner-text); font-size: var(--fs-xs); }
 .terminal-window-screen {
   position: fixed;

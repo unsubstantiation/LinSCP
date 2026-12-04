@@ -76,14 +76,14 @@ Named, per-site and rule-selected presets change transfer settings. The queue re
 
 **Area:** Transfers · **Status:** partial
 
-Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the embedded terminal window owns a status strip beside the canvas, fed by `transferStatusLine` (ui/src/platform/transfer-status.ts), which reads the same rows the transfer queue renders - arrow, name, percent, bytes done/total, rate, and how many transfers are behind the shown one. It is a sibling element, not painted cells: text injected into the emulated grid would overwrite what the remote shell owns.
+Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the terminal window polls `/api/transfers`, `transferStatusLine` (ui/src/platform/transfer-status.ts) turns the queue rows into one line - arrow, name, percent, bytes done of total, rate, and how many transfers are behind it - and `TerminalWindow.setTransferStatus` shows it in a strip between the canvas and the toolbar, giving the screen exactly the strip's height while it is visible. The strip is a sibling element, never painted cells, so it cannot overwrite what the remote shell owns; the line carries no words, only arrows and units, so it reads the same in every locale.
 
-**Next:** The page's queue poller does not call `TerminalWindow.setTransferStatus` yet, so nothing feeds the strip in a running window; and no host has rendered it. The reading is covered by six node cases in ui/tests/TransferStatus.test.mjs, which this workspace ran, but the ledger cites no suite until a platform job has run them.
+**Next:** Implemented and passing on Linux, not yet verified: the ledger only marks a row verified when every platform it ships on has run its cases, and the Windows and Android jobs have not run these. The page case is also jsdom: no real terminal window has rendered a line yet, which is the one thing a screenshot or a host run would settle.
 
 **Acceptance criteria:**
 
-- [ ] Wire the page's existing queue poll to the terminal window's status strip, and hide it when nothing is running.
-- [ ] Record one rendered line on a host and cite that run, instead of this workspace's local run.
+- [ ] Run ui-transfer-status and the gui case in the Windows and Android jobs, and cite those runs.
+- [ ] Record one rendered line in a real terminal window on a host with a live transfer.
 
 ## sync.one-way
 

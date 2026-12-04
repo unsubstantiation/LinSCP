@@ -13609,6 +13609,16 @@
     document.body.classList.add('terminal-only');
     const host = $('terminalScreen');
     if (!host) return;
+    /* The transfer line. A terminal window is its own document, so it cannot
+     * borrow the commander's queue poll: it reads the same route and shows the
+     * result in a strip beside the canvas. The line is never painted into the
+     * grid - text in the emulated screen would overwrite what the shell owns. */
+    const transferLine = document.createElement('div');
+    transferLine.className = 'terminal-transfer-line';
+    transferLine.setAttribute('role', 'status');
+    transferLine.setAttribute('aria-live', 'polite');
+    transferLine.style.display = 'none';
+    document.body.appendChild(transferLine);
     const screen = document.createElement('div');
     screen.id = 'terminalWindowScreen';
     screen.className = 'terminal-window-screen';
@@ -13634,6 +13644,7 @@
     document.querySelectorAll('.modal-overlay').forEach(node => node.classList.add('modal-closed'));
     const view = window.LinSCPCore.terminalWindow({
       container: screen,
+      statusElement: transferLine,
       fontSize: readTerminalFontSize(),
       terminal,
       transport: window.LinSCPTransport || transportShim(),
@@ -13700,6 +13711,22 @@
      * the same - and it means a shell cannot outlive the window that showed
      * it either way. */
     window.addEventListener('beforeunload', () => { void view.close(); });
+    if (typeof window.LinSCPCore.transferStatusLine === 'function' &&
+        typeof view.setTransferStatus === 'function') {
+      const showTransferLine = rows => {
+        const line = window.LinSCPCore.transferStatusLine(rows);
+        view.setTransferStatus(line);
+        document.body.classList.toggle('terminal-transfer-visible', !!line);
+      };
+      const pollTransfers = async () => {
+        const data = await apiGet('/api/transfers');
+        if (!data) return;
+        showTransferLine(Array.isArray(data.transfers) ? data.transfers : []);
+      };
+      const transferTimer = setInterval(pollTransfers, 1000);
+      window.addEventListener('beforeunload', () => clearInterval(transferTimer));
+      void pollTransfers();
+    }
     view.start();
   }
 
