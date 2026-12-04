@@ -481,6 +481,13 @@ where
 
     let accept_task = tokio::spawn(async move {
         let mut deadline = tokio::time::Instant::now() + idle_lease;
+        // A relayed connection must not outlive the listener. The forward has no
+        // authentication of its own, so a stream accepted here - the viewer's or
+        // any other local process's - is the only thing keeping an unauthenticated
+        // path to the desktop open. Shutting the relay down aborts those streams
+        // instead of detaching them, and finished ones are reaped so the set stays
+        // bounded on a long-lived forward.
+        let mut clients = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
                 changed = shutdown_rx.changed() => {
@@ -491,6 +498,7 @@ where
                 _ = tokio::time::sleep_until(deadline), if accept_clients.load(std::sync::atomic::Ordering::SeqCst) == 0 => {
                     break;
                 }
+                Some(_) = clients.join_next(), if !clients.is_empty() => {}
                 accepted = listener.accept() => {
                     let Ok((mut stream, _peer)) = accepted else {
                         break;
@@ -500,7 +508,7 @@ where
                     let connect_fn = Arc::clone(&connector);
                     let counter = Arc::clone(&accept_clients);
                     counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    tokio::spawn(async move {
+                    clients.spawn(async move {
                         if let Ok(mut remote) = connect_fn().await {
                             let _ = tokio::io::copy_bidirectional(&mut stream, &mut remote).await;
                         }
@@ -509,6 +517,8 @@ where
                 }
             }
         }
+        clients.abort_all();
+        while clients.join_next().await.is_some() {}
     });
 
     Ok(LocalForwardRelay {
@@ -708,6 +718,55 @@ mod tests {
                 .is_err(),
             "stopped relay must close its loopback listener"
         );
+    }
+
+    /// The forward carries no authentication: whatever connected to loopback
+    /// holds the only path to the desktop. Shutting it down must therefore end
+    /// the relayed streams, not just stop accepting new ones, or closing the tab
+    /// would leave an established viewer (or any other local process) attached.
+    #[tokio::test]
+    async fn local_forward_relay_ends_established_streams_on_shutdown() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.expect("bind upstream");
+        let upstream_addr = upstream.local_addr().unwrap();
+        let (connected_tx, connected_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = upstream.accept().await.expect("accept upstream");
+            let _ = connected_tx.send(());
+            // The relay never sends anything back, so this read only completes
+            // when its half of the stream is gone.
+            let mut buf = [0u8; 32];
+            let _ = sock.read(&mut buf).await;
+        });
+
+        let relay = start_local_forward_relay_with_connector(
+            std::time::Duration::from_secs(60),
+            move || async move {
+                let stream = tokio::net::TcpStream::connect(upstream_addr)
+                    .await
+                    .map_err(|e| ProtoError::Transport(e.to_string()))?;
+                let boxed: Box<dyn linscp_platform::AsyncStream> = Box::new(stream);
+                Ok(boxed)
+            },
+        )
+        .await
+        .expect("start local forward relay");
+
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", relay.local_port()))
+            .await
+            .expect("connect to relay");
+        connected_rx.await.expect("the relay must reach the configured endpoint");
+
+        relay.shutdown().await;
+
+        let mut buf = [0u8; 8];
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut buf))
+            .await
+            .expect("relay kept an established stream open after shutdown");
+        assert!(
+            matches!(closed, Ok(0) | Err(_)),
+            "the client must see end-of-stream or a reset, got {closed:?}"
+        );
+        let _ = server.await;
     }
 
     /// The external desktop viewer forward has no authentication of its own: any

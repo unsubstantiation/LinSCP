@@ -40,7 +40,7 @@ who can impersonate one.
 | SSH jump (`direct-tcpip`) | `crates/linscp-proto/src/tunnel.rs` (`SshJumpTunnel`) | The jump resolves and relays the destination; destination credentials are used only on the destination transport. |
 | Loopback SOCKS5h relay for FTP/FTPS/WebDAV/S3 | `SshJumpTunnel::start_socks5_relay`, `handle_socks5_jump_client` | `127.0.0.1` only, one fresh 32-byte random password per relay, at most 128 concurrent client handshakes, every accepted `CONNECT` opens its own `direct-tcpip` channel. |
 | Explicit local listen (`-L`) | `start_local_listen_tunnel` | Binds loopback and accepts only the source endpoint the client reserved for itself. |
-| External remote-desktop viewer forward (RDP/VNC/SPICE) | `start_local_forward_relay` (`LocalForwardRelay`) | Ephemeral `127.0.0.1` port, **no authentication of its own**, idle lease, dials only the configured endpoint. |
+| External remote-desktop viewer forward (RDP/VNC/SPICE) | `start_local_forward_relay` (`LocalForwardRelay`) | Ephemeral `127.0.0.1` port, **no authentication of its own**, idle lease, dials only the configured endpoint, and aborts every relayed stream when the relay closes. |
 | Built-in X2Go/KDrive viewer | `crates/linscp-proto/src/x2go_control.rs`, `kdrive_wire.rs` | In-process protocol handling; wire types redact cookies and channel payloads in `Debug`. |
 | X11 / Waypipe | — | Jump forwarding is not implemented and requests are refused; no silent direct fallback. |
 
@@ -48,7 +48,7 @@ who can impersonate one.
 
 | # | Threat | Actors | Control in source | Residual risk |
 | --- | --- | --- | --- | --- |
-| T1.1 | A local process connects to the unauthenticated viewer forward and drives the forwarded desktop for the length of the lease | A1, A2 | Lease is bounded, is refreshed by a connection, and only runs while the launch sequence holds it; the relay is dropped when the tab closes or `/api/desktop/tunnel-close` is called | Anyone on the same machine can use the forwarded desktop while the lease is alive. Documented and accepted: external viewers are for trusted local environments only. |
+| T1.1 | A local process connects to the unauthenticated viewer forward and drives the forwarded desktop for the length of the lease | A1, A2 | Lease is bounded, is refreshed by a connection, and only runs while the launch sequence holds it; closing the tab or `/api/desktop/tunnel-close` closes the listener **and aborts the established streams**, so no relayed connection outlives the tab (covered by `local_forward_relay_ends_established_streams_on_shutdown`) | Anyone on the same machine can drive the forwarded desktop while the forward is open and the lease is alive. Documented and accepted: external viewers are for trusted local environments only. |
 | T1.2 | The forward is turned into an open proxy to reach hosts the session never named | A1, A2 | The connector is a fixed closure over one host/port; the relay never parses a destination out of client bytes, so SOCKS/HTTP probes are forwarded verbatim to that endpoint | None for destination selection; the endpoint itself can still be attacked by a local client. Covered by `local_forward_relay_is_not_an_open_proxy`. |
 | T1.3 | Relay password guessing against the SOCKS5h relay | A1, A2 | Fixed user name plus a 32-byte `OsRng` password compared in constant time (`subtle::ConstantTimeEq`), a 10-second handshake timeout, a 128-connection cap, and a listener closed on shutdown with active clients aborted | Loopback reachability is the real boundary; the password stops unrelated local tooling, not an actor who can read process memory. |
 | T1.4 | A local process opens its own connection through an explicit `-L` port | A1, A2 | The client reserves its source endpoint; a different peer is refused | A same-user process can bind/imitate the reserved endpoint first; that is a denial of the user's own forward, not a path to another destination. |
@@ -71,8 +71,9 @@ who can impersonate one.
   live with the tab; every relay is dropped on tab close and on explicit
   `/api/desktop/tunnel-close`.
 - **Revocation.** Closing the tab or the tunnel is the only revocation; there is
-  no remote revocation channel, and LinSCP cannot force a viewer application to
-  stop using an already-established connection.
+  no remote revocation channel. Closing the relay now terminates the connections
+  it carries, so the viewer's own session ends with it; LinSCP still cannot make
+  a viewer application discard what it already rendered or cached.
 - **Persistence.** No tunnel state, relay password or viewer command line is
   written to configuration. Reconnecting creates new relays and new passwords.
 - **Incident response.** Treat a suspected local compromise as full compromise of
