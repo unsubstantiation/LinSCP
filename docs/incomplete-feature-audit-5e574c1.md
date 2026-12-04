@@ -98,3 +98,19 @@ cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture
 verified with 119 granular capabilities / 47 gaps; no verification promotion.
 No native/Rust execution of this fix is claimed. Keep failed baseline and future
 fixed-run results separate.
+
+## Chunk one completion checkpoint
+
+Source implementation and regression coverage are complete: the HTTPS S3
+integration fixture now explicitly begins with no sidecar, substitutes a
+directory (all hosts) and a dangling symlink (Unix), requires zero server-side
+mutating requests while those entries exist, then removes only fixture-owned
+substitutions and uses the same store to reach UploadPart. This also verifies
+failed adoption releases its lease rather than masking the fix by precreating
+checkpoint data. Existing interrupt/resume and ambiguous-completion assertions
+continue afterward.
+
+Final local validation: 349 Python tests passed (12 skipped); parity/report,
+hygiene, CI inventory and whitespace checks passed. Rust unit/integration
+assertions remain uncompiled/unexecuted locally; runtime acceptance is explicitly
+pending under chunk 2, not claimed from the Python suite.

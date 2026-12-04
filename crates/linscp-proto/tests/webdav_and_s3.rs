@@ -1926,11 +1926,34 @@ async fn s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_f
 
     let payload: Vec<u8> = (0..(20 * 1024)).map(|i| (i % 251) as u8).collect();
 
-    // The first attempt is interrupted after its first part.
+    // First-use regression: lease acquisition must accept absent checkpoint
+    // data, but never treat an existing unsafe entry as an empty checkpoint.
+    assert!(!sidecar_path.exists());
     let store = MultipartResumeStore::with_sidecar_file(sidecar_path.clone());
     let s3 = connect_with(Arc::clone(&store), "AKIAIOSFODNN7EXAMPLE")
         .await
         .expect("connect");
+    let before_mutations = state.lock().await.mutation_requests.load(Ordering::SeqCst);
+    std::fs::create_dir(&sidecar_path).unwrap();
+    assert!(upload_bytes(&s3, "/alpha-bucket/releases/bundle.bin", &payload,
+        TransferRequest::default()).await.is_err());
+    assert!(sidecar_path.is_dir());
+    std::fs::remove_dir(&sidecar_path).unwrap();
+    #[cfg(unix)]
+    {
+        let missing_target = dir.path().join("missing-sidecar-target");
+        std::os::unix::fs::symlink(&missing_target, &sidecar_path).unwrap();
+        assert!(upload_bytes(&s3, "/alpha-bucket/releases/bundle.bin", &payload,
+            TransferRequest::default()).await.is_err());
+        assert!(std::fs::symlink_metadata(&sidecar_path).unwrap().file_type().is_symlink());
+        assert!(!missing_target.exists());
+        std::fs::remove_file(&sidecar_path).unwrap();
+    }
+    assert_eq!(state.lock().await.mutation_requests.load(Ordering::SeqCst), before_mutations,
+        "unsafe sidecar refusals must precede initiate/part/complete/abort requests");
+    assert!(!sidecar_path.exists());
+    // The same store must now acquire the lease and reach real UploadPart,
+    // proving failed adoption released its guard without a fixture workaround.
     let interrupted = upload_bytes(
         &s3,
         "/alpha-bucket/releases/bundle.bin",
