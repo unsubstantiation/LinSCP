@@ -35,7 +35,10 @@ with its own export/import passphrase and is not the LinSCP application backup.
 The application backup uses an independent password and an authenticated
 Argon2id/AES-256-GCM envelope. It is distinct from the encrypted Key/Session
 Export. The GUI offers **Options → Full application backup…**: unlock the
-vault and enter a separate password of 12–1024 UTF-8 bytes. GUI exports are
+vault and enter a separate password of 6–3072 UTF-8 bytes. That range is the
+vault's own policy expressed in bytes — the vault accepts 6 to 1024 UTF-16
+units, six units is at least six bytes, and 1024 units is at most 3072 bytes —
+so any password the vault accepts also seals and opens a backup. GUI exports are
 limited to 16 MiB. WebView downloads, particularly on Android, require device
 verification. The backup does not include active connections, transfer queues
 or reconnect intentions.
@@ -80,8 +83,8 @@ to save one naming the key - built from the same redacted session, so a password
 typed into a quick-connect bar for one connection does not become a stored secret.
 
 Console `backup export <file>` and `backup import <file>` require
-`LINSCP_BACKUP_PASSWORD` in the application process environment (at least 12
-UTF-8 bytes); do not put it in command arguments or shell history. Environment
+`LINSCP_BACKUP_PASSWORD` in the application process environment (6 to 3072
+UTF-8 bytes, the same range as the GUI); do not put it in command arguments or shell history. Environment
 variables may be visible to privileged processes or inherited by child
 processes. Save the backup password separately: without it the backup cannot be
 opened. Only encrypted `LSCPBAK1` application backups are accepted.

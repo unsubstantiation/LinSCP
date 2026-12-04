@@ -139,7 +139,6 @@
   "Backup and restore": "Sauvegarde et restauration",
   "Backup file (restore):": "Fichier de sauvegarde (restauration) :",
   "Backup password (leave empty for plain-text files):": "Mot de passe de sauvegarde (laisser vide pour les fichiers en clair) :",
-  "Backup password must be 12 to 1024 bytes.": "Le mot de passe doit contenir entre 12 et 1024 octets.",
   "Backup password:": "Mot de passe de sauvegarde :",
   "Backup restored — reload the site list.": "Sauvegarde restaurée — rechargez la liste des sites.",
   "Backup restored. Restart the app before making further changes.": "Sauvegarde restaurée. Redémarrez l’application avant toute autre modification.",
@@ -567,7 +566,6 @@
   "Explicit (FTPS)": "Explicite (FTPS)",
   "Export": "Exporter",
   "Export Encrypted Backup": "Exporter une sauvegarde chiffrée",
-  "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 12 bytes.": "Exportez une sauvegarde chiffrée des sessions, clés SSH du coffre, espaces de travail, clés d’hôte, signets et préférences. Déverrouillez d’abord le coffre. Utilisez un mot de passe distinct d’au moins 12 octets.",
   "Export encrypted backup": "Exporter la sauvegarde chiffrée",
   "Export failed": "Échec de l’exportation",
   "Export without a password (plain text)": "Exporter sans mot de passe (texte clair)",
@@ -1820,5 +1818,7 @@
   "{size} ({files} files, {dirs} folders)": "{size} ({files} fichiers, {dirs} dossiers)",
   "{size} bytes, modified {date}{readonly}": "{size} octets, modifié le {date}{readonly}",
   "{upload} to upload, {download} to download, {local} local and {remote} remote deletions, {conflicts} conflict(s), {unchanged} unchanged.": "{upload} à envoyer, {download} à télécharger, {local} suppressions locales et {remote} distantes, {conflicts} conflit(s), {unchanged} inchangé(s).",
-  "🖥️ Remote desktop": "🖥️ Bureau distant"
+  "🖥️ Remote desktop": "🖥️ Bureau distant",
+  "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 6 bytes.": "Exportez une sauvegarde chiffrée des sessions, clés SSH du coffre, espaces de travail, clés d’hôte, signets et préférences. Déverrouillez d’abord le coffre. Utilisez un mot de passe distinct d’au moins 6 octets.",
+  "Backup password must be 6 to 3072 bytes.": "Le mot de passe doit contenir entre 6 et 3072 octets."
 }

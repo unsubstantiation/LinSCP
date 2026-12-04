@@ -972,9 +972,27 @@ pub fn import_backup_transactional(
 
 const BACKUP_MAGIC: &[u8; 8] = b"LSCPBAK1";
 const BACKUP_MAX_BYTES: usize = 64 * 1024 * 1024;
+/// Accepted backup passwords, measured in UTF-8 bytes. Both ends come from the
+/// vault's own policy, which is 6 to 1024 UTF-16 units: a password of six units
+/// is at least six bytes, and 1024 units is at most 3072 bytes, because one
+/// UTF-16 unit carries at most one three-byte BMP character (an astral
+/// character spends two units on four bytes). Every password the vault accepts
+/// therefore also seals and opens a backup, which is the point: a user who has
+/// unlocked the vault must not fail the backup with the password they already
+/// have. Neither bound is recorded in the file, so backups written under the
+/// older 12-to-1024 range still open.
+const BACKUP_PASSWORD_MIN_BYTES: usize = 6;
+const BACKUP_PASSWORD_MAX_BYTES: usize = 3072;
+
+/// Whether a password of `len` UTF-8 bytes is one the vault could have accepted.
+fn backup_password_bytes_ok(len: usize) -> bool {
+    (BACKUP_PASSWORD_MIN_BYTES..=BACKUP_PASSWORD_MAX_BYTES).contains(&len)
+}
 
 fn backup_key(password: &str, salt: &[u8]) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
-    if password.len() < 12 || password.len() > 1024 { return Err("Backup password must be 12 to 1024 bytes.".into()); }
+    if !backup_password_bytes_ok(password.len()) {
+        return Err(format!("Backup password must be {BACKUP_PASSWORD_MIN_BYTES} to {BACKUP_PASSWORD_MAX_BYTES} bytes."));
+    }
     let params = argon2::Params::new(64 * 1024, 3, 1, Some(32)).map_err(|e| e.to_string())?;
     let argon = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
     let mut key = zeroize::Zeroizing::new([0u8; 32]);
@@ -1644,5 +1662,34 @@ mod tests {
         assert_eq!(restored.sessions_key_b64, bundle.sessions_key_b64);
         drop(lock);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn backup_password_range_admits_every_password_the_vault_accepts() {
+        // The vault's floor is six UTF-16 units, so six bytes must pass and five
+        // must not. Its ceiling is 1024 units, which is at most 3072 bytes.
+        assert!(!backup_password_bytes_ok(5));
+        assert!(backup_password_bytes_ok(6));
+        assert!(backup_password_bytes_ok(3072));
+        assert!(!backup_password_bytes_ok(3073));
+        // 1024 three-byte BMP characters are the widest a 1024-unit password
+        // gets; an astral character spends two units on four bytes, so the same
+        // unit budget is 2048 bytes and stays inside the ceiling.
+        let widest = "\u{20ac}".repeat(1024);
+        assert_eq!(widest.len(), 3072);
+        assert!(backup_password_bytes_ok(widest.len()));
+        let astral = "\u{1f600}".repeat(512);
+        assert_eq!(astral.encode_utf16().count(), 1024);
+        assert_eq!(astral.len(), 2048);
+        assert!(backup_password_bytes_ok(astral.len()));
+
+        // The gate the derivation goes through is this one, not a twin of it:
+        // a refused length fails before Argon2 runs, an accepted one derives.
+        // One derivation is enough here; the ceiling is only a length, and a
+        // second 64 MiB Argon2 pass would prove nothing the predicate has not.
+        let salt = [0u8; 16];
+        let refused = backup_key("abc12", &salt).unwrap_err();
+        assert_eq!(refused, "Backup password must be 6 to 3072 bytes.");
+        assert!(backup_key("abc123", &salt).is_ok());
     }
 }

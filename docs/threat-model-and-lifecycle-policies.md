@@ -40,7 +40,7 @@ who can impersonate one.
 | SSH jump (`direct-tcpip`) | `crates/linscp-proto/src/tunnel.rs` (`SshJumpTunnel`) | The jump resolves and relays the destination; destination credentials are used only on the destination transport. |
 | Loopback SOCKS5h relay for FTP/FTPS/WebDAV/S3 | `SshJumpTunnel::start_socks5_relay`, `handle_socks5_jump_client` | `127.0.0.1` only, one fresh 32-byte random password per relay, at most 128 concurrent client handshakes, every accepted `CONNECT` opens its own `direct-tcpip` channel. |
 | Explicit local listen (`-L`) | `start_local_listen_tunnel` | Binds loopback and accepts only the source endpoint the client reserved for itself. |
-| External remote-desktop viewer forward (RDP/VNC/SPICE) | `start_local_forward_relay` (`LocalForwardRelay`) | Ephemeral `127.0.0.1` port, **no authentication of its own**, idle lease, dials only the configured endpoint. |
+| External remote-desktop viewer forward (RDP/VNC/SPICE) | `start_local_forward_relay` (`LocalForwardRelay`) | Ephemeral `127.0.0.1` port, **no authentication of its own**, idle lease, dials only the configured endpoint, and aborts every relayed stream when the relay closes. |
 | Built-in X2Go/KDrive viewer | `crates/linscp-proto/src/x2go_control.rs`, `kdrive_wire.rs` | In-process protocol handling; wire types redact cookies and channel payloads in `Debug`. |
 | X11 / Waypipe | — | Jump forwarding is not implemented and requests are refused; no silent direct fallback. |
 
@@ -48,7 +48,7 @@ who can impersonate one.
 
 | # | Threat | Actors | Control in source | Residual risk |
 | --- | --- | --- | --- | --- |
-| T1.1 | A local process connects to the unauthenticated viewer forward and drives the forwarded desktop for the length of the lease | A1, A2 | Lease is bounded, is refreshed by a connection, and only runs while the launch sequence holds it; the relay is dropped when the tab closes or `/api/desktop/tunnel-close` is called | Anyone on the same machine can use the forwarded desktop while the lease is alive. Documented and accepted: external viewers are for trusted local environments only. |
+| T1.1 | A local process connects to the unauthenticated viewer forward and drives the forwarded desktop for the length of the lease | A1, A2 | Lease is bounded, is refreshed by a connection, and only runs while the launch sequence holds it; closing the tab or `/api/desktop/tunnel-close` closes the listener **and aborts the established streams**, so no relayed connection outlives the tab (covered by `local_forward_relay_ends_established_streams_on_shutdown`), and at most 64 streams are relayed at once so one local process cannot exhaust the connection's channels (covered by `local_forward_relay_refuses_streams_beyond_its_client_cap`) | Anyone on the same machine can drive the forwarded desktop while the forward is open and the lease is alive. Documented and accepted: external viewers are for trusted local environments only. |
 | T1.2 | The forward is turned into an open proxy to reach hosts the session never named | A1, A2 | The connector is a fixed closure over one host/port; the relay never parses a destination out of client bytes, so SOCKS/HTTP probes are forwarded verbatim to that endpoint | None for destination selection; the endpoint itself can still be attacked by a local client. Covered by `local_forward_relay_is_not_an_open_proxy`. |
 | T1.3 | Relay password guessing against the SOCKS5h relay | A1, A2 | Fixed user name plus a 32-byte `OsRng` password compared in constant time (`subtle::ConstantTimeEq`), a 10-second handshake timeout, a 128-connection cap, and a listener closed on shutdown with active clients aborted | Loopback reachability is the real boundary; the password stops unrelated local tooling, not an actor who can read process memory. |
 | T1.4 | A local process opens its own connection through an explicit `-L` port | A1, A2 | The client reserves its source endpoint; a different peer is refused | A same-user process can bind/imitate the reserved endpoint first; that is a denial of the user's own forward, not a path to another destination. |
@@ -71,8 +71,9 @@ who can impersonate one.
   live with the tab; every relay is dropped on tab close and on explicit
   `/api/desktop/tunnel-close`.
 - **Revocation.** Closing the tab or the tunnel is the only revocation; there is
-  no remote revocation channel, and LinSCP cannot force a viewer application to
-  stop using an already-established connection.
+  no remote revocation channel. Closing the relay now terminates the connections
+  it carries, so the viewer's own session ends with it; LinSCP still cannot make
+  a viewer application discard what it already rendered or cached.
 - **Persistence.** No tunnel state, relay password or viewer command line is
   written to configuration. Reconnecting creates new relays and new passwords.
 - **Incident response.** Treat a suspected local compromise as full compromise of
@@ -90,7 +91,7 @@ who can impersonate one.
 | Vault password | Never stored | 6–1024 UTF-16 units, validated on setup, unlock and change. |
 | Stored session passwords, passphrases, proxy/tunnel passwords | Session store, encrypted per field with the session master key (`linscp_crypto::encrypt_password`) | On Android the whole INI can live in an authenticated container instead (`SecretVault::read_session_ini`/`write_session_ini`). |
 | Vault SSH/TLS key material (`vaultkey://`, `vaulttls://`) | Encrypted blobs in the config directory | Decrypted only into private temporary files for the duration of one connection (`crates/linscp-engine/src/vault_material.rs`). |
-| Backups | User-chosen file | `/api/backup/export` requires an unlocked vault plus an independent backup password (12–1024 bytes, Argon2id with the same 64 MiB/three-pass parameters, AES-256-GCM with the header as AAD); plaintext key export is refused. |
+| Backups | User-chosen file | `/api/backup/export` requires an unlocked vault plus an independent backup password (6–3072 bytes, matching the vault's 6-to-1024 UTF-16-unit policy, Argon2id with the same 64 MiB/three-pass parameters, AES-256-GCM with the header as AAD); plaintext key export is refused. |
 
 ### Threats
 
@@ -172,21 +173,25 @@ lifecycle view and does not restate its findings.
 
 ## 4. Temporary S3 session tokens
 
-Temporary credentials (`s3_session_token`, an STS token) are the only
-credential class that reaches LinSCP and cannot be stored.
+Temporary credentials (`s3_session_token`, an STS token) are stored only when
+the user keeps them on a saved site. The decision is deliberate: the session
+form already offers the field, the alternative is retyping a long token for
+every connection, and the value is sealed by the same vault that protects the
+secret key. Export, which hands a session to another application, still refuses
+a token because the interchange format has no field for one.
 
 | Stage | Behaviour | Source |
 | --- | --- | --- |
 | Entry | Supplied per connection in the session dialog or raw `S3SessionToken` setting; kept as `Zeroizing<String>` | `crates/linscp-proto/src/s3.rs`, `crates/linscp-engine/src/url_and_raw.rs` |
 | Use | Sent as the signed `x-amz-security-token` header on every S3 request, so it participates in Signature V4 | `S3Session::request` signing path |
 | Display | Stripped from session JSON before the page sees it (`tabs.rs` redaction and `has_s3_session_token` instead of the value) | `crates/linscp-service/src/tabs.rs` |
-| Save | Refused: "Saving S3 session tokens is not supported; supply the token when connecting instead." | `crates/linscp-service/src/lib.rs` (`/api/sessions/save`) |
-| Export | Refused: the session cannot be exported while a token is present | `/api/backup/export`/key export paths |
+| Save | Accepted on an S3 session, trimmed, at most 4096 bytes and free of control characters; an absent field keeps the stored token, an empty value clears it (the remember switch's rule) | `crates/linscp-service/src/lib.rs` (`/api/sessions/save`) |
+| Export | Refused: "the interchange format has no field for a saved S3 session token" | `/api/backup/export`/key export paths |
 | Memory lifetime | Zeroized on drop, but the token lives inside the `S3Session` for as long as the tab, a queued transfer, a retained upload capture or a pending conflict decision holds that session | `S3Config::session_token`, queue job `Arc<dyn RemoteSession>` |
 
 | # | Threat | Actors | Control in source | Residual risk |
 | --- | --- | --- | --- | --- |
-| T4.1 | Token persisted to disk and outliving the credential's validity | A6 | Save and export refuse it; nothing writes it to configuration | A crash dump or swap can still contain it; that is an OS-level exposure. |
+| T4.1 | Token persisted to disk and outliving the credential's validity | A6 | Persistence is opt-in per saved site, the value lives only in the vault-sealed session store, export refuses it, and the remember switch clears it. An expired stored token fails authentication instead of being used | A saved token is as durable as the vault: a leaked vault password exposes it alongside every other stored secret. A crash dump or swap can still contain it; that is an OS-level exposure. |
 | T4.2 | Token leaked to the page, a log or argv | A1, A6 | Redacted from session JSON; supplied over IPC/in-process, not argv; `Zeroizing` on drop | Log redaction is not independently reviewed; treat action logs as sensitive. |
 | T4.3 | Token keeps working after the tab appears closed | A3, A6 | Closing the tab drops the session and cancels its queue work; queue cleanup removes retained captures | A pending conflict operation or a running transfer holds the session until it is decided or finishes; the token remains usable for that window. |
 | T4.4 | Expired token surfaces as a confusing failure | None | Requests fail with the server's authentication error; there is no silent refresh | Expected: LinSCP cannot refresh an STS token without the user's credential source. |
@@ -205,8 +210,10 @@ credential class that reaches LinSCP and cannot be stored.
   the session, decide or cancel pending conflict operations, then revoke the
   token at the identity provider. Revoking first is safe: in-flight requests
   fail.
-- **Persistence.** None. No configuration, backup, export, session store or log
-  is allowed to contain it by design; the refusals above are the enforcement.
+- **Persistence.** Opt-in per saved site. The sealed session store holds it next
+  to the secret key, so an encrypted full backup carries it and an export never
+  does. Nothing else writes it: not logs, not argv, not diagnostics. Clearing the
+  remember switch on the session form removes the stored value.
 - **Retention of evidence.** The refusal paths are covered by host tests; no
   live STS acceptance (real token, real expiry behaviour, credential-provider
   interoperability) exists.
@@ -220,8 +227,9 @@ credential class that reaches LinSCP and cannot be stored.
    the same-user process is trusted; the controls stop other users, remote
    parties and accidents, not a local adversary with memory access.
 3. **Secrets are never in argv, and are not persisted unless the vault holds
-   them.** S3 session tokens and Kerberos credentials are the two classes that
-   never persist; stored session credentials are the class that does.
+   them.** Kerberos credentials never persist. S3 session tokens persist only
+   inside the sealed session store of a site the user chose to keep them on, and
+   never in an export.
 4. **Deletion is user-driven.** No timer expires stored credentials, sessions or
    backups. Only relays, pending conflict decisions and staged material expire on
    their own.

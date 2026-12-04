@@ -284,7 +284,7 @@ const SCRIPT_COMMAND_HELPS: &[(&str, &str)] = &[
     ),
     (
         "backup",
-        "backup export <file> | import <file>\n  Encrypts portable backups with the independent password in\n  LINSCP_BACKUP_PASSWORD (12 or more bytes). Keep the password safe.\n  Existing plaintext backup files are not imported by this command.",
+        "backup export <file> | import <file>\n  Encrypts portable backups with the independent password in\n  LINSCP_BACKUP_PASSWORD (6 or more bytes). Keep the password safe.\n  Existing plaintext backup files are not imported by this command.",
     ),
     (
         "etag",
@@ -2520,7 +2520,7 @@ impl ScriptInterpreter {
         let path = std::path::PathBuf::from(expand_tilde(&args[1]));
         // Keep passphrases out of command text, history, and status messages.
         let password = zeroize::Zeroizing::new(std::env::var("LINSCP_BACKUP_PASSWORD")
-            .map_err(|_| "Set LINSCP_BACKUP_PASSWORD to an independent backup password (12 or more bytes).".to_string())?);
+            .map_err(|_| "Set LINSCP_BACKUP_PASSWORD to an independent backup password (6 or more bytes).".to_string())?);
         let vault_override = self.secret_vault.clone();
         let default_vault = linscp_platform::NativeSecretVault::new();
         let vault: &dyn SecretVault = vault_override.as_deref().unwrap_or(&default_vault);

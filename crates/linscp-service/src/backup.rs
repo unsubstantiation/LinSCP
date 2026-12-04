@@ -198,7 +198,7 @@ impl CommanderService {
         }
         let password = match std::env::var("LINSCP_BACKUP_PASSWORD") {
             Ok(value) => zeroize::Zeroizing::new(value),
-            Err(_) => return reply_err("Set LINSCP_BACKUP_PASSWORD to an independent backup password (12 or more bytes).".into()),
+            Err(_) => return reply_err("Set LINSCP_BACKUP_PASSWORD to an independent backup password (6 or more bytes).".into()),
         };
         let expanded = PathBuf::from(linscp_platform::terminal::expand_tilde(&tokens[2]));
         let file = match std::fs::File::open(&expanded) {
@@ -537,8 +537,9 @@ impl CommanderService {
 
 }
 
-/// Protect multi-file store publication. Newly staged key files can remain
-/// orphaned after interruption; the journal never deletes unknown key files.
+/// Protect multi-file store publication. Every key/metadata path this import
+/// stages is reserved in the journal before it is created, so recovery removes
+/// it; the journal never deletes a key file that it did not reserve.
 pub(super) fn import_legacy_key_sessions_transactional(
     root: &Path,
     existing: SessionStore,

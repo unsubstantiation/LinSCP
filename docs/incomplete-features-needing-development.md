@@ -1591,9 +1591,9 @@ of them read as bugs:
   drop or a local pane); remote transfers whose source or destination protocol
   has no path; dropped names with leading or trailing whitespace; imported
   labels with control characters.
-- **Credentials and hosts.** Saving S3 session tokens (supply the token when
-  connecting); wildcard SSH host keys; SSH jump forwarding for external X11 or
-  Waypipe viewers.
+- **Credentials and hosts.** Exporting a session that holds a saved S3 session
+  token (the interchange format has no field for it); wildcard SSH host keys;
+  SSH jump forwarding for external X11 or Waypipe viewers.
 - **Cleanup.** An unknown cleanup target removes nothing and says so.
 - **"Only if newer" (added since this section was written, at `9d2c62f`).** A file
   whose timestamp cannot be read on either side is now refused rather than

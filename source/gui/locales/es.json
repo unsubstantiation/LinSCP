@@ -139,7 +139,6 @@
   "Backup and restore": "Copia de seguridad y restauración",
   "Backup file (restore):": "Archivo de copia (restaurar):",
   "Backup password (leave empty for plain-text files):": "Contraseña de respaldo (vacía para archivos de texto plano):",
-  "Backup password must be 12 to 1024 bytes.": "La contraseña debe tener entre 12 y 1024 bytes.",
   "Backup password:": "Contraseña de la copia de seguridad:",
   "Backup restored — reload the site list.": "Copia de seguridad restaurada: recargue la lista de sitios.",
   "Backup restored. Restart the app before making further changes.": "Copia restaurada. Reinicie la aplicación antes de realizar más cambios.",
@@ -567,7 +566,6 @@
   "Explicit (FTPS)": "Explícito (FTPS)",
   "Export": "Exportar",
   "Export Encrypted Backup": "Exportar copia cifrada",
-  "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 12 bytes.": "Exporte una copia cifrada de sesiones, claves SSH del almacén, espacios de trabajo, claves de host, marcadores y preferencias. Desbloquee primero el almacén. Use una contraseña distinta de al menos 12 bytes.",
   "Export encrypted backup": "Exportar copia cifrada",
   "Export failed": "Error al exportar",
   "Export without a password (plain text)": "Exportar sin contraseña (texto plano)",
@@ -1820,5 +1818,7 @@
   "{size} ({files} files, {dirs} folders)": "{size} ({files} archivos, {dirs} carpetas)",
   "{size} bytes, modified {date}{readonly}": "{size} bytes, modificado {date}{readonly}",
   "{upload} to upload, {download} to download, {local} local and {remote} remote deletions, {conflicts} conflict(s), {unchanged} unchanged.": "{upload} por subir, {download} por descargar, {local} eliminaciones locales y {remote} remotas, {conflicts} conflicto(s), {unchanged} sin cambios.",
-  "🖥️ Remote desktop": "🖥️ Escritorio remoto"
+  "🖥️ Remote desktop": "🖥️ Escritorio remoto",
+  "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 6 bytes.": "Exporte una copia cifrada de sesiones, claves SSH del almacén, espacios de trabajo, claves de host, marcadores y preferencias. Desbloquee primero el almacén. Use una contraseña distinta de al menos 6 bytes.",
+  "Backup password must be 6 to 3072 bytes.": "La contraseña debe tener entre 6 y 3072 bytes."
 }
