@@ -23,21 +23,40 @@ older ac42a98 artifact. They do not include this branch's individual retry
 refusal handler. The latter has local browser/Python checks recorded in the
 audit but has not been built into a remotely accepted native artifact.
 
-## Android still pending
+## Android completed: split verdict, not workflow success
 
-[Android run 47249857568](https://github.com/unsubstantiation/LinSCP/actions/runs/47249857568),
-producer job `144762512761`, was in progress. Host Rust workspace tests, signed
-APK content/package/signature verification, digest recording and archived
-handoff upload succeeded. The WebView/Rust IPC/WebDAV/signed-APK emulator step
-was still running. No user-image job result or final same-artifact device
-acceptance is claimed. The unsigned check `144762515543` was skipped, not passed.
-Do not substitute host Rust or upload success for device execution.
+[Android run 47249857568](https://github.com/unsubstantiation/LinSCP/actions/runs/47249857568)
+producer job `144762512761` failed at
+`Exercise the WebView, Rust IPC and WebDAV transfers, then the signed APK`.
+Check annotations identify the release launch check refusing a process-owned
+WebView DevTools socket on both attempts on a `ro.debuggable 1` userdebug image
+(WebView 124.0.6367.219). Force-stop removed the row, associating it with the
+release process. This must not be recorded as success or waived. Artifact-only
+cause is not established by those observations.
+
+User-image job `144784153995` independently completed successfully with the same
+signed APK, SHA-256 recorded in both producer and user-image annotations:
+
+```text
+7cb7f3f05df4e8e0f6b7a4af85a6c6e50195d2dec99e009bf6fc7e4faaf49e49
+```
+
+Its annotations record `com.fairuniversal.linscp` as not debuggable, no matching
+owned TCP listener rows, `ro.debuggable 0`, and fingerprint
+`google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.036/12592187:user/release-keys`.
+Thus same-artifact user-image acceptance passed on that emulator; the producer
+refusal and entire Android workflow failure remain real. The unsigned check
+`144762515543` was skipped. No physical-device/universal-security claim follows.
+
+Next diagnostic work requires controlled same-artifact comparison of WebView
+provider/device policy on userdebug versus user images. Do not weaken socket
+checks, change signing guards or infer a source fix from one environmental
+comparison. No local Android environment exists to run that experiment here.
 
 ## Remaining external work
 
-1. Inspect the existing Android run's final producer and user-image results.
-   Confirm the APK digest in user-image annotations before recording same-artifact
-   acceptance. Diagnose exact failed steps rather than weakening artifact guards.
+1. Investigate the userdebug release-process DevTools socket refusal above.
+   User-image acceptance is complete, but it does not erase producer failure.
 2. Build and accept the current branch's newer frontend on authorized
    infrastructure. Existing master results are baseline evidence only. Local
    Cargo/rustc/native GUI tools remain unavailable. Earlier manual dispatches
@@ -54,3 +73,11 @@ Do not substitute host Rust or upload success for device execution.
 Power-loss testing is **not executed**. More mock/process-death fixtures cannot
 close that gate. No ledger verification or universal interoperability claim is
 promoted by this record.
+
+## Current-branch dispatch blocker
+
+Pushed `arena/e494ff0b-linscp` and attempted the existing Debian workflow with
+`--ref arena/e494ff0b-linscp`. Dispatch returned HTTP 403 `Resource not accessible
+by integration`; no run was created. An authorized repository operator must
+arrange current-branch builds. This is a permissions blocker, not a successful
+build and not justification for merging or changing workflow guards.

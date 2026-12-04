@@ -48,11 +48,12 @@ Conditional S3 marker publication does not make a whole prefix transactional.
 
 [Runtime acceptance record](runtime-acceptance-3ac8283.md): Debian and Windows
 workflows completed successfully, including recovery/Rust suites and packaged
-native checks. Backup and X2Go also passed. Android release verification and
-handoff succeeded but device execution remained in progress. These results
+native checks. Backup and X2Go also passed. Android same-signed-artifact user-image acceptance passed, but the producer
+failed on a release-process WebView DevTools socket on userdebug. The entire
+Android workflow is not accepted; see the split verdict in the runtime record. These results
 validate the 3ac8283 baseline, not this branch's new retry handler. Power-loss
 and full new branch-artifact acceptance remain open. This supersedes the
-initial all-in-progress snapshot below without claiming Android completion.
+initial all-in-progress snapshot below without claiming whole-Android success.
 
 ## Current baseline workflow snapshot
 
