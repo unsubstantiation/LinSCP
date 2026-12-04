@@ -174,3 +174,21 @@ not silently waived requirements or supported capabilities.
 Conditional-path increment validation: 355 Python tests passed, 12 skipped;
 parity/report, hygiene, CI inventory (768 attributes) and whitespace passed.
 New Rust fixture remains uncompiled/unexecuted locally. No runtime certification.
+
+### Chunk 4a bounded immutable capture primitive
+
+Added engine UploadSnapshot: capped 16 MiB in-memory reader capture, zeroized
+payload/scratch storage, captured-byte SHA-256 and independent read-only retry
+cursors. Enforces the size limit during reading, checks cancellation and returns
+no partial capture on error. Tests cover edits to the original input, independent
+retry positions, exact/empty/overflow bounds, cancellation and read failure.
+
+This is a building block, not production GUI integration or a point-in-time
+filesystem snapshot. It makes no source-deletion claim. Persistence, encrypted
+restart capture, publication reconciliation, queue/UI integration and larger-file
+strategy remain open; SAF provider guarantees remain unavailable. Refusals stay.
+
+Capture increment validation: 355 Python tests passed (12 skipped); parity,
+hygiene, CI inventory (772 Rust attributes) and whitespace passed. New Rust
+module/tests remain uncompiled/unexecuted locally, so API/runtime acceptance is
+pending rather than inferred from these checks.

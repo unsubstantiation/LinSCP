@@ -91,3 +91,23 @@ submission. Ambiguous initiation can leave an orphan upload on the server;
 without a trusted ID the client must not guess an abort target. Server lifecycle
 cleanup remains necessary. This is not conditional publication, immutable
 source capture, restart reconciliation or GUI capability enablement.
+
+## Immutable capture building block (not GUI integration)
+
+`linscp_engine::upload_snapshot::UploadSnapshot` captures a reader through EOF
+under a caller-selected limit capped at 16 MiB. It retains zeroizing bytes,
+computes SHA-256 over that captured sequence and exposes independent read-only
+cursors. Later changes to the original input do not change retry bytes. It
+checks cancellation before each read and before success; synchronous blocked
+reads themselves are not interruptible. Read errors, cancellation and one-byte
+limit overflow return no partial snapshot. No temporary plaintext file is made.
+
+This is **not** an atomic filesystem snapshot. Concurrent source writes during
+capture may yield a mixed sequence. The hash identifies the captured sequence,
+not a current path or permission to delete it. The caller must review that
+semantic, enforce policy and run capture off the GUI event loop. Nothing is
+persisted for restart: encrypted durable capture, ownership/retention/quota,
+recovery identity and conditional publication/reconciliation still need design
+and implementation. The helper is not wired to production upload routes and
+must not be used as evidence that GUI upload resume is implemented. Files over
+16 MiB need a separately reviewed disk-backed or filesystem-snapshot strategy.
