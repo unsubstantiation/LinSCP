@@ -35,6 +35,9 @@
   not exist, including when it is fed truncated or hostile input tokens.
   Production KDCs, cross-realm behavior, Windows AD authentication and
   independent review of delegated credential handling remain necessary.
+- The consolidated [threat models and lifecycle policies](threat-model-and-lifecycle-policies.md)
+  cover viewer/tunnel combinations, vault-held credentials, Kerberos and
+  temporary S3 session tokens, including the residual risks this summary accepts.
 - Tauri IPC is in-process, not a general HTTP API. Capabilities list only local
   application windows, and the packaged CSP restricts connect-src to the IPC
   endpoints. Static policy tests are not proof against cross-origin IPC or

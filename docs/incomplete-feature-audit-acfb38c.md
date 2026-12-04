@@ -272,3 +272,38 @@ inventory for the changed page line anchors; repository hygiene, shared-frontend
 routing, CI test inventory (798 Rust attributes) and diff whitespace checks
 passed. No Rust was compiled or executed here, and no new device, provider or
 CI run was obtained.
+
+## Chunk 7 threat models and lifecycle policies
+
+Authored [threat models and lifecycle policies](threat-model-and-lifecycle-policies.md)
+for the four areas the chunk names: viewer/tunnel combinations, stored
+credentials and the vault, GSSAPI/Android Kerberos, and temporary S3 session
+tokens. Each area now records its assets, the actors it reasons about, the trust
+boundaries, a threat table mapping every threat to the control that exists in the
+named module and to the residual risk that is accepted on purpose, and a
+lifecycle policy covering creation, use, expiry, revocation, persistence,
+retention, rotation, deletion, backup and incident response.
+
+The analysis is grounded in source review of `linscp-proto` (tunnel relays,
+`direct-tcpip`, SOCKS5h relay password and 128-client cap, unauthenticated
+viewer forward with idle lease, S3 token header), `linscp-platform`
+(Argon2id/AES-256-GCM vault envelope, Android Keystore double wrap, private
+atomic file writes, `dlopen`/SSPI GSSAPI) and `linscp-service` (credential
+redaction, S3 token save/export refusals, backup password policy, tab-close
+disposal of relays and sessions). It restates no capability as verified: every
+claim is labelled source, host test, fixture or not established, and the
+delegated-credential brief stays the record for Kerberos review.
+
+Chunk 7 stays **open** in the ways the chunk itself describes. Production-KDC,
+Active Directory, cross-realm and encryption-type acceptance; real Android
+viewer apps, share-sheet providers and physical devices; production servers,
+proxies and non-library file managers for the tunnel/viewer combinations; live
+STS-token acceptance including expiry and revocation after a queued transfer has
+started; and independent security review of credential handling, delegation and
+log redaction are all still missing evidence, and no capability-ledger entry was
+promoted. The analysis also records two product-level gaps a reviewer will ask
+about: there is no master-key rotation path (only a re-wrap of the same key), and
+no idle auto-lock for the vault.
+
+Validation: documentation-only change; `npm test --prefix ui` and the Python
+discovery are rerun to confirm no generated inventory or translation drift.

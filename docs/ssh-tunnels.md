@@ -32,6 +32,12 @@ missing credentials, wrong service identity, mutual authentication and opt-in
 delegation; production KDCs, Windows AD, cross-realm behavior and an independent
 security review remain open. See the [delegation review brief](gssapi-delegation-review.md).
 
+## Threat model
+
+The relay and viewer-forward threats, their controls and the accepted residual
+risks are collected in [threat models and lifecycle policies](threat-model-and-lifecycle-policies.md),
+together with the relay lifetime and revocation rules.
+
 ## Verification
 
 Linux and Windows Rust tests cover mock SSH jump routing, host-key checks,
