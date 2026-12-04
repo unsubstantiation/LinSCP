@@ -1025,7 +1025,7 @@ repeated is confirmed six times over: every Windows run from `ff34541` through
 `27f5bfa` (46826014746, 46837217422, 46847072265, 46856498685, 46866201497,
 46872928580) ran the workspace suite that contains it.
 
-### P1 — a shipped conflict pre-flight with no production caller **(decision)**
+### P1 — a shipped conflict pre-flight with no production caller **(decision; the `Ask` dialogue it was written for now exists, the multi-select list is still unwired)**
 
 `check_local_conflicts_and_overlap` (`queue.rs:1678`) and its `LocalConflictError`
 (`queue.rs:59`) are called from exactly two places, `queue.rs:2942` and
@@ -1058,10 +1058,32 @@ subdirectories — the hazard only this check saw, which
 into its own output until cancelled. The conflict list stays in the pre-flight
 and still has no production caller, because existence is already answered for a
 single item by `local_destination_state` in all five policy arms; a multi-select
-local transfer into a folder would give the list its shape. The `Ask` dialogue
-the error type was written around still does not exist in the queue; refusal is
-the queue's only honest answer, and raising a dialogue from it stays a product
-decision.
+local transfer into a folder would give the list its shape.
+
+The `Ask` dialogue the error type was written around now exists, in the shape
+the queue could carry rather than the one the pre-flight was written for. A
+transfer whose destination exists is no longer refused: the service prepares the
+jobs, retains them as one pending operation and answers `202` with its id
+(`pending_conflict_operation`), lists them from `/api/transfers` while polling,
+and applies exactly one `overwrite`, `skip`, `cancel` or local-pane `rename`
+decision from `POST /api/transfer/conflict-decision`. Decisions expire after
+fifteen minutes, drop with their tab, are superseded by a direct overwrite retry,
+and release their staged drop copies when abandoned. The destination identity
+(`size:mtime:kind`) captured with the conflict is revalidated when the decision
+arrives, and an approved overwrite carries it into the queue so the worker
+refuses to run if the destination changed again; the binding stays on the task
+so a retry cannot outrun it.
+
+That gives `check_local_conflicts_and_overlap` its first production caller:
+`handle_conflict_decision` re-runs it for each retained local-copy job before
+queueing. Under the `Overwrite`/`Rename` policies the decision resolves to, the
+function contributes only its two shape-independent refusals — the source
+landing on itself and a directory copied into itself — and the second is
+computed against the real destination parent, so a job whose target name differs
+from its source name is unaffected. The per-name conflict list remains without a
+caller for the reason above: it needs the multi-select local transfer to say
+which names to ask about, and a single-item job already answered that question
+before it was retained.
 
 ### P1 — desktop scheme handling **(ledger: `desktop.scheme-handlers`)** — **delivered on both prefix paths; the session default is still untested**
 
