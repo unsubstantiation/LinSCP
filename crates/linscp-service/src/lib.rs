@@ -7944,31 +7944,57 @@ impl CommanderService {
             Err(e) => ApiReply{ status: 400, payload: json!({"success": false, "error": e})},
         }
     }
+    /// Deletes a batch of local entries under `base`, reporting by name.
+    ///
+    /// The local pane and the other pane of a local tab delete identically; they
+    /// differ only in the directory names resolve in. The reply mirrors the
+    /// remote path's: `deleted` and `failed` by name, so a batch that partly
+    /// fails names the entry that failed instead of printing one joined
+    /// sentence. A batch where nothing was deleted is still an error, as before.
+    fn delete_local_batch(&self, base: &str, names: Vec<String>) -> ApiReply {
+        let mut deleted = Vec::new();
+        let mut failed = Vec::new();
+        for name in names {
+            match resolve_contained(base, &name) {
+                Ok(path) => {
+                    // The kind comes from `LocalFs`, so this works for a
+                    // granted Android folder as well as for a POSIX path. A
+                    // symbolic link to a directory must be unlinked rather
+                    // than traversed with `remove_dir_all`.
+                    let is_dir = self
+                        .local_fs
+                        .stat(&path)
+                        .map(|entry| entry.is_dir && !entry.is_symlink)
+                        .unwrap_or(false);
+                    let res = if is_dir { self.local_fs.remove_dir_all(&path) } else { self.local_fs.remove_file(&path) };
+                    match res {
+                        Ok(()) => deleted.push(json!(name)),
+                        Err(e) => failed.push(json!({"name": name, "error": e.to_string()})),
+                    }
+                }
+                Err(e) => failed.push(json!({"name": name, "error": e})),
+            }
+        }
+        if deleted.is_empty() && !failed.is_empty() {
+            let reason = failed
+                .iter()
+                .filter_map(|row| {
+                    let name = row.get("name").and_then(Value::as_str)?;
+                    let error = row.get("error").and_then(Value::as_str)?;
+                    Some(format!("{name}: {error}"))
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            return api_error(400, reason);
+        }
+        ApiReply{ status: 200, payload: json!({"success": true, "deleted": deleted, "failed": failed}) }
+    }
     fn handle_local_delete(&self, body: Value) -> ApiReply {
         let tab_id = body.get("tab").and_then(|v| if v.is_number() { v.as_u64()} else { v.as_str().and_then(|s| s.parse().ok()) });
         let base = self.active_local_dir(tab_id);
         let names: Vec<String> = body.get("names").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect()).unwrap_or_else(|| body.get("name").and_then(|v| v.as_str()).map(|s| vec![s.to_string()]).unwrap_or_default());
         if names.is_empty() { return ApiReply{ status: 400, payload: json!({"success": false, "error": "Select an item first."})}; }
-        let mut errs = Vec::new();
-        for name in names {
-            match resolve_contained(&base, &name) {
-                Ok(p) => {
-                    // The kind comes from `LocalFs`, so this works for a
-                    // granted Android folder as well as for a POSIX path.
-                    // A symbolic link to a directory must be unlinked rather
-                    // than traversed with `remove_dir_all`.
-                    let is_dir = self
-                        .local_fs
-                        .stat(&p)
-                        .map(|entry| entry.is_dir && !entry.is_symlink)
-                        .unwrap_or(false);
-                    let res = if is_dir { self.local_fs.remove_dir_all(&p) } else { self.local_fs.remove_file(&p) };
-                    if let Err(e) = res { errs.push(format!("{name}: {e}")); }
-                },
-                Err(e) => errs.push(format!("{name}: {e}")),
-            }
-        }
-        if errs.is_empty() { ApiReply{ status: 200, payload: json!({"success": true})} } else { ApiReply{ status: 400, payload: json!({"success": false, "error": errs.join("; ")}) }}
+        self.delete_local_batch(&base, names)
     }
     fn handle_local_rename(&self, body: Value) -> ApiReply {
         let tab_id = body.get("tab").and_then(|v| if v.is_number() { v.as_u64()} else { v.as_str().and_then(|s| s.parse().ok()) });
@@ -10642,22 +10668,7 @@ impl CommanderService {
         drop(g);
         let names: Vec<String> = body.get("names").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|e| e.get("name").and_then(|v| v.as_str()).or(e.as_str()).map(|s| s.to_string())).collect()).unwrap_or_else(|| body.get("name").and_then(|v| v.as_str()).map(|s| vec![s.to_string()]).unwrap_or_default());
         if tab.is_local {
-            let mut errs=Vec::new();
-            for n in names {
-                match resolve_contained(&tab.other_local_dir, &n) {
-                    Ok(p) => {
-                        let is_dir = self
-                            .local_fs
-                            .stat(&p)
-                            .map(|entry| entry.is_dir && !entry.is_symlink)
-                            .unwrap_or(false);
-                        let res = if is_dir { self.local_fs.remove_dir_all(&p) } else { self.local_fs.remove_file(&p) };
-                        if let Err(e)=res { errs.push(format!("{n}: {e}")); }
-                    },
-                    Err(e)=> errs.push(format!("{n}: {e}")),
-                }
-            }
-            if errs.is_empty() { ApiReply{ status:200, payload: json!({"success": true})}} else { ApiReply{ status:400, payload: json!({"success": false, "error": errs.join("; ")})}}
+            self.delete_local_batch(&tab.other_local_dir, names)
         } else {
             // A remote tab is deleted by `delete_remote_any_async`, which has
             // the session; reaching this table with one means the caller used
@@ -18143,6 +18154,39 @@ mod tests {
         }
         assert!(failed, "changed destination must reject the approved overwrite");
         assert_eq!(std::fs::read(right.join("a.txt")).unwrap(), b"changed after approval");
+    }
+
+    /// Both local panes delete through the same reporter, and it names entries
+    /// the way the remote path does: a partly failed batch answers 200 with
+    /// `deleted` and `failed` by name, and a batch that deleted nothing stays a
+    /// 400. Before this, both panes joined every error into one sentence, so the
+    /// page could not point at the entry that failed.
+    #[tokio::test]
+    async fn local_delete_reports_each_failure_by_name() {
+        let tmp = std::env::temp_dir().join(format!("linscp-local-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let left = tmp.join("left");
+        let right = tmp.join("right");
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::create_dir_all(&right).unwrap();
+        let svc = CommanderService::new(tmp.join("config"), Arc::new(NativeLocalFs::new()));
+        let open = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: "/api/tabs/open".into(), body: json!({"session": {"protocol": "local", "local_dir": left, "other_local_dir": right}}) }).await;
+        assert_eq!(open.status, 200, "{}", open.payload);
+        let id = open.payload["tab"]["id"].as_u64().unwrap();
+        for (route, base) in [("/api/local/delete", &left), ("/api/remote/delete", &right)] {
+            std::fs::write(base.join("gone.txt"), b"delete me").unwrap();
+            let reply = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: route.into(), body: json!({"tab": id, "names": ["gone.txt", "absent.txt"]}) }).await;
+            assert_eq!(reply.status, 200, "{route}: {}", reply.payload);
+            assert_eq!(reply.payload["deleted"], json!(["gone.txt"]), "{route}: {}", reply.payload);
+            assert_eq!(reply.payload["failed"][0]["name"], "absent.txt", "{route}: {}", reply.payload);
+            assert!(!base.join("gone.txt").exists(), "{route} left the file behind");
+
+            // Nothing deleted at all is still an error, and it names the entry.
+            let nothing = svc.dispatch_async(ApiEnvelope { method: "POST".into(), path: route.into(), body: json!({"tab": id, "names": ["absent.txt"]}) }).await;
+            assert_eq!(nothing.status, 400, "{route}: {}", nothing.payload);
+            assert!(nothing.payload["error"].as_str().unwrap().contains("absent.txt"), "{route}: {}", nothing.payload);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[cfg(any(target_os = "linux", windows))]
