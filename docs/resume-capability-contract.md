@@ -157,3 +157,40 @@ same-account adversary replaying an older valid Prepared record. Directory
 ancestor trust, old/noncooperating clients, disk quota, retention and explicit
 unknown-outcome reconciliation remain outside this increment. Do not delete
 stable lock files or enable GUI resume on the strength of these APIs alone.
+
+### Network publication, reconciliation and explicit retention
+
+UploadTarget canonicalizes the create-only binary S3 operation scope, object path
+and unique nonce into its digest. The caller must independently bind the supplied
+session to the scope digest; RemoteSession does not expose an authenticated
+account identity to compare here. UploadOperation::publish_create_only checks the
+target digest and S3 scheme, persists Publishing, then invokes only
+upload_exclusive using the retained snapshot. It persists Published only on the
+expected confirmed byte count. Errors or a dropped in-flight future cannot make
+that operation automatically retryable. No ordinary upload or object delete is
+used as fallback. The queue still needs cancellation-aware execution integration.
+
+Explicit reconcile_destination is allowed only for nonempty Unknown operations:
+it fetches an ETag then verifies the full captured sequence with conditional
+range validation (including remote total length). Mismatch, absence, unsupported
+validation and transport failure leave Unknown. Success persists the distinct
+DestinationVerified state: matching bytes were observed, not proof this operation
+published them or that they remain unchanged. Empty-object reconciliation stays
+manual. No operation resets to Prepared and no source deletion is authorized.
+
+A stable directory quota lease serializes final-record budget checks with
+replacement and retirement among cooperating writers: at most 64 capture records
+and 256 MiB aggregate final-record bytes. This is not an OS disk quota: temporary
+replacement files, crypto buffers, unrelated files, retained tombstones/lock
+files and noncooperating writers are outside that budget. Busy quota leases fail
+closed before sending publication. There is no age-based eviction of Unknown.
+
+retire_confirmed explicitly removes only Published/DestinationVerified captures.
+It first writes and directory-syncs a compact encrypted retirement marker, then
+removes the bulky capture and syncs again. Create/open refuse any retirement
+entry, so stale callers cannot reuse that identity. Stable locks and tombstones
+remain; administrative offline retention of those needs an independent policy
+that excludes all writers and stale queue references. Errors can leave both
+marker and capture for inspection, never permission to republish. Queue/UI routes,
+list/recover indexing, independent identity persistence and supported-server
+acceptance are not implemented by these engine APIs.

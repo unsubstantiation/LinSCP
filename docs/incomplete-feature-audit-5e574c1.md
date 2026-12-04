@@ -234,3 +234,29 @@ Durable-operation increment validation: 355 Python tests passed (12 skipped);
 parity/report, hygiene, CI inventory (779 Rust attributes) and whitespace passed.
 Changed Rust/new dependency usage remains uncompiled/unexecuted locally; no
 fixed-branch native durability or power-loss acceptance is claimed.
+
+### Engine network, quota and explicit reconciliation increment
+
+Bound create-only binary S3 UploadTarget to operation identity and added network
+publication through the durable intent barrier. Errors cannot reenable retry.
+Explicit full captured-byte conditional verification moves Unknown to the distinct
+DestinationVerified state, not attribution as Published. Missing/mismatching or
+unverifiable results stay Unknown; empty-object reconciliation stays manual.
+
+Added serialized aggregate final-record limits (64 records / 256 MiB), and
+explicit confirmed/verified capture retirement. Retirement syncs an encrypted
+tombstone before deleting capture data; tombstones block stale identity reuse.
+Locks/tombstones are deliberately retained and excluded from that capture budget;
+temp replacement storage is not an OS-enforced quota. No Unknown age eviction.
+
+Three new Rust fixtures cover bound-target refusal, one-shot network publication,
+lost-response reconciliation/mismatch, terminal retention/tombstone behavior,
+quota and refusal to retire unresolved captures. Network fixture uses a trait
+mock, not a live S3 acceptance run. Queue/UI routes, durable index/reconnection,
+independent session-scope validation and cancellation-aware worker wiring remain
+open. GUI upload-resume refusal remains unchanged.
+
+Network/lifecycle increment validation: 355 Python tests passed (12 skipped);
+parity, hygiene, CI inventory (782 Rust attributes) and whitespace passed. New
+Rust/network fixtures remain uncompiled/unexecuted locally. No runtime acceptance
+or new GUI/SAF capability is claimed.
