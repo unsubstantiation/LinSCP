@@ -3,8 +3,9 @@
 **Current baseline after PR #194 (master `9ad7bfc`):**
 [Audit of what is still incomplete at `9ad7bfc`](incomplete-feature-audit-9ad7bfc.md)
 sorts the ledger's 47 gaps into ten development items, six blocking decisions,
-evidence only this product's own runners could produce, and seven deliberate
-exclusions. Its finding is that nothing tracked is missing-but-wanted: the work
+evidence only this product's own runners could produce, and three deliberate
+exclusions. The four automation interfaces now sit behind a local, authenticated
+channel (`docs/automation-channel.md`) whose wrappers have not been executed. Its finding is that nothing tracked is missing-but-wanted: the work
 that remains is concentrated in resumable recursive delete, upload resume and
 provider-safe moves, and the highest-value change is the missing `pull_request`
 compile gate rather than any feature. At that commit three of the five runs are

@@ -10,7 +10,7 @@ This audit does not restate the ledger. It answers one question the ledger's
 47 gaps do not answer on their own: **which of these need code, which need a
 decision, and which need evidence nothing in this repository can produce?** The
 machine-readable basis is `docs/upstream-parity.json` (119 capabilities: 72
-verified, 40 partial, 7 missing), `docs/linux-feature-inventory.md` and
+verified, 44 partial, 3 missing), `docs/linux-feature-inventory.md` and
 `docs/feature-development-chunks.md`. Where a row's own wording was stale or
 wrong, that is recorded in §6 rather than inherited.
 
@@ -152,14 +152,22 @@ work. Grouped by what is missing:
 
 ## 4. Deliberate scope exclusions — not gaps
 
-Seven capabilities are `missing` and every one of them is a decision already
-made, not work owed:
+Three capabilities are `missing`, and each is a decision already made:
 
 | Row | Why it is out of scope |
 |-----|------------------------|
-| `transfer.curl-progress` | GUI-only distribution; there is no CLI to render a terminal percentage line |
-| `automation.command-interpreter`, `automation.literal-gui-command`, `automation.dotnet`, `automation.powershell` | The upstream scripting interfaces are not part of this product |
-| `desktop.launcher-prefix`, `platform.prefix-lookup` | No separate core to find under a prefix |
+| `transfer.curl-progress` | GUI-only distribution: there is no CLI to render a terminal percentage line in |
+| `desktop.launcher-prefix` | The GUI embeds its engine, so there is no separate core to locate beside the running binary |
+| `platform.prefix-lookup` | The same reason: no `PREFIX/bin/linscp` core to find |
+
+The four automation interfaces have left this list and are now `partial`:
+`docs/automation-channel.md` describes an authenticated loopback channel the
+window publishes while it runs (`REQUEST <token> <base64 envelope>`, carrying the
+envelopes the page itself sends), `dispatch_automation` refuses any path outside
+`/api/`, any method but GET/POST, and any envelope over 1 MiB, and `automation/`
+holds the PowerShell and .NET clients. What those rows lack is evidence, not
+code: no wrapper has been executed, because this workspace has neither `pwsh` nor
+`dotnet`, so none of the four claims a suite.
 
 Eight suites can never produce evidence: `live-curl`, `live-dav`, `live-s3`,
 `live-scp`, `live-sftp`, `live-tunnel`, `script` and `unit` are flagged not
@@ -167,6 +175,14 @@ runnable on all three platforms (they need a `linscp` binary this repository doe
 not build, or have no build target). Eight partial rows still name one of them —
 correctly, as a pointer to the case that *would* cover the row if the suite
 returned. Those rows need replacement cases, not patience.
+
+Two more suite keys are dead in a quieter way: `CASE_SOURCES` maps `powershell`
+and `dotnet` to `automation/test_psmodule.py` and `automation/test_dotnet.py`, and
+neither file is in this tree. No platform lists them as unrunnable, so the
+registry implies they could run. They cannot be flagged the way the eight suites
+above are — the checker refuses to let a platform flag a suite it does not list —
+so the repair is a registry decision (add the keys with descriptions, or drop
+them), recorded in §6 rather than made here.
 
 ## 5. What would move this the most
 
@@ -213,6 +229,12 @@ Wrong statements, not missing features, with what happened to each:
   `v2026-12-3` ("First Release") on 2026-12-02, carrying an APK, `linscp-gui` and
   `linscp-gui.exe`, and no `.deb`. The row's gap survives - there is still no
   older package - but its reason is now the one that holds.
+- **Open — two suite keys name files that do not exist.** `CASE_SOURCES` maps
+  `powershell` and `dotnet` to `automation/test_psmodule.py` and
+  `automation/test_dotnet.py`; neither is in this tree. Because a platform may
+  only flag suites it lists, they cannot be marked unrunnable without a registry
+  change, so no row cites them and the trap stays until the keys are added
+  properly or dropped.
 - **Open — `transfer.presets`** cites `live-dav`, which is not runnable on any
   platform. Allowed for a partial row, but it should say so in place rather than
   leave a reader to check the registry.
@@ -228,9 +250,10 @@ and the Android emulator smoke never run. The red is older than PR #194, which
 turned a compile failure into this runtime one; all five are fixed on this branch
 and await a run.
 
-Of 119 tracked capabilities, **no capability is missing-but-wanted**: every
-`missing` row is a deliberate exclusion. The development work that remains is ten
-items (§1), and the three a user meets first are resumable recursive delete
+Of 119 tracked capabilities, **no capability is missing-but-wanted**: the three
+remaining `missing` rows are deliberate exclusions, and the four automation
+interfaces are now built behind a local automation channel (§4) that has never
+been run. The development work that remains is ten items (§1), and the three a user meets first are resumable recursive delete
 (medium), SFTP/FTP upload resume and provider-safe moves (both large). The six
 decisions in §2 gate the rest. Everything else on the 47-gap list is evidence
 this repository cannot generate — real servers, physical devices, a toolchain — or

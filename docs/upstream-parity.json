@@ -4303,13 +4303,19 @@
     {
       "id": "automation.command-interpreter",
       "area": "Automation",
-      "status": "missing",
-      "notes": "The CLI and its external automation interfaces were removed in the GUI-only conversion.",
-      "source": [],
-      "checks": {},
-      "gap": "This interface is not part of the GUI-only distribution.",
+      "status": "partial",
+      "notes": "A running instance publishes an authenticated loopback channel (`<config dir>/.instance-ipc`, a 0600 record of address and 64-hex token) that accepts `REQUEST <token> <base64 envelope>` and answers `OK <status> <base64 payload>`. The envelope is the one the page sends, so a script reaches the same routes the window reaches, through the same guards. Protocol and threat model: docs/automation-channel.md.",
+      "source": [
+        "crates/linscp-platform/src/lib.rs",
+        "crates/linscp-service/src/lib.rs",
+        "docs/automation-channel.md",
+        "automation/LinSCP.Automation.psm1",
+        "automation/LinscpAutomationClient.cs"
+      ],
+      "gap": "The channel carries the envelopes the window sends and nothing above them: there is no named command vocabulary, no discovery beyond the endpoint file, and no wrapper has been executed anywhere yet (this workspace has neither pwsh nor dotnet).",
       "acceptance": [
-        "No restoration is planned for the GUI-only distribution."
+        "A named command vocabulary over the channel, if one is wanted, with a case per command.",
+        "One wrapper execution on a host that has its runtime, recorded against a run."
       ]
     },
     {
@@ -4342,13 +4348,18 @@
     {
       "id": "automation.literal-gui-command",
       "area": "Automation",
-      "status": "missing",
-      "notes": "The CLI and its external automation interfaces were removed in the GUI-only conversion.",
-      "source": [],
-      "checks": {},
-      "gap": "This interface is not part of the GUI-only distribution.",
+      "status": "partial",
+      "notes": "Every action the page can take is an API envelope, and the automation channel dispatches that envelope unchanged (docs/automation-channel.md). What the upstream row named was invoking a GUI command literally; here the literal name is the route, not a command string.",
+      "source": [
+        "crates/linscp-platform/src/lib.rs",
+        "crates/linscp-service/src/lib.rs",
+        "docs/automation-channel.md",
+        "automation/LinSCP.Automation.psm1",
+        "automation/LinscpAutomationClient.cs"
+      ],
+      "gap": "No command-name layer exists above the routes, so a script must know the route it wants. Nothing has been executed from a wrapper yet.",
       "acceptance": [
-        "No restoration is planned for the GUI-only distribution."
+        "A documented route-to-action table, if literal names are wanted, and a case that pins it."
       ]
     },
     {
@@ -4411,25 +4422,35 @@
     {
       "id": "automation.dotnet",
       "area": "Automation",
-      "status": "missing",
-      "notes": "The CLI and its external automation interfaces were removed in the GUI-only conversion.",
-      "source": [],
-      "checks": {},
-      "gap": "This interface is not part of the GUI-only distribution.",
+      "status": "partial",
+      "notes": "automation/LinscpAutomationClient.cs implements the same channel for .NET: `AutomationClient.Send(configDir, method, path, bodyJson)` (docs/automation-channel.md).",
+      "source": [
+        "crates/linscp-platform/src/lib.rs",
+        "crates/linscp-service/src/lib.rs",
+        "docs/automation-channel.md",
+        "automation/LinSCP.Automation.psm1",
+        "automation/LinscpAutomationClient.cs"
+      ],
+      "gap": "The client has not been compiled or executed: no dotnet in this workspace, and the suite this row used to cite (`automation/test_dotnet.py`) is not in this tree.",
       "acceptance": [
-        "No restoration is planned for the GUI-only distribution."
+        "Compile and run the client against a live instance on a host with dotnet, and cite the result."
       ]
     },
     {
       "id": "automation.powershell",
       "area": "Automation",
-      "status": "missing",
-      "notes": "The CLI and its external automation interfaces were removed in the GUI-only conversion.",
-      "source": [],
-      "checks": {},
-      "gap": "This interface is not part of the GUI-only distribution.",
+      "status": "partial",
+      "notes": "automation/LinSCP.Automation.psm1 implements the channel in PowerShell: read the endpoint file, present the token, send one base64 envelope, decode the reply payload (docs/automation-channel.md).",
+      "source": [
+        "crates/linscp-platform/src/lib.rs",
+        "crates/linscp-service/src/lib.rs",
+        "docs/automation-channel.md",
+        "automation/LinSCP.Automation.psm1",
+        "automation/LinscpAutomationClient.cs"
+      ],
+      "gap": "The module has not been executed: no pwsh in this workspace, and the suite this row used to cite (`automation/test_psmodule.py`) is not in this tree. The transport it speaks is covered by platform cases; the module itself is unverified.",
       "acceptance": [
-        "No restoration is planned for the GUI-only distribution."
+        "Run the module against a live instance on a host with pwsh, and cite the transcript or a case."
       ]
     },
     {
@@ -4496,10 +4517,10 @@
       "id": "desktop.launcher-prefix",
       "area": "Desktop integration",
       "status": "missing",
-      "notes": "The native GUI embeds its frontend and its engine in one executable, so there is no separate core to locate beside a running binary and no source tree to find from a build directory: the launcher lookup this row described has nothing to look up. What remains of the subject is owned elsewhere - a generated desktop entry naming the runtime prefix and its launch without a PATH lookup are platform.make-linux and platform.cmake-linux, and scheme-handler selection is desktop.scheme-handlers.",
+      "notes": "Not applicable to this distribution: the native GUI embeds its frontend and its engine in one executable, so there is no separate core to locate beside a running binary and no source tree to find from a build directory. The launcher lookup this row described has nothing to look up, and the CSV column that matched upstream's row is recorded as absent rather than empty. What remains of the subject is owned elsewhere: platform.make-linux and platform.cmake-linux cover the desktop entry naming the runtime prefix and a launch without a PATH lookup, and desktop.scheme-handlers covers handler selection.",
       "source": [],
       "checks": {},
-      "gap": "A separate-core launcher is not part of the GUI-only distribution. The old Python cases that drove it need the retired CLI, and the residue - menu discovery and scheme selection from a custom prefix - is tracked by the rows that own it.",
+      "gap": "A separate-core launcher is not a behaviour of this product, and no case of this row can ever run: the Python cases that drove it need the retired CLI. This is an exclusion, not debt; the prefix behaviour that does ship is cited by the installer rows.",
       "acceptance": [
         "No restoration is planned for the GUI-only distribution.",
         "Validate desktop menu discovery and scheme-handler selection from a custom-prefix install under platform.make-linux, platform.cmake-linux and desktop.scheme-handlers, which cite runnable cases."
@@ -4820,10 +4841,10 @@
       "id": "platform.prefix-lookup",
       "area": "Packaging/platforms",
       "status": "missing",
-      "notes": "The GUI embeds its engine and does not look up a separate PREFIX/bin/linscp core, so the lookup this row described is not a behaviour of this product. The installers' own prefix behaviour is real and is cited where it runs: Make and CMake honour PREFIX and DESTDIR, the generated desktop entry names the effective runtime prefix rather than the session PATH, and a GIO launch reaches it from a prefix with spaces and special characters that is absent from PATH - platform.make-linux and platform.cmake-linux.",
+      "notes": "Not applicable to this distribution: the GUI embeds its engine and never looks up PREFIX/bin/linscp. The prefix behaviour that does ship is real and cited where it runs: Make and CMake honour PREFIX and DESTDIR, the generated desktop entry names the effective runtime prefix rather than the session PATH, and a GIO launch reaches it from a prefix with spaces and special characters absent from PATH (platform.make-linux, platform.cmake-linux).",
       "source": [],
       "checks": {},
-      "gap": "A separate core to find under a prefix is not part of the GUI-only distribution. This row cited no runnable case at all: the Python cases it named need the retired CLI, and the prefix behaviour that does ship is tracked by the installer rows.",
+      "gap": "There is no separate core to find under a prefix, so this row has no behaviour to build and no case that could pass. This is an exclusion, not debt; the installer rows carry what ships.",
       "acceptance": [
         "No restoration is planned for the GUI-only distribution.",
         "Keep the shipped prefix behaviour cited by platform.make-linux and platform.cmake-linux, whose gui-distribution cases run in the Debian job."

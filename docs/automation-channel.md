@@ -1,0 +1,83 @@
+# Local automation channel
+
+LinSCP ships as one native application: there is no CLI, and `crates/linscp-cli`
+is not a workspace member — `tools/tests/test_gui_distribution.py` asserts that.
+Automation therefore attaches to the **running window**, not to a second
+executable.
+
+## What exists
+
+While the primary window holds the configuration lock, it publishes an
+authenticated loopback endpoint:
+
+- `<config dir>/.instance-ipc` holds `"<loopback addr> <64-hex token>"`,
+  written owner-only (`0600`) and removed when that window exits;
+- the listener is bound to `127.0.0.1`, serves one request per connection, and
+  compares the token in constant time;
+- reads are capped at the wire size of a 1 MiB envelope and time out after 5s;
+  writes time out after 30s.
+
+This is the same channel that already carried "a second launch activates the
+first". It gained one command; it did not gain a second transport.
+
+## Protocol
+
+```
+REQUEST <token> <base64(utf8 envelope)>\n
+```
+
+The envelope is exactly what the page sends to the service:
+
+```json
+{"method": "GET", "path": "/api/status", "body": null}
+```
+
+Replies:
+
+| Reply | Meaning |
+|---|---|
+| `OK <status> <base64(utf8 payload)>\n` | dispatched; `<status>` is the HTTP-shaped status the route returned |
+| `ERR bad-envelope\n` | the token was right and the envelope could not be decoded |
+| `ERR unsupported\n` | this build has no automation handler |
+| *(no reply, connection closed)* | the token was wrong — deliberately indistinguishable from an absent channel, so a process that cannot read the endpoint file learns nothing |
+
+The payload is the same `{status, payload}` object the page receives, so a
+client parses one shape for successes and refusals alike.
+
+## What it can and cannot reach
+
+`CommanderService::dispatch_automation` is the gate:
+
+- method must be `GET` or `POST`; the path must start with `/api/`;
+- an envelope over 1 MiB is refused by size, before it is parsed;
+- anything else is dispatched through the **same** `dispatch` the window calls.
+
+So the channel adds reach, not privilege. Every guard a route already carries —
+vault lock, scope binding, overwrite confirmation, granted-folder refusals —
+applies unchanged, and a route that withholds a stored secret from the page
+(`has_s3_session_token` instead of the token) withholds it here too. What it
+cannot do is reach a non-API path, run a shell, or act while the application is
+not running.
+
+## Threat model
+
+The token lives in a `0600` file in the user's configuration directory, so any
+process running as that user can read it. That is the same exposure the vault
+already has (see `docs/incomplete-feature-audit-9ad7bfc.md` §2.6): automation is
+a same-user facility, not a privilege boundary, and the channel is closed as soon
+as the window exits. A process that cannot read the file cannot use the channel
+and cannot tell whether it is there.
+
+## Using it
+
+- `automation/LinSCP.Automation.psm1` — `Invoke-LinScpRequest -ConfigDir … -Method GET -Path /api/status`
+- `automation/LinscpAutomationClient.cs` — `AutomationClient.Send(configDir, "GET", "/api/status")`
+
+Both are wrappers over the three steps above; neither needs a build of this
+repository. Both are **unexecuted**: this workspace has neither `pwsh` nor
+`dotnet`. The transport is covered by cases in `crates/linscp-platform`
+(`automation_requests_round_trip_and_refuse_a_wrong_token`,
+`a_server_without_a_handler_reports_unsupported_instead_of_dropping`,
+`an_unreadable_envelope_never_reaches_the_handler`) and the reachability rules by
+`automation_envelopes_reach_the_local_api_and_nothing_else` in
+`crates/linscp-service`.
