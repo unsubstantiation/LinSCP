@@ -134,6 +134,72 @@ def package_build_runs_workspace_tests(root=ROOT):
     return False
 
 
+SHELL_TAIL = re.compile(r';|&&|\|\||\|')
+TEST_FUNCTION = re.compile(r'\bfn\s+([A-Za-z_][A-Za-z0-9_]*)')
+FILTER_TOKEN = re.compile(r'^[A-Za-z_][A-Za-z0-9_:]*$')
+# Arguments that consume the next token, so that value is not read as a filter.
+FLAGS_WITH_A_VALUE = {'-p', '--package', '--test', '--lib', '--bin', '--features',
+                      '--test-threads', '--exclude', '--manifest-path', '--target'}
+
+
+def test_names(crate, root=ROOT):
+    """Every test function name in a crate's sources and integration targets."""
+    names = set()
+    directory = root / 'crates' / crate
+    if not directory.is_dir():
+        return names
+    for source in directory.rglob('*.rs'):
+        try:
+            names.update(TEST_FUNCTION.findall(source.read_text(encoding='utf-8')))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return names
+
+
+def focused_filters(root=ROOT):
+    """(workflow, crate, filter) for each `cargo test -p crate <filter>` step."""
+    found = []
+    for workflow in sorted((root / '.github' / 'workflows').glob('*.yml')):
+        text = YAML_COMMENT.sub('', workflow.read_text(encoding='utf-8'))
+        for match in CARGO_TEST.finditer(text):
+            # A step may continue after the command (`; then exit 0; fi`), and
+            # that tail is shell, not arguments.
+            arguments = SHELL_TAIL.split(match.group(1), maxsplit=1)[0].split()
+            crates = CRATE_SELECTION.findall(' '.join(arguments))
+            if len(crates) != 1:
+                continue
+            crate = crates[0]
+            skip_next = False
+            for token in arguments:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if token in FLAGS_WITH_A_VALUE:
+                    skip_next = True
+                    continue
+                if token.startswith('-') or not FILTER_TOKEN.match(token):
+                    continue
+                if token in {'cargo', 'test'}:
+                    continue
+                found.append((workflow.name, crate, token))
+    return found
+
+
+def missing_test_filters(root=ROOT):
+    """Filters that name no test in their crate.
+
+    Cargo treats a filter that matches nothing as success, so a renamed case
+    leaves a step that runs no tests and reports green. The step that follows
+    then fails for a reason that names nothing.
+    """
+    missing = []
+    for workflow, crate, filter_text in focused_filters(root):
+        names = test_names(crate, root)
+        if not any(filter_text in name for name in names):
+            missing.append((workflow, crate, filter_text))
+    return missing
+
+
 def collect(root=ROOT):
     """Every crate whose tests are compiled but never executed."""
     executed = executed_crates(root)
@@ -160,6 +226,14 @@ def main():
               f'failure in it would report no crate: add a step that runs '
               f'`cargo test -p {crate}`', file=sys.stderr)
     if missing:
+        return 1
+    stale = missing_test_filters()
+    for workflow, crate, filter_text in stale:
+        print(f'{workflow} runs `cargo test -p {crate}` filtered on "{filter_text}", '
+              f'which matches no test in that crate: Cargo reports zero tests and '
+              f'exits successfully, so name the test that exists or drop the filter',
+              file=sys.stderr)
+    if stale:
         return 1
     total = sum(crates_with_tests().values())
     print(f'All {len(crates_with_tests())} crates with tests have a Debian step of their own '

@@ -155,9 +155,9 @@ jobs:
           python3 -m venv /tmp/sshboss-xmlschema
           /tmp/sshboss-xmlschema/bin/pip install 'xmlschema>=3,<5'
           export SSHBOSS_XML_SCHEMA_TEST_OUTPUT="$RUNNER_TEMP/sshboss-schema-test.xml"
-          python3 tools/run_cargo_ci.py cargo test -p sshboss-engine --test script_engine_cases test_xml_log_matches_the_upstream_schema -- --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --test script_engine_cases test_xml_log_matches_the_session_schema -- --exact --nocapture
           export SSHBOSS_XML_SERVICE_OUTPUT="$RUNNER_TEMP/sshboss-gui-schema-test.xml"
-          python3 tools/run_cargo_ci.py cargo test -p sshboss-service queue_and_gui_xml_records_share_a_lock_and_preserve_existing_log -- --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-service --lib queue_and_gui_xml_records_share_a_lock_and_preserve_existing_log -- --exact --nocapture
           /tmp/sshboss-xmlschema/bin/python -m unittest discover -s tools/tests -p test_xml_schema.py
 
       - name: Exercise live protocol integration tests
