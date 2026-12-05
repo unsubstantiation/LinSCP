@@ -284,11 +284,11 @@ The optional GUI XML action log uses the upstream session namespace and operatio
 
 automation/LinscpAutomationClient.cs implements the same channel for .NET: `AutomationClient.Send(configDir, method, path, bodyJson)` (docs/automation-channel.md).
 
-**Next:** The client has not been compiled or executed: no dotnet in this workspace. Nothing in this tree builds or runs it - there is no harness and no suite key - so the only evidence for the channel is the platform cases that cover its transport.
+**Next:** Nothing has compiled the client yet: `tools/windows_automation_smoke.ps1` builds it as a `net8.0` console project with warnings as errors and runs it against a live window in the Windows workflow, and that workflow has not run since the harness was added. This workspace has no dotnet.
 
 **Acceptance criteria:**
 
-- [ ] Compile and run the client against a live instance on a host with dotnet, and cite the result.
+- [ ] Let the Windows workflow run the harness and cite that run; a passing step is the evidence.
 
 ## automation.powershell
 
@@ -296,11 +296,11 @@ automation/LinscpAutomationClient.cs implements the same channel for .NET: `Auto
 
 automation/LinSCP.Automation.psm1 implements the channel in PowerShell: read the endpoint file, present the token, send one base64 envelope, decode the reply payload (docs/automation-channel.md).
 
-**Next:** The module has not been executed: no pwsh in this workspace. Nothing in this tree runs it - there is no harness and no suite key - so the only evidence for the channel is the platform cases that cover the transport it speaks.
+**Next:** Nothing has executed the module yet: `tools/windows_automation_smoke.ps1` loads it in the Windows workflow and calls `/api/status` on a live window, and that workflow has not run since the harness was added. This workspace has no pwsh, so the harness itself is unexecuted here.
 
 **Acceptance criteria:**
 
-- [ ] Run the module against a live instance on a host with pwsh, and cite the transcript or a case.
+- [ ] Let the Windows workflow run the harness and cite that run; a passing step is the evidence.
 
 ## desktop.scheme-handlers
 

@@ -12,9 +12,10 @@
 // The channel carries the envelopes the window sends, so it reaches what the
 // page reaches and no more.
 //
-// This file has not been compiled or executed: the workspace that wrote it has
-// no dotnet. The transport is covered by Rust cases in crates/linscp-platform
-// and the envelope rules by a case in crates/linscp-service.
+// `tools/windows_automation_smoke.ps1` compiles this file in a throwaway
+// console project and calls it against a live window in the Windows workflow;
+// the transport is covered by Rust cases in crates/linscp-platform and the
+// envelope rules by a case in crates/linscp-service.
 
 using System;
 using System.Buffers.Text;
