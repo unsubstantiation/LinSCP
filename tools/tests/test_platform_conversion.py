@@ -63,6 +63,19 @@ class ConversionCheckTests(unittest.TestCase):
         source = pathlib.Path(check.__file__).read_text(encoding='utf-8')
         self.assertNotIn('lin' + 'scp', source.lower())
 
+    def test_the_retired_short_form_is_found_but_lscpu_is_not(self):
+        self.write('docs/short.md', 'the ' + 'ls' + 'cp' + '1$ token\n')
+        self.write('docs/probe.md', 'run lscpu and read the topology\n')
+        findings = check.check_former_name_absent(self.root)
+        self.assertEqual([f[0].name for f in findings], ['short.md'])
+
+    def test_a_base64_header_of_the_retired_name_is_found(self):
+        import base64
+        encoded = base64.b64encode(('LS' + 'CP' + 'BAK1\x01').encode()).decode()
+        self.write('docs/stub.md', "'data_base64': '" + encoded + "'\n")
+        findings = check.check_former_name_absent(self.root)
+        self.assertIn('former-name', self.names(findings))
+
     def test_the_real_tree_has_no_retired_product_name(self):
         self.assertEqual(check.check_former_name_absent(), [])
 

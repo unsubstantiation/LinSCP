@@ -241,7 +241,7 @@ function vaultBackupBody(path, options) {
   let request = {};
   try { request = JSON.parse((options && options.body) || '{}'); } catch (error) {}
   if (path === '/api/backup/export') {
-    const out = { success: true, filename: 'backup.sshbossbak', data_base64: 'TFNDUEJBSzE=' };
+    const out = { success: true, filename: 'backup.sshbossbak', data_base64: 'U1NIQkJBSzE=' };
     if (request.save_dir) out.saved_path = request.save_dir.replace(/\/+$/, '') + '/backup.sshbossbak';
     return out;
   }
@@ -2631,7 +2631,7 @@ function options(id) {
   check('full backup restore posts base64 backup with confirmation and clears secrets',
     fullImportBody.password === 'long-backup-password' &&
       fullImportBody.confirm_replace === true &&
-      fullImportBody.data_base64 === 'TFNDUEJBSzEB' &&
+      fullImportBody.data_base64 === 'U1NIQkJBSzEB' &&
       value('fullBackupPassword') === '' &&
       !doc.getElementById('fullBackupConfirmReplace').checked &&
       text('fullBackupStatus').includes('Full backup restored.'));
@@ -5280,7 +5280,7 @@ function options(id) {
       success: true,
       filename: 'sshboss-full-backup-direct.sshbossbak',
       saved_path: '/tmp/slowlocal/sshboss-full-backup-direct.sshbossbak',
-      data_base64: 'TFNDUEJBSzE='
+      data_base64: 'U1NIQkJBSzE='
     };
     const listsBeforeExport = calls.filter(c => c.path && c.path.startsWith('/api/local/list')).length;
     window.openFullBackup();
