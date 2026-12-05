@@ -60,7 +60,21 @@ BRAND_REFERENCE = re.compile(UPSTREAM_PRODUCT, re.I)
 # parts on purpose: this file is scanned by its own check, and a literal copy
 # here would be the one occurrence the check could never report.
 FORMER_PRODUCT = 'lin' + 'scp'
-FORMER_REFERENCE = re.compile(FORMER_PRODUCT, re.I)
+# The name also had a four-letter short form, carried by environment variables,
+# header magics and result markers. A Linux command the monitor probe runs begins
+# with those four letters, so the short form only counts when it is a different
+# word. Both parts are assembled here, like the long name above, because this
+# file is scanned by its own check.
+FORMER_SHORT = 'ls' + 'cp'
+FORMER_SHORT_FRAGMENT = 'TF' + 'ND'
+FORMER_REFERENCES = (
+    (re.compile(FORMER_PRODUCT, re.I), 'the retired program name'),
+    (re.compile(FORMER_SHORT + r'(?!u)', re.I), 'the retired short form'),
+    # A header beginning with the short form, base64-encoded, starts with the
+    # fragment below. One such stub outlived the rename, where no text search
+    # for the name could see it.
+    (re.compile(FORMER_SHORT_FRAGMENT), 'base64 of the retired header'),
+)
 ALLOWED_BRAND_SPANS = tuple(re.compile(pattern, re.I) for pattern in (
     # The acknowledgement sentence...
     re.escape('SSHBoss began as a fork of ' + UPSTREAM_PRODUCT + '.'),
@@ -435,11 +449,11 @@ def check_former_name_absent(root=ROOT):
             text = path.read_text(encoding='utf-8')
         except (OSError, UnicodeDecodeError):
             continue
-        for match in FORMER_REFERENCE.finditer(text):
-            line = text.count('\n', 0, match.start()) + 1
-            findings.append((path, line, 'former-name',
-                             'the program name this repository retired',
-                             match.group(0)))
+        for pattern, description in FORMER_REFERENCES:
+            for match in pattern.finditer(text):
+                line = text.count('\n', 0, match.start()) + 1
+                findings.append((path, line, 'former-name', description,
+                                 match.group(0)))
     return findings
 
 
