@@ -50,7 +50,19 @@ client parses one shape for successes and refusals alike.
 
 - method must be `GET` or `POST`; the path must start with `/api/`;
 - an envelope over 1 MiB is refused by size, before it is parsed;
-- anything else is dispatched through the **same** `dispatch` the window calls.
+- anything else is dispatched through the **same** dispatcher the window calls.
+
+There are two dispatchers, and which one a host uses decides what the channel can
+carry. `CommanderService::dispatch` answers the local and file-backed routes;
+`dispatch_async` answers those and the ones that need a live session - opening a
+tab, listing a remote directory, reading and saving a remote file, queueing a
+transfer, the monitor sample. A host wired only to the synchronous half therefore
+reaches configuration and refuses a session route with the route's own answer
+("Remote listing requires connected session") even when a session is connected.
+`dispatch_automation_async` is the other half: the same envelope, the same
+guards, dispatched where the page's own requests go. The desktop host waits on it
+from the channel's thread, so the packaged window's channel carries a session;
+run 47524417743 was still on the synchronous half.
 
 So the channel adds reach, not privilege. Every guard a route already carries —
 vault lock, scope binding, overwrite confirmation, granted-folder refusals —
@@ -106,18 +118,24 @@ the vault up through the module with a `POST` (`/api/vault/unlock`, which is why
 the window is started with an empty configuration directory) and the .NET client
 reads `/api/vault/status` and has to see `unlocked`.
 
-That revision ran once and failed. Windows run `47480044437` at `add6ce9` got as
-far as the module's `/api/status` read - the step's only notice - and then exited
-1; the annotation says nothing more, because the step log that would name the
-failing assertion is on a blob host a reader of the annotations cannot open. The
-two candidate causes are the ones the harness can distinguish only by reporting
-better: the vault POST was answered with an error (a fresh directory refusing
-setup), or it was answered `503 Configuration is busy; try again.` while the
-window was still loading its configuration - the service's answer to a caller
-that came early, not a verdict. The harness now formats every refusal as the
-service's own status and payload, retries only a `busy`/`try again` answer against
-a deadline, and says which line of the .NET program to read when it exits
-non-zero, so the next red run names its cause.
+That revision failed twice, and the second failure named its cause. Windows run
+`47480044437` at `add6ce9` got as far as the module's `/api/status` read and then
+exited 1 with nothing more in the annotation; the harness was taught to format
+every refusal as the service's own status and payload, to retry only a
+`busy`/`try again` answer against a deadline, and to say which line of the .NET
+program to read when it exits non-zero.
+
+Run `47524417743` at `233d77d` then failed one step later, after the `/api/status`
+notice, and the answer was in the harness rather than in the service: the write
+asserted `$setup.Payload.success`. The channel's payload is the `{status,
+payload}` object the page receives - the shape this document describes two
+sections above - so `success` is one level down, and the assertion read a `$null`
+that it reported as a refusal of a `200`. `Get-ServicePayload` now unwraps the
+envelope in one named place, refuses a reply that has no payload member, and the
+`POST` and the status read go through it. The .NET half had been tolerant of either
+shape, which is why only one of the two clients failed; it now requires the
+documented member and prints the envelope verbatim when it is absent, so a
+protocol change is reported as one instead of as a vault in an unexpected state.
 
 Either way it is one platform and no session, so the ledger rows stay partial
 until a session-backed route has gone through both clients.
@@ -138,14 +156,31 @@ client, or if the clients lose the guards (API-only paths, GET/POST, loopback,
 
 ## Named actions
 
-The channel carries routes, not names: `dispatch_automation` parses an envelope
-and dispatches it through the same `dispatch` the window uses, so there is no
-vocabulary above `/api/...` and a script has to know the path it wants. What
-follows is the mapping a script can be written against - the page's own name for
-an action, the method and route that perform it - and
-`tools/tests/test_automation_actions.py` fails if any row stops matching a route
-the service still serves. It is a table, not a resolver: nothing in the runtime
-turns `open-tab` into a request for you.
+A script writes names, not routes. `crates/sshboss-service/src/automation_script.rs`
+holds the vocabulary - one action per line, then `key=value` arguments - and
+`POST /api/automation/run` takes `{"script": "..."}` or `{"lines": [...]}`,
+parses the whole script, and dispatches each line through the same `dispatch_async`
+the page's own requests go through:
+
+```json
+{"lines": [
+  "open-tab session='{\"protocol\":\"dav\",\"host\":\"127.0.0.1\",\"port\":8080}'",
+  "list-remote tab=7 path=/photos",
+  "transfers"
+]}
+```
+
+A `GET` action turns its arguments into the query string, so `path='/a b'` arrives
+as `path=%2Fa%20b` (quote a value with spaces in it - unquoted, the tokenizer
+splits it and the second half is refused as not being `key=value`); a `POST` action turns them into the JSON body. `true`,
+`false` and `null` are those values, an integer is a number, a value that starts
+with `{` or `[` is passed through as JSON (single-quote it so its own quotes
+survive), and anything else is a string - so `path=007` is a path, not a number.
+A line whose action is unknown, whose token is not `key=value`, whose argument is
+repeated, or which sends an object to a `GET`, is refused with the line number
+before anything runs; a line whose route refuses stops the script, and the answer
+names the line that refused in `stopped_at`. Comments (`#`) and blank lines are
+skipped, and a script is capped at 64 lines.
 
 | Action | Method | Route | What the window calls it |
 | --- | --- | --- | --- |
@@ -166,7 +201,19 @@ turns `open-tab` into a request for you.
 | `vault-lock` | `POST` | `/api/vault/lock` | Lock now |
 | `pending-shares` | `GET` | `/api/shell/pending` | the hand-off a file manager or an Android share staged |
 
-A name is a convenience for a reader; the channel's guarantees are the route's.
-Every guard the page meets applies unchanged, because it is the same dispatch -
-a route that withholds something from the page withholds it here too, and the
-`1 MiB` envelope cap and the API-only path rule are the channel's own additions.
+`tools/tests/test_automation_actions.py` keeps the table and the resolver the
+same list in both directions: a name documented but not resolvable, a name
+resolvable but undocumented, or a route the service has stopped dispatching fails
+the check. What the vocabulary deliberately does not have is variables,
+conditionals, loops, includes or piping - a script is a sequence of requests, and
+a name that is not on this list cannot be invented into one. There is no
+standalone interpreter binary either: a script runs through the API of the
+instance it is talking to.
+
+A name is a convenience for a script author; the channel's guarantees are the
+route's. Every guard the page meets applies unchanged, because it is the same
+dispatcher - a route that withholds something from the page withholds it here
+too - and the `1 MiB` envelope cap, the API-only path rule and the 64-line cap
+are the channel's own additions. Naming an action adds reach, not privilege: the
+runner parses a line into an ordinary request and hands it to `dispatch_async`,
+so it cannot express anything a page could not.

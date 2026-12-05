@@ -4368,25 +4368,29 @@
       "id": "automation.command-interpreter",
       "area": "Automation",
       "status": "partial",
-      "notes": "A running instance publishes an authenticated loopback channel (`<config dir>/.instance-ipc`, a 0600 record of address and 64-hex token) that accepts `REQUEST <token> <base64 envelope>` and answers `OK <status> <base64 payload>`. The envelope is the one the page sends, so a script reaches the same routes the window reaches, through the same guards. Protocol and threat model: docs/automation-channel.md.",
+      "notes": "A running instance publishes an authenticated loopback channel (`<config dir>/.instance-ipc`, a 0600 record of address and 64-hex token) that accepts `REQUEST <token> <base64 envelope>` and answers `OK <status> <base64 payload>`. The envelope is the one the page sends, so a script reaches the same routes the window reaches, through the same guards. Above the envelopes there is now a vocabulary: `crates/sshboss-service/src/automation_script.rs` resolves a line such as `list-remote tab=7 path=/photos` to the request it names, `POST /api/automation/run` parses a whole script before running any of it and dispatches each line where the page's own request goes, and the desktop host waits on the asynchronous dispatcher, so the channel carries session routes rather than only the local ones. Protocol and threat model: docs/automation-channel.md.",
       "source": [
         "crates/sshboss-platform/src/lib.rs",
         "crates/sshboss-service/src/lib.rs",
+        "crates/sshboss-service/src/automation_script.rs",
         "docs/automation-channel.md",
         "automation/SSHBoss.Automation.psm1",
         "automation/SshbossAutomationClient.cs"
       ],
-      "gap": "The channel carries the envelopes the window sends and nothing above them: no interpreter, no discovery beyond the endpoint file, and no vocabulary a script can be written in. The sixteen named actions in `docs/automation-channel.md` are a documented mapping, pinned by `tools/tests/test_automation_actions.py`, and not an interpreter - nothing parses a name, expands an argument or runs a sequence. One wrapper execution on a host with its runtime is still missing; the harness that reached `/api/status` and set the vault up ran on Windows (run 47466723414), which is not this row's acceptance. The wiring that is meant to produce that execution is pinned instead: five cases hold the Windows step, both clients' guards and the harness's reporting in place. Its first run on master (47466723414, `5aadf51`) reached `/api/status` through the module; its second (47480044437, `add6ce9`) failed at the vault-setup POST and the annotation carried only the exit code, because the step's log is on a blob host. The harness now reports the service's own answer and retries the one answer that means 'not yet' - configuration busy - against a deadline, so the next red run says what happened.",
+      "gap": "The vocabulary is a fixed list of sixteen actions and a flat `key=value` argument list: there are no variables, conditionals, loops, includes or output piping, and no way for a script to name an action the service has not listed - which is the point of it, but it also means a new route is scriptable only by editing this program. There is no standalone interpreter binary, so a script runs inside the application it talks to and not from a shell. The Windows harness still does not run a session-backed route: it proves the envelope and the vault write, and the session half is proven by the service's own cases (`the_channel_carries_a_session_round_trip`, `an_automation_envelope_reaches_a_route_that_needs_a_session`) rather than by a packaged window dialling a server. One wrapper execution on a host with its runtime remains the row's other acceptance, and no run of the current workflow has recorded it.",
       "acceptance": [
-        "Decide whether a named command vocabulary is wanted at all; the table covers the reading, not the running.",
-        "One wrapper execution on a host that has its runtime, recorded against a run."
+        "Run one of these actions through a shipped wrapper against a packaged instance, recorded against a run.",
+        "Add a variable or an include only with a case that shows what a script does when it is wrong, since the vocabulary is closed on purpose."
       ],
       "checks": {
         "automation-actions": [
-          "test_every_named_action_is_a_route_the_service_serves",
+          "test_a_duplicate_or_descriptionless_row_is_refused",
           "test_a_route_that_was_withdrawn_fails_the_check",
           "test_a_table_that_stopped_parsing_is_a_failure_not_an_empty_pass",
-          "test_a_duplicate_or_descriptionless_row_is_refused"
+          "test_every_named_action_is_a_route_the_service_serves",
+          "test_every_resolved_action_is_a_route_the_service_dispatches",
+          "test_the_document_and_the_resolver_name_the_same_actions",
+          "test_the_runner_route_exists_and_runs_the_vocabulary"
         ],
         "automation-wrappers": [
           "test_the_windows_workflow_launches_the_window_and_both_clients",
@@ -4394,15 +4398,23 @@
           "test_the_clients_keep_the_guards_the_ledger_claims",
           "test_the_harness_says_why_it_failed_and_retries_only_the_service_invitation",
           "test_the_harness_is_not_hidden_behind_a_pull_request"
+        ],
+        "service": [
+          "the_channel_carries_a_session_round_trip",
+          "an_automation_envelope_reaches_a_route_that_needs_a_session",
+          "a_script_runs_through_the_same_dispatch_as_the_page",
+          "a_script_line_becomes_the_request_it_names"
         ]
       },
       "verified_on": {
         "linux": [
           "automation-actions",
-          "automation-wrappers"
+          "automation-wrappers",
+          "service"
         ],
         "windows": [
-          "automation-actions"
+          "automation-actions",
+          "service"
         ]
       }
     },
@@ -4437,18 +4449,19 @@
       "id": "automation.literal-gui-command",
       "area": "Automation",
       "status": "partial",
-      "notes": "Every action the page can take is an API envelope, and the automation channel dispatches that envelope unchanged (docs/automation-channel.md). What the upstream row named was invoking a GUI command literally; here the literal name is the route, not a command string.",
+      "notes": "Every action the page can take is an API envelope, and the automation channel dispatches that envelope unchanged (docs/automation-channel.md). A literal name now resolves at run time: `automation_script::ACTIONS` maps sixteen action names to the method and route that perform each, `parse_line` turns `open-tab session='{...}'` into the request, and `POST /api/automation/run` runs the result through the same dispatcher the page uses, so a name is a demand on the API and not a second, privileged path.",
       "source": [
         "crates/sshboss-platform/src/lib.rs",
         "crates/sshboss-service/src/lib.rs",
+        "crates/sshboss-service/src/automation_script.rs",
         "docs/automation-channel.md",
         "automation/SSHBoss.Automation.psm1",
         "automation/SshbossAutomationClient.cs"
       ],
-      "gap": "No command-name layer exists above the routes, so a script must still know the route it wants and nothing resolves a name at runtime. What does exist now is the table the row's acceptance asked for: `docs/automation-channel.md` names sixteen actions - status, sessions, hostkeys, both listings, open and close, the queue's pause/resume/clear, the log, the three vault actions and the shell hand-off - against the method and route that perform each, and `tools/tests/test_automation_actions.py` fails if a row stops matching an arm the service dispatches. A wrapper executed a route on Windows at `5aadf51` (run 47466723414), but that was `/api/status` and a vault write, not one of these names.",
+      "gap": "What a name means is still a route, not a GUI gesture: there is no way to express \"press this button\" beyond the route the button posts, and no case per action against a session-backed route on a packaged instance - the vocabulary's own cases prove that a line becomes the request the service dispatches, and the service's cases prove the routes answer. The name list is exercised as a whole (every entry must be a route the service dispatches, and the document and the resolver must be the same list) rather than one case per name, and aliases, abbreviations and argument completion are not implemented. The prior acceptance asked for a name to be resolved only when a script is shown to need it; that was decided in favour of resolving names, and what is left is the per-command evidence.",
       "acceptance": [
-        "Keep the table honest as routes change; it is a document, not a resolver.",
-        "Resolve a name at runtime only if a script is shown to need it, with a case per command."
+        "One case per action that dispatches it against a fixture and asserts the route's own answer, not only that the name resolves.",
+        "Aliases, abbreviations and completion are not planned; a caller that needs them can resolve the name itself from the documented list."
       ],
       "checks": {
         "automation-actions": [
@@ -4456,14 +4469,20 @@
           "test_a_route_that_was_withdrawn_fails_the_check",
           "test_a_table_that_stopped_parsing_is_a_failure_not_an_empty_pass",
           "test_a_duplicate_or_descriptionless_row_is_refused"
+        ],
+        "service": [
+          "a_script_line_becomes_the_request_it_names",
+          "a_script_runs_through_the_same_dispatch_as_the_page"
         ]
       },
       "verified_on": {
         "linux": [
-          "automation-actions"
+          "automation-actions",
+          "service"
         ],
         "windows": [
-          "automation-actions"
+          "automation-actions",
+          "service"
         ]
       }
     },
@@ -5364,7 +5383,7 @@
       "id": "platform.android-saf-session-transfers",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Copies stage or stream through LocalFs with existing conflict policies and explicit granted-destination publication-risk consent; provider publication is not atomic and can overwrite concurrent changes or leave partial documents. All transfer moves involving a granted source or destination now refuse at API and worker boundaries, regardless of consent. No provider implements atomic immutable-version conditional deletion. Explicit manual delete and same-pane rename are unchanged. Historical emulator move successes used copy-then-delete and do not validate the restricted routes.",
+      "notes": "Copies stage or stream through LocalFs with existing conflict policies and explicit granted-destination publication-risk consent; an existing destination document is retained as one pending conflict operation that publishes nothing until it is answered, and the emulator smoke cancels it and re-reads the provider document to prove it survived (run 47524417661 failed that case while it still expected a 409); provider publication is not atomic and can overwrite concurrent changes or leave partial documents. All transfer moves involving a granted source or destination now refuse at API and worker boundaries, regardless of consent. No provider implements atomic immutable-version conditional deletion. Explicit manual delete and same-pane rename are unchanged. Historical emulator move successes used copy-then-delete and do not validate the restricted routes.",
       "source": [
         "crates/sshboss-engine/src/transfer.rs",
         "crates/sshboss-service/src/lib.rs",

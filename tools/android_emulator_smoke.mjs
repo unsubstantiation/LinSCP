@@ -456,10 +456,18 @@ const expression = `
     await runTask('/api/transfer/download', {tab, local_dir: tree, remote_dir: '/', names: ['saf-down.txt'], accept_saf_publication_risk: true});
     const downloaded = await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-down.txt');
     if (downloaded.content !== 'download into SAF') throw new Error('SAF download bytes differ');
-    let conflict = false;
-    try { await invoke('POST', '/api/transfer/download', {tab, local_dir: tree, remote_dir: '/', names: ['saf-down.txt'], accept_saf_publication_risk: true}); }
-    catch (error) { conflict = error.status === 409; }
-    if (!conflict || (await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-down.txt')).content !== 'download into SAF') throw new Error('Existing SAF destination was not protected');
+    // An existing provider document is not refused with 409 any more: the
+    // service retains the prepared download as one pending conflict operation
+    // and publishes nothing until the decision arrives
+    // (docs/transfer-safety.md). What the harness has to prove is unchanged -
+    // the existing document survives and no bytes reach the provider - so it
+    // asserts the pending decision instead of a refusal, then cancels it.
+    const pending = await invoke('POST', '/api/transfer/download', {tab, local_dir: tree, remote_dir: '/', names: ['saf-down.txt'], accept_saf_publication_risk: true});
+    if (!pending.pending_conflict_operation) throw new Error('Existing SAF destination was not retained as a pending conflict');
+    if (!(pending.conflicts || []).includes('saf-down.txt')) throw new Error('Existing SAF destination was not named among the conflicts');
+    if ((await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-down.txt')).content !== 'download into SAF') throw new Error('Pending SAF conflict published provider bytes');
+    await invoke('POST', '/api/transfer/conflict-decision', {operation_id: pending.pending_conflict_operation, decision: 'cancel'});
+    if ((await invoke('GET', '/api/local/edit?tab=' + localTab + '&path=saf-down.txt')).content !== 'download into SAF') throw new Error('Existing SAF destination was not protected');
     await invoke('POST', '/api/remote/save', {tab, create_only: true, path: '/saf-move.txt', content: 'move into SAF'});
     let moveRefused = false;
     try { await invoke('POST', '/api/transfer/move', {tab, direction: 'download', local_dir: tree, remote_dir: '/', names: ['saf-move.txt'], accept_saf_publication_risk: true}); }

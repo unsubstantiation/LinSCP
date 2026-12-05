@@ -55,6 +55,12 @@ adb reverse "tcp:$SSHBOSS_ANDROID_SSH_PORT" "tcp:$SSHBOSS_ANDROID_SSH_PORT"
 # driving an app that is not installed.
 application=$(python3 tools/android_application_id.py)
 adb reverse "tcp:$port" "tcp:$port"
+# Each attempt starts without the previous one's state. `adb install -r` keeps
+# app data, and with it the persisted SAF grants this suite makes later - so a
+# retry would begin with a folder granted and the first phase's "nothing is
+# granted yet" precondition would be false for a reason that has nothing to do
+# with the build. Run 47524417661 failed its retry exactly that way.
+adb uninstall "$application" >/dev/null 2>&1 || true
 adb install -r android-artifacts/sshboss-android-debug.apk
 # The shared folder exists outside the app sandbox, but the app has not been
 # granted its tree URI. Never depend on this fixture on a physical device.

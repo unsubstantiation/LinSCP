@@ -125,6 +125,16 @@ expire after 15 minutes, are dropped with their tab, and release staged drop
 copies then. Directory conflicts, merge approvals, granted-folder publication
 risk and FTP rename risk keep their separate confirmations.
 
+A granted Android folder is subject to the same rule. A download whose
+destination document already exists is answered with the operation identifier
+and publishes nothing; the provider document is unchanged until the decision
+arrives, and cancelling the operation leaves it as it was. The packaged emulator
+smoke asserts exactly that - the pending identifier, the conflicted name, the
+document's original bytes before and after a cancel - rather than the `409` a
+refusal used to raise, which is why that case failed on run
+[47524417661](https://github.com/unsubstantiation/SSHBoss/actions/runs/47524417661)
+until it was moved onto the retained-decision contract.
+
 - No-overwrite SFTP, WebDAV and S3 uploads use exclusive creation. An S3
   conditional upload is one buffered PUT up to 16 MiB and a multipart upload above
   that; it is refused above the 5 TiB S3 object maximum, and with resume or append

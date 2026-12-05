@@ -45,6 +45,22 @@ function Format-Reply {
     return "status $($Reply.Status): $text"
 }
 
+function Get-ServicePayload {
+    # The channel answers the `{status, payload}` object the page receives, not
+    # the route's own payload (docs/automation-channel.md). Reading a field
+    # straight off the envelope is how run 47524417743 failed: `/api/vault/unlock`
+    # answered 200 and the harness still reported a refusal, because `success`
+    # is one level below the field it looked at.
+    param($Reply)
+    if ($null -eq $Reply.Payload) {
+        throw "The client received an empty payload: $(Format-Reply $Reply)"
+    }
+    if ($null -eq $Reply.Payload.PSObject.Properties['payload']) {
+        throw "The reply carried no payload member: $(Format-Reply $Reply)"
+    }
+    return $Reply.Payload.payload
+}
+
 function Invoke-WhenReady {
     # "Configuration is busy; try again." is the service's answer while it is
     # loading or migrating its own configuration, which outlasts the endpoint
@@ -89,7 +105,8 @@ try {
     if ($reply.Status -ne 200) {
         throw "The PowerShell module reached /api/status and it answered $(Format-Reply $reply)."
     }
-    if ($null -eq $reply.Payload) {
+    $statusPayload = Get-ServicePayload $reply
+    if ($null -eq $statusPayload) {
         throw 'The PowerShell module received an empty payload.'
     }
     Write-Output "::notice::the PowerShell module reached /api/status and read a payload"
@@ -101,7 +118,7 @@ try {
         Invoke-SshBossRequest -ConfigDir $configDir -Method 'POST' -Path '/api/vault/unlock' `
             -Body @{ password = 'automation smoke vault password' }
     }
-    if ($setup.Status -ne 200 -or -not $setup.Payload.success) {
+    if ($setup.Status -ne 200 -or -not (Get-ServicePayload $setup).success) {
         throw "The PowerShell module could not set up the vault: $(Format-Reply $setup)."
     }
     Write-Output '::notice::the PowerShell module carried a state-changing POST and the vault was set up'
@@ -151,12 +168,18 @@ public static class Program
         // second copy of the same call.
         var vault = AutomationClient.Send(args[0], "GET", "/api/vault/status");
         using var document = JsonDocument.Parse(vault.PayloadJson);
-        var payload = document.RootElement.TryGetProperty("payload", out var inner)
-            ? inner
-            : document.RootElement;
+        // The envelope is the `{status, payload}` object the page receives
+        // (docs/automation-channel.md). A reply without that member is a
+        // protocol change, not a vault in an unexpected state, so say which.
+        if (!document.RootElement.TryGetProperty("payload", out var payload)) {
+            Console.WriteLine("envelope=" + vault.PayloadJson);
+            return 1;
+        }
         var state = payload.TryGetProperty("vault", out var value) ? value.GetString() : null;
         Console.WriteLine("vault=" + state);
-        return state == "unlocked" ? 0 : 1;
+        if (state != "unlocked") { Console.WriteLine("payload=" + payload.GetRawText()); return 1; }
+        return 0;
+
     }
 }
 '@ | Set-Content -LiteralPath (Join-Path $project 'Program.cs') -Encoding utf8

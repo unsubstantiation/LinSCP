@@ -30,6 +30,7 @@ use sshboss_types::{
 use serde_json::{json, Value};
 
 pub mod auto_reconnect;
+pub mod automation_script;
 pub mod cli_actions;
 pub mod monitor;
 pub mod ops;
@@ -879,25 +880,130 @@ impl CommanderService {
     /// envelope the page sends, from a script that holds this instance's token.
     ///
     /// The channel adds reach, not privilege. It dispatches through the same
-    /// `dispatch` the window uses, so a route that withholds something from the
+    /// dispatcher the window uses, so a route that withholds something from the
     /// page withholds it here too, and every guard the route carries applies
     /// unchanged. What it cannot reach is a non-API path, or a method the local
     /// API does not serve.
+    ///
+    /// This is the asynchronous half, for hosts whose channel thread can wait on
+    /// the runtime. It is the half that reaches a session: opening a tab, listing
+    /// a remote directory and queueing a transfer live in the async table, and the
+    /// synchronous dispatcher answers every one of them with the not-found shape.
+    /// A channel wired only to `dispatch_automation` therefore cannot carry a
+    /// session at all, which is what the desktop host did until this existed.
+    pub async fn dispatch_automation_async(&self, envelope: &str) -> (u16, String) {
+        match Self::automation_envelope(envelope) {
+            Ok(req) => {
+                let reply = self.dispatch_async(req).await;
+                (reply.status, serde_json::json!({"status": reply.status, "payload": reply.payload}).to_string())
+            }
+            Err(reply) => reply,
+        }
+    }
+
+    /// The synchronous half, kept for a host whose channel thread cannot wait on
+    /// the runtime. It reaches the local and file-backed routes only.
     pub fn dispatch_automation(&self, envelope: &str) -> (u16, String) {
+        match Self::automation_envelope(envelope) {
+            Ok(req) => {
+                let reply = self.dispatch(req);
+                (reply.status, serde_json::json!({"status": reply.status, "payload": reply.payload}).to_string())
+            }
+            Err(reply) => reply,
+        }
+    }
+
+    /// The channel's own guards, shared by both halves so they cannot drift: a
+    /// size cap checked before anything parses, a JSON object envelope, GET or
+    /// POST, and an `/api/` path.
+    fn automation_envelope(envelope: &str) -> Result<ApiEnvelope, (u16, String)> {
         if envelope.len() > Self::AUTOMATION_MAX_ENVELOPE {
-            return automation_error(413, "An automation request must be 1 MiB or smaller.");
+            return Err(automation_error(413, "An automation request must be 1 MiB or smaller."));
         }
         let Ok(req) = serde_json::from_str::<ApiEnvelope>(envelope) else {
-            return automation_error(400, "An automation request must be a JSON object with a method and a path.");
+            return Err(automation_error(400, "An automation request must be a JSON object with a method and a path."));
         };
         if !matches!(req.method.to_ascii_uppercase().as_str(), "GET" | "POST") {
-            return automation_error(400, "An automation request must use GET or POST.");
+            return Err(automation_error(400, "An automation request must use GET or POST."));
         }
         if !req.path.starts_with("/api/") {
-            return automation_error(400, "Automation requests address the local API only (/api/...).");
+            return Err(automation_error(400, "Automation requests address the local API only (/api/...)."));
         }
-        let reply = self.dispatch(req);
-        (reply.status, serde_json::json!({"status": reply.status, "payload": reply.payload}).to_string())
+        Ok(req)
+    }
+
+    /// Run a script: one action per line, each dispatched where the page's own
+    /// request goes (`crates/sshboss-service/src/automation_script.rs` holds the
+    /// vocabulary).
+    ///
+    /// Every line is parsed before any of them runs, so a typo in the last line
+    /// cannot leave the first two done and the rest unread. The lines then run in
+    /// order and the script stops at the first route that refuses: a later line
+    /// usually depends on an earlier one - `open-tab` before `list-remote`, a
+    /// transfer before the `transfers` that waits for it - and continuing past a
+    /// refusal turns one failure into a page of unrelated ones.
+    ///
+    /// The answer is `200` with a `success` of its own, because the script ran:
+    /// whether the work it asked for succeeded is in each result's status and in
+    /// `stopped_at`, which names the line that refused.
+    pub(crate) async fn handle_automation_run(&self, body: Value) -> ApiReply {
+        let lines: Vec<String> = match (body.get("script").and_then(Value::as_str), body.get("lines")) {
+            (Some(script), _) => script.lines().map(str::to_string).collect(),
+            (None, Some(Value::Array(items))) => {
+                let mut lines = Vec::with_capacity(items.len());
+                for item in items {
+                    let Some(line) = item.as_str() else {
+                        return api_error(400, "Every entry in `lines` must be a string.");
+                    };
+                    lines.push(line.to_string());
+                }
+                lines
+            }
+            (None, Some(_)) => return api_error(400, "`lines` must be an array of strings."),
+            (None, None) => return api_error(400, "A script needs `script` text or a `lines` array."),
+        };
+        // Comments and blank lines are what make a script readable; they are not
+        // lines the vocabulary has to know about.
+        let lines: Vec<String> = lines
+            .into_iter()
+            .filter(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with('#')
+            })
+            .collect();
+        if lines.is_empty() {
+            return api_error(400, "The script has no lines to run.");
+        }
+        if lines.len() > automation_script::MAX_SCRIPT_LINES {
+            return api_error(400, format!("A script may run at most {} lines.", automation_script::MAX_SCRIPT_LINES));
+        }
+        let mut invocations = Vec::with_capacity(lines.len());
+        for (index, line) in lines.iter().enumerate() {
+            match automation_script::parse_line(line) {
+                Ok(invocation) => invocations.push(invocation),
+                Err(error) => return api_error(400, format!("Line {}: {error}", index + 1)),
+            }
+        }
+        let mut results = Vec::with_capacity(invocations.len());
+        let mut stopped_at = None;
+        for (index, invocation) in invocations.into_iter().enumerate() {
+            let reply = self.dispatch_async(invocation.envelope).await;
+            let failed = reply.status >= 400;
+            results.push(json!({
+                "line": index + 1,
+                "action": invocation.action,
+                "status": reply.status,
+                "payload": reply.payload,
+            }));
+            if failed {
+                stopped_at = Some(index + 1);
+                break;
+            }
+        }
+        ApiReply {
+            status: 200,
+            payload: json!({ "success": stopped_at.is_none(), "results": results, "stopped_at": stopped_at }),
+        }
     }
 
     fn dispatch_inner(&self, req: ApiEnvelope) -> ApiReply {
@@ -1149,6 +1255,10 @@ impl CommanderService {
             ("POST", "/api/uploads/recovery/retire") => self.upload_recovery_async(req.body, "retire").await,
             ("POST", "/api/transfer/upload") => self.queue_transfer_async(req.body, true, false).await,
             ("POST", "/api/transfer/conflict-decision") => self.handle_conflict_decision(req.body).await,
+            // The runner dispatches each line through this same table, so the
+            // recursion has to be boxed: an unboxed call would need a future
+            // whose size contains itself.
+            ("POST", "/api/automation/run") => Box::pin(self.handle_automation_run(req.body)).await,
             ("POST", "/api/transfer/download") => self.queue_transfer_async(req.body, false, false).await,
             ("POST", "/api/transfer/move") => {
                 let upload = match req.body.get("direction").and_then(Value::as_str) {
@@ -18333,6 +18443,203 @@ mod tests {
         assert_eq!(svc.dispatch_automation(&huge).0, 413);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The channel's synchronous half cannot carry a session, and that is the half
+    /// a desktop host wired up first. It answers a remote listing with "Remote
+    /// listing requires connected session" even when a session is connected,
+    /// because the route that reads one lives in the asynchronous table. The
+    /// asynchronous half is the same envelope and the same guards, dispatched
+    /// where the page's own requests go.
+    #[tokio::test]
+    async fn an_automation_envelope_reaches_a_route_that_needs_a_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        session.add_file("/session.txt", b"read through the channel");
+        let id = insert_remote_tab(&svc, session, "/tmp");
+        let envelope = format!(r#"{{"method":"GET","path":"/api/remote/list?tab={id}&path=%2F"}}"#);
+
+        // The synchronous half, which is what the desktop host called before this:
+        // the refusal names the session it cannot see rather than the file it was
+        // asked for.
+        let (sync_status, sync_payload) = svc.dispatch_automation(&envelope);
+        assert_eq!(sync_status, 400, "{sync_payload}");
+        assert!(sync_payload.contains("requires connected session"), "{sync_payload}");
+        assert!(!sync_payload.contains("session.txt"), "{sync_payload}");
+
+        let (status, payload) = svc.dispatch_automation_async(&envelope).await;
+        assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains("session.txt"), "{payload}");
+
+        // The guards belong to the channel, not to either half, so the async one
+        // refuses exactly what the synchronous one refuses.
+        for (bad, expected) in [
+            (r#"{"method":"GET","path":"/etc/passwd"}"#, 400u16),
+            (r#"{"method":"PUT","path":"/api/status"}"#, 400),
+            (r#"{"path":"/api/status"}"#, 400),
+            ("not json", 400),
+        ] {
+            assert_eq!(svc.dispatch_automation_async(bad).await.0, expected, "{bad}");
+        }
+        let huge = format!(
+            r#"{{"method":"GET","path":"/api/status","body":"{}"}}"#,
+            "a".repeat(CommanderService::AUTOMATION_MAX_ENVELOPE)
+        );
+        assert_eq!(svc.dispatch_automation_async(&huge).await.0, 413);
+    }
+
+    /// A whole session's worth of work through the channel: a remote listing, a
+    /// remote read, a queued download and the close, each as the envelope a script
+    /// would send. The tab is a fixture rather than a dial - what a dial needs is a
+    /// server, and the live suites own that - so this is the channel's half: that a
+    /// session-backed route is reached at all, and that the reply is the documented
+    /// `{status, payload}` object the page's own transport reads.
+    #[tokio::test]
+    async fn the_channel_carries_a_session_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local");
+        std::fs::create_dir_all(&local).unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        session.add_file("/channel.txt", b"carried by the channel");
+        let id = insert_remote_tab(&svc, session, &local.to_string_lossy());
+
+        async fn call(svc: &CommanderService, method: &str, path: &str, body: Value) -> Value {
+            let envelope = json!({ "method": method, "path": path, "body": body }).to_string();
+            let (status, payload) = svc.dispatch_automation_async(&envelope).await;
+            let reply: Value = serde_json::from_str(&payload).expect("the channel answers JSON");
+            // The shape every client unwraps: the transport status outside, the
+            // route's own status and payload inside.
+            assert_eq!(reply["status"], status, "{path}: {payload}");
+            assert!(reply.get("payload").is_some(), "{path}: {payload}");
+            reply
+        }
+
+        let listing = call(&svc, "GET", &format!("/api/remote/list?tab={id}&path=%2F"), json!({})).await;
+        assert_eq!(listing["status"], 200, "{listing}");
+        assert!(listing["payload"]["entries"].to_string().contains("channel.txt"), "{listing}");
+
+        let read = call(&svc, "GET", &format!("/api/remote/edit?tab={id}&path=%2Fchannel.txt"), json!({})).await;
+        assert_eq!(read["status"], 200, "{read}");
+        assert_eq!(read["payload"]["content"], "carried by the channel");
+
+        let queued = call(&svc, "POST", "/api/transfer/download", json!({
+            "tab": id, "local_dir": local.to_string_lossy(), "remote_dir": "/", "names": ["channel.txt"],
+        })).await;
+        assert_eq!(queued["status"], 200, "{queued}");
+
+        let mut completed = false;
+        for _ in 0..600 {
+            let transfers = call(&svc, "GET", "/api/transfers", json!({})).await;
+            let tasks = transfers["payload"]["transfers"].as_array().cloned().unwrap_or_default();
+            if let Some(task) = tasks.first() {
+                match task["status"].as_str() {
+                    Some("Completed") => { completed = true; break; }
+                    Some("Failed") | Some("Cancelled") => panic!("the download failed: {task}"),
+                    _ => {}
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(completed, "the channel's download never completed");
+        assert_eq!(std::fs::read(local.join("channel.txt")).unwrap(), b"carried by the channel");
+
+        let closed = call(&svc, "POST", "/api/tabs/close", json!({ "tab": id })).await;
+        assert_eq!(closed["status"], 200, "{closed}");
+        assert!(svc.state.lock().expect("state mutex").tabs.is_empty(), "the tab survived its close");
+    }
+
+    /// A script line is a request, typed the way a script author writes one.
+    #[test]
+    fn a_script_line_becomes_the_request_it_names() {
+        use crate::automation_script::{parse_line, ScriptError};
+
+        let invocation = parse_line("queue-pause").unwrap();
+        assert_eq!(invocation.action, "queue-pause");
+        assert_eq!(invocation.envelope.method, "POST");
+        assert_eq!(invocation.envelope.path, "/api/queue/pause");
+        assert_eq!(invocation.envelope.body, json!({}));
+
+        // A JSON object is passed through, and single quotes are what keep its
+        // own quotes out of the tokenizer's way.
+        let invocation = parse_line(r#"open-tab session='{"protocol":"dav","host":"127.0.0.1","port":8080}'"#).unwrap();
+        assert_eq!(invocation.envelope.body["session"]["port"], 8080);
+        assert_eq!(invocation.envelope.body["session"]["host"], "127.0.0.1");
+
+        // A GET carries its arguments in the query string, encoded; a quoted
+        // value keeps the spaces the tokenizer would otherwise split on.
+        let invocation = parse_line("list-remote tab=7 path='/a b'").unwrap();
+        assert_eq!(invocation.envelope.path, "/api/remote/list?tab=7&path=%2Fa%20b");
+        // Unquoted, the same line is two tokens, and the second is not an
+        // assignment - which is a refusal, not a silently shortened path.
+        assert!(matches!(parse_line("list-remote tab=7 path=/a b"), Err(ScriptError::NotAnAssignment(_))));
+        let invocation = parse_line("vault-unlock password='a passphrase with spaces'").unwrap();
+        assert_eq!(invocation.envelope.body["password"], "a passphrase with spaces");
+
+        // A leading zero makes a name, not a number.
+        assert_eq!(parse_line("list-local path=007").unwrap().envelope.path, "/api/local/list?path=007");
+
+        assert!(matches!(parse_line("open-the-gate"), Err(ScriptError::UnknownAction(_))));
+        assert!(matches!(parse_line("status extra"), Err(ScriptError::NotAnAssignment(_))));
+        assert!(matches!(parse_line("status path=a path=b"), Err(ScriptError::RepeatedArgument(_))));
+        assert!(matches!(parse_line(r#"list-local path='{"a":1}'"#), Err(ScriptError::NotScalar { .. })));
+        assert!(matches!(parse_line("   "), Err(ScriptError::Empty)));
+    }
+
+    /// The runner: a script of ordinary requests, refused as a whole if any line
+    /// is unknown, and stopped at the line whose route refuses.
+    #[tokio::test]
+    async fn a_script_runs_through_the_same_dispatch_as_the_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local dir");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("note.txt"), b"scripted").unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let run = |lines: Vec<String>| {
+            let svc = svc.clone();
+            async move {
+                svc.dispatch_async(ApiEnvelope {
+                    method: "POST".into(),
+                    path: "/api/automation/run".into(),
+                    body: json!({ "lines": lines }),
+                })
+                .await
+            }
+        };
+
+        let reply = run(vec![format!("list-local path='{}'", local.to_string_lossy())]).await;
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert_eq!(reply.payload["success"], true, "{}", reply.payload);
+        assert_eq!(reply.payload["results"][0]["action"], "list-local");
+        assert_eq!(reply.payload["results"][0]["status"], 200);
+        assert_eq!(reply.payload["results"][0]["payload"]["path"], local.to_string_lossy().to_string());
+        assert!(reply.payload["results"][0]["payload"]["entries"].to_string().contains("note.txt"), "{}", reply.payload);
+
+        // A typo anywhere runs nothing: the whole script is parsed first.
+        let reply = run(vec!["vault-lock".into(), "open-the-gate".into()]).await;
+        assert_eq!(reply.status, 400, "{}", reply.payload);
+        assert!(reply.payload["error"].as_str().unwrap().contains("Line 2"), "{}", reply.payload);
+        let status = svc.dispatch(ApiEnvelope { method: "GET".into(), path: "/api/vault/status".into(), body: json!({}) });
+        assert_eq!(status.payload["vault"], "unlocked", "an unknown line must not leave the earlier ones done");
+
+        // A refusal stops the script, and the answer names the line that refused.
+        let reply = run(vec!["vault-status".into(), "list-remote tab=99 path=/".into(), "status".into()]).await;
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert_eq!(reply.payload["success"], false, "{}", reply.payload);
+        assert_eq!(reply.payload["stopped_at"], 2, "{}", reply.payload);
+        assert_eq!(reply.payload["results"].as_array().unwrap().len(), 2, "{}", reply.payload);
+        assert!(reply.payload["results"][1]["status"].as_u64().unwrap() >= 400, "{}", reply.payload);
+
+        // Comments and blank lines are skipped rather than refused, and an empty
+        // script is a request the caller made with nothing in it.
+        let reply = run(vec!["# a comment".into(), "".into(), "status".into()]).await;
+        assert_eq!(reply.payload["results"][0]["action"], "status", "{}", reply.payload);
+        let reply = run(vec!["# only a comment".into()]).await;
+        assert_eq!(reply.status, 400, "{}", reply.payload);
     }
 
     /// The page's reorder controls post to `/api/queue/priority`, and nothing
