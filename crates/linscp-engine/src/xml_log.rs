@@ -13,8 +13,11 @@ use linscp_types::FileEntry;
 use crate::filemask::{format_permissions_9, mode_from_permissions_str};
 use crate::script_params::{censored_for_log, mask_url_credentials_inline, redact_diagnostic_secrets};
 
-/// Upstream XML session log namespace preserved intentionally for automation consumers.
-pub const SESSION_XML_NAMESPACE: &str = "http://winscp.net/schema/session/1.0";
+/// The namespace of the XML action log this program writes, as declared by
+/// `docs/linscp-session-1.0.xsd`. It is LinSCP's own identifier: the format's
+/// shape follows the design this project descends from, but the namespace names
+/// the writer, so a consumer can tell which program produced a log.
+pub const SESSION_XML_NAMESPACE: &str = "urn:linscp:session:1.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogRotationPolicy {
@@ -1197,7 +1200,7 @@ mod tests {
         // 47 ASCII bytes + " -->\n" (5) + "</session>\n" (11) = 63 bytes -> 1 trailing continuation byte of `🚀` in tail!
         let body_pad = "a".repeat(47);
         let initial = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<session xmlns=\"http://winscp.net/schema/session/1.0\" name=\"s\" start=\"2026-01-01T00:00:00.000Z\">\n<!-- 🚀{body_pad} -->\n</session>\n"
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<session xmlns=\"urn:linscp:session:1.0\" name=\"s\" start=\"2026-01-01T00:00:00.000Z\">\n<!-- 🚀{body_pad} -->\n</session>\n"
         );
         let tail_start = initial.len() - 64;
         assert!(

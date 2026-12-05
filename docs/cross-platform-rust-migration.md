@@ -18,7 +18,7 @@ This document specifies the architecture, crate selection, platform abstractions
 ### Non-Negotiable Compatibility & Security Invariants
 
 - **On-disk compatibility:** Existing `sessions.ini`, `sessions.key` (`lscp1$` HMAC-SHA256 cipher + MAC), `workspaces.json`, `bookmarks.json`, `preferences.json`, `accounts.ini`, and `explorer-commands.json` files must read and write byte-compatibly without forcing users to re-create sites or re-enter stored secrets.
-- **Automation & CLI parity:** All 40 upstream script commands, 11 LinSCP addition groups, `-server` stdin/stdout framing (consumed by `automation/LinSCP.psm1` and `automation/dotnet/LinSCP`), and `-xmllog=` output conforming to [`docs/linscp-session-1.0.xsd`](linscp-session-1.0.xsd) (`http://winscp.net/schema/session/1.0`) are preserved.
+- **Automation & CLI parity:** All 40 upstream script commands, 11 LinSCP addition groups, `-server` stdin/stdout framing (consumed by `automation/LinSCP.psm1` and `automation/dotnet/LinSCP`), and `-xmllog=` output conforming to [`docs/linscp-session-1.0.xsd`](linscp-session-1.0.xsd) in LinSCP's own `urn:linscp:session:1.0` namespace, are preserved.
 - **Fail-closed security:**
   - Unknown or mismatched SSH host keys and jump-host keys are never auto-accepted; jump and destination fingerprints are verified and remembered independently.
   - Refused proxy or SSH tunnel forwards never fall back to a direct connection.

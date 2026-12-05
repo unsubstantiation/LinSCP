@@ -1304,7 +1304,7 @@ class LiveSftpTests(unittest.TestCase):
         docs/linscp-session-1.0.xsd) reads back."""
         import hashlib
         import xml.etree.ElementTree as ET
-        ns = "{http://winscp.net/schema/session/1.0}"
+        ns = "{urn:linscp:session:1.0}"
         (self.root / "config.ini").write_bytes(b"\xef\xbb\xbfkey=old\r\n")
         editor_sh = self.local / "edit-helper.sh"
         editor_sh.write_text(

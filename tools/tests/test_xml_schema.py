@@ -42,7 +42,7 @@ class XmlSchemaTests(unittest.TestCase):
             self.skipTest('GUI service operation log not requested')
         self.schema.validate(pathlib.Path(path))
         root = ET.parse(path).getroot()
-        ns = {'s': 'http://winscp.net/schema/session/1.0'}
+        ns = {'s': 'urn:linscp:session:1.0'}
         self.assertEqual([node.tag.rsplit('}', 1)[-1] for node in root],
                          ['mkdir', 'upload', 'rm'])
         self.assertEqual(root.find('s:upload/s:destination', ns).get('value'), '/remote')
@@ -54,7 +54,7 @@ class XmlSchemaTests(unittest.TestCase):
             self.skipTest('live operation log not requested')
         self.schema.validate(pathlib.Path(path))
         root = ET.parse(path).getroot()
-        ns = {'s': 'http://winscp.net/schema/session/1.0'}
+        ns = {'s': 'urn:linscp:session:1.0'}
         for operation in ('upload', 'download'):
             actions = root.findall('.//s:' + operation, ns)
             self.assertTrue(actions, f'live log missing {operation}')

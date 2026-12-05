@@ -1287,13 +1287,13 @@ class ScriptTests(unittest.TestCase):
 
 
     def test_xml_action_log(self):
-        """'-xmllog=' writes the upstream XML log: one '<session>' root
-        in the http://winscp.net/schema/session/1.0 namespace, one
+        """'-xmllog=' writes the XML action log: one '<session>' root
+        in the urn:linscp:session:1.0 namespace, one
         '<group>' per command named by its masked line, and a
         '<failure>' with the command's errors when it failed. Console
         output is not part of the format."""
         import xml.etree.ElementTree as ET
-        ns = "{http://winscp.net/schema/session/1.0}"
+        ns = "{urn:linscp:session:1.0}"
         with tempfile.TemporaryDirectory() as tmp:
             log = pathlib.Path(tmp) / "actions.xml"
             # 'batch continue' keeps the run going past the two failures, so
@@ -1341,7 +1341,7 @@ class ScriptTests(unittest.TestCase):
         """The log ends in one complete document, not in a half element,
         even when no command ever opened a session."""
         import xml.etree.ElementTree as ET
-        ns = "{http://winscp.net/schema/session/1.0}"
+        ns = "{urn:linscp:session:1.0}"
         with tempfile.TemporaryDirectory() as tmp:
             log = pathlib.Path(tmp) / "closed.xml"
             subprocess.run([BINARY, "-xmllog=" + str(log), "-batch",
@@ -1355,19 +1355,19 @@ class ScriptTests(unittest.TestCase):
             text = log.read_text(encoding="utf-8")
             self.assertTrue(text.rstrip().endswith("</session>"), text)
 
-    def test_xml_log_matches_the_upstream_schema(self):
+    def test_xml_log_matches_the_session_schema(self):
         """The committed fixtures and a log this run produces both
-        validate against the pinned upstream schema
-        (docs/linscp-session-1.0.xsd), secret masking included, and an
-        upstream-style consumer (namespace-aware, 'value'-attribute
-        parameters, 'result success') reads the operations back."""
+        validate against this project's schema (docs/linscp-session-1.0.xsd),
+        secret masking included, and a namespace-aware consumer
+        ('value'-attribute parameters, 'result success') reads the
+        operations back."""
         import xml.etree.ElementTree as ET
         try:
             import xmlschema
         except ImportError:
             self.skipTest("xmlschema is not installed; the XML log "
                           "schema check needs it (pip install xmlschema)")
-        ns = "{http://winscp.net/schema/session/1.0}"
+        ns = "{urn:linscp:session:1.0}"
         repo = pathlib.Path(__file__).resolve().parent.parent.parent.parent
         schema = xmlschema.XMLSchema(
             str(repo / "docs" / "linscp-session-1.0.xsd"))

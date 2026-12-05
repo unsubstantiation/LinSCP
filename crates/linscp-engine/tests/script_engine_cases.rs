@@ -1211,8 +1211,8 @@ async fn test_timestamp_format_tokens() {
 }
 
 /// The upstream case name is `test_xml_action_log`: the XML action log
-/// writes the upstream session format - one `<session>` root in the
-/// upstream namespace, one `<group>` per command named by its masked line,
+/// writes this program's session format - one `<session>` root in its own
+/// `urn:linscp:session:1.0` namespace, one `<group>` per command named by its masked line,
 /// and a `<failure>` with the command's errors when it failed.
 #[tokio::test]
 async fn test_xml_action_log() {
@@ -1236,8 +1236,8 @@ async fn test_xml_action_log() {
 
     let text = std::fs::read_to_string(&log).expect("the log was written");
     assert!(
-        text.contains("<session xmlns=\"http://winscp.net/schema/session/1.0\""),
-        "the root carries the upstream namespace: {text}"
+        text.contains("<session xmlns=\"urn:linscp:session:1.0\""),
+        "the root carries the session namespace: {text}"
     );
     assert!(
         text.contains("name=\"nosession\""),
@@ -1277,12 +1277,12 @@ async fn test_xml_action_log() {
     );
 }
 
-/// The upstream case name is `test_xml_log_matches_the_upstream_schema`: the
-/// log is the upstream session format, read back the way an upstream-style
-/// consumer reads it - namespace-aware groups, then action elements, then
-/// '<name value>' parameters and the result.
+/// The case is `test_xml_log_matches_the_session_schema`: the log is this
+/// program's session format, read back the way a namespace-aware consumer reads
+/// it - groups, then action elements, then '<name value>' parameters and the
+/// result - and validated against `docs/linscp-session-1.0.xsd`.
 #[tokio::test]
-async fn test_xml_log_matches_the_upstream_schema() {
+async fn test_xml_log_matches_the_session_schema() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let log = tmp.path().join("masked.xml");
     let logger = SessionLogger::open(None, 0, false, None, Some(&log), true, "")
@@ -1310,13 +1310,13 @@ async fn test_xml_log_matches_the_upstream_schema() {
         "the second secret is not in the log: {text}"
     );
 
-    // The document parses as XML and holds the upstream namespace.
+    // The document parses as XML and holds the session namespace.
     let doc = roxmltree::Document::parse(&text).expect("the log is well-formed XML");
     let root = doc.root_element();
     assert_eq!(
         root.tag_name().namespace(),
-        Some("http://winscp.net/schema/session/1.0"),
-        "the root is in the upstream namespace"
+        Some("urn:linscp:session:1.0"),
+        "the root is in the session namespace"
     );
     assert_eq!(root.tag_name().name(), "session", "the root is a session");
 
@@ -1355,12 +1355,12 @@ async fn test_xml_log_matches_the_upstream_schema() {
     );
 }
 
-/// The upstream case name is `test_xml_log_fixtures_match_the_upstream_schema`:
-/// the shipped fixtures - the ones a consumer is told to expect - are in the
-/// upstream format too, so the format the engine writes and the format the
-/// documentation shows cannot drift apart.
+/// The case is `test_xml_log_fixtures_match_the_session_schema`: the shipped
+/// fixtures - the ones a consumer is told to expect - are in this program's
+/// format too, so the format the engine writes and the format the documentation
+/// shows cannot drift apart.
 #[tokio::test]
-async fn test_xml_log_fixtures_match_the_upstream_schema() {
+async fn test_xml_log_fixtures_match_the_session_schema() {
     let root_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -1377,8 +1377,8 @@ async fn test_xml_log_fixtures_match_the_upstream_schema() {
         let root = doc.root_element();
         assert_eq!(
             root.tag_name().namespace(),
-            Some("http://winscp.net/schema/session/1.0"),
-            "{file} is in the upstream namespace"
+            Some("urn:linscp:session:1.0"),
+            "{file} is in the session namespace"
         );
         assert_eq!(root.tag_name().name(), "session", "{file} is a session");
         assert!(
