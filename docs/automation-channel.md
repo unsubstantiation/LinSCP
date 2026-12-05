@@ -36,7 +36,7 @@ Replies:
 
 | Reply | Meaning |
 |---|---|
-| `OK <status> <base64(utf8 payload)>\n` | dispatched; `<status>` is the HTTP-shaped status the route returned |
+| `OK <status> <base64(utf8 payload)>\n` | dispatched; `<status>` is the HTTP-shaped status the route returned. Status and payload share this one line - there is no second line, and a client that reads one hangs until timeout |
 | `ERR bad-envelope\n` | the token was right and the envelope could not be decoded |
 | `ERR unsupported\n` | this build has no automation handler |
 | *(no reply, connection closed)* | the token was wrong — deliberately indistinguishable from an absent channel, so a process that cannot read the endpoint file learns nothing |

@@ -79,11 +79,18 @@ namespace LinScp.Automation
             {
                 throw new IOException("Unexpected reply: " + statusLine);
             }
-            var payloadLine = reader.ReadLine() ?? throw new IOException("The instance answered without a payload.");
+            // The reply is one line: `OK <status> <base64 payload>`. Base64 has
+            // no spaces, so the third field is the whole payload and there is
+            // nothing left to read.
+            var fields = statusLine.Split(' ');
+            if (fields.Length < 3 || fields[0] != "OK")
+            {
+                throw new IOException("Unexpected reply: " + statusLine);
+            }
             return new AutomationReply
             {
-                Status = int.Parse(statusLine.Substring(3), System.Globalization.CultureInfo.InvariantCulture),
-                PayloadJson = Encoding.UTF8.GetString(Convert.FromBase64String(payloadLine)),
+                Status = int.Parse(fields[1], System.Globalization.CultureInfo.InvariantCulture),
+                PayloadJson = Encoding.UTF8.GetString(Convert.FromBase64String(fields[2])),
             };
         }
 
