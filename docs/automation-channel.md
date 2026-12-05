@@ -107,6 +107,16 @@ the window is started with an empty configuration directory) and the .NET client
 reads `/api/vault/status` and has to see `unlocked`. That revision has not run
 yet. Either way it is one platform and no session, so the ledger rows stay
 partial until a session-backed route has gone through both clients.
+
+The contract that revision depends on was read rather than run, because there is
+no PowerShell here: `handle_vault_unlock` takes `password`, zeroizes it, and
+answers `{success: true}`; `handle_vault_status` answers `{success: true, vault:
+"setup_required" | "locked" | "unlocked"}` flat rather than nested, and the .NET
+program accepts either shape. The service's own cases dispatch that route with
+that body on a fresh configuration root and assert 200, so the harness is using
+a contract the suite already pins. What no reader can settle is whether the
+packaged window answers it in its first seconds of life - that is the run's job,
+and the second half of it is still unobserved.
 `tools/tests/test_automation_wrappers.py` holds the wiring in place: it fails if
 the workflow stops calling the harness, if the harness stops naming either
 client, or if the clients lose the guards (API-only paths, GET/POST, loopback,
