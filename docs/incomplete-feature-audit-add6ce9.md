@@ -143,6 +143,25 @@ Each is independently reviewable and states what it cannot prove.
    disappears from the service's table. *Cannot prove:* that a third party finds
    the names natural.
 
+## 4a. Progress on this branch
+
+Chunks 2 to 5 are done, each says what it could not prove, and chunk 1 is still
+waiting on the merge's own runs - the Android verdict above all.
+
+- **2** (`e501db8`): the three Debian-integration rows cite run 47466723284 and the
+  workflow comment that said the CMake step had never run is corrected.
+- **3** (`b8b1460`): `engine-vault-staging` and `engine-vault-material` are suite
+  keys now, so the four cases behind "has run nowhere" are cited; the XML rows and
+  `platform.posix-runtime-services` say what actually ran.
+- **4** (`b3a129c`): `check_native_listeners.py` walks the window's process tree,
+  holds a descendant to loopback, samples for three seconds, and five cases pin the
+  walk against a synthetic `/proc` under a new `native-listeners` key.
+- **5** (this commit): `run_local_shell_command`, `stderr_is_terminal` and
+  `launch_gui_application` are deleted - 176 lines of the retired CLI's
+  `-gui` launcher among them, which appended a debug log under `/tmp` - and the row
+  says the requirement is not part of the product rather than asking for a test of
+  a function nothing could reach.
+
 ## 5. What would move this the most
 
 The Android verdict, by a wide margin: it is the only red in the retained
