@@ -98,7 +98,7 @@ for i in $(seq 1 120); do
   # toplevel instead of treating process liveness as a window.
   count_requests
   if [ "$title" -gt 0 ] && [ "$ack" -gt 0 ] && [ "$commit" -gt 0 ]; then
-    python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR"
+    python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR" --watch 3
     echo "Native LinSCP Wayland toplevel configured and committed under headless Weston"
     # A pass publishes what it saw, so a green run is readable (D10): the three
     # protocol requests the claim rests on, counted.

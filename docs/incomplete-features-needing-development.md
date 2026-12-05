@@ -1,18 +1,22 @@
 # Incomplete features and the development they need
 
-**Current baseline after PR #194 (master `9ad7bfc`):**
-[Audit of what is still incomplete at `9ad7bfc`](incomplete-feature-audit-9ad7bfc.md)
-sorts the ledger's 47 gaps into ten development items, six blocking decisions,
-evidence only this product's own runners could produce, and two deliberate
-exclusions. The four automation interfaces now sit behind a local, authenticated
-channel (`docs/automation-channel.md`) whose wrappers have not been executed. Its finding is that nothing tracked is missing-but-wanted: the work
-that remains is concentrated in resumable recursive delete, upload resume and
-provider-safe moves, and the highest-value change was the missing `pull_request`
-compile gate rather than any feature - it has since been added
-(`.github/workflows/pull-request-checks.yml`, read-only and secretless, with the
-master-only pin narrowed to that one file and its absences pinned in turn). At that commit three of the five runs are
-red and no artifact is built; the audit's §0 names the five failing cases and
-their four causes. Every baseline below this line is historical.
+**Current baseline: master `add6ce9`.** The audit in
+[`incomplete-feature-audit-add6ce9.md`](incomplete-feature-audit-add6ce9.md) reads the
+merge's own five runs and sorts what is left into six chunks. Three are green end to
+end - X2Go KDrive, cross-OS backup portability and the Debian build - and two are red
+for reasons that are named rather than guessed: Android fails a step *before* its
+emulator, in the restore watcher's key baseline, and Windows fails inside the
+automation harness after the PowerShell module's `/api/status` read, where the
+annotation cannot say more because the step log is on a blob host. This branch fixes
+both and records what it could not prove. Nothing tracked is missing-but-wanted: the
+development that remains is concentrated in resumable recursive delete, upload resume
+and provider-safe moves, and the gaps the ledger keeps are mostly evidence a device,
+a desktop session or a live third-party server owes.
+
+## What the branch merged as `add6ce9` changed
+
+These paragraphs are the state that branch (`arena/d740c9ed-linscp`, master
+`5aadf51`) left behind; the audit above reads its results.
 
 **On this branch (`arena/d740c9ed-linscp`, after `5aadf51`):** five chunks of the
 list below are done and the ledger moved with them. The automation harness now
@@ -53,61 +57,28 @@ repo-state suites both passing on a fresh Ubuntu 24.04 runner. That is the thing
 the audit said was missing - a branch compiled before it is merged rather than in
 the master run that follows - and it is a verdict rather than a plan.
 
-**Current baseline after PR #192:** [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md).
-Starts with enforced captured-upload session binding, then recovery workflows,
-runtime acceptance, lock adoption and unfinished capability work. Earlier
-schedules below are historical.
 
-**Historical baseline after PR #191:** [Audit and chunks for `5e574c1`](incomplete-feature-audit-5e574c1.md)
-prioritizes the observed first-upload S3 sidecar regression, then runtime
-acceptance, reviewed locking and incomplete resume/move capabilities. Previous
-schedules below are historical.
+## Prior baselines
 
-**Current baseline after PR #190:** [Audit and chunks for `3ac8283`](incomplete-feature-audit-3ac8283.md)
-accounts for landed retry explanations and actual recovery/native acceptance.
-Chunk one reports individual retry refusals. Older schedules below are historical.
+Each of these is the audit written for a commit that is now history; the newest
+is the one at the top of this page.
 
-**Current baseline after PR #189:** [Audit and chunks for `ac42a98`](incomplete-feature-audit-ac42a98.md)
-accounts for landed recovery coverage and the diagnosed GTK selector correction.
-Chunk one implements localized queue retry explanations. Older updates below
-retain historical baseline context and are not the current schedule.
+- [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md)
+- [Audit and chunks for `5e574c1`](incomplete-feature-audit-5e574c1.md)
+- [Audit and chunks for `3ac8283`](incomplete-feature-audit-3ac8283.md)
+- [Audit and chunks for `ac42a98`](incomplete-feature-audit-ac42a98.md)
+- [Audit and development chunks for `7c3d800`](incomplete-feature-audit-7c3d800.md)
+- [Audit and development chunks for `ca3842d`](incomplete-feature-audit-ca3842d.md)
+- [Audit and development chunks for `1627f44`](incomplete-feature-audit-1627f44.md)
+- [Audit and development chunks for `4caeb73`](incomplete-feature-audit-4caeb73.md)
+- [Audit and development chunks for `57a45d3`](incomplete-feature-audit-57a45d3.md)
+- [Audit and development chunks for `6077dff`](incomplete-feature-audit-6077dff.md)
+- [2026-12-02 baseline review and development chunks](incomplete-feature-review-2026-12-02.md)
 
-**Current baseline after PR #188:** [Audit and development chunks for `7c3d800`](incomplete-feature-audit-7c3d800.md)
-accounts for merged retry eligibility and earlier recovery/chooser/APK work.
-Chunk one adds stable retry-blocker diagnostics; older baseline updates below
-are historical, not the current backlog.
-
-**Current baseline after PR #187:** [Audit and development chunks for `ca3842d`](incomplete-feature-audit-ca3842d.md)
-accounts for merged upload-refusal, store-crash and APK-handoff work. It separates
-remaining code, runtime acceptance and optional scope; chunk one addresses queue
-retry eligibility consistency. Earlier baseline updates below are historical.
-
-**Current baseline after PR #186:** [Audit and development chunks for `1627f44`](incomplete-feature-audit-1627f44.md)
-accounts for landed chooser/crash-fixture/evidence work and distinguishes remaining
-implementation from runtime acceptance and optional scope. Chunk one starts with
-a precise GUI upload-resume refusal; earlier branch updates below are historical.
-
-**Current baseline after PR #185:** [Audit and development chunks for `4caeb73`](incomplete-feature-audit-4caeb73.md)
-accounts for merged contracts/tooling and separates remaining implementation,
-product decisions and runtime acceptance. It starts the named-case citation
-inventory extension; earlier branch updates below remain historical.
-
-**Current baseline after PR #184:** [Audit and development chunks for `57a45d3`](incomplete-feature-audit-57a45d3.md)
-separates merged selective-import journaling from pending acceptance and starts
-with a reproducible test-citation inventory. Older branch updates below are
-historical, not the current implementation backlog.
-
-**Post-PR #183 baseline:** [Audit and development chunks for `6077dff`](incomplete-feature-audit-6077dff.md)
-separates merged work from remaining development and starts with legacy-import
-cleanup visibility before the larger material-journaling project.
-
-**Later review:** See the [2026-12-02 baseline review and development chunks](incomplete-feature-review-2026-12-02.md)
-for current-source corrections, remaining limitations, a new S3 marker race
-candidate, and separately attributed master CI failures. The historical status
-updates below retain their original commit and branch context.
-
-**Base commit:** `c2b47ce2dd02209f07ee9d287ed24cc6753e025d` (master, the merge of
-PR #170). **Written:** 2026-11-20.
+**Base commit of the sections below:** `c2b47ce2dd02209f07ee9d287ed24cc6753e025d`
+(master, the merge of PR #170). **Written:** 2026-11-20, and kept because the
+classification of what needs code and what needs evidence has not moved; the
+paragraphs headed *Status at …* carry it forward commit by commit.
 
 This is the current audit of what is unfinished and what kind of work each item
 needs. It replaces the prioritization in
@@ -216,7 +187,14 @@ two are a backlog.
 
 ---
 
-## 1. Master is red, and what each red step says
+## 1. What master's red steps said, from `c2b47ce` to `27f5bfa`
+
+At `add6ce9` two of the five workflows are red and three are green, and the two
+have reasons rather than a mood: Android stops a step before its emulator, in the
+restore watcher's key baseline, and Windows stops inside the automation harness
+after the module's `/api/status` read. The audit at the top of this page reads
+both runs (`47480044404` and `47480044437`) and this branch fixes each. The table
+below is the history that got here, oldest first, ending at `27f5bfa`.
 
 At `c2b47ce` **four of the five workflows are red** — Windows, Debian (both of
 its jobs) and Android — and the fifth, X2Go KDrive integration, was **cancelled**

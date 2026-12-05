@@ -111,7 +111,12 @@
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
           "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
           "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
-          "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports"
+          "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports",
+          "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
+          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone.",
+          "native-listeners": "tools/tests/test_native_listeners.py - the idle GUI's activation record and process tree: one private loopback listener, unauthenticated HTTP and activation refused, and every descendant held to loopback-only listeners; the cases build a synthetic /proc tree, and the check itself runs against the packaged window.",
+          "automation-actions": "tools/tests/test_automation_actions.py - every action the channel document names must match a (method, path) arm the service dispatches, so a renamed route fails instead of leaving the document describing an API that no longer exists.",
+          "automation-wrappers": "tools/tests/test_automation_wrappers.py - the Windows step that launches the packaged window and speaks to it through both shipped clients stays wired, the clients keep their guards (API-only path, GET/POST, loopback, 1 MiB cap), the harness retries only the service's own 'busy' answer and reports the reason the service gave. Repo state: it reads the harness, not a Windows run."
         },
         "not_runnable": {
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -196,7 +201,10 @@
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
           "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
           "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
-          "ui-transfer-status": "the same bundle suite in the Windows job's `npm test` step"
+          "ui-transfer-status": "the same bundle suite in the Windows job's `npm test` step",
+          "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
+          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone.",
+          "automation-actions": "tools/tests/test_automation_actions.py - every action the channel document names must match a (method, path) arm the service dispatches, so a renamed route fails instead of leaving the document describing an API that no longer exists."
         },
         "not_runnable": {
           "engine-kerberos": "Linux-only: the test file is `#![cfg(target_os = \"linux\")]`, so it compiles to zero tests in the Windows job's `cargo test --workspace`, and no Windows step builds the KDC and privileged sshd fixture the case needs",
@@ -286,7 +294,9 @@
           "engine-xml": "crates/linscp-engine/src/xml_log.rs - XML and text logging unit tests, including multiple credential-bearing URLs in failure messages.",
           "engine-dav-ascii": "Conditional ASCII upload via engine and loopback WebDAV, including stale ETag refusal; exercised in Linux CI.",
           "engine-ftp-ascii": "Loopback FTP STOU text upload through the engine, including conversion, progress and refusal of conflicting destination guards.",
-          "engine-conditional-resume": "crates/linscp-engine/tests/ordinary_conditional_resume.rs - loopback WebDAV and S3 conditional prefix comparison, stale and weak ETag refusal, concurrent source change and direct partial refusal."
+          "engine-conditional-resume": "crates/linscp-engine/tests/ordinary_conditional_resume.rs - loopback WebDAV and S3 conditional prefix comparison, stale and weak ETag refusal, concurrent source change and direct partial refusal.",
+          "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
+          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone."
         },
         "not_runnable": {
           "engine-kerberos": "the case is #[ignore]d and only tools/live_kerberos_ci.sh runs it, after building a KDC and a privileged sshd; no Android step does, so the Android job's `cargo test -p linscp-engine` compiles the file and skips the case, and a device has no realm to talk to",
@@ -3161,6 +3171,7 @@
           "locking_a_private_dir_twice_changes_nothing"
         ],
         "service": [
+          "a_leftover_decrypted_key_is_reported_once_in_the_user_log",
           "saved_site_vault_reopens_and_rejects_wrong_password_and_tampering",
           "sessions_save_round_trip_stores_and_reports_the_key_password",
           "vault_migrates_and_encrypts_full_session_and_reconnect_state"
@@ -3168,24 +3179,32 @@
         "android-emulator": [
           "verifyAndroidVaultRestart",
           "verifyAndroidVaultTampering"
+        ],
+        "engine-vault-material": [
+          "material_that_cannot_be_removed_is_kept_for_the_service_to_report",
+          "a_stage_dropped_without_a_coordinator_still_removes_its_material"
         ]
       },
       "verified_on": {
         "linux": [
+          "engine-vault-material",
           "live-sftp",
           "service"
         ],
         "windows": [
+          "engine-vault-material",
           "live-sftp",
           "platform-windows-acl",
           "service"
         ],
         "android": [
+          "android-emulator",
+          "engine-vault-material",
           "live-sftp",
-          "android-emulator"
+          "service"
         ]
       },
-      "gap": "Linux and Windows host tests cover vault sealing, reopen, wrong-password and tamper refusal and preservation, migration, and redaction. The Android emulator covers setup, lock, restart, wrong-password refusal, Keystore wrapping, separate key and site-store corruption refusals with file preservation, and saved-site credential recovery. Physical-device behavior and compatibility with retired Python/core clients remain unverified; the old live-sftp suite requires a CLI binary this distribution does not build. The stage-material report has run nowhere either: no host here has a Rust toolchain, and no case can make a filesystem refuse a removal it is entitled to make, so what the two new cases pin is that a path which cannot be removed is recorded once with a reason and that taking the record empties it, and that the service turns one into a single error-level log line naming the file. What they cannot pin is a real refusal on a real host, or that a user sees the line before the 500-entry ring moves on. The case pinning a coordinator-less drop that still removes its material has not run either, and it retargets the stage root under a regular file to make the coordinator fail, because no runner can make the real one unreadable; what it cannot pin is a tampered `.coordinator.lock` on a host that is actually being attacked.",
+      "gap": "Linux and Windows host tests cover vault sealing, reopen, wrong-password and tamper refusal and preservation, migration, and redaction. The Android emulator covers setup, lock, restart, wrong-password refusal, Keystore wrapping, separate key and site-store corruption refusals with file preservation, and saved-site credential recovery. Physical-device behavior and compatibility with retired Python/core clients remain unverified; the old live-sftp suite requires a CLI binary this distribution does not build. The stage-material report is pinned by two cases that run in every job - `material_that_cannot_be_removed_is_kept_for_the_service_to_report` records a path that cannot be removed once with its reason and shows that taking the record empties it, and `a_leftover_decrypted_key_is_reported_once_in_the_user_log` turns one into a single error-level line naming the file. Until these keys existed no row could cite either file, which is why this paragraph used to say the report had run nowhere. What they cannot pin is a filesystem refusing a removal it is entitled to make on a real host, or that a user sees the line before the 500-entry ring moves on. `a_stage_dropped_without_a_coordinator_still_removes_its_material` runs too, and retargets the stage root under a regular file to make the coordinator fail because no runner can make the real one unreadable; what it cannot pin is a tampered `.coordinator.lock` on a host that is actually being attacked.",
       "acceptance": [
         "Exercise vault lifecycle and tamper refusal on physical Android devices, including different Keystore implementations.",
         "Only claim compatibility with historical Python/core clients if the actual current encrypted vault format is tested with them."
@@ -3557,16 +3576,28 @@
         ],
         "android-emulator": [
           "verifyAndroidWebViewRendering"
+        ],
+        "native-listeners": [
+          "test_only_private_listener_and_no_unauthenticated_replies",
+          "test_a_peer_that_answers_is_not_mistaken_for_silence",
+          "test_a_descendant_listening_on_a_routable_address_fails_the_audit",
+          "test_a_descendant_on_loopback_is_reported_rather_than_refused",
+          "test_the_walk_reaches_grandchildren_and_survives_a_cycle",
+          "test_a_descendant_that_exited_mid_walk_is_not_an_error",
+          "test_a_real_child_on_a_routable_address_fails_the_run",
+          "test_a_real_child_on_loopback_is_reported_and_the_window_passes",
+          "test_a_real_window_with_a_second_listener_fails_the_run"
         ]
       },
-      "gap": "The idle Linux package smoke sees no GUI-process HTTP listener, but does not audit child processes or active sessions. The Android WebView smoke covers file-pane rendering from a real IPC listing and injected tab/queue data; neither establishes IPC isolation. Desktop GUI rendering cases use jsdom with a mock backend. Tauri IPC accessibility to other local processes, other rendering surfaces, untrusted web content and physical-device behavior need security validation.",
+      "gap": "The idle Linux package smoke now audits the application's process tree as well as its own pid: the window must own exactly one listener and it must be the private loopback activation socket, unauthenticated HTTP and activation must be answered with silence, and every descendant the window spawned may listen on the loopback interface only - a helper reachable from another host fails the run. The step samples that tree for three seconds as well as at the idle moment, so a listener a child opens just after the window appears is caught. The walk is exercised against real sockets as well as a synthetic `/proc`: a real child that binds a routable address fails the run, one on loopback is reported, and a window that owns a second listener of its own is refused. That last pair found a defect the synthetic cases could not: a peer that kept the connection open without answering made the refusal check crash on a timeout instead of counting silence as silence, which is what the live case produced the first time it ran - and a case pins the other direction, that a peer which does answer is still a failure. What this does not establish is IPC isolation: a same-user process can still read the activation record and command the window, an active session's own sockets are only observed for those three seconds, and nothing audits Windows or Android this way (the Android smoke checks the app's own listeners but not a tree). The Android WebView smoke covers file-pane rendering from a real IPC listing and injected tab/queue data; neither establishes IPC isolation. Desktop GUI rendering cases use jsdom with a mock backend. Other rendering surfaces, untrusted web content and physical-device behavior still need security validation.",
       "acceptance": [
         "Exercise packaged desktop and Android IPC boundaries, including attempts from untrusted web content and local processes.",
-        "Audit and test the remaining untrusted-data rendering surfaces, and validate the absence of any unintended API listener in the shipped application."
+        "Audit the remaining untrusted-data rendering surfaces, and extend the tree audit to a session that is actually transferring rather than the first seconds of an idle window."
       ],
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "native-listeners"
         ],
         "windows": [
           "gui"
@@ -4345,11 +4376,35 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "The channel carries the envelopes the window sends and nothing above them: there is no named command vocabulary, no discovery beyond the endpoint file, and no wrapper has been executed anywhere yet (this workspace has neither pwsh nor dotnet).",
+      "gap": "The channel carries the envelopes the window sends and nothing above them: no interpreter, no discovery beyond the endpoint file, and no vocabulary a script can be written in. The sixteen named actions in `docs/automation-channel.md` are a documented mapping, pinned by `tools/tests/test_automation_actions.py`, and not an interpreter - nothing parses a name, expands an argument or runs a sequence. One wrapper execution on a host with its runtime is still missing; the harness that reached `/api/status` and set the vault up ran on Windows (run 47466723414), which is not this row's acceptance. The wiring that is meant to produce that execution is pinned instead: five cases hold the Windows step, both clients' guards and the harness's reporting in place. Its first run on master (47466723414, `5aadf51`) reached `/api/status` through the module; its second (47480044437, `add6ce9`) failed at the vault-setup POST and the annotation carried only the exit code, because the step's log is on a blob host. The harness now reports the service's own answer and retries the one answer that means 'not yet' - configuration busy - against a deadline, so the next red run says what happened.",
       "acceptance": [
-        "A named command vocabulary over the channel, if one is wanted, with a case per command.",
+        "Decide whether a named command vocabulary is wanted at all; the table covers the reading, not the running.",
         "One wrapper execution on a host that has its runtime, recorded against a run."
-      ]
+      ],
+      "checks": {
+        "automation-actions": [
+          "test_every_named_action_is_a_route_the_service_serves",
+          "test_a_route_that_was_withdrawn_fails_the_check",
+          "test_a_table_that_stopped_parsing_is_a_failure_not_an_empty_pass",
+          "test_a_duplicate_or_descriptionless_row_is_refused"
+        ],
+        "automation-wrappers": [
+          "test_the_windows_workflow_launches_the_window_and_both_clients",
+          "test_the_harness_stays_inside_the_api",
+          "test_the_clients_keep_the_guards_the_ledger_claims",
+          "test_the_harness_says_why_it_failed_and_retries_only_the_service_invitation",
+          "test_the_harness_is_not_hidden_behind_a_pull_request"
+        ]
+      },
+      "verified_on": {
+        "linux": [
+          "automation-actions",
+          "automation-wrappers"
+        ],
+        "windows": [
+          "automation-actions"
+        ]
+      }
     },
     {
       "id": "automation.parameter-and-timestamp",
@@ -4390,10 +4445,27 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "No command-name layer exists above the routes, so a script must know the route it wants. Nothing has been executed from a wrapper yet.",
+      "gap": "No command-name layer exists above the routes, so a script must still know the route it wants and nothing resolves a name at runtime. What does exist now is the table the row's acceptance asked for: `docs/automation-channel.md` names sixteen actions - status, sessions, hostkeys, both listings, open and close, the queue's pause/resume/clear, the log, the three vault actions and the shell hand-off - against the method and route that perform each, and `tools/tests/test_automation_actions.py` fails if a row stops matching an arm the service dispatches. A wrapper executed a route on Windows at `5aadf51` (run 47466723414), but that was `/api/status` and a vault write, not one of these names.",
       "acceptance": [
-        "A documented route-to-action table, if literal names are wanted, and a case that pins it."
-      ]
+        "Keep the table honest as routes change; it is a document, not a resolver.",
+        "Resolve a name at runtime only if a script is shown to need it, with a case per command."
+      ],
+      "checks": {
+        "automation-actions": [
+          "test_every_named_action_is_a_route_the_service_serves",
+          "test_a_route_that_was_withdrawn_fails_the_check",
+          "test_a_table_that_stopped_parsing_is_a_failure_not_an_empty_pass",
+          "test_a_duplicate_or_descriptionless_row_is_refused"
+        ]
+      },
+      "verified_on": {
+        "linux": [
+          "automation-actions"
+        ],
+        "windows": [
+          "automation-actions"
+        ]
+      }
     },
     {
       "id": "automation.xml-action-log",
@@ -4446,10 +4518,10 @@
           "service-queue"
         ]
       },
-      "gap": "The schema is derived locally from the pinned upstream emitter, not independent proof of full upstream or consumer compatibility. Linux live WebDAV upload/download and GUI service samples are schema-checked; other real-server operations and Android schema behavior remain unverified. Logging stays best-effort in the sense that matters to the operation - a record that cannot be written never fails it - and the reporting of that now exists in code but has not run in CI; a process that dies between an operation and its record still leaves no reason anywhere, and concurrent external writers, crashes and I/O failure can still cause loss or malformed logs. The log is not a tamper-proof audit trail: its owner and any administrator can edit, truncate or redirect it, including through the preference that names the path. Secret redaction is not exhaustive.",
+      "gap": "The schema is derived locally from the pinned upstream emitter, not independent proof of full upstream or consumer compatibility. Linux live WebDAV upload/download and GUI service samples are schema-checked; other real-server operations and Android schema behavior remain unverified. Logging stays best-effort in the sense that matters to the operation - a record that cannot be written never fails it - and the report of a dropped record runs in every job that runs the service suite: `a_queue_record_that_cannot_be_written_reaches_the_same_user_log` drives an unwritable path, asserts nothing is said until the page asks for the queue, asserts one error naming the reason, and asserts a second poll does not repeat it. What no case can produce is a process that dies between an operation and its record - that still leaves no reason anywhere - and concurrent external writers, crashes and I/O failure can still cause loss or malformed logs. The log is not a tamper-proof audit trail: its owner and any administrator can edit, truncate or redirect it, including through the preference that names the path. Secret redaction is not exhaustive.",
       "acceptance": [
         "Validate additional supported GUI operations and failures against real protocol fixtures and independent consumers.",
-        "Run the new failure reporting (first censored reason kept per log, reported once per configured path, queue reason drained on listing) on the desktop hosts and on Android where applicable; crash and interprocess handling stay open, and the log must not be treated as a reliable audit trail."
+        "Exercise the failure report on a desktop host and on Android where applicable - the queue's drained reason and the per-path deduplication - while crash and interprocess handling stay open, and the log is never treated as a reliable audit trail."
       ]
     },
     {
@@ -4464,11 +4536,25 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "No session-backed automation has been exercised: the harness reads `/api/status`, sets the vault up through one client and reads that state through the other, so a route that needs a live session, a grant or a remote server is still unproven through this channel. The channel itself has one run: Windows run 47466723414 on master `5aadf51` passed the step, and the state-changing half has not run yet.",
+      "gap": "No session-backed automation has been exercised: the harness reads `/api/status`, sets the vault up through one client and reads that state through the other, so a route that needs a live session, a grant or a remote server is still unproven through this channel. The channel itself has two runs: Windows run 47466723414 on master `5aadf51` passed the step, and 47480044437 on `add6ce9` reached the module's `/api/status` read and then failed at the vault-setup POST, with an annotation that named only the exit code because the step's log is on a blob host. The harness now reports the service's own status and payload, retries only a `Configuration is busy` answer against a deadline, and points the reader at the `status=`/`vault=` lines, so the next run says why. The cases that pin that wiring are `tools/tests/test_automation_wrappers.py`, which no row named until this branch. The suite runs on the Linux job only, so this row does not claim a Windows observation by it: what it holds is the wiring, and the step itself ran there and failed.",
       "acceptance": [
         "Exercise one authenticated, session-backed route through each client and cite the run.",
         "Re-cite the harness step when a later master run covers the vault write as well as the read."
-      ]
+      ],
+      "checks": {
+        "automation-wrappers": [
+          "test_the_windows_workflow_launches_the_window_and_both_clients",
+          "test_the_harness_stays_inside_the_api",
+          "test_the_clients_keep_the_guards_the_ledger_claims",
+          "test_the_harness_says_why_it_failed_and_retries_only_the_service_invitation",
+          "test_the_harness_is_not_hidden_behind_a_pull_request"
+        ]
+      },
+      "verified_on": {
+        "linux": [
+          "automation-wrappers"
+        ]
+      }
     },
     {
       "id": "automation.powershell",
@@ -4482,11 +4568,25 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "No session-backed automation has been exercised: the harness reads `/api/status`, sets the vault up through one client and reads that state through the other, so a route that needs a live session, a grant or a remote server is still unproven through this channel. The channel itself has one run: Windows run 47466723414 on master `5aadf51` passed the step, and the state-changing half has not run yet.",
+      "gap": "No session-backed automation has been exercised: the harness reads `/api/status`, sets the vault up through one client and reads that state through the other, so a route that needs a live session, a grant or a remote server is still unproven through this channel. The channel itself has two runs: Windows run 47466723414 on master `5aadf51` passed the step, and 47480044437 on `add6ce9` reached the module's `/api/status` read and then failed at the vault-setup POST, with an annotation that named only the exit code because the step's log is on a blob host. The harness now reports the service's own status and payload, retries only a `Configuration is busy` answer against a deadline, and points the reader at the `status=`/`vault=` lines, so the next run says why. The cases that pin that wiring are `tools/tests/test_automation_wrappers.py`, which no row named until this branch. The suite runs on the Linux job only, so this row does not claim a Windows observation by it: what it holds is the wiring, and the step itself ran there and failed.",
       "acceptance": [
         "Exercise one authenticated, session-backed route through each client and cite the run.",
         "Re-cite the harness step when a later master run covers the vault write as well as the read."
-      ]
+      ],
+      "checks": {
+        "automation-wrappers": [
+          "test_the_windows_workflow_launches_the_window_and_both_clients",
+          "test_the_harness_stays_inside_the_api",
+          "test_the_clients_keep_the_guards_the_ledger_claims",
+          "test_the_harness_says_why_it_failed_and_retries_only_the_service_invitation",
+          "test_the_harness_is_not_hidden_behind_a_pull_request"
+        ]
+      },
+      "verified_on": {
+        "linux": [
+          "automation-wrappers"
+        ]
+      }
     },
     {
       "id": "desktop.scheme-handlers",
@@ -4529,7 +4629,7 @@
           "test_a_missing_desktop_tool_is_a_refusal_not_a_silent_pass"
         ]
       },
-      "gap": "The Debian entry declares transfer URI handlers and the native launcher offers URLs for review. Selection and delivery through the desktop's own database are now asserted headlessly on a custom prefix - the mime cache lists the entry, the database makes it the scheme's default, and both a named launch and an unnamed `gio open` end in a window that /proc attributes to the prefix's executable - but the step that runs it has not executed in a workflow yet, and a runner is not a desktop session with the user's own defaults. Android deep links and comprehensive untrusted-URL security validation remain unverified; Windows registration is opt-in rather than a default change.",
+      "gap": "The Debian entry declares transfer URI handlers and the native launcher offers URLs for review. Selection and delivery through the desktop's own database are asserted headlessly on a custom prefix - the mime cache lists the entry, the database makes it the scheme's default, and both a named launch and an unnamed `gio open` end in a window that /proc attributes to the prefix's executable - and that step has run: run 47466723284, steps 17 and 18, green against both the Make and the CMake prefix installs. What remains is the desktop session's own defaults, because a runner is not a desktop with the user's choices. Android deep links and comprehensive untrusted-URL security validation remain unverified; Windows registration is opt-in rather than a default change.",
       "acceptance": [
         "Validate end-to-end URI delivery and default selection on real desktops, including untrusted URLs, credential handling, confirmation and host-key validation; implement registration on other intended platforms.",
         "Test launching a registered URI through the actual desktop or device."
@@ -4799,7 +4899,7 @@
           "desktop-uri-smoke"
         ]
       },
-      "gap": "The supported Linux GUI build and staged launch are exercised. Menu discovery and scheme-handler selection from a custom prefix are now asserted twice over - by tools/desktop_uri_smoke.sh, which the Debian job runs against the prefix it just installed, and by regressions that drive that smoke against stand-in desktop tools - but neither has run in a workflow yet, and a headless runner is not a desktop session: no compositor, file manager or user preference takes part in the selection. The former console client is not shipped. This row is Linux-only by nature, so the ledger's rule that a verified row cites every platform it ships on cannot be met here and it stays partial for that reason alone.",
+      "gap": "The supported Linux GUI build and staged launch are exercised. Menu discovery and scheme-handler selection from a custom prefix are asserted twice over - by tools/desktop_uri_smoke.sh, which the Debian job runs against the prefix it just installed, and by regressions that drive that smoke against stand-in desktop tools - and the first of those now runs in CI: run 47466723284, step 17, installs the custom prefix and runs the smoke against it, green. What a headless runner still cannot show is a desktop session - no compositor, file manager or user preference takes part in that selection. The former console client is not shipped. This row is Linux-only by nature, so the ledger's rule that a verified row cites every platform it ships on cannot be met here and it stays partial for that reason alone.",
       "acceptance": [
         "Validate desktop menu discovery and scheme-handler selection from a custom-prefix install.",
         "Do not claim the retired console client is installed."
@@ -4835,7 +4935,7 @@
           "desktop-uri-smoke"
         ]
       },
-      "gap": "The native Linux build and staged GUI launch are covered. A Debian step now configures the CMake build and runs both registered CTest entries (rust-tests, ui-tests), and the custom-prefix install is discovered, selected and delivered through the desktop's own database by tools/desktop_uri_smoke.sh; neither step has executed on master yet, and no real desktop session has done the selecting. The upstream console client is not shipped. This row is Linux-only by nature, so the ledger's rule that a verified row cites every platform it ships on cannot be met here and it stays partial for that reason alone.",
+      "gap": "The native Linux build and staged GUI launch are covered. A Debian step configures the CMake build and runs both registered CTest entries (rust-tests, ui-tests), and the custom-prefix install is discovered, selected and delivered through the desktop's own database by tools/desktop_uri_smoke.sh; both have run - run 47466723284, step 16 for the CTest entries and step 18 for the CMake prefix, green - and what has not happened is a real desktop session doing the selecting. The upstream console client is not shipped. This row is Linux-only by nature, so the ledger's rule that a verified row cites every platform it ships on cannot be met here and it stays partial for that reason alone.",
       "acceptance": [
         "Exercise desktop menu discovery and scheme-handler selection for a custom-prefix install and run the registered CTest entries.",
         "Do not claim the retired CLI is installed."
@@ -4927,10 +5027,10 @@
           "platform-linux"
         ]
       },
-      "gap": "Linux host tests cover isolated signal handling as well as filesystem/configuration, and Linux/Windows tests cover bounded mock-SSH exec output. Local child stdout/stderr capture, real SSH servers, Windows console control events, and Android runtime behavior remain unverified. The handler-failure reporting has run nowhere: no host here has a Rust toolchain, the two terminal-mode warnings need a terminal that refuses a mode change, which no runner with a piped stdin can produce, and the Windows console half - whether SetConsoleCtrlHandler is granted or refused in a watch loop, and what the user is told either way - has never run on any runner.",
+      "gap": "Linux host tests cover isolated signal handling as well as filesystem/configuration, and Linux/Windows tests cover bounded mock-SSH exec output. Local child stdout/stderr capture, real SSH servers, Windows console control events, and Android runtime behavior remain unverified. The handler install itself runs in CI - `posix_watch_signal_handlers_are_isolated_and_restore_defaults` asserts that every handler is accepted - but the failure report cannot be provoked anywhere: nothing a runner can do makes `sigaction` or `SetConsoleCtrlHandler` refuse, so the sentences the code returns stay unread. The two terminal-mode warnings need a terminal that refuses a mode change, which no runner with a piped stdin can produce, and the Windows console half - whether the handler is granted or refused in a watch loop, and what the user is told either way - has never run on any runner. The local-shell surface this row used to ask for a test of is gone: `run_local_shell_command`, `stderr_is_terminal` and `launch_gui_application` had no caller in the product, no route, no menu entry and no case, and they were removed rather than tested - a GUI-only distribution never runs a local shell command, so there was no capture to verify.",
       "acceptance": [
-        "If local child output capture remains a supported requirement, test the actual child-process path with simultaneous stdout and stderr output.",
-        "Validate Windows console control events and relevant runtime behavior on an Android device."
+        "Keep local child-process capture out of the product: nothing in a GUI-only distribution runs a local shell command, and the unreachable helper that would have was removed rather than tested.",
+        "Validate Windows console control events and relevant Android runtime behavior on real hosts and devices."
       ]
     },
     {
@@ -5255,7 +5355,7 @@
           "platform-saf"
         ]
       },
-      "gap": "The move refusal and retention regressions run in the service suite on the Linux and Windows hosts; the updated Android emulator scenarios have not run, because the workspace suite that precedes the emulator smoke is red. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
+      "gap": "The move refusal and retention regressions run in the service suite on the Linux and Windows hosts; the updated Android emulator scenarios have not run, because the workspace suite that precedes the emulator smoke is red - and at `add6ce9` it is red for a named reason: `test_a_commit_that_races_the_pause_is_not_reported_as_a_pause` failed on run 47480044404 because the restore watcher read its key baseline inside the first stopped look, so a commit landing in the lookup that stops the app was reported as a window that never opened. The baseline is read before the first lookup now, a genuinely dirty directory is `WATCHER_STALE`, and the cases drive the watcher by lookup count rather than by 0.1 s timers, so the step should pass; no run has yet carried these scenarios past it. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
       "acceptance": [
         "Extend the existing emulator transfer and cap-refusal coverage to other document providers and physical devices, and check on a device what the host fixture models: that a failed copy leaves the destination's bytes, that a withdrawn grant is reported as a loss, and that a refusal names the document rather than its id."
       ]
@@ -5323,7 +5423,7 @@
           "service-queue"
         ]
       },
-      "gap": "The move refusal and retention regressions run in the service suite on the Linux and Windows hosts; the updated Android emulator scenarios have not run, because the workspace suite that precedes the emulator smoke is red. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
+      "gap": "The move refusal and retention regressions run in the service suite on the Linux and Windows hosts; the updated Android emulator scenarios have not run, because the workspace suite that precedes the emulator smoke is red - and at `add6ce9` it is red for a named reason: `test_a_commit_that_races_the_pause_is_not_reported_as_a_pause` failed on run 47480044404 because the restore watcher read its key baseline inside the first stopped look, so a commit landing in the lookup that stops the app was reported as a window that never opened. The baseline is read before the first lookup now, a genuinely dirty directory is `WATCHER_STALE`, and the cases drive the watcher by lookup count rather than by 0.1 s timers, so the step should pass; no run has yet carried these scenarios past it. Two granted trees, third-party DocumentsProvider implementations, concurrent replacement and physical-device safety acceptance remain blocked; no provider-safe move capability is enabled.",
       "acceptance": [
         "Extend the existing emulator transfer and cap-refusal coverage to other document providers, large-document memory pressure, concurrent writers and physical devices; keep granted-folder resume refused until safely supported, and keep publication documented as not atomic because a provider truncates a document when it opens it for writing."
       ]
@@ -5535,7 +5635,7 @@
           "service"
         ]
       },
-      "gap": "The schema is derived locally from the pinned upstream emitter, not independent proof of full upstream or consumer compatibility. Linux live WebDAV upload/download and GUI service samples are schema-checked; other real-server operations and Android schema behavior remain unverified. Logging stays best-effort in the sense that matters to the operation - a record that cannot be written never fails it - and the reporting of that now exists in code but has not run in CI; a process that dies between an operation and its record still leaves no reason anywhere, and concurrent external writers, crashes and I/O failure can still cause loss or malformed logs. The log is not a tamper-proof audit trail: its owner and any administrator can edit, truncate or redirect it, including through the preference that names the path. Secret redaction is not exhaustive.",
+      "gap": "The schema is derived locally from the pinned upstream emitter, not independent proof of full upstream or consumer compatibility. Linux live WebDAV upload/download and GUI service samples are schema-checked; other real-server operations and Android schema behavior remain unverified. Logging stays best-effort in the sense that matters to the operation - a record that cannot be written never fails it - and the report of a dropped record runs in every job that runs the service suite: `a_queue_record_that_cannot_be_written_reaches_the_same_user_log` drives an unwritable path, asserts nothing is said until the page asks for the queue, asserts one error naming the reason, and asserts a second poll does not repeat it. What no case can produce is a process that dies between an operation and its record - that still leaves no reason anywhere - and concurrent external writers, crashes and I/O failure can still cause loss or malformed logs. The log is not a tamper-proof audit trail: its owner and any administrator can edit, truncate or redirect it, including through the preference that names the path. Secret redaction is not exhaustive.",
       "acceptance": [
         "Validate additional supported GUI operations and failures against real protocol fixtures and independent consumers.",
         "Run the new failure reporting (first censored reason kept per log, reported once per configured path, queue reason drained on listing) on the desktop hosts and on Android where applicable; crash and interprocess handling stay open, and the log must not be treated as a reliable audit trail."
@@ -5641,7 +5741,7 @@
           "gui"
         ]
       },
-      "gap": "Link creation itself is proven only on Unix: the creation test is cfg(unix) because Windows needs a symlink privilege (or developer mode) this suite cannot grant itself, and Android runs no Rust tests. Validation and the granted-folder refusal run on every platform. The Windows half is now observable rather than settled: a probe step in the Windows job reports as an annotation whether that runner can create a directory symbolic link in a plain directory, and it has not run yet. The product's own path now explains the privilege requirement, and two cases pin that mapping on the hosts that run - they construct the Windows error code rather than provoke it, because the suite cannot grant itself the privilege and Linux has no error 1314 to produce - but neither half has been seen on Windows itself: no run has shown link creation there, and none has shown the explanation a refused runner would produce.",
+      "gap": "Link creation itself is proven only on Unix: the creation test is cfg(unix) because Windows needs a symlink privilege (or developer mode) this suite cannot grant itself, and Android runs no Rust tests. Validation and the granted-folder refusal run on every platform. The Windows half is now observed on a runner rather than settled: the probe step in the Windows job ran at `add6ce9` (run 47480044437) and its annotation says that runner created a directory symbolic link in a plain directory and read it back - so link creation on a GitHub Windows runner is a fact, while a runner without the privilege and a user's own machine are not. The product's own path now explains the privilege requirement, and two cases pin that mapping on the hosts that run - they construct the Windows error code rather than provoke it, because the suite cannot grant itself the privilege and Linux has no error 1314 to produce - but neither half has been seen on Windows itself: no run has shown link creation there, and none has shown the explanation a refused runner would produce.",
       "acceptance": [
         "A Windows CI run proving link creation in a plain directory, and showing the backend's privilege explanation on a runner that cannot create one - the explanation is code now, unrun.",
         "A device or emulator run proving link creation in Android app storage."
@@ -6149,27 +6249,33 @@
         "ui-key-session": [
           "the packaged page embeds the exact shared dialog script",
           "controller instances keep import scan state private and expose only dialog actions"
+        ],
+        "engine-vault-staging": [
+          "a_public_key_that_cannot_be_read_is_recorded_with_its_reason_and_drained"
         ]
       },
       "verified_on": {
         "linux": [
           "backup",
           "engine-script",
+          "engine-vault-staging",
           "ui-key-session"
         ],
         "windows": [
           "backup",
           "engine-script",
+          "engine-vault-staging",
           "ui-key-session"
         ],
         "android": [
+          "android-emulator",
           "backup",
           "engine-script",
-          "android-emulator",
+          "engine-vault-staging",
           "ui-key-session"
         ]
       },
-      "gap": "Android emulator coverage includes same-install restore, saved-site and SSH-key-fixture recovery into a fresh vault, and fail-closed handling of a damaged recovery journal. SSH authentication with the restored key is exercised against a disposable fixture on the same emulator, not across physical devices or operating systems. Recovery of an interrupted transaction is exercised too: the harness force-stops the application mid-import and restarts it, and the cited case then meets a pending journal with configuration gated, a wrong password refused, and the original site set restored without the transaction's own site. At fe75acd that ran for the selective transaction and not for the full one, whose interruption the watcher missed, so the full transaction's recovery rests on run 46373659761 - the same watcher, fixture and journal byte for byte, in a green job whose only harness difference is a log annotation - rather than on a current master run. Cross-device and cross-OS portability and physical-device behavior remain unverified; Rust backup format tests run on CI hosts. The key-metadata report has run nowhere either, and no case can make a configuration directory refuse a sidecar write or hand the engine an encrypted key it is entitled to read. Both decisions this raised are taken rather than left open. No passphrase prompt: the vault is optional storage for a pair the user supplies, completing the pair from an encrypted private half is a convenience rather than the point, and a prompt would ask for a secret in order to fill in metadata. No new field on the interchange reply either - it is counts only today, and a field the page does not render would be invisible - so the log the page already polls is the channel.",
+      "gap": "Android emulator coverage includes same-install restore, saved-site and SSH-key-fixture recovery into a fresh vault, and fail-closed handling of a damaged recovery journal. SSH authentication with the restored key is exercised against a disposable fixture on the same emulator, not across physical devices or operating systems. Recovery of an interrupted transaction is exercised too: the harness force-stops the application mid-import and restarts it, and the cited case then meets a pending journal with configuration gated, a wrong password refused, and the original site set restored without the transaction's own site. At fe75acd that ran for the selective transaction and not for the full one, whose interruption the watcher missed, so the full transaction's recovery rests on run 46373659761 - the same watcher, fixture and journal byte for byte, in a green job whose only harness difference is a log annotation - rather than on a current master run. Cross-device and cross-OS portability and physical-device behavior remain unverified; Rust backup format tests run on CI hosts. The key-metadata report is pinned by `a_public_key_that_cannot_be_read_is_recorded_with_its_reason_and_drained`, which runs in every job and bounds the named examples while counting the rest - the paragraph here used to say it had run nowhere, because no key named that module. What no case can make is a configuration directory refusing a sidecar write, or an engine being handed an encrypted key it is entitled to read. Both decisions this raised are taken rather than left open. No passphrase prompt: the vault is optional storage for a pair the user supplies, completing the pair from an encrypted private half is a convenience rather than the point, and a prompt would ask for a secret in order to fill in metadata. No new field on the interchange reply either - it is counts only today, and a field the page does not render would be invisible - so the log the page already polls is the channel. The interruption watcher this harness depends on had a hole of its own, and the merge's own Android run found it: run 47480044404 failed with `WATCHER_NOTHING` for a directory holding one published key, because the watcher read its \"keys were already here\" baseline from inside the first stopped look - so a commit that landed in the lookup the watcher uses to stop the app was recorded as state the caller had left behind. The baseline is now read once, before the first lookup, and a directory that really did arrive dirty is reported as `WATCHER_STALE` rather than as a window that never opened. The cases that drove the watcher with 0.1 s-0.2 s timers now drive it by lookup count, so which lookup publishes the key and which removes the journal is the test's decision rather than the runner's speed.",
       "acceptance": [
         "Test backup portability across real Linux, Windows and Android devices, including authentication with restored SSH keys on each destination.",
         "Recover an interrupted full-restore transaction in a green run of the Android job, and exercise interrupted-restore recovery and the rest of this row on a physical device."

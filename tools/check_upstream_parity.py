@@ -63,6 +63,21 @@ CASE_SOURCES = {
     # ordering and its refusals, not GIO's behaviour on a runner.
     "desktop-uri-smoke": "tools/tests/test_desktop_uri_smoke.py",
     "wayland-compatibility": "tools/tests/test_wayland_compatibility.py",
+    # The idle GUI's own listener and its process tree: the private activation
+    # record, the refusal of unauthenticated HTTP and activation, and the rule
+    # that a descendant of the window may listen on the loopback interface only.
+    # The cases build a synthetic /proc tree, so they need no window - and they
+    # skip off Linux, which is why only the Linux job cites them.
+    "native-listeners": "tools/tests/test_native_listeners.py",
+    # The named actions `docs/automation-channel.md` documents: each row has to
+    # match a `(method, path)` arm the service still dispatches, so a renamed or
+    # withdrawn route fails instead of leaving the document describing an API that
+    # is gone. Python, so the Linux and Windows harness runs it; Android does not.
+    "automation-actions": "tools/tests/test_automation_actions.py",
+    # The wiring that is supposed to run the two shipped clients: the Windows step
+    # that launches the window, both clients, and the guards they are supposed to
+    # keep. Repo state only - the harness itself needs a Windows desktop.
+    "automation-wrappers": "tools/tests/test_automation_wrappers.py",
     "backup": "crates/linscp-engine/src/backup.rs",
     # The shared TypeScript bundle every host embeds: the touch shell, the dual
     # transport, the path-drop request and the capability matrix live here, so
@@ -192,6 +207,14 @@ CASE_SOURCES = {
     # no Rust tests, so Android rows cite other suites instead.
     "engine-sftp": "crates/linscp-engine/tests/sftp_live_cases.rs",
     "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs",
+    # Two engine modules that record what a vault operation could not do and
+    # nothing else would surface: a staged private key whose public half cannot be
+    # read, and decrypted material the process could not delete. Their cases ran in
+    # every job - they are ordinary `cargo test -p linscp-engine` cases - but no key
+    # named either file, so two rows described those reports as "has run nowhere"
+    # while the cases that pin them ran three times per merge.
+    "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs",
+    "engine-vault-material": "crates/linscp-engine/src/vault_material.rs",
     "engine-xml": "crates/linscp-engine/src/xml_log.rs",
     # Conditional text uploads exercised through the WebDAV protocol.
     "engine-dav-ascii": "crates/linscp-engine/tests/conditional_ascii_upload.rs",

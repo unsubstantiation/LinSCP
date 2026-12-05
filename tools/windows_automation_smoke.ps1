@@ -34,6 +34,36 @@ $env:USERPROFILE = $workingDir
 $env:APPDATA = Join-Path $root 'appdata'
 New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
 
+function Format-Reply {
+    # A red run has to say what the service said. The window's answers carry their
+    # reason in the payload, and the step log that would show it is on a blob host
+    # an annotation reader cannot open - run 47480044437 failed here and reported
+    # only that the step exited 1.
+    param($Reply)
+    $text = '<unreadable payload>'
+    try { $text = $Reply.Payload | ConvertTo-Json -Compress -Depth 8 } catch { }
+    return "status $($Reply.Status): $text"
+}
+
+function Invoke-WhenReady {
+    # "Configuration is busy; try again." is the service's answer while it is
+    # loading or migrating its own configuration, which outlasts the endpoint
+    # file by a moment on a cold start. That is an invitation rather than a
+    # verdict, so it is retried against a deadline; every other answer, including
+    # another 503, is returned for the caller to report.
+    param([scriptblock] $Call, [int] $Seconds = 60)
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    while ($true) {
+        $reply = & $Call
+        if ($reply.Status -ne 503) { return $reply }
+        $text = ''
+        try { $text = $reply.Payload | ConvertTo-Json -Compress -Depth 8 } catch { }
+        if ($text -notmatch '(?i)busy|try again') { return $reply }
+        if ([DateTime]::UtcNow -gt $deadline) { return $reply }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
 $endpointFile = Join-Path $configDir '.instance-ipc'
 $app = $null
 try {
@@ -55,9 +85,9 @@ try {
     Start-Sleep -Milliseconds 500
 
     Import-Module $Module -Force
-    $reply = Invoke-LinScpRequest -ConfigDir $configDir -Method 'GET' -Path '/api/status'
+    $reply = Invoke-WhenReady { Invoke-LinScpRequest -ConfigDir $configDir -Method 'GET' -Path '/api/status' }
     if ($reply.Status -ne 200) {
-        throw "The PowerShell module reached /api/status and it answered $($reply.Status)."
+        throw "The PowerShell module reached /api/status and it answered $(Format-Reply $reply)."
     }
     if ($null -eq $reply.Payload) {
         throw 'The PowerShell module received an empty payload.'
@@ -67,10 +97,12 @@ try {
     # A read proves the channel; a write proves the envelope. The vault is set up
     # by this call because the window started with an empty configuration
     # directory, so the .NET client below can read the state it produced.
-    $setup = Invoke-LinScpRequest -ConfigDir $configDir -Method 'POST' -Path '/api/vault/unlock' `
-        -Body @{ password = 'automation smoke vault password' }
+    $setup = Invoke-WhenReady {
+        Invoke-LinScpRequest -ConfigDir $configDir -Method 'POST' -Path '/api/vault/unlock' `
+            -Body @{ password = 'automation smoke vault password' }
+    }
     if ($setup.Status -ne 200 -or -not $setup.Payload.success) {
-        throw "The PowerShell module could not set up the vault: status $($setup.Status)"
+        throw "The PowerShell module could not set up the vault: $(Format-Reply $setup)."
     }
     Write-Output '::notice::the PowerShell module carried a state-changing POST and the vault was set up'
 
@@ -131,7 +163,10 @@ public static class Program
 
     & dotnet run --project $project --configuration Release -- $configDir
     if ($LASTEXITCODE -ne 0) {
-        throw "The .NET client did not reach /api/status (dotnet exited $LASTEXITCODE)."
+        # The program writes `status=` and `vault=` before it decides, and those
+        # two lines are the difference between a client that could not connect and
+        # a vault that was in a state the harness did not expect.
+        throw "The .NET client exited $LASTEXITCODE without seeing the vault it expected; see the status= and vault= lines above."
     }
     Write-Output '::notice::the .NET client compiled and reached /api/status'
 }

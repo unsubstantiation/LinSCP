@@ -104,9 +104,23 @@ compiled with warnings as errors.
 The harness now also proves the envelope rather than only the connection: it sets
 the vault up through the module with a `POST` (`/api/vault/unlock`, which is why
 the window is started with an empty configuration directory) and the .NET client
-reads `/api/vault/status` and has to see `unlocked`. That revision has not run
-yet. Either way it is one platform and no session, so the ledger rows stay
-partial until a session-backed route has gone through both clients.
+reads `/api/vault/status` and has to see `unlocked`.
+
+That revision ran once and failed. Windows run `47480044437` at `add6ce9` got as
+far as the module's `/api/status` read - the step's only notice - and then exited
+1; the annotation says nothing more, because the step log that would name the
+failing assertion is on a blob host a reader of the annotations cannot open. The
+two candidate causes are the ones the harness can distinguish only by reporting
+better: the vault POST was answered with an error (a fresh directory refusing
+setup), or it was answered `503 Configuration is busy; try again.` while the
+window was still loading its configuration - the service's answer to a caller
+that came early, not a verdict. The harness now formats every refusal as the
+service's own status and payload, retries only a `busy`/`try again` answer against
+a deadline, and says which line of the .NET program to read when it exits
+non-zero, so the next red run names its cause.
+
+Either way it is one platform and no session, so the ledger rows stay partial
+until a session-backed route has gone through both clients.
 
 The contract that revision depends on was read rather than run, because there is
 no PowerShell here: `handle_vault_unlock` takes `password`, zeroizes it, and
@@ -121,3 +135,38 @@ and the second half of it is still unobserved.
 the workflow stops calling the harness, if the harness stops naming either
 client, or if the clients lose the guards (API-only paths, GET/POST, loopback,
 1 MiB cap) this document describes.
+
+## Named actions
+
+The channel carries routes, not names: `dispatch_automation` parses an envelope
+and dispatches it through the same `dispatch` the window uses, so there is no
+vocabulary above `/api/...` and a script has to know the path it wants. What
+follows is the mapping a script can be written against - the page's own name for
+an action, the method and route that perform it - and
+`tools/tests/test_automation_actions.py` fails if any row stops matching a route
+the service still serves. It is a table, not a resolver: nothing in the runtime
+turns `open-tab` into a request for you.
+
+| Action | Method | Route | What the window calls it |
+| --- | --- | --- | --- |
+| `status` | `GET` | `/api/status` | the window's own health answer, with no session required |
+| `sessions` | `GET` | `/api/sessions` | the stored sessions the site manager lists |
+| `hostkeys` | `GET` | `/api/hostkeys` | the cached host keys and their fingerprints |
+| `list-local` | `GET` | `/api/local/list` | one local directory, as a panel draws it |
+| `list-remote` | `GET` | `/api/remote/list` | one remote directory through an open tab |
+| `open-tab` | `POST` | `/api/tabs/open` | Open, with the site or URL the tab is for |
+| `close-tab` | `POST` | `/api/tabs/close` | closing a tab, which also cancels a dial it is still making |
+| `transfers` | `GET` | `/api/transfers` | the transfer queue the bottom panel polls |
+| `queue-pause` | `POST` | `/api/queue/pause` | Pause on the queue |
+| `queue-resume` | `POST` | `/api/queue/resume` | Continue on the queue |
+| `queue-clear` | `POST` | `/api/queue/clear` | clearing finished transfers |
+| `logs` | `GET` | `/api/logs` | the Logs panel |
+| `vault-status` | `GET` | `/api/vault/status` | whether the vault is `setup_required`, `locked` or `unlocked` |
+| `vault-unlock` | `POST` | `/api/vault/unlock` | the password prompt, which also sets the vault up when there is none |
+| `vault-lock` | `POST` | `/api/vault/lock` | Lock now |
+| `pending-shares` | `GET` | `/api/shell/pending` | the hand-off a file manager or an Android share staged |
+
+A name is a convenience for a reader; the channel's guarantees are the route's.
+Every guard the page meets applies unchanged, because it is the same dispatch -
+a route that withholds something from the page withholds it here too, and the
+`1 MiB` envelope cap and the API-only path rule are the channel's own additions.

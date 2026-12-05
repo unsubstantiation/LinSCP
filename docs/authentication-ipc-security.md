@@ -58,7 +58,15 @@ the installed GUI under X11 and again under headless Weston) and
 contract on both platforms: the activation record is owner-only, the GUI process
 listens on exactly that loopback port, no process in its tree - WebView helpers
 included - binds a routable address, and unauthenticated HTTP plus wrong-token
-`ACTIVATE` requests receive no reply. The Windows smoke additionally checks that
+`ACTIVATE` requests receive no reply. The Linux checker was the half that did not
+do this: until it was rewritten it read one pid's descriptors, so a helper the
+window spawned could have published a listener and the check would have passed -
+and this paragraph described the tree rule anyway. It now walks
+`/proc/<pid>/task/*/children` to the bottom of the tree, holds a descendant to the
+loopback interface (the window itself to the activation socket alone), samples the
+tree for three seconds as well as at the idle moment, and prints what it audited;
+`tools/tests/test_native_listeners.py` pins the walk against a synthetic `/proc`,
+including a grandchild, a cycle and a child that exits mid-walk. The Windows smoke additionally checks that
 a forcibly exited instance leaves no usable endpoint, that a restart publishes a
 fresh token, and that a second launch hands off to the primary and exits instead
 of opening another listener

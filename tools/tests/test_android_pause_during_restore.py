@@ -17,7 +17,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 
@@ -57,6 +56,34 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
             encoding='utf-8')
         stub.chmod(0o755)
 
+    def stage(self, relative, contents=b'sealed'):
+        """Put a file on disk now, before the watcher starts."""
+        path = self.data / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+
+    def stub_pidof_steps(self, steps):
+        """Do each body on that lookup number, rather than on a wall clock.
+
+        A `write(..., 0.1)` races the watcher's first attempt: on a loaded runner
+        the file can be on disk before the first look, which turns "the restore
+        committed after we started" into "the directory was already dirty" - run
+        47480044404 failed exactly that way, reporting `WATCHER_NOTHING` for a
+        directory that held one published key. The lookup is a step of the
+        watcher's own, so counting it makes the sequence the test's decision.
+        """
+        counter = self.bindir / 'lookups'
+        script = ['#!/bin/sh', 'n=0',
+                  f'[ -f {counter} ] && n=$(cat {counter})',
+                  'n=$((n + 1))',
+                  f'echo $n > {counter}']
+        for call in sorted(steps):
+            script += [f'if [ "$n" = {call} ]; then', steps[call], 'fi']
+        script.append(f'echo {self.app.pid}')
+        stub = self.bindir / 'pidof'
+        stub.write_text('\n'.join(script) + '\n', encoding='utf-8')
+        stub.chmod(0o755)
+
     def unused_pid(self):
         """A pid nothing is running as, so a stop signal sent to it is refused."""
         probe = subprocess.Popen(['sleep', '0'])
@@ -83,27 +110,12 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
             env=dict(os.environ, PATH=f'{self.bindir}:{os.environ["PATH"]}'))
         return result, time.monotonic() - started
 
-    def write(self, relative, delay, contents=b'sealed'):
-        def publish():
-            time.sleep(delay)
-            path = self.data / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(contents)
-        thread = threading.Thread(target=publish, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 60)
-
-    def remove(self, relative, delay):
-        def unpublish():
-            time.sleep(delay)
-            (self.data / relative).unlink(missing_ok=True)
-        thread = threading.Thread(target=unpublish, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 60)
-
     def test_pauses_the_app_once_the_journal_and_a_published_key_exist(self):
-        self.write(JOURNAL, 0.2)
-        self.write(KEY, 0.3)
+        # The journal opens on the first lookup and the key is published on the
+        # second, so the pause has to wait for both rather than for a timer - and
+        # a key with no journal beside it is a commit, not a window to interrupt.
+        self.stub_pidof_steps({1: 'mkdir -p config; printf sealed > config/.full-restore-journal',
+                               2: f'mkdir -p {KEY.parent}; printf sealed > {KEY}'})
         result, elapsed = self.watch(60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('WATCHER_PAUSED', result.stdout)
@@ -115,7 +127,7 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
 
     def test_a_journal_alone_is_not_an_interruption_window(self):
         """The point is to interrupt a restore that has already published."""
-        self.write(JOURNAL, 0.2)
+        self.stub_pidof_steps({2: 'mkdir -p config; printf sealed > config/.full-restore-journal'})
         result, _ = self.watch(8)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('WATCHER_NO_KEY', result.stdout)
@@ -131,7 +143,7 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
         are that transaction having committed: saying so at once is what lets a red
         run distinguish a window it missed from an app that never got there.
         """
-        self.write(KEY, 0.2)
+        self.stub_pidof_steps({1: f'mkdir -p {KEY.parent}; printf sealed > {KEY}'})
         result, elapsed = self.watch(300)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('WATCHER_COMMITTED', result.stdout)
@@ -150,9 +162,8 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
         produce a pause: the stop happens, the look sees the journal gone, and the
         watcher resumes the application and names the commit.
         """
-        self.write(KEY, 0.1)
-        self.write(JOURNAL, 0.2)
-        self.stub_pidof('rm -f config/.full-restore-journal\n')
+        self.stage(JOURNAL)
+        self.stub_pidof_steps({1: f'mkdir -p {KEY.parent}; printf sealed > {KEY}; rm -f config/.full-restore-journal'})
         result, elapsed = self.watch(60)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('WATCHER_COMMITTED', result.stdout)
@@ -174,6 +185,14 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
         attempt = script[script.index('while :; do'):]
         stop = attempt.index('kill -STOP')
         self.assertLess(stop, attempt.index('journal_open && open=yes'))
+        # The key baseline describes the directory as the caller left it, so it is
+        # read once before the loop - a baseline taken from the loop absorbs a
+        # commit that lands inside a lookup (run 47480044404).
+        baseline = script.index('keys_at_start=yes')
+        self.assertLess(baseline, script.index('while :; do'),
+                        'the key baseline must be read before the first lookup')
+        self.assertNotIn('keys_at_start=yes', attempt,
+                         'the baseline must not be re-read from inside an attempt')
         self.assertLess(stop, attempt.index('key_published && published=yes'))
         self.assertEqual(attempt.count('kill -CONT $p'), 1,
                          'a declined pause must resume the application')
@@ -181,12 +200,31 @@ class RestoreInterruptionWatcherTests(unittest.TestCase):
 
     def test_a_transaction_that_finished_says_so_without_spending_the_budget(self):
         """A committed restore is a different failure from a slow app start."""
-        self.write(JOURNAL, 0.2)
-        self.remove(JOURNAL, 0.8)
+        self.stage(JOURNAL)
+        self.stub_pidof_steps({2: 'rm -f config/.full-restore-journal'})
         result, elapsed = self.watch(300)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('WATCHER_CLOSED', result.stdout)
         # 3000 polls of 0.1 s is minutes; recognizing the closed window is not.
+        self.assertLess(elapsed, 30, result.stdout)
+        self.assertNotEqual(process_state(self.app.pid), 'T')
+
+    def test_a_directory_that_already_held_a_key_is_named_as_stale(self):
+        """A dirty data directory is not a restore that committed.
+
+        Run 47480044404 reported "no restore journal appeared" for a directory
+        holding one published key, because the key baseline was read after the
+        first stopped look and a commit landing there was absorbed into it. With
+        the baseline read before the first stop, a key that was already on disk is
+        reported as what it is: the caller's own state, and a reason the run cannot
+        tell a commit from a fixture that was never cleared.
+        """
+        self.stage(KEY)
+        result, elapsed = self.watch(3)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('WATCHER_STALE', result.stdout)
+        self.assertIn('already held a published key', result.stdout)
+        self.assertNotIn('WATCHER_NOTHING', result.stdout)
         self.assertLess(elapsed, 30, result.stdout)
         self.assertNotEqual(process_state(self.app.pid), 'T')
 
