@@ -40,6 +40,13 @@ the case that reproduces the job's shape - sixty launcher dialogs before the
 picker appears - passes. Whether the emulator in the runner still starves is
 something only its next run can say.
 
+One more correction came out of the same afternoon: the Android job tests the whole workspace on
+its host, and six suite keys were never registered for it - `service-terminal`,
+`platform-signals`, `engine-xml`, `engine-dav-ascii`, `engine-ftp-ascii` and
+`engine-conditional-resume`. They are cited now, which also falsifies a sentence this audit had
+carried: the terminal row said the service bridge "does not run there at all". It runs; what it does
+not do is hand the APK a phone's own PTY.
+
 **Current baseline after PR #192:** [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md).
 Starts with enforced captured-upload session binding, then recovery workflows,
 runtime acceptance, lock adoption and unfinished capability work. Earlier
