@@ -2615,7 +2615,7 @@ function options(id) {
   check('full backup restore without file sends nothing',
     !calls.some(call => call.path === '/api/backup/import') &&
       text('fullBackupStatus').includes('Choose a full backup file first.'));
-  const fullBackupFile = new window.File([new Uint8Array([76, 83, 67, 80, 66, 65, 75, 49, 1])], 'backup.sshbossbak');
+  const fullBackupFile = new window.File([new Uint8Array([83, 83, 72, 66, 66, 65, 75, 49, 1])], 'backup.sshbossbak');
   Object.defineProperty(doc.getElementById('fullBackupFile'), 'files',
     { value: [fullBackupFile], configurable: true });
   doc.getElementById('fullBackupPassword').value = 'long-backup-password';
@@ -2745,7 +2745,7 @@ function options(id) {
       value('keyImportPassword') === '' && value('keyImportFile') === '' &&
       doc.getElementById('keyImportList').children.length === 0);
   const scanCalls = () => calls.filter(call => call.path === '/api/vault/scan');
-  const sealedFile = new window.File([new Uint8Array([76, 83, 67, 80, 86, 76, 84, 50, 1, 2])], 'backup.json.aes');
+  const sealedFile = new window.File([new Uint8Array([83, 83, 72, 66, 86, 76, 84, 50, 1, 2])], 'backup.json.aes');
   Object.defineProperty(doc.getElementById('keyImportFile'), 'files',
     { value: [sealedFile], configurable: true });
   await window.scanKeySessionBackup();
