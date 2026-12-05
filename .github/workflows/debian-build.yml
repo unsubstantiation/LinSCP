@@ -92,6 +92,7 @@ jobs:
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_build_version.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_parity_inventory.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_automation_wrappers.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_uncitable_cases.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_platform_conversion.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_wayland_compatibility.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_translations.py

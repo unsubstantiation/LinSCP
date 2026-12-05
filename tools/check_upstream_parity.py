@@ -115,7 +115,6 @@ CASE_SOURCES = {
     # is only evidence if the shipped binary actually parses its arguments, so the
     # tests cited for it live in those two crates.
     "gui-cli": "crates/linscp-platform/src/cli_args.rs",
-    "gui-cli-host": "crates/linscp-tauri/src/main.rs",
     # The file-manager definitions themselves, written by the platform crate.
     "gui-shell-definitions": "crates/linscp-platform/src/gui_os.rs",
     # What those actions *do* once the arguments are decided: stage a manifest,
@@ -579,11 +578,6 @@ def case_links(row):
                 pattern = r"\btest\(\s*['\"]" + re.escape(case) + r"['\"]"
             elif suite == 'android-emulator':
                 pattern = r"\basync\s+function\s+" + re.escape(case) + r"\s*\("
-            elif suite == 'gui-cli-host':
-                # The host binary is a `main.rs`: its evidence is the attributes and
-                # calls that make the argument path exist, not a test function of
-                # its own (the decisions are tested in `gui-cli`).
-                pattern = re.escape(case)
             else:
                 pattern = r'\b(?:def|void|fn)\s+' + re.escape(case) + r'\s*\('
             match = re.search(pattern, text)
