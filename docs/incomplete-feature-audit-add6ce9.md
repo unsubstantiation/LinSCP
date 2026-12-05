@@ -212,6 +212,10 @@ and that the Windows automation failure's cause is unreadable.
   make - that a red run has to name its cause - is the one thing this branch could
   not do for that run.
 
+- **9** (this commit): `incomplete-features-needing-development.md` no longer
+  opens on a two-merge-old audit - it opens on `add6ce9`, the eleven older audits
+  are a list, and §1 leads with the two current reds instead of `c2b47ce`.
+
 ## 5. What would move this the most
 
 The Android verdict, by a wide margin: it is the only red in the retained
@@ -223,9 +227,11 @@ history, the fix is already merged, and the rows that describe the emulator
 
 - The three rows and the workflow comment in §1.1.
 - The two rows in §1.2.
-- `docs/incomplete-features-needing-development.md` has grown a stack of
-  "current baseline after PR #N" paragraphs, the newest of which is the previous
-  branch's own summary; that document is now more changelog than audit.
+- `docs/incomplete-features-needing-development.md` had grown a stack of
+  "current baseline after PR #N" paragraphs, the newest of which was the previous
+  branch's own summary, so it opened on an audit from two merges back. Fixed on
+  this branch (chunk 9): it opens on `add6ce9`, the eleven older audits are one
+  list, and §1 says which reds are current instead of leading with `c2b47ce`.
 
 ## Summary
 
