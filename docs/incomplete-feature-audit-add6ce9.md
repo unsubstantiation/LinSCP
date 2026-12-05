@@ -1,0 +1,169 @@
+# What is still incomplete at `add6ce9` (the merge of PR #198)
+
+Baseline: `add6ce9832786eb0f98e01676a70b0e7e1752eb2`, the merge of PR #198, which
+carried the ten chunks of the previous pass. The ledger is unchanged in shape:
+**119 granular capabilities, 46 gaps** (44 partial, 2 missing), 79 of 187 entries
+verified, and every gap still has a row in
+[feature-development-triage.md](feature-development-triage.md).
+
+This audit asks a different question from the last one. That pass asked *which
+gaps are code and which are evidence*, and answered: almost all are evidence or
+scope. This one asks **which statements the repository makes about itself are no
+longer true**, because a ledger that mis-describes the tree sends the next reader
+to work that is already done, and hides work that is not.
+
+## 0. What the merge's own runs show
+
+| Run | Workflow | Verdict at the time of writing |
+| --- | --- | --- |
+| 47480044358 | X2Go KDrive integration | **success** |
+| 47480044367 | Cross-OS backup portability | in progress |
+| 47480044437 | Windows build | in progress |
+| 47480044404 | Android build | in progress |
+| 47480044429 | Debian build | in progress |
+
+The previous baseline (`5aadf51`) is fully green except Android, whose emulator
+step failed in the DocumentsUI driver: a launcher ANR reappearing after each
+"Wait" consumed the driver's whole 45-poll budget. PR #198 gave the dialogs their
+own budget (45 picker screens, 90 answers) and pinned the job's own shape as a
+case. **Whether that fixed the runner is the single most valuable fact this
+session can obtain**, and it is in the Android run above.
+
+The same runs carry two other firsts: the Windows symlink probe that
+`gui.local-symlink` asks for, and the state-changing half of the automation
+harness that `automation.dotnet` and `automation.powershell` say has not run.
+
+## 1. Statements about the tree that are false
+
+### 1.1 Three rows say the Debian job's own steps have never run
+
+`platform.make-linux`, `platform.cmake-linux` and `desktop.scheme-handlers` each
+say the custom-prefix desktop integration "has not run in a workflow yet". It
+has. Run **47466723284** (Debian build at `5aadf51`) reports steps 17, 18 and 19
+- *Build and smoke test a custom-prefix Make install*, *... CMake install*, and
+*Smoke test the file-manager actions* - all `success`, and step 17 runs
+`tools/desktop_uri_smoke.sh "$PREFIX_DIR" make`, whose assertions are the ones
+those rows describe: the mime cache listing the entry, the desktop database making
+it the scheme's default, and a named launch plus `gio open` ending in a window
+`/proc` attributes to the prefix's executable.
+
+The same claim is in a comment in `.github/workflows/debian-build.yml` above the
+CMake step ("it has never executed in any run"), which was true when it was
+written and is not true now.
+
+### 1.2 Two rows say the log-failure report has not run in CI
+
+`automation.xml-action-log` and `automation.upstream-xml-compatibility` say the
+report "now exists in code but has not run in CI". The row's own `service` check
+is `a_queue_record_that_cannot_be_written_reaches_the_same_user_log`
+(`crates/linscp-service/src/lib.rs:26454`), which drives a record that cannot be
+written, asserts nothing is reported until the page asks, asserts it is reported
+exactly once with the reason, and asserts a second poll does not repeat it. That
+case runs in every job that runs the service suite - Linux, Windows and Android -
+so the reporting has run, repeatedly.
+
+## 2. Development that is genuinely left
+
+### 2.1 A surface the ledger describes and the product does not have
+
+`crates/linscp-platform/src/terminal.rs` carries three public functions with no
+caller anywhere in the tree - not in Rust, not in the packaging, not in a test:
+`run_local_shell_command` (spawns `/bin/sh -c` with inherited stdio and returns an
+exit code), `stderr_is_terminal`, and `launch_gui_application`.
+`platform.posix-runtime-services` frames the first of them as missing evidence -
+"local child stdout/stderr capture ... remains unverified" - but no product
+surface reaches it, so there is no capture to verify: nothing in a GUI-only
+distribution runs a local shell command. Either the surface exists and gets a
+route, a menu entry and a case, or it goes.
+
+### 2.2 A security property nothing checks
+
+`security.gui-api-token` records what the idle package smoke does see (no
+GUI-process HTTP listener) and what it does not: **the application's child
+processes, and an active session**. A listener opened by a helper the app spawned,
+or one that only exists while a transfer runs, is exactly the case the check
+cannot see today.
+
+### 2.3 No names above the routes
+
+`automation.command-interpreter` and `automation.literal-gui-command` are one
+finding twice: the automation channel carries the envelopes the window sends, so
+a script must know `/api/...` paths. The row's own acceptance asks for a
+documented route-to-action table *if literal names are wanted* - which is work
+that needs no protocol, no device and no server, and which nothing in the tree
+currently contains.
+
+## 3. Evidence only these runners can produce
+
+These are not development items and no chunk below will pretend to close them:
+physical Android devices (`platform.android-*`, `backup.full-export-import`,
+`transfer.presets`, `sessions.site-manager`), live third-party servers
+(`sync.one-way`, `sessions.proxy-settings`, `gui.server-monitor`,
+`security.gssapi-and-tunnels`, `desktop.remote`), a real desktop session
+(`desktop.wayland-session`, `desktop.scheme-handlers`, `gui.native-path-drop`),
+a GPU host, and a migration from a historical release
+(`platform.debian-package`). The two `missing` rows and `scp.curl-file-transfer`
+are deliberate exclusions: a separate-core launcher, a prefix lookup, and
+recursive SCP D/E streams deferred pending a design for untrusted records.
+
+## 4. Development chunks, in priority order
+
+Each is independently reviewable and states what it cannot prove.
+
+1. **What the merge's runs decided.** Read all five runs at `add6ce9`. Record the
+   Android emulator verdict against the ANR-budget change; record the Windows
+   symlink probe's first annotation; record whether the automation harness's
+   vault half ran. Promote what the evidence supports and correct every row that
+   predicted otherwise. *Cannot prove:* anything the runners did not exercise.
+2. **The Debian job's last five steps are no longer untested.** Correct
+   `platform.make-linux`, `platform.cmake-linux` and `desktop.scheme-handlers`,
+   cite the run, and fix the workflow comment that still says the CMake prefix
+   "has never executed in any run". *Cannot prove:* a real desktop session with a
+   user's own defaults; these rows stay partial for that and for their Linux-only
+   nature.
+3. **Negative claims that are false.** Fix the log-failure claim in
+   `automation.xml-action-log` and `automation.upstream-xml-compatibility`, then
+   sweep every remaining "has not run"/"never"/"unverified" sentence in the
+   ledger against the tree and the run history, and correct the ones that do not
+   hold. *Cannot prove:* claims about runs that have aged out of retention.
+4. **Audit the app's process tree while a session is live.** Build the check
+   `security.gui-api-token` says is missing: walk the application's descendants
+   and assert that nothing in the tree listens on anything but the authenticated
+   loopback port, with the GUI process's own listener as the control. Unit-test
+   the audit against synthetic `/proc` and `ss` output, then wire it where the
+   desktop smoke can run it. *Cannot prove:* Android, or a helper that opens a
+   listener after the audit has sampled.
+5. **Retire or wire the local-shell surface.** Decide `run_local_shell_command`,
+   `stderr_is_terminal` and `launch_gui_application` - no caller, no route, no
+   menu entry - and make `platform.posix-runtime-services` say what the product
+   actually does instead of asking for a test of an unreachable function.
+   *Cannot prove:* Windows console events, as before.
+6. **Name the automation actions.** Add the route-to-action table the channel's
+   own acceptance asks for and pin it with a case that fails when a listed route
+   disappears from the service's table. *Cannot prove:* that a third party finds
+   the names natural.
+
+## 5. What would move this the most
+
+The Android verdict, by a wide margin: it is the only red in the retained
+history, the fix is already merged, and the rows that describe the emulator
+(`platform.android-share`, `transfer.presets`, `sessions.site-manager`,
+`backup.full-export-import`) all read differently depending on the answer.
+
+## 6. Documentation defects found at this baseline
+
+- The three rows and the workflow comment in §1.1.
+- The two rows in §1.2.
+- `docs/incomplete-features-needing-development.md` has grown a stack of
+  "current baseline after PR #N" paragraphs, the newest of which is the previous
+  branch's own summary; that document is now more changelog than audit.
+
+## Summary
+
+Nothing tracked is missing-and-wanted. What is wrong at this baseline is
+bookkeeping that has drifted from the tree - three rows and a workflow comment
+about steps that now run, two rows about a report that already has a case - plus
+one real coverage hole (`security.gui-api-token`'s process tree and live session)
+and one dead surface the ledger still promises to test. The chunks above are
+ordered to fix the drift first, because a wrong ledger costs the next reader more
+than an untested helper.
