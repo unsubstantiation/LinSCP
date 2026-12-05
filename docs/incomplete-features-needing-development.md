@@ -47,6 +47,12 @@ its host, and six suite keys were never registered for it - `service-terminal`,
 carried: the terminal row said the service bridge "does not run there at all". It runs; what it does
 not do is hand the APK a phone's own PTY.
 
+The gate added in chunk A has now decided a pull request: run 47476149969 on PR
+#198 is green in 17m3s, with the workspace unit tests and the ledger plus
+repo-state suites both passing on a fresh Ubuntu 24.04 runner. That is the thing
+the audit said was missing - a branch compiled before it is merged rather than in
+the master run that follows - and it is a verdict rather than a plan.
+
 **Current baseline after PR #192:** [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md).
 Starts with enforced captured-upload session binding, then recovery workflows,
 runtime acceptance, lock adoption and unfinished capability work. Earlier
