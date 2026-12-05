@@ -17,7 +17,7 @@ This document specifies the architecture, crate selection, platform abstractions
 
 ### Non-Negotiable Compatibility & Security Invariants
 
-- **On-disk compatibility:** Existing `sessions.ini`, `sessions.key` (`sshboss1$` HMAC-SHA256 cipher + MAC), `workspaces.json`, `bookmarks.json`, `preferences.json`, `accounts.ini`, and `explorer-commands.json` files must read and write byte-compatibly without forcing users to re-create sites or re-enter stored secrets.
+- **On-disk compatibility:** `sessions.ini`, `sessions.key` (`sshboss1$` HMAC-SHA256 cipher + MAC), `workspaces.json`, `bookmarks.json`, `preferences.json`, `accounts.ini` and `explorer-commands.json` must read and write byte-compatibly across every host in this repository - the Rust core, the retired Python client and the C++ store - without anyone re-creating sites or re-entering stored secrets. That is compatibility **inside** this tree: the rename that produced `sshboss1$` deliberately ended it with files written by a build released under the program's earlier name, whose tokens no longer decrypt and whose configuration directory is not read (see [readme.md](../readme.md)).
 - **Automation & CLI parity:** All 40 upstream script commands, 11 SSHBoss addition groups, `-server` stdin/stdout framing (consumed by `automation/SSHBoss.psm1` and `automation/dotnet/SSHBoss`), and `-xmllog=` output conforming to [`docs/sshboss-session-1.0.xsd`](sshboss-session-1.0.xsd) in SSHBoss's own `urn:sshboss:session:1.0` namespace, are preserved.
 - **Fail-closed security:**
   - Unknown or mismatched SSH host keys and jump-host keys are never auto-accepted; jump and destination fingerprints are verified and remembered independently.
