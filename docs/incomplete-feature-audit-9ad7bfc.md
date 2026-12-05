@@ -185,14 +185,13 @@ returned. Those rows need replacement cases, not patience.
 
 Two more suite keys were dead in a quieter way: `CASE_SOURCES` mapped `powershell`
 and `dotnet` to `automation/test_psmodule.py` and `automation/test_dotnet.py`, and
-neither file has ever been in this tree. Both keys are now gone and
-`tools/tests/test_parity_inventory.py` fails if a key ever names a file that is
-not there, so the registry can no longer promise a harness the tree does not
-have. No platform lists them as unrunnable, so the
-registry implies they could run. They cannot be flagged the way the eight suites
-above are — the checker refuses to let a platform flag a suite it does not list —
-so the repair is a registry decision (add the keys with descriptions, or drop
-them), recorded in §6 rather than made here.
+neither file has ever been in this tree. No platform listed them as unrunnable,
+so the registry implied both could run, and because no row cited either key
+nothing failed. Both keys are dropped and
+`tools/tests/test_parity_inventory.py` now fails if a key ever names a file that is
+not in the tree, so the registry can no longer promise a harness the tree does not
+have. The wrappers themselves are unchanged: nothing in this tree compiles or runs
+them, and the four automation rows say so in their gaps.
 
 ## 5. What would move this the most
 
