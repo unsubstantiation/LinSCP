@@ -970,7 +970,7 @@ pub fn import_backup_transactional(
     Ok(())
 }
 
-const BACKUP_MAGIC: &[u8; 8] = b"SSHBOSSBAK1";
+const BACKUP_MAGIC: &[u8; 8] = b"SSHBBAK1";
 const BACKUP_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Accepted backup passwords, measured in UTF-8 bytes. Both ends come from the
 /// vault's own policy, which is 6 to 1024 UTF-16 units: a password of six units
@@ -1037,7 +1037,7 @@ pub fn open_encrypted_backup(bytes: &[u8], password: &str) -> Result<BackupBundl
 
 /// Portable desktop container backup. Its separate authenticated magic keeps it
 /// distinct from both the live vault and the legacy multi-file backup format.
-const CONTAINER_BACKUP_MAGIC: &[u8; 8] = b"SSHBOSSBKC1";
+const CONTAINER_BACKUP_MAGIC: &[u8; 8] = b"SSHBBKC1";
 const CONTAINER_BACKUP_LIMIT: usize = 16 * 1024 * 1024;
 pub fn is_container_backup(bytes: &[u8]) -> bool { bytes.starts_with(CONTAINER_BACKUP_MAGIC) }
 
@@ -1320,7 +1320,7 @@ mod tests {
         import_backup_transactional(&base, &bundle, &vault, &lock).unwrap();
         let wrapped_after = std::fs::read(base.join("sessions.key")).unwrap();
         assert_eq!(wrapped_after, wrapped_before);
-        assert!(wrapped_after.starts_with(b"SSHBOSSVLT1"));
+        assert!(wrapped_after.starts_with(b"SSHBVLT1"));
         drop(lock);
         let _ = std::fs::remove_dir_all(base);
     }

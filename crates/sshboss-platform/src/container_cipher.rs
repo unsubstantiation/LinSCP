@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::PlatformError;
 
-const MAGIC: &[u8; 8] = b"SSHBOSSDAT1";
+const MAGIC: &[u8; 8] = b"SSHBDAT1";
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const HEADER_LEN: usize = MAGIC.len() + SALT_LEN + NONCE_LEN;

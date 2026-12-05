@@ -773,7 +773,7 @@ class SSHBossAndroidPlugin(private val activity: Activity) : Plugin(activity) {
 
   private val keystoreLock = Any()
   private val keystoreAlias = "sshboss_master_key_v1"
-  private val keystoreAad = "SSHBOSSKST1".toByteArray(Charsets.US_ASCII)
+  private val keystoreAad = "SSHBKST1".toByteArray(Charsets.US_ASCII)
 
   private fun getOrCreateKeystoreKey(): SecretKey = synchronized(keystoreLock) {
     val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

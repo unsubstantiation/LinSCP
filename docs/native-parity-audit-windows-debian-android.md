@@ -339,7 +339,7 @@ keystore `@Command`** (the 16 commands are SAF/share/external-uri/foreground onl
 `wrap_key` always fails with *"Android Keystore bridge not registered"*.
 `decode_stored_master_key` (`lib.rs:737-791`) still accepts the dead `dpapi1$` and `aks1$` prefixes
 and produces a clear error for them, i.e. the read path exists and the write path never ran.
-**What actually protects `sessions.key` on all three builds:** `SSHBOSSVLT1` — AES-256-GCM under an
+**What actually protects `sessions.key` on all three builds:** `SSHBVLT1` — AES-256-GCM under an
 Argon2id key from `PasswordSecretVault::unlock_or_setup`
 (`crates/sshboss-service/src/lib.rs:1696`). That is real and uniform.
 **User-visible:** on Windows and Android the master key is only password-protected; there is no
@@ -361,7 +361,7 @@ passwordless unlock as a product feature instead. Removed: both constructors, th
 creation branches, the Windows DPAPI functions (plus the `Win32_Security_Cryptography` feature),
 the `KeystoreBridge` trait, the Tauri keystore state, and the stale backup and migration-guide
 claims, which now say the wrapping was removed or descoped; `android.md`'s honest wording stands.
-Ledger row `sessions.vault-password-only` is `partial`: the `SSHBOSSVLT1` round-trip and the new
+Ledger row `sessions.vault-password-only` is `partial`: the `SSHBVLT1` round-trip and the new
 retired-prefix rejection test run on Linux and Windows CI, while Android runs no Rust tests.
 Reading-level for the Rust, as usual: CI compiles it first.
 

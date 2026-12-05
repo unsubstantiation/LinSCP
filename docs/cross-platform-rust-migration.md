@@ -176,7 +176,7 @@ All OS-dependent behavior sits behind traits in `crates/sshboss-platform` (`Loca
   - Atomic `.filepart` completion via `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` (since CRT `rename` fails when the destination exists on Windows).
 - **Configuration & secret protection:**
   - Defaults `ConfigDirectory()` to `%APPDATA%\SSHBoss` (`FOLDERID_RoamingAppData`) when `SSHBOSS_CONFIG_DIR` is unset.
-  - Replaces no-op `_chmod(0600)` with an explicit owner-only Windows DACL (`D:P(A;OICI;FA;;;OW)`, applied by `ensure_private_dir` in `crates/sshboss-platform/src/windows.rs`) on the configuration and upload-staging directories. `sessions.key` itself is password-wrapped only (`SSHBOSSVLT1`); an earlier draft described DPAPI wrapping that was never wired and has been removed. The `OICI` inherit flags are load-bearing: bypass-traverse-checking means a file reached by direct path is governed by its own DACL, so children created inside must carry the owner-only ACE themselves.
+  - Replaces no-op `_chmod(0600)` with an explicit owner-only Windows DACL (`D:P(A;OICI;FA;;;OW)`, applied by `ensure_private_dir` in `crates/sshboss-platform/src/windows.rs`) on the configuration and upload-staging directories. `sessions.key` itself is password-wrapped only (`SSHBVLT1`); an earlier draft described DPAPI wrapping that was never wired and has been removed. The `OICI` inherit flags are load-bearing: bypass-traverse-checking means a file reached by direct path is governed by its own DACL, so children created inside must carry the owner-only ACE themselves.
 - **Console, SSH agent & shell integration:**
   - Console UTF-8 input/output (`SetConsoleCP(CP_UTF8)` / `SetConsoleOutputCP(CP_UTF8)`), `CTRL_C_EVENT`/`CTRL_BREAK_EVENT` graceful interrupt handling, and password echo suppression via `SetConsoleMode`.
   - Connects to Windows OpenSSH Agent (`\\.\pipe\openssh-ssh-agent`) and Pageant shared memory for key authentication.
@@ -197,7 +197,7 @@ All OS-dependent behavior sits behind traits in `crates/sshboss-platform` (`Loca
 - **Background transfer survival (`ForegroundService`):**
   - Android suspends WebView and background sockets within seconds when the screen locks or the user switches apps. When a session is connected with active transfers or `keepuptodate` running, the Kotlin plugin promotes the process via an Android `ForegroundService` (`dataSync` / `connectedDevice`), holding a partial `WakeLock` and `WifiLock` and displaying a live transfer-progress notification with a **Cancel** action.
 - **Credential security:**
-  - `sessions.key` lives in `context.filesDir` under the same password wrap (`SSHBOSSVLT1`) as desktop; Android Keystore / `BiometricPrompt` integration remains unwired (see `docs/android.md`).
+  - `sessions.key` lives in `context.filesDir` under the same password wrap (`SSHBVLT1`) as desktop; Android Keystore / `BiometricPrompt` integration remains unwired (see `docs/android.md`).
   - `.ppk` and OpenSSH private keys can be imported through the Android system document picker into encrypted app-private key storage.
 - **Mobile & touch UX in `ui/`:**
   - **Responsive single-pane default:** On `pointer: coarse` or viewports `< 720px`, the Commander defaults to single-pane mode with a persistent bottom navigation bar (`Local`, `Remote`, `Queue`, `Terminal`) and horizontal swipe switching, while keeping dual-pane side-by-side mode on tablets/foldables and desktop.

@@ -363,7 +363,7 @@ pub struct ContainerCleanupEntry {
 }
 
 /// Platform-neutral `sessions.key` master-key vault. The key file itself is an
-/// owner-only private file; secrecy comes from the password wrap (`SSHBOSSVLT1`),
+/// owner-only private file; secrecy comes from the password wrap (`SSHBVLT1`),
 /// which is the only wrapping on every build.
 pub trait SecretVault: Send + Sync {
     fn load_master_key(&self, config_dir: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, PlatformError>;
@@ -1642,7 +1642,7 @@ impl NativeSecretVault {
 }
 
 fn decode_stored_master_key(raw_bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>, PlatformError> {
-    if raw_bytes.starts_with(b"SSHBOSSVLT1") || raw_bytes.starts_with(b"SSHBOSSKST1") {
+    if raw_bytes.starts_with(b"SSHBVLT1") || raw_bytes.starts_with(b"SSHBKST1") {
         return Err(PlatformError::SecretVault(
             "sessions.key is protected by the local vault; unlock it in SSHBoss Commander first".to_string(),
         ));

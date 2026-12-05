@@ -6,11 +6,11 @@ no automatic migration between backends.
 
 ## Full restore
 
-* Desktop uses `SSHBOSSBKC1`, a password-authenticated container snapshot. Restore
+* Desktop uses `SSHBBKC1`, a password-authenticated container snapshot. Restore
   replaces the encrypted application container as one publication. The
   destination vault password remains in use. A failed durability barrier may
   leave publication uncertain: unlock and inspect the destination before retrying.
-* Android and legacy file storage use `SSHBOSSBAK1`. Restore rewraps material for
+* Android and legacy file storage use `SSHBBAK1`. Restore rewraps material for
   the destination vault and prepares an encrypted undo journal before changing
   files, including each newly created key target. Key files are created
   exclusively under the recovery gate, avoiding unjournaled staging files; a

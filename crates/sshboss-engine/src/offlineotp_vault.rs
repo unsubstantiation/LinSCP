@@ -26,7 +26,7 @@ const KEY_TEXT_LIMIT: usize = 32 * 1024;
 const PASSWORD_MATERIAL_LIMIT: usize = 4 * 1024 * 1024;
 const PASSWORD_FIELD_LIMIT: usize = 512 * 1024;
 const PASSWORD_COLUMN_LIMIT: usize = 64;
-const FILE_MAGIC: &[u8; 8] = b"SSHBOSSVLT2";
+const FILE_MAGIC: &[u8; 8] = b"SSHBVLT2";
 const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
 const ARGON2_ITERATIONS: u32 = 3;
 const ARGON2_LANES: u32 = 1;
@@ -245,7 +245,7 @@ pub fn open(bytes: &[u8], password: &str) -> Result<ImportedCredentialVault, Str
     Ok(parsed)
 }
 
-/// Whether the backup is an encrypted `SSHBOSSVLT2` envelope. Anything else that
+/// Whether the backup is an encrypted `SSHBVLT2` envelope. Anything else that
 /// parses as the backup JSON is treated as plain text by the importer.
 pub fn is_encrypted_backup(bytes: &[u8]) -> bool {
     bytes.starts_with(FILE_MAGIC)

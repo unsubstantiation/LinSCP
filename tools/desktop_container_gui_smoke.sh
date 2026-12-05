@@ -63,7 +63,7 @@ for i in $(seq 1 45); do [[ -f "$APPDIR_TEST/sshboss.dat" ]] && break; sleep 1; 
 python3 - "$APPDIR_TEST/sshboss.dat" <<'PY'
 import pathlib, sys
 value = pathlib.Path(sys.argv[1]).read_bytes()
-assert value.startswith(b'SSHBOSSDAT1') and b'correct vault password' not in value
+assert value.startswith(b'SSHBDAT1') and b'correct vault password' not in value
 PY
 [[ $(stat -c '%a' "$APPDIR_TEST") == "$APPDIR_MODE" ]]
 [[ $(stat -c '%a' "$APPDIR_TEST/sshboss.dat") == 600 ]]

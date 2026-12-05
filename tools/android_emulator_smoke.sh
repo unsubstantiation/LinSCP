@@ -258,7 +258,7 @@ adb exec-out run-as "$application" cat "$sandbox/config/sessions.ini" > "$sessio
 python3 - "$key_file" "$sessions_file" <<'PYCODE'
 import pathlib, sys
 key, sessions = (pathlib.Path(p).read_bytes() for p in sys.argv[1:])
-assert key.startswith(b'SSHBOSSKST1'), 'vault key was not Android Keystore wrapped'
+assert key.startswith(b'SSHBKST1'), 'vault key was not Android Keystore wrapped'
 assert sessions.startswith(b'SSHBOSS-SESSION-VAULT-1$'), 'saved sites were not sealed'
 for secret in (b'android-smoke-vault-site', b'testuser', b'testpass', b'127.0.0.1'):
     assert secret not in sessions, 'saved site metadata appeared in plaintext'
@@ -282,7 +282,7 @@ import pathlib, sys
 target, src, dst = sys.argv[1:]
 data = bytearray(pathlib.Path(src).read_bytes())
 if target == 'key':
-    assert data.startswith(b'SSHBOSSKST1') and len(data) > 36
+    assert data.startswith(b'SSHBKST1') and len(data) > 36
     data[-1] ^= 1  # corrupt the GCM authentication tag, not the format marker
 else:
     marker = b'SSHBOSS-SESSION-VAULT-1$'

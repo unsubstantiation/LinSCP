@@ -217,7 +217,7 @@ const expression = `
     await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
     const backupPassword = 'independent android backup password';
     const backup = await invoke('POST', '/api/backup/export', {password: backupPassword});
-    if (!backup.success || !backup.data_base64 || !atob(backup.data_base64).startsWith('SSHBOSSBAK1')) throw new Error('Invalid encrypted backup envelope');
+    if (!backup.success || !backup.data_base64 || !atob(backup.data_base64).startsWith('SSHBBAK1')) throw new Error('Invalid encrypted backup envelope');
     const encrypted = atob(backup.data_base64);
     for (const secret of ['android-smoke-vault-site', 'testuser', 'testpass']) {
       if (encrypted.includes(secret)) throw new Error('Backup exposed site metadata in plaintext');
@@ -267,7 +267,7 @@ const expression = `
       if (!key.success || !(key.reference?.startsWith('vaultkey://') && /^[a-f0-9]{32}$/.test(key.reference.slice(11)))) throw new Error('Fixture key import failed');
       await invoke('POST', '/api/sessions/save', {name: 'portable-key-site', session: {protocol: 'sftp', host: '127.0.0.1', port: ${sshPort}, username: 'testuser', keyfile: key.reference, local_dir: root, initial_dir: '/'}});
       const exported = await invoke('POST', '/api/backup/export', {password: 'portable android backup password'});
-      if (!exported.success || !atob(exported.data_base64).startsWith('SSHBOSSBAK1')) throw new Error('Portable backup export failed');
+      if (!exported.success || !atob(exported.data_base64).startsWith('SSHBBAK1')) throw new Error('Portable backup export failed');
       const selective = await invoke('POST', '/api/vault/export', {password: 'portable interchange password'});
       if (!selective.success || !selective.data_base64) throw new Error('Selective export failed');
       return {root, portableData: {backupBase64: exported.data_base64, selectiveBase64: selective.data_base64, keyReference: key.reference}};

@@ -52,7 +52,7 @@ selective merge feature; it is not a full application restore.
 Key/Session Export & Import (**Session → Key/Session Export…** and **Session →
 Key/Session Import…**) selectively exports and merges chosen saved sessions
 (including attached destination and jump-host SSH keys) in an encrypted
-`SSHBOSSVLT2` (OfflineOTP-compatible) archive. Scanning a backup returns a SHA-256
+`SSHBVLT2` (OfflineOTP-compatible) archive. Scanning a backup returns a SHA-256
 `fingerprint` verified on import so changing the file after scanning requires
 re-reading before importing. Paired `SSH_KEY` records attach to their matching
 sessions, and unpaired `SSH_KEY` records merge into SFTP sessions with their
@@ -87,7 +87,7 @@ Console `backup export <file>` and `backup import <file>` require
 UTF-8 bytes, the same range as the GUI); do not put it in command arguments or shell history. Environment
 variables may be visible to privileged processes or inherited by child
 processes. Save the backup password separately: without it the backup cannot be
-opened. Only encrypted `SSHBOSSBAK1` application backups are accepted.
+opened. Only encrypted `SSHBBAK1` application backups are accepted.
 
 Full application backups include saved sessions, all vault SSH keys (including
 unreferenced keys and their label/public-key metadata), workspaces, bookmarks,

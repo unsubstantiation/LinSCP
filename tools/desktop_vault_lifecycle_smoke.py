@@ -107,7 +107,7 @@ try:
     click('Export encrypted backup')
     backup=wait_for(lambda: next(home.glob('*.sshbossbak'), None), 'backup export', 90)
     data=backup.read_bytes()
-    if not data.startswith(b'SSHBOSSBKC1') or b'site-secret-smoke' in data: raise RuntimeError('invalid or plaintext backup')
+    if not data.startswith(b'SSHBBKC1') or b'site-secret-smoke' in data: raise RuntimeError('invalid or plaintext backup')
     print('::notice title=Native backup::Saved encrypted backup through native GUI', flush=True)
     subprocess.run(['xdotool', 'key', 'Escape'], check=True); time.sleep(1)
     click('Site Manager'); time.sleep(1)

@@ -38,14 +38,14 @@ The file is named `key_session_YYYY-MM-DD_HH-mm-ss.json.aes` (UTC, ASCII
 numbers). Its bytes are:
 
 ```
-[8-byte ASCII version marker: "SSHBOSSVLT2"]
+[8-byte ASCII version marker: "SSHBVLT2"]
 [16-byte random Argon2id salt]
 [12-byte random AES-GCM nonce]
 [ciphertext || 16-byte GCM authentication tag]
 ```
 
 The password derives a 256-bit AES key using Argon2id v=19 with 64 MiB memory,
-three iterations and one lane. These parameters are fixed by the `SSHBOSSVLT2`
+three iterations and one lane. These parameters are fixed by the `SSHBVLT2`
 version marker. AES-256-GCM authenticates the version marker as associated
 data. The decrypted document is UTF-8 JSON: a compact array of credential
 entry objects using the `SSH_KEY` and `PASSWORD` payload conventions described
@@ -65,7 +65,7 @@ the password fields and the export always names the `.json` file so a plain
 backup can never masquerade as an encrypted one.
 
 Key/Session Import detects the two formats by the presence or absence of the
-`SSHBOSSVLT2` magic marker, never by the file extension: encrypted backups require
+`SSHBVLT2` magic marker, never by the file extension: encrypted backups require
 the password they were made with; plain-text backups require none. The import
 of a plain-text backup is otherwise identical — the same entry validation,
 selection semantics and rollback apply. There is deliberately no plain-text
@@ -175,7 +175,7 @@ without a URL import as incomplete SFTP sessions that can be edited in SSHBoss.
   "replace": bool, "sessions": [string] }`. `sessions` selects which backup
   sessions are imported (non-empty when present; omitting it restores
   everything, kept for API compatibility). The format is auto-detected by the
-  `SSHBOSSVLT2` marker: encrypted backups need their password; plain-text
+  `SSHBVLT2` marker: encrypted backups need their password; plain-text
   backups need none. `replace` overwrites same-named saved sessions but never
   touches sessions outside the selection.
 

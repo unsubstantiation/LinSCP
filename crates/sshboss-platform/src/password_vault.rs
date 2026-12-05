@@ -16,9 +16,9 @@ use zeroize::Zeroizing;
 use crate::android::KeystoreBridge;
 use crate::{write_private_file_atomic, PlatformError, SecretVault};
 
-const WRAP_MAGIC: &[u8; 8] = b"SSHBOSSVLT1";
-const KEYSTORE_MAGIC: &[u8; 8] = b"SSHBOSSKST1";
-const BLOB_MAGIC: &[u8; 8] = b"SSHBOSSBLB1";
+const WRAP_MAGIC: &[u8; 8] = b"SSHBVLT1";
+const KEYSTORE_MAGIC: &[u8; 8] = b"SSHBKST1";
+const BLOB_MAGIC: &[u8; 8] = b"SSHBBLB1";
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const MASTER_KEY_LEN: usize = 32;

@@ -22,7 +22,7 @@ upload). Android support is incomplete:
   or other process termination; this is not a durable job queue. When the native
   Android Keystore bridge is registered, `PasswordVault` double-wraps the
   Argon2id-sealed master-key envelope inside an `AndroidKeyStore` AES-256-GCM
-  Android Keystore key (`SSHBOSSKST1`), transparently upgrading existing `SSHBOSSVLT1`
+  Android Keystore key (`SSHBKST1`), transparently upgrading existing `SSHBVLT1`
   vault envelopes when unlocked. Optional biometric unlock is available on
   supported devices; see [biometric vault unlock](android-biometric-unlock.md).
   Hardware-backed protection depends on the device and configuration.

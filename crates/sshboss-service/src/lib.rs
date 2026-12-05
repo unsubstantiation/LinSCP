@@ -17182,7 +17182,7 @@ mod tests {
         let third_pub = third_store.find("Agent Public Only").unwrap();
         assert!(third_pub.extra_fields.get("sshboss_public_key_file").unwrap().starts_with(LOCAL_VAULT_PUBLIC_KEY_PREFIX));
 
-        // Full SSHBOSSBAK1 backup also round-trips vaulttls:// blobs cleanly
+        // Full SSHBBAK1 backup also round-trips vaulttls:// blobs cleanly
         let full_bak = dst_svc.dispatch(ApiEnvelope {
             method: "POST".into(),
             path: "/api/backup/export".into(),
@@ -17484,7 +17484,7 @@ mod tests {
         assert_eq!(reply.status, 200);
         let encoded = reply.payload["data_base64"].as_str().unwrap();
         let bytes = BASE64_STD.decode(encoded).unwrap();
-        assert!(bytes.starts_with(b"SSHBOSSBAK1"));
+        assert!(bytes.starts_with(b"SSHBBAK1"));
         let before = std::fs::read(destination.path().join("sessions.key")).unwrap();
         let restore = |pass: &str, confirmed: bool| ApiEnvelope { method: "POST".into(), path: "/api/backup/import".into(), body: json!({"password": pass, "data_base64": encoded, "confirm_replace": confirmed}) };
         assert_eq!(dst.dispatch(restore(password, false)).status, 400);
@@ -22416,7 +22416,7 @@ mod tests {
         assert_eq!(minimum_length.status, 200, "{}", minimum_length.payload);
         assert_eq!(status(&service).payload["vault"], "unlocked");
         let wrapped_key = std::fs::read(root.join("sessions.key")).unwrap();
-        assert!(wrapped_key.starts_with(b"SSHBOSSVLT1"));
+        assert!(wrapped_key.starts_with(b"SSHBVLT1"));
         let locked = service.dispatch(ApiEnvelope {
             method: "POST".into(), path: "/api/vault/lock".into(), body: json!({}),
         });
@@ -22469,7 +22469,7 @@ mod tests {
         for secret in ["secret-site", "private.example", "unique-password-value"] {
             assert!(!encrypted.windows(secret.len()).any(|w| w == secret.as_bytes()));
         }
-        assert!(std::fs::read(tmp.path().join("sessions.key")).unwrap().starts_with(b"SSHBOSSVLT1"));
+        assert!(std::fs::read(tmp.path().join("sessions.key")).unwrap().starts_with(b"SSHBVLT1"));
         drop(service);
         let reopened = CommanderService::new(tmp.path().to_path_buf(), Arc::new(NativeLocalFs::new()));
         assert!(SessionStore::load_from_dir(tmp.path(), reopened.secret_vault.as_ref()).is_err());

@@ -86,8 +86,8 @@ who can impersonate one.
 
 | Asset | Location | Protection |
 | --- | --- | --- |
-| Master key (32 bytes) | Memory only while unlocked (`Zeroizing`), sealed in `sessions.key` | Argon2id (m=64 MiB, t=3, p=1, 16-byte salt, v=0x13) wrapping key, AES-256-GCM envelope, `SSHBOSSVLT1` magic. Source control in `crates/sshboss-platform/src/password_vault.rs`. |
-| Android master-key envelope | `sessions.key` (`SSHBOSSKST1`) | The Argon2id envelope is double-wrapped by an `AndroidKeyStore` AES-256-GCM key; hardware backing depends on device and configuration. Fixture: emulator tests. |
+| Master key (32 bytes) | Memory only while unlocked (`Zeroizing`), sealed in `sessions.key` | Argon2id (m=64 MiB, t=3, p=1, 16-byte salt, v=0x13) wrapping key, AES-256-GCM envelope, `SSHBVLT1` magic. Source control in `crates/sshboss-platform/src/password_vault.rs`. |
+| Android master-key envelope | `sessions.key` (`SSHBKST1`) | The Argon2id envelope is double-wrapped by an `AndroidKeyStore` AES-256-GCM key; hardware backing depends on device and configuration. Fixture: emulator tests. |
 | Vault password | Never stored | 6–1024 UTF-16 units, validated on setup, unlock and change. |
 | Stored session passwords, passphrases, proxy/tunnel passwords | Session store, encrypted per field with the session master key (`sshboss_crypto::encrypt_password`) | On Android the whole INI can live in an authenticated container instead (`SecretVault::read_session_ini`/`write_session_ini`). |
 | Vault SSH/TLS key material (`vaultkey://`, `vaulttls://`) | Encrypted blobs in the config directory | Decrypted only into private temporary files for the duration of one connection (`crates/sshboss-engine/src/vault_material.rs`). |

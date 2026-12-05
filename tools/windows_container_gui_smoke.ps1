@@ -164,7 +164,7 @@ try {
     Wait-Condition 'encrypted vault creation' { Test-Path -LiteralPath $vault } 120
     Wait-Condition 'unlocked vault ownership lock' { Test-LockHeld } 120
     $bytes = [IO.File]::ReadAllBytes($vault)
-    if ([Text.Encoding]::ASCII.GetString($bytes, 0, 8) -ne 'SSHBOSSDAT1') { throw 'Unexpected vault format' }
+    if ([Text.Encoding]::ASCII.GetString($bytes, 0, 8) -ne 'SSHBDAT1') { throw 'Unexpected vault format' }
     if ([Text.Encoding]::UTF8.GetString($bytes).Contains('correctVaultPass9')) { throw 'Vault password appeared in plaintext' }
     Assert-PrivateAcl $vault
     Assert-PrivateAcl $lock
@@ -243,7 +243,7 @@ try {
     $script:backup = $null
     Wait-Condition 'encrypted backup' { $script:backup = Get-ChildItem -LiteralPath $workingDir -Filter '*.sshbossbak' | Select-Object -First 1; $null -ne $script:backup } 90
     $backupBytes = [IO.File]::ReadAllBytes($script:backup.FullName)
-    if ([Text.Encoding]::ASCII.GetString($backupBytes, 0, 8) -ne 'SSHBOSSBKC1' -or [Text.Encoding]::UTF8.GetString($backupBytes).Contains('siteSecretSmoke9')) { throw 'Invalid or plaintext backup' }
+    if ([Text.Encoding]::ASCII.GetString($backupBytes, 0, 8) -ne 'SSHBBKC1' -or [Text.Encoding]::UTF8.GetString($backupBytes).Contains('siteSecretSmoke9')) { throw 'Invalid or plaintext backup' }
     $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 1
     Click-Control 'Site Manager' 'Button'
     Set-ControlText 'Site name:' 'after-backup-site'

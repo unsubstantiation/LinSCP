@@ -10,7 +10,7 @@ window.SSHBossKeySession = {
       }
       return true;
     }
-    const KEY_SESSION_MAGIC = [76, 83, 67, 80, 86, 76, 84, 50]; // 'SSHBOSSVLT2' 
+    const KEY_SESSION_MAGIC = [83, 83, 72, 66, 86, 76, 84, 50]; // 'SSHBVLT2' 
     function siteSubline(site) {
       const proto = site.protocol || 'sftp';
       if (proto === 'local') {
