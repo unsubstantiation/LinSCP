@@ -5364,7 +5364,7 @@
       "id": "platform.android-saf-session-transfers",
       "area": "Packaging/platforms",
       "status": "partial",
-      "notes": "Copies stage or stream through LocalFs with existing conflict policies and explicit granted-destination publication-risk consent; provider publication is not atomic and can overwrite concurrent changes or leave partial documents. All transfer moves involving a granted source or destination now refuse at API and worker boundaries, regardless of consent. No provider implements atomic immutable-version conditional deletion. Explicit manual delete and same-pane rename are unchanged. Historical emulator move successes used copy-then-delete and do not validate the restricted routes.",
+      "notes": "Copies stage or stream through LocalFs with existing conflict policies and explicit granted-destination publication-risk consent; an existing destination document is retained as one pending conflict operation that publishes nothing until it is answered, and the emulator smoke cancels it and re-reads the provider document to prove it survived (run 47524417661 failed that case while it still expected a 409); provider publication is not atomic and can overwrite concurrent changes or leave partial documents. All transfer moves involving a granted source or destination now refuse at API and worker boundaries, regardless of consent. No provider implements atomic immutable-version conditional deletion. Explicit manual delete and same-pane rename are unchanged. Historical emulator move successes used copy-then-delete and do not validate the restricted routes.",
       "source": [
         "crates/sshboss-engine/src/transfer.rs",
         "crates/sshboss-service/src/lib.rs",

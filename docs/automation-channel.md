@@ -106,18 +106,24 @@ the vault up through the module with a `POST` (`/api/vault/unlock`, which is why
 the window is started with an empty configuration directory) and the .NET client
 reads `/api/vault/status` and has to see `unlocked`.
 
-That revision ran once and failed. Windows run `47480044437` at `add6ce9` got as
-far as the module's `/api/status` read - the step's only notice - and then exited
-1; the annotation says nothing more, because the step log that would name the
-failing assertion is on a blob host a reader of the annotations cannot open. The
-two candidate causes are the ones the harness can distinguish only by reporting
-better: the vault POST was answered with an error (a fresh directory refusing
-setup), or it was answered `503 Configuration is busy; try again.` while the
-window was still loading its configuration - the service's answer to a caller
-that came early, not a verdict. The harness now formats every refusal as the
-service's own status and payload, retries only a `busy`/`try again` answer against
-a deadline, and says which line of the .NET program to read when it exits
-non-zero, so the next red run names its cause.
+That revision failed twice, and the second failure named its cause. Windows run
+`47480044437` at `add6ce9` got as far as the module's `/api/status` read and then
+exited 1 with nothing more in the annotation; the harness was taught to format
+every refusal as the service's own status and payload, to retry only a
+`busy`/`try again` answer against a deadline, and to say which line of the .NET
+program to read when it exits non-zero.
+
+Run `47524417743` at `233d77d` then failed one step later, after the `/api/status`
+notice, and the answer was in the harness rather than in the service: the write
+asserted `$setup.Payload.success`. The channel's payload is the `{status,
+payload}` object the page receives - the shape this document describes two
+sections above - so `success` is one level down, and the assertion read a `$null`
+that it reported as a refusal of a `200`. `Get-ServicePayload` now unwraps the
+envelope in one named place, refuses a reply that has no payload member, and the
+`POST` and the status read go through it. The .NET half had been tolerant of either
+shape, which is why only one of the two clients failed; it now requires the
+documented member and prints the envelope verbatim when it is absent, so a
+protocol change is reported as one instead of as a vault in an unexpected state.
 
 Either way it is one platform and no session, so the ledger rows stay partial
 until a session-backed route has gone through both clients.

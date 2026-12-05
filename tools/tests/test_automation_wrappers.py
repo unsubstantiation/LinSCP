@@ -103,6 +103,28 @@ class AutomationWrapperHarnessTest(unittest.TestCase):
         self.assertIn("$(Format-Reply $reply)", smoke,
                       "the status refusal must carry the reason the service gave")
 
+    def test_the_harness_reads_the_documented_envelope(self):
+        # Run 47524417743 failed after `/api/status` had already answered: the
+        # work now asserts `success` on the vault setup, and the channel's payload
+        # is the `{status, payload}` object the page receives
+        # (docs/automation-channel.md), not the route's own payload. The check read
+        # one level too high, so a 200 was reported as a refusal.
+        smoke = SMOKE.read_text(encoding="utf-8")
+        self.assertIn("function Get-ServicePayload", smoke,
+                      "the harness must unwrap the envelope in one named place")
+        self.assertIn("$Reply.Payload.PSObject.Properties['payload']", smoke,
+                      "a reply without the documented payload member must be named")
+        self.assertIn("(Get-ServicePayload $setup).success", smoke,
+                      "the vault-setup assertion must read the route's own payload")
+        self.assertNotIn("$setup.Payload.success", smoke,
+                         "reading success off the envelope is the bug this pins")
+        # The .NET half has the same contract; it must reject a reply that has no
+        # payload member instead of silently treating the whole envelope as one.
+        self.assertIn('TryGetProperty("payload", out var payload)', smoke,
+                      "the .NET client must unwrap the same envelope")
+        self.assertIn('Console.WriteLine("envelope=" + vault.PayloadJson)', smoke,
+                      "a reply without a payload member must be reported verbatim")
+
     def test_the_harness_is_not_hidden_behind_a_pull_request(self):
         # No workflow may run on a pull request until that policy changes on
         # purpose: the change is pinned separately in test_workflow_triggers.py.
