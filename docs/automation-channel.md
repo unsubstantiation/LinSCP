@@ -96,6 +96,11 @@ configuration directory, waits for `.instance-ipc`, and then:
 
 Both files are copied unmodified; the harness adds only the caller. A failing
 step fails the Windows job, so the run is the evidence the ledger rows cite.
+
+It first ran on master `5aadf51` (Windows run 47466723414): both clients read
+`/api/status`, the module refused a path outside `/api/`, and the .NET file
+compiled with warnings as errors. That is one route on one platform - the ledger
+rows stay partial until a session-backed route has gone through both clients.
 `tools/tests/test_automation_wrappers.py` holds the wiring in place: it fails if
 the workflow stops calling the harness, if the harness stops naming either
 client, or if the clients lose the guards (API-only paths, GET/POST, loopback,

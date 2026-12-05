@@ -7,8 +7,10 @@ evidence only this product's own runners could produce, and two deliberate
 exclusions. The four automation interfaces now sit behind a local, authenticated
 channel (`docs/automation-channel.md`) whose wrappers have not been executed. Its finding is that nothing tracked is missing-but-wanted: the work
 that remains is concentrated in resumable recursive delete, upload resume and
-provider-safe moves, and the highest-value change is the missing `pull_request`
-compile gate rather than any feature. At that commit three of the five runs are
+provider-safe moves, and the highest-value change was the missing `pull_request`
+compile gate rather than any feature - it has since been added
+(`.github/workflows/pull-request-checks.yml`, read-only and secretless, with the
+master-only pin narrowed to that one file and its absences pinned in turn). At that commit three of the five runs are
 red and no artifact is built; the audit's §0 names the five failing cases and
 their four causes. Every baseline below this line is historical.
 
@@ -1393,18 +1395,22 @@ versions` (citing `live-s3`), both `partial` — so their evidence was prose onl
 Both now also cite runnable suites: `proto-dav-s3` drives LOCK, UNLOCK, dead
 properties, `ListObjectVersions`, delete markers and `?versionId=` against a mock
 server in every job, and `proto-webdav` pins the RFC 4918 `If` header and
-lock-token XML a later request carries the token in. Every one of the fourteen
-citations is marked as a pointer in the citing row's own text, which
+lock-token XML a later request carries the token in. Every one of those citations is
+marked as a pointer in the citing entry's own text - eleven entries across the
+commands, the additions and the capabilities - which
 `test_a_suite_that_runs_nowhere_can_only_be_a_pointer` enforces by failing a row
 that names one of the eight dead suites without saying so. What still has no
 runnable evidence is the command wiring those two entries are about: `script.rs`'s
 `cmd_lock`, `cmd_unlock`, `cmd_property` and `versions`, the `-versionid=` switch
 on `get` and `rm`, and the token a later upload, delete or move has to carry — no
 citable suite drives any of them, which is why both entries stay `partial`.
-Beside them, two suite keys map to files absent from the tree, `dotnet`
-(`automation/test_dotnet.py`) and `powershell` (`automation/test_psmodule.py`);
-no row cites either, and the rows that describe those surfaces are the four
-out-of-scope `automation.*` entries in the chunk file's index group C.
+Beside them, two suite keys used to map to files absent from the tree - `dotnet`
+and `powershell`, pointing at `automation/test_dotnet.py` and
+`automation/test_psmodule.py`. Both keys are gone, and
+`test_every_suite_key_names_a_file_in_the_tree` now fails a key that names a file
+outside the tree. The automation rows are no longer out-of-scope entries either:
+the wrappers speak the local channel and `tools/windows_automation_smoke.ps1`
+runs them in the Windows job.
 
 ### P3 — refusal wording is duplicated and inconsistent
 

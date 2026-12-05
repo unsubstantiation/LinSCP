@@ -284,11 +284,12 @@ The optional GUI XML action log uses the upstream session namespace and operatio
 
 automation/LinscpAutomationClient.cs implements the same channel for .NET: `AutomationClient.Send(configDir, method, path, bodyJson)` (docs/automation-channel.md).
 
-**Next:** Nothing has compiled the client yet: `tools/windows_automation_smoke.ps1` builds it as a `net8.0` console project with warnings as errors and runs it against a live window in the Windows workflow, and that workflow has not run since the harness was added. This workspace has no dotnet.
+**Next:** No session-backed automation has been exercised: the harness calls `/api/status` only, so a route that needs a live session, a vault or a grant is still unproven through this channel. The channel itself now has evidence - Windows run 47466723414, step "Run both automation clients against the running window", passed on master `5aadf51`: the module loaded and read `/api/status`, refused a path outside `/api/`, and the .NET client compiled as a net8.0 console project and read the same route.
 
 **Acceptance criteria:**
 
-- [ ] Let the Windows workflow run the harness and cite that run; a passing step is the evidence.
+- [ ] Exercise one authenticated, session-backed route through each client and cite the run.
+- [ ] Re-cite the harness step when a later master run covers a route that changes state.
 
 ## automation.powershell
 
@@ -296,11 +297,12 @@ automation/LinscpAutomationClient.cs implements the same channel for .NET: `Auto
 
 automation/LinSCP.Automation.psm1 implements the channel in PowerShell: read the endpoint file, present the token, send one base64 envelope, decode the reply payload (docs/automation-channel.md).
 
-**Next:** Nothing has executed the module yet: `tools/windows_automation_smoke.ps1` loads it in the Windows workflow and calls `/api/status` on a live window, and that workflow has not run since the harness was added. This workspace has no pwsh, so the harness itself is unexecuted here.
+**Next:** No session-backed automation has been exercised: the harness calls `/api/status` only, so a route that needs a live session, a vault or a grant is still unproven through this channel. The channel itself now has evidence - Windows run 47466723414, step "Run both automation clients against the running window", passed on master `5aadf51`: the module loaded and read `/api/status`, refused a path outside `/api/`, and the .NET client compiled as a net8.0 console project and read the same route.
 
 **Acceptance criteria:**
 
-- [ ] Let the Windows workflow run the harness and cite that run; a passing step is the evidence.
+- [ ] Exercise one authenticated, session-backed route through each client and cite the run.
+- [ ] Re-cite the harness step when a later master run covers a route that changes state.
 
 ## desktop.scheme-handlers
 

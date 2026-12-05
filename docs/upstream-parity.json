@@ -4459,9 +4459,10 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "Nothing has compiled the client yet: `tools/windows_automation_smoke.ps1` builds it as a `net8.0` console project with warnings as errors and runs it against a live window in the Windows workflow, and that workflow has not run since the harness was added. This workspace has no dotnet.",
+      "gap": "No session-backed automation has been exercised: the harness calls `/api/status` only, so a route that needs a live session, a vault or a grant is still unproven through this channel. The channel itself now has evidence - Windows run 47466723414, step \"Run both automation clients against the running window\", passed on master `5aadf51`: the module loaded and read `/api/status`, refused a path outside `/api/`, and the .NET client compiled as a net8.0 console project and read the same route.",
       "acceptance": [
-        "Let the Windows workflow run the harness and cite that run; a passing step is the evidence."
+        "Exercise one authenticated, session-backed route through each client and cite the run.",
+        "Re-cite the harness step when a later master run covers a route that changes state."
       ]
     },
     {
@@ -4476,9 +4477,10 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "Nothing has executed the module yet: `tools/windows_automation_smoke.ps1` loads it in the Windows workflow and calls `/api/status` on a live window, and that workflow has not run since the harness was added. This workspace has no pwsh, so the harness itself is unexecuted here.",
+      "gap": "No session-backed automation has been exercised: the harness calls `/api/status` only, so a route that needs a live session, a vault or a grant is still unproven through this channel. The channel itself now has evidence - Windows run 47466723414, step \"Run both automation clients against the running window\", passed on master `5aadf51`: the module loaded and read `/api/status`, refused a path outside `/api/`, and the .NET client compiled as a net8.0 console project and read the same route.",
       "acceptance": [
-        "Let the Windows workflow run the harness and cite that run; a passing step is the evidence."
+        "Exercise one authenticated, session-backed route through each client and cite the run.",
+        "Re-cite the harness step when a later master run covers a route that changes state."
       ]
     },
     {
