@@ -88,7 +88,7 @@ class LiveS3Tests(unittest.TestCase):
 
     # -- the server ---------------------------------------------------------
     def start_server(self):
-        env = dict(os.environ, LSCP_TEST_PORT="0")
+        env = dict(os.environ, SSHBOSS_TEST_PORT="0")
         # Its own process group, so that teardown can stop the server and
         # anything it left behind without touching the test runner.
         popen_args = dict(env=env, stdout=subprocess.PIPE,
@@ -133,7 +133,7 @@ class LiveS3Tests(unittest.TestCase):
         argv += list(extra_args)
         argv.append("-command=open s3://%s:%s@127.0.0.1:%d/ ; %s" %
                     (user, secret, self.port, commands))
-        env = dict(os.environ, LINSCP_CONFIG_DIR=str(self.config))
+        env = dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config))
         return subprocess.run(argv, capture_output=True, text=True,
                               timeout=timeout, env=env)
 
@@ -191,7 +191,7 @@ class LiveS3Tests(unittest.TestCase):
         result = subprocess.run(argv, capture_output=True, text=True,
                                 timeout=60,
                                 env=dict(os.environ,
-                                         LINSCP_CONFIG_DIR=str(self.config)))
+                                         SSHBOSS_CONFIG_DIR=str(self.config)))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("secret access key", result.stderr)
         self.assertNotIn("SHOULD_NOT_RUN", result.stdout)
@@ -640,14 +640,14 @@ class LiveS3Tests(unittest.TestCase):
             "S3StorageClass=STANDARD_IA "
             "S3Acl=bucket-owner-full-control "
             "S3ServerSideEncryption=aws:kms "
-            "S3KmsKeyId=alias/linscp-key "
+            "S3KmsKeyId=alias/sshboss-key "
             "S3RequestPayer=1 "
-            "S3Metadata=Author=Ada,Project=linscp ; "
+            "S3Metadata=Author=Ada,Project=sshboss ; "
             "mkdir /vault ; "
             "put %s /vault/item.txt ; "
             "exit" % (ACCESS_KEY, SECRET_KEY, self.port, source)
         ]
-        env = dict(os.environ, LINSCP_CONFIG_DIR=str(self.config))
+        env = dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config))
         result = subprocess.run(
             argv, capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -660,9 +660,9 @@ class LiveS3Tests(unittest.TestCase):
             headers.get("x-amz-server-side-encryption"), "aws:kms")
         self.assertEqual(
             headers.get("x-amz-server-side-encryption-aws-kms-key-id"),
-            "alias/linscp-key")
+            "alias/sshboss-key")
         self.assertEqual(headers.get("x-amz-meta-author"), "Ada")
-        self.assertEqual(headers.get("x-amz-meta-project"), "linscp")
+        self.assertEqual(headers.get("x-amz-meta-project"), "sshboss")
         self.assertIn("requester", state["request_payers"])
 
     def test_multipart_upload_resume_and_multipart_copy(self):

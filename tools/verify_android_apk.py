@@ -141,7 +141,7 @@ def signer_digest(apksigner_output):
 def expected_release_digest():
     """The certificate the release APK has to carry, from the keystore itself."""
     properties = read_signing_properties(
-        ROOT / 'crates/linscp-tauri/gen/android/app/keystore.properties')
+        ROOT / 'crates/sshboss-tauri/gen/android/app/keystore.properties')
     if not properties or STOREFILE not in properties or STOREPASSWORD not in properties \
             or KEYALIAS not in properties:
         raise SystemExit(
@@ -210,8 +210,8 @@ def main():
                              + ' and '.join(DEFAULT_ABIS) + ')')
     arguments = parser.parse_args()
     abis = arguments.abi or list(DEFAULT_ABIS)
-    required = [f'lib/{ABI_LIBRARIES[abi]}/liblinscp_tauri.so' for abi in abis]
-    outputs = ROOT / 'crates/linscp-tauri/gen/android/app/build/outputs/apk'
+    required = [f'lib/{ABI_LIBRARIES[abi]}/libsshboss_tauri.so' for abi in abis]
+    outputs = ROOT / 'crates/sshboss-tauri/gen/android/app/build/outputs/apk'
     apks = sorted(path for path in outputs.rglob('*.apk')
                   if arguments.build_type in path.parts)
     if not apks:
@@ -221,7 +221,7 @@ def main():
         print(f'Inspecting {apk}', flush=True)
         if not inspect(apk, arguments.build_type, required, expected_digest):
             continue
-        destination = ROOT / f'android-artifacts/linscp-android-{arguments.build_type}.apk'
+        destination = ROOT / f'android-artifacts/sshboss-android-{arguments.build_type}.apk'
         destination.parent.mkdir(exist_ok=True)
         shutil.copyfile(apk, destination)
         print(f'Verified {destination}', flush=True)

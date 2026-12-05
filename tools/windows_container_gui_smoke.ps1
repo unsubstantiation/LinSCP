@@ -2,19 +2,19 @@
 # The working directory is deliberately different from the executable directory.
 param([Parameter(Mandatory=$true)][string]$Binary)
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $env:RUNNER_TEMP ('linscp-vault-smoke-' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path $env:RUNNER_TEMP ('sshboss-vault-smoke-' + [guid]::NewGuid().ToString('N'))
 $appDir = Join-Path $root 'application directory'
 $configDir = Join-Path $root 'configuration'
 $workingDir = Join-Path $root 'unrelated working directory'
 New-Item -ItemType Directory -Force -Path $appDir, $configDir, $workingDir | Out-Null
-$exe = Join-Path $appDir 'linscp-gui.exe'
+$exe = Join-Path $appDir 'sshboss-gui.exe'
 Copy-Item -LiteralPath $Binary -Destination $exe
-$env:LINSCP_CONFIG_DIR = $configDir
+$env:SSHBOSS_CONFIG_DIR = $configDir
 $env:USERPROFILE = $workingDir
 New-Item -ItemType Directory -Force -Path (Join-Path $workingDir 'Desktop'), (Join-Path $workingDir 'Documents'), (Join-Path $workingDir 'Downloads') | Out-Null
 $env:APPDATA = Join-Path $root 'appdata'
 New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
-$vault = Join-Path $appDir 'linscp.dat'
+$vault = Join-Path $appDir 'sshboss.dat'
 $lock = "$vault.lock"
 $directoryBefore = (Get-Acl -LiteralPath $appDir).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
 $shell = New-Object -ComObject WScript.Shell
@@ -23,7 +23,7 @@ Add-Type -AssemblyName UIAutomationTypes
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
-public static class LinScpSmokeWin32 {
+public static class SshBossSmokeWin32 {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -42,9 +42,9 @@ function Wait-Condition([string]$message, [scriptblock]$condition, [int]$seconds
 }
 function Start-App {
     $script:app = Start-Process -FilePath $exe -WorkingDirectory $workingDir -PassThru
-    Wait-Condition 'native window' { $script:app.Refresh(); $script:app.MainWindowHandle -ne [IntPtr]::Zero -and $script:app.MainWindowTitle -like 'LinSCP*' } 120
-    [void][LinScpSmokeWin32]::ShowWindow($script:app.MainWindowHandle, 9)
-    [void][LinScpSmokeWin32]::SetForegroundWindow($script:app.MainWindowHandle)
+    Wait-Condition 'native window' { $script:app.Refresh(); $script:app.MainWindowHandle -ne [IntPtr]::Zero -and $script:app.MainWindowTitle -like 'SSHBoss*' } 120
+    [void][SshBossSmokeWin32]::ShowWindow($script:app.MainWindowHandle, 9)
+    [void][SshBossSmokeWin32]::SetForegroundWindow($script:app.MainWindowHandle)
     [void]$shell.AppActivate($script:app.Id)
     # Native window creation precedes webview boot and vault input focus.
     Start-Sleep -Seconds 10
@@ -97,9 +97,9 @@ function Click-Control([string]$name, [string]$kind = '') {
     if ($item.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle(); return }
     $rect = $item.Current.BoundingRectangle
     if ($rect.IsEmpty -or $rect.Width -lt 1 -or $rect.Height -lt 1) { throw "Control $name has no clickable bounds" }
-    [void][LinScpSmokeWin32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
-    [LinScpSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-    [LinScpSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    [void][SshBossSmokeWin32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+    [SshBossSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [SshBossSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 }
 function Read-ControlText([string]$name) {
     # $null means "this field does not report its text", which is not the same as
@@ -120,12 +120,12 @@ function Set-ControlText([string]$name, [string]$value) {
         $item = Wait-Control $name 'Edit'
         $rect = $item.Current.BoundingRectangle
         if ($rect.IsEmpty -or $rect.Width -lt 1 -or $rect.Height -lt 1) { throw "Input $name has no clickable bounds" }
-        [void][LinScpSmokeWin32]::ShowWindow($app.MainWindowHandle, 9)
-        [void][LinScpSmokeWin32]::SetForegroundWindow($app.MainWindowHandle)
+        [void][SshBossSmokeWin32]::ShowWindow($app.MainWindowHandle, 9)
+        [void][SshBossSmokeWin32]::SetForegroundWindow($app.MainWindowHandle)
         [void]$shell.AppActivate($app.Id)
-        [void][LinScpSmokeWin32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
-        [LinScpSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-        [LinScpSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+        [void][SshBossSmokeWin32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+        [SshBossSmokeWin32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+        [SshBossSmokeWin32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
         Start-Sleep -Milliseconds 250
         $shell.SendKeys('^a'); $shell.SendKeys($value)
         Start-Sleep -Milliseconds 400
@@ -164,7 +164,7 @@ try {
     Wait-Condition 'encrypted vault creation' { Test-Path -LiteralPath $vault } 120
     Wait-Condition 'unlocked vault ownership lock' { Test-LockHeld } 120
     $bytes = [IO.File]::ReadAllBytes($vault)
-    if ([Text.Encoding]::ASCII.GetString($bytes, 0, 8) -ne 'LSCPDAT1') { throw 'Unexpected vault format' }
+    if ([Text.Encoding]::ASCII.GetString($bytes, 0, 8) -ne 'SSHBOSSDAT1') { throw 'Unexpected vault format' }
     if ([Text.Encoding]::UTF8.GetString($bytes).Contains('correctVaultPass9')) { throw 'Vault password appeared in plaintext' }
     Assert-PrivateAcl $vault
     Assert-PrivateAcl $lock
@@ -215,7 +215,7 @@ try {
     Click-Control 'Unlock vault' 'Button'
     Wait-Condition 'correct password unlock' { Test-LockHeld } 120
     if ((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ne $before) { throw 'Unlock changed vault bytes' }
-    foreach ($path in @((Join-Path $workingDir 'linscp.dat'), (Join-Path $configDir 'linscp.dat'), (Join-Path $configDir 'sessions.key'), (Join-Path $configDir 'sessions.ini'))) {
+    foreach ($path in @((Join-Path $workingDir 'sshboss.dat'), (Join-Path $configDir 'sshboss.dat'), (Join-Path $configDir 'sessions.key'), (Join-Path $configDir 'sessions.ini'))) {
         if (Test-Path -LiteralPath $path) { throw "Unexpected legacy or working-directory vault: $path" }
     }
     Assert-PrivateAcl $vault
@@ -241,9 +241,9 @@ try {
     Set-ControlText 'Confirm password (export):' 'backupPassword123'
     Click-Control 'Export encrypted backup' 'Button'
     $script:backup = $null
-    Wait-Condition 'encrypted backup' { $script:backup = Get-ChildItem -LiteralPath $workingDir -Filter '*.lscpbak' | Select-Object -First 1; $null -ne $script:backup } 90
+    Wait-Condition 'encrypted backup' { $script:backup = Get-ChildItem -LiteralPath $workingDir -Filter '*.sshbossbak' | Select-Object -First 1; $null -ne $script:backup } 90
     $backupBytes = [IO.File]::ReadAllBytes($script:backup.FullName)
-    if ([Text.Encoding]::ASCII.GetString($backupBytes, 0, 8) -ne 'LSCPBKC1' -or [Text.Encoding]::UTF8.GetString($backupBytes).Contains('siteSecretSmoke9')) { throw 'Invalid or plaintext backup' }
+    if ([Text.Encoding]::ASCII.GetString($backupBytes, 0, 8) -ne 'SSHBOSSBKC1' -or [Text.Encoding]::UTF8.GetString($backupBytes).Contains('siteSecretSmoke9')) { throw 'Invalid or plaintext backup' }
     $shell.SendKeys('{ESC}'); Start-Sleep -Seconds 1
     Click-Control 'Site Manager' 'Button'
     Set-ControlText 'Site name:' 'after-backup-site'
@@ -265,7 +265,7 @@ try {
             (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty, 'Open')),
             (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))))
     if ($null -eq $dialog) { throw 'Native Open dialog was not found' }
-    [void][LinScpSmokeWin32]::SetForegroundWindow([IntPtr]$dialog.Current.NativeWindowHandle)
+    [void][SshBossSmokeWin32]::SetForegroundWindow([IntPtr]$dialog.Current.NativeWindowHandle)
     [void]$shell.AppActivate('Open')
     $shell.SendKeys('%n')
     Start-Sleep -Milliseconds 500
@@ -320,12 +320,12 @@ try {
     $appDir = Join-Path $root 'moved application'
     $configDir = Join-Path $root 'moved configuration'
     New-Item -ItemType Directory -Force -Path $appDir, $configDir | Out-Null
-    $exe = Join-Path $appDir 'linscp-gui.exe'
+    $exe = Join-Path $appDir 'sshboss-gui.exe'
     Copy-Item -LiteralPath $Binary -Destination $exe
-    $vault = Join-Path $appDir 'linscp.dat'
+    $vault = Join-Path $appDir 'sshboss.dat'
     Move-Item -LiteralPath $originalVault -Destination $vault
     $lock = "$vault.lock"
-    $env:LINSCP_CONFIG_DIR = $configDir
+    $env:SSHBOSS_CONFIG_DIR = $configDir
     $directoryBefore = (Get-Acl -LiteralPath $appDir).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
     Start-App
     Set-ControlText 'Vault password' 'newVaultPass9'
@@ -336,7 +336,7 @@ try {
     Assert-PrivateAcl $vault
     Assert-PrivateAcl $lock
     Assert-DirectoryUnchanged
-    if (Test-Path -LiteralPath (Join-Path $configDir 'linscp.dat')) { throw 'Moved vault created in config directory' }
+    if (Test-Path -LiteralPath (Join-Path $configDir 'sshboss.dat')) { throw 'Moved vault created in config directory' }
     Write-Host 'Native Windows GUI: executable-relative vault, DACLs, setup, restart, password checks and portable move passed.'
 } catch {
     Write-Host ("::error title=Windows portable vault smoke::{0}" -f ($_.ToString() -replace "`r|`n", ' '))

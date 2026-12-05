@@ -13,13 +13,13 @@ test('the packaged page embeds the exact shared dialog script', () => {
   const page = fs.readFileSync(path.join(uiRoot, 'dist/index.html'), 'utf8');
   assert.ok(page.includes(source));
   assert.ok(!page.includes('<script src="key-session.js"></script>'));
-  assert.equal(page.split('window.LinSCPKeySession = {').length - 1, 1);
+  assert.equal(page.split('window.SSHBossKeySession = {').length - 1, 1);
 });
 
 test('controller instances keep import scan state private and expose only dialog actions', () => {
   const dom = new JSDOM('<!doctype html>', { runScripts: 'outside-only' });
   dom.window.eval(source);
-  const factory = dom.window.LinSCPKeySession.create;
+  const factory = dom.window.SSHBossKeySession.create;
   const first = factory({});
   const second = factory({});
   assert.deepEqual(Object.keys(first).sort(), [

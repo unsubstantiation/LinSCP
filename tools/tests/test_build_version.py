@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The version scheme: one date-derived version, no bypassed hyphens.
 
-LinSCP dropped the arbitrary 0.1.0 / 1.0-7 version numbers for the date of
+SSHBoss dropped the arbitrary 0.1.0 / 1.0-7 version numbers for the date of
 the build. This test keeps every place that carries a version on the scheme,
 so a release cannot ship half a stale one:
 
 * the user-visible build stamp (injected by ui/scripts/build.mjs into the
-  page as window.LinSCPBuildVersion) is VYYYY-MM-DD-HH-MM, Alaska Standard
+  page as window.SSHBossBuildVersion) is VYYYY-MM-DD-HH-MM, Alaska Standard
   Time (UTC-9, fixed), minutes precision - the minute the build ran, or the
   minute SOURCE_DATE_EPOCH names;
 * the crate workspace, the Tauri bundle, the frontend package and the CMake
@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 SEMVER_DATE = re.compile(r'^([1-9]\d*)\.(\d{1,2})\.(\d{1,2})$')
-DEB_TOP = re.compile(r'^linscp \((\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{2})(\d{2})\) unstable; urgency=', re.M)
+DEB_TOP = re.compile(r'^sshboss \((\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{2})(\d{2})\) unstable; urgency=', re.M)
 
 
 def cargo_workspace_version():
@@ -52,7 +52,7 @@ class BuildVersionTests(unittest.TestCase):
         date_semver_parts(cargo_workspace_version())
 
     def test_tauri_bundle_version_matches_cargo(self):
-        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8'))
+        config = json.loads((ROOT / 'crates/sshboss-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         self.assertEqual(config['version'], cargo_workspace_version())
 
     def test_frontend_package_versions_match_cargo(self):
@@ -64,7 +64,7 @@ class BuildVersionTests(unittest.TestCase):
 
     def test_cmake_project_version_matches_cargo(self):
         cmake = (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')
-        match = re.search(r'project\(LinSCP VERSION ([0-9.]+) LANGUAGES NONE\)', cmake)
+        match = re.search(r'project\(SSHBoss VERSION ([0-9.]+) LANGUAGES NONE\)', cmake)
         self.assertIsNotNone(match, 'CMake project() carries no version')
         self.assertEqual(match.group(1), cargo_workspace_version())
 
@@ -81,7 +81,7 @@ class BuildVersionTests(unittest.TestCase):
         self.assertLess(minute, 60)
 
     def test_no_stale_placeholder_versions_remain(self):
-        for relative in ('Cargo.toml', 'crates/linscp-tauri/tauri.conf.json',
+        for relative in ('Cargo.toml', 'crates/sshboss-tauri/tauri.conf.json',
                          'ui/package.json', 'ui/package-lock.json'):
             text = (ROOT / relative).read_text(encoding='utf-8')
             for version in ('0.1.0', '1.0-7'):

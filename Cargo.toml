@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/linscp-types",
-    "crates/linscp-i18n",
-    "crates/linscp-crypto",
-    "crates/linscp-platform",
-    "crates/linscp-proto",
-    "crates/linscp-terminal",
-    "crates/linscp-engine",
-    "crates/linscp-service",
-    "crates/linscp-tauri",
-    "crates/linscp-test-support",
+    "crates/sshboss-types",
+    "crates/sshboss-i18n",
+    "crates/sshboss-crypto",
+    "crates/sshboss-platform",
+    "crates/sshboss-proto",
+    "crates/sshboss-terminal",
+    "crates/sshboss-engine",
+    "crates/sshboss-service",
+    "crates/sshboss-tauri",
+    "crates/sshboss-test-support",
 ]
 
 [workspace.package]
@@ -21,15 +21,15 @@ license-file = "../../LICENSE"
 publish = false
 
 [workspace.dependencies]
-linscp-types = { path = "crates/linscp-types" }
-linscp-i18n = { path = "crates/linscp-i18n" }
-linscp-crypto = { path = "crates/linscp-crypto" }
-linscp-platform = { path = "crates/linscp-platform" }
-linscp-proto = { path = "crates/linscp-proto" }
-linscp-terminal = { path = "crates/linscp-terminal" }
-linscp-engine = { path = "crates/linscp-engine" }
-linscp-service = { path = "crates/linscp-service" }
-linscp-test-support = { path = "crates/linscp-test-support" }
+sshboss-types = { path = "crates/sshboss-types" }
+sshboss-i18n = { path = "crates/sshboss-i18n" }
+sshboss-crypto = { path = "crates/sshboss-crypto" }
+sshboss-platform = { path = "crates/sshboss-platform" }
+sshboss-proto = { path = "crates/sshboss-proto" }
+sshboss-terminal = { path = "crates/sshboss-terminal" }
+sshboss-engine = { path = "crates/sshboss-engine" }
+sshboss-service = { path = "crates/sshboss-service" }
+sshboss-test-support = { path = "crates/sshboss-test-support" }
 
 async-trait = "0.1"
 aes = "0.8"

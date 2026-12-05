@@ -30,7 +30,7 @@ import {
   shareFiles,
   safLimitationReason,
   sharedFeatureSet,
-} from '../dist/linscp-core.mjs';
+} from '../dist/sshboss-core.mjs';
 
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(testsDir, '..', '..');
@@ -69,7 +69,7 @@ test('createTransport builds the native bridge and nothing else', async () => {
 
   const status = await tauriClient.get('/api/status');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].cmd, 'linscp_invoke');
+  assert.equal(calls[0].cmd, 'sshboss_invoke');
   assert.deepEqual(calls[0].args.envelope, {
     method: 'GET',
     path: '/api/status',
@@ -87,7 +87,7 @@ test('Android outgoing share passes the selected source and preserves native err
   const source = { side: 'remote', tab: 7, directory: '/files', names: ['one.txt', 'two.png'] };
   const invoker = { invoke: async (command, args) => { calls.push({ command, args }); } };
   await shareFiles(source, { invoker });
-  assert.deepEqual(calls, [{ command: 'linscp_share_files', args: source }]);
+  assert.deepEqual(calls, [{ command: 'sshboss_share_files', args: source }]);
   await assert.rejects(() => shareFiles(source, { invoker: { invoke: async () => { throw new Error('provider refused'); } } }), /provider refused/);
 });
 
@@ -185,7 +185,7 @@ test('LocalRootSwitcher renders Windows drives and Android SAF folder picker wit
   assert.equal(navigated[0].path, 'C:\\');
 
   // Trigger Android SAF tree grant option
-  selectEl.value = '__linscp_add_saf_tree__';
+  selectEl.value = '__sshboss_add_saf_tree__';
   selectEl.dispatchEvent(new dom.window.Event('change'));
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(navigated.length, 2);
@@ -468,7 +468,7 @@ test('Android external URI dispatch allows supported viewers and rejects unsafe 
   assert.equal(await openExternalUri('vnc://server.example:5900', { invoker }), true);
   assert.equal(await openExternalUri('spice://server.example:5900', { invoker }), true);
   assert.equal(await openExternalUri('https://example.com/help?topic=rdp#details', { invoker }), true);
-  assert.deepEqual(calls.map((call) => call.command), Array(4).fill('linscp_open_external_uri'));
+  assert.deepEqual(calls.map((call) => call.command), Array(4).fill('sshboss_open_external_uri'));
   assert.deepEqual(calls.map((call) => call.payload.uri), [
     'rdp://server.example:3389',
     'vnc://server.example:5900',
@@ -501,7 +501,7 @@ test('the SAF picker degrades to null where no shell can open one', async () => 
     },
     invoker: {
       invoke: async (cmd) => {
-        assert.equal(cmd, 'linscp_pick_saf_tree');
+        assert.equal(cmd, 'sshboss_pick_saf_tree');
         return { uri: 'content://com.android.externalstorage.documents/tree/primary%3ADownload' };
       },
     },
@@ -532,14 +532,14 @@ test('the foreground bridge drops duplicate percentages and stops cleanly', asyn
   assert.equal(await bridge.stop(), true);
   assert.deepEqual(
     calls.map(([cmd]) => cmd),
-    ['linscp_foreground_start', 'linscp_foreground_update', 'linscp_foreground_update', 'linscp_foreground_stop'],
+    ['sshboss_foreground_start', 'sshboss_foreground_update', 'sshboss_foreground_update', 'sshboss_foreground_stop'],
   );
   assert.deepEqual(calls[0][1], { title: 'Uploading 3 files', ongoing: 3 });
   assert.equal(bridge.isRunning, false);
 
   // Default ongoing count is coerced to a valid integer for Tauri command deserialization.
   assert.equal(await bridge.start('Remote desktop'), true);
-  assert.deepEqual(calls.at(-1), ['linscp_foreground_start', { title: 'Remote desktop', ongoing: 1 }]);
+  assert.deepEqual(calls.at(-1), ['sshboss_foreground_start', { title: 'Remote desktop', ongoing: 1 }]);
   assert.equal(await bridge.stop(), true);
 
   // Without a shell the bridge is inert rather than throwing at every call.
@@ -556,7 +556,7 @@ test('the page gates each Android-only bridge on the capability it needs', () =>
   // the host cannot serve, and the difference is explained rather than hidden.
   const html = fs.readFileSync(path.join(repoRoot, 'source', 'gui', 'web', 'index.html'), 'utf8');
   assert.match(html, /function hostCaps\(\)/, 'the page asks the bundle for capabilities');
-  assert.match(html, /typeof window\.LinSCPCore\.hostCapabilities !== 'function'/);
+  assert.match(html, /typeof window\.SSHBossCore\.hostCapabilities !== 'function'/);
   assert.match(html, /hostDifferenceReason/);
 
   // Folder grants, share hand-offs and the foreground service each read the
@@ -646,8 +646,8 @@ test('Built ui/dist/index.html boots inside Tauri IPC mode with zero HTTP calls'
   });
 
   await new Promise((r) => setTimeout(r, 80));
-  assert.equal(dom.window.LinSCPTransport.mode, 'tauri');
-  assert.ok(ipcCalls.some((c) => c.cmd === 'linscp_invoke' && c.path === '/api/status'));
+  assert.equal(dom.window.SSHBossTransport.mode, 'tauri');
+  assert.ok(ipcCalls.some((c) => c.cmd === 'sshboss_invoke' && c.path === '/api/status'));
   const challenge = await dom.window.api('/api/test-challenge', { method: 'POST', body: '{}' });
   assert.equal(challenge.success, false);
   assert.equal(challenge.challenge.fingerprint, 'SHA256:test');
@@ -843,7 +843,7 @@ test('reconnect surfaces host-key challenges instead of reporting success', asyn
 
 test('the touch shell is mounted from the shared bundle in every host', async () => {
   const { AppShell, SHELL_ACTIONS, isTouchLayout, mountAppShell } = await import(
-    '../dist/linscp-core.mjs'
+    '../dist/sshboss-core.mjs'
   );
 
   // The reviewed order of the floating bar; nothing here is host specific.
@@ -1095,7 +1095,7 @@ test('granted Android folders name the app-storage limitation per action', () =>
 });
 
 test('Android text selection inside inputs, logs, or active ranges never triggers a mobile pane swipe, and CodeMirror uses native selection on Android', async () => {
-  const { AppShell } = await import('../dist/linscp-core.mjs');
+  const { AppShell } = await import('../dist/sshboss-core.mjs');
   const dom = new JSDOM(`<!doctype html><body>
     <div id="app">
       <div class="commander-main">
@@ -1167,10 +1167,10 @@ test('Android text selection inside inputs, logs, or active ranges never trigger
   });
   dom.window.Range.prototype.getClientRects = () => [];
   dom.window.Range.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
-  const editorBundle = fs.readFileSync(new URL('../dist/linscp-editor.iife.js', import.meta.url), 'utf8');
-  dom.window.eval(editorBundle + '; window.LinSCPEditor = LinSCPEditor;');
+  const editorBundle = fs.readFileSync(new URL('../dist/sshboss-editor.iife.js', import.meta.url), 'utf8');
+  dom.window.eval(editorBundle + '; window.SSHBossEditor = SSHBossEditor;');
   const editorHost = doc.getElementById('editorHost');
-  const mounted = dom.window.LinSCPEditor.mount(editorHost, {
+  const mounted = dom.window.SSHBossEditor.mount(editorHost, {
     value: 'hello android world',
     readOnly: true,
     languagePath: 'notes.txt',
@@ -1189,9 +1189,9 @@ test('Android text selection inside inputs, logs, or active ranges never trigger
   });
   desktopDom.window.Range.prototype.getClientRects = () => [];
   desktopDom.window.Range.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
-  desktopDom.window.eval(editorBundle + '; window.LinSCPEditor = LinSCPEditor;');
+  desktopDom.window.eval(editorBundle + '; window.SSHBossEditor = SSHBossEditor;');
   const desktopHost = desktopDom.window.document.getElementById('host');
-  const desktopMounted = desktopDom.window.LinSCPEditor.mount(desktopHost, {
+  const desktopMounted = desktopDom.window.SSHBossEditor.mount(desktopHost, {
     value: 'hello desktop world',
     readOnly: true,
     languagePath: 'notes.txt',
@@ -1209,7 +1209,7 @@ test('Android text selection inside inputs, logs, or active ranges never trigger
 });
 
 test('LocalRootSwitcher forwards active tab id and AppShell detaches swipe on desktop layouts', async () => {
-  const { LocalRootSwitcher, mountAppShell } = await import('../dist/linscp-core.mjs');
+  const { LocalRootSwitcher, mountAppShell } = await import('../dist/sshboss-core.mjs');
 
   const dom = new JSDOM(`<!doctype html><body>
     <select id="rootSelect"></select>

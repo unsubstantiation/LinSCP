@@ -1,4 +1,4 @@
-/* Smoke test for the LinSCP Commander web client: boots the real page in
+/* Smoke test for the SSHBoss Commander web client: boots the real page in
  * jsdom with a stubbed backend and checks that the UI renders and reacts. */
 const fs = require('fs');
 const path = require('path');
@@ -19,7 +19,7 @@ const { JSDOM } = loadJsdom();
 /* Usage: node ClientTest.js [path/to/index.html]
  *
  * Needs jsdom:  npm install jsdom   (in any directory on NODE_PATH or above
- * the page). The backend is stubbed, so no LinSCP build is required. */
+ * the page). The backend is stubbed, so no SSHBoss build is required. */
 const PAGE = process.argv[2] || path.join(__dirname, '..', 'web', 'index.html');
   const html = fs.readFileSync(PAGE, 'utf8');
   const themeCss = fs.readFileSync(path.join(__dirname, '..', 'web', 'theme.css'), 'utf8');
@@ -65,7 +65,7 @@ const responses = {
       remote_dir: '/tmp/slowremote', local_dir: '/tmp/slowlocal',
       observed_hostkey: 'ssh-ed25519 255 SHA256:abc', error: ''
     }],
-    active_tab: 1, paused: false, binary: '/usr/bin/linscp',
+    active_tab: 1, paused: false, binary: '/usr/bin/sshboss',
     local_dir: '/tmp/slowlocal', remote_dir: '/tmp/slowremote',
     sessions_file: '/tmp/cfg/sessions.ini'
   },
@@ -241,8 +241,8 @@ function vaultBackupBody(path, options) {
   let request = {};
   try { request = JSON.parse((options && options.body) || '{}'); } catch (error) {}
   if (path === '/api/backup/export') {
-    const out = { success: true, filename: 'backup.lscpbak', data_base64: 'TFNDUEJBSzE=' };
-    if (request.save_dir) out.saved_path = request.save_dir.replace(/\/+$/, '') + '/backup.lscpbak';
+    const out = { success: true, filename: 'backup.sshbossbak', data_base64: 'TFNDUEJBSzE=' };
+    if (request.save_dir) out.saved_path = request.save_dir.replace(/\/+$/, '') + '/backup.sshbossbak';
     return out;
   }
   if (path === '/api/backup/import') return { success: true };
@@ -302,7 +302,7 @@ const dom = new JSDOM(html, {
      * into the page; a page built by ui/scripts/build.mjs overrides this
      * seed with the real stamp. Seeding it keeps this suite runnable against
      * the bare source page as well. */
-    window.LinSCPBuildVersion = 'V2000-01-02-03-04';
+    window.SSHBossBuildVersion = 'V2000-01-02-03-04';
 
       // CodeMirror measures text with Range rects and schedules with rAF;
       // jsdom has neither (pretendToBeVisual below only adds rAF). Zero
@@ -559,7 +559,7 @@ function options(id) {
     const terminalPage = new JSDOM(html, {
       url: 'http://localhost:8080/', runScripts: 'dangerously', pretendToBeVisual: true,
       beforeParse(host) {
-        host.__LINSCP_TERMINAL_LABEL__ = 'terminal-term-separate';
+        host.__SSHBOSS_TERMINAL_LABEL__ = 'terminal-term-separate';
         host.__TAURI_INTERNALS__ = {
           metadata: { currentWindow: { label: 'main' } },
           invoke: async (_command, args) => {
@@ -630,8 +630,8 @@ function options(id) {
       sizes[0] === 15 && sizes.includes(16) && sizes.at(-1) === 15, JSON.stringify(sizes));
     larger.click(); larger.click();
     check('desktop terminal remembers adjusted font size in localStorage',
-      terminalWindow.localStorage.getItem('lscp-terminal-font-size') === '13',
-      terminalWindow.localStorage.getItem('lscp-terminal-font-size'));
+      terminalWindow.localStorage.getItem('sshboss-terminal-font-size') === '13',
+      terminalWindow.localStorage.getItem('sshboss-terminal-font-size'));
     const terminalCanvas = terminalWindow.document.querySelector('#terminalWindowScreen canvas.terminal-canvas');
     check('desktop terminal canvas has tabIndex -1 and retains focus after toolbar clicks',
       !!terminalCanvas && terminalCanvas.tabIndex === -1 &&
@@ -773,10 +773,10 @@ function options(id) {
   // Android share captures the selected pane and tab before awaiting native
   // staging. No chooser is opened without confirmation or for directories.
   {
-    const core = window.LinSCPCore;
+    const core = window.SSHBossCore;
     const shares = [];
     let failShare = false;
-    window.LinSCPCore = new Proxy(core, { get(target, key) {
+    window.SSHBossCore = new Proxy(core, { get(target, key) {
       if (key === 'hostCapabilities') return () => ({ ...target.hostCapabilities({ host: window }), platform: 'android', nativeIpc: true });
       if (key === 'shareFiles') return async source => { shares.push(source); if (failShare) throw new Error('provider refused'); };
       return Reflect.get(target, key);
@@ -818,7 +818,7 @@ function options(id) {
     await window.shareSelectedFiles();
     check('Android share rejects directories before invoking the host', shares.length === 3);
     window.clearFocusedSelection();
-    window.LinSCPCore = core;
+    window.SSHBossCore = core;
   }
 
   // A desktop terminal must use the native invoker object's method, not call
@@ -830,7 +830,7 @@ function options(id) {
     const windows = [];
     responses['/api/session/terminal'] = { success: true, terminal: 'term-77', cols: 100, rows: 30 };
     internals.invoke = async (command, args) => {
-      if (command === 'linscp_open_terminal_window') {
+      if (command === 'sshboss_open_terminal_window') {
         windows.push(args);
         return { label: 'terminal-term-77' };
       }
@@ -841,7 +841,7 @@ function options(id) {
       windows[0].terminal === 'term-77' && windows[0].cols === 100 && windows[0].rows === 30 &&
       !doc.getElementById('terminalModal').classList.contains('open'));
     internals.invoke = async (command, args) => {
-      if (command === 'linscp_open_terminal_window') throw new Error('window manager refused');
+      if (command === 'sshboss_open_terminal_window') throw new Error('window manager refused');
       return originalInvoke(command, args);
     };
     let closedBefore = calls.filter(call => call.path === '/api/terminal/close').length;
@@ -854,7 +854,7 @@ function options(id) {
       !doc.getElementById('terminalModal').classList.contains('open') &&
       closes.length === closedBefore + 1 && JSON.parse(closes.at(-1).options.body).terminal === 'term-77' &&
       calls.filter(call => call.path === '/api/terminal/input').length === inputBefore);
-    internals.invoke = async (command, args) => command === 'linscp_open_terminal_window'
+    internals.invoke = async (command, args) => command === 'sshboss_open_terminal_window'
       ? {} : originalInvoke(command, args);
     closedBefore = closes.length;
     const missingLabel = await window.openTerminal();
@@ -870,9 +870,9 @@ function options(id) {
       lastLogLine().includes('close refused') && !doc.getElementById('terminalModal').classList.contains('open'));
     responses['/api/terminal/close'] = priorClose;
     closes = calls.filter(call => call.path === '/api/terminal/close');
-    const core = window.LinSCPCore;
+    const core = window.SSHBossCore;
     for (const platform of ['linux', 'windows', 'macos', 'unknown']) {
-      window.LinSCPCore = new Proxy(core, { get(target, key) {
+      window.SSHBossCore = new Proxy(core, { get(target, key) {
         if (key === 'nativeInvoker') return () => null;
         if (key === 'hostCapabilities') return () => ({ ...target.hostCapabilities({ host: window }), platform });
         return Reflect.get(target, key);
@@ -884,20 +884,20 @@ function options(id) {
         noBridge === false && lastLogLine().includes('bridge is unavailable') &&
         !doc.getElementById('terminalModal').classList.contains('open') && closes.length === closedBefore + 1);
     }
-    window.LinSCPCore = core;
-    window.LinSCPCore = new Proxy(core, { get(target, key) {
+    window.SSHBossCore = core;
+    window.SSHBossCore = new Proxy(core, { get(target, key) {
       if (key === 'hostCapabilities') return () => ({ ...target.hostCapabilities({ host: window }), platform: 'android' });
       return Reflect.get(target, key);
     }});
     internals.invoke = async (command, args) => {
-      if (command === 'linscp_open_terminal_window') { windows.push(args); throw new Error('not available on Android'); }
+      if (command === 'sshboss_open_terminal_window') { windows.push(args); throw new Error('not available on Android'); }
       return originalInvoke(command, args);
     };
     await window.openTerminal();
     check('Android opens the in-app terminal without requesting a desktop window',
       windows.length === 1 && doc.getElementById('terminalModal').classList.contains('open'));
     window.closeTerminal();
-    window.LinSCPCore = core;
+    window.SSHBossCore = core;
     internals.invoke = originalInvoke;
     responses['/api/session/terminal'] = priorTerminal;
   }
@@ -1327,7 +1327,7 @@ function options(id) {
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'F1', bubbles: true }));
   check('F1 opens Help', doc.getElementById('helpModal').className.indexOf('open') >= 0);
   check('Help shows the build stamp as the version',
-    /^LinSCP V\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$/.test(doc.getElementById('buildVersion').textContent));
+    /^SSHBoss V\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$/.test(doc.getElementById('buildVersion').textContent));
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   check('Escape closes the modal', doc.getElementById('helpModal').className.indexOf('open') < 0);
 
@@ -1777,7 +1777,7 @@ function options(id) {
     doc.getElementById('remotePane').className.indexOf('drop-target') < 0,
     doc.getElementById('remotePane').className);
 
-  // Files dragged from the operating system have no LinSCP text payload; a
+  // Files dragged from the operating system have no SSHBoss text payload; a
   // drop on the remote pane must post the actual File body to the upload API.
   const desktopFile = new window.File(['desktop upload'], 'desktop.txt',
     { type: 'text/plain' });
@@ -2252,7 +2252,7 @@ function options(id) {
       doc.getElementById('localPane').style.display !== 'none',
     'remote=' + doc.getElementById('remotePane').style.display);
   check('explorer choice is persisted',
-    window.localStorage.getItem('lscp-explorer') === '1');
+    window.localStorage.getItem('sshboss-explorer') === '1');
   window.toggleExplorerMode();
   check('leaving explorer mode shows both panes again',
     !main.classList.contains('explorer-mode') &&
@@ -2541,10 +2541,10 @@ function options(id) {
     let bioStatus = {available: true, enabled: true};
     let unlockSucceeds = false;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (!cmd.startsWith('linscp_biometric_')) return originalInvoke(cmd, args);
+      if (!cmd.startsWith('sshboss_biometric_')) return originalInvoke(cmd, args);
       bioCalls.push({cmd, args});
-      if (cmd === 'linscp_biometric_status') return bioStatus;
-      if (cmd === 'linscp_biometric_unlock' && !unlockSucceeds) throw new Error('cancelled');
+      if (cmd === 'sshboss_biometric_status') return bioStatus;
+      if (cmd === 'sshboss_biometric_unlock' && !unlockSucceeds) throw new Error('cancelled');
       return {success: true};
     };
     responses['/api/vault/status'] = {success: true, vault: 'locked'};
@@ -2555,12 +2555,12 @@ function options(id) {
     check('cancelled biometric authentication keeps the password gate open', doc.getElementById('vaultGate').style.display === 'flex' && text('vaultGateError').includes('password'));
     unlockSucceeds = true;
     await doc.getElementById('vaultBiometricButton').onclick();
-    check('successful biometric unlock closes gate without passing a password to the page', await gatePromise && bioCalls.filter(c => c.cmd === 'linscp_biometric_unlock').every(c => !c.args));
+    check('successful biometric unlock closes gate without passing a password to the page', await gatePromise && bioCalls.filter(c => c.cmd === 'sshboss_biometric_unlock').every(c => !c.args));
     bioStatus = {available: true, enabled: true};
     gatePromise = window.requireLocalVaultUnlock();
     await wait(20);
     await doc.getElementById('vaultBiometricDisable').onclick();
-    check('biometric unlock can be disabled from the password gate', bioCalls.some(c => c.cmd === 'linscp_biometric_disable') && doc.getElementById('vaultBiometricButton').style.display === 'none');
+    check('biometric unlock can be disabled from the password gate', bioCalls.some(c => c.cmd === 'sshboss_biometric_disable') && doc.getElementById('vaultBiometricButton').style.display === 'none');
     doc.getElementById('vaultPassword').value = 'vault-password';
     await doc.getElementById('vaultGateForm').onsubmit({preventDefault() {}});
     await gatePromise;
@@ -2571,7 +2571,7 @@ function options(id) {
     doc.getElementById('vaultBiometricEnroll').checked = true;
     doc.getElementById('vaultPassword').value = 'vault-password';
     await doc.getElementById('vaultGateForm').onsubmit({preventDefault() {}});
-    check('password unlock explicitly enrolls biometrics only after success', await gatePromise && bioCalls.some(c => c.cmd === 'linscp_biometric_enroll' && c.args.password === 'vault-password') && !doc.getElementById('vaultPassword').value);
+    check('password unlock explicitly enrolls biometrics only after success', await gatePromise && bioCalls.some(c => c.cmd === 'sshboss_biometric_enroll' && c.args.password === 'vault-password') && !doc.getElementById('vaultPassword').value);
     responses['/api/vault/status'] = previousVaultStatus;
     window.__TAURI_INTERNALS__.invoke = originalInvoke;
     if (originalUserAgent) Object.defineProperty(window.navigator, 'userAgent', originalUserAgent);
@@ -2615,7 +2615,7 @@ function options(id) {
   check('full backup restore without file sends nothing',
     !calls.some(call => call.path === '/api/backup/import') &&
       text('fullBackupStatus').includes('Choose a full backup file first.'));
-  const fullBackupFile = new window.File([new Uint8Array([76, 83, 67, 80, 66, 65, 75, 49, 1])], 'backup.lscpbak');
+  const fullBackupFile = new window.File([new Uint8Array([76, 83, 67, 80, 66, 65, 75, 49, 1])], 'backup.sshbossbak');
   Object.defineProperty(doc.getElementById('fullBackupFile'), 'files',
     { value: [fullBackupFile], configurable: true });
   doc.getElementById('fullBackupPassword').value = 'long-backup-password';
@@ -2667,7 +2667,7 @@ function options(id) {
       has_proxy_password: true,
       has_key_passphrase: false,
       has_tunnel_passphrase: true,
-      linscp_public_key_file: 'vaultpub://0123456789abcdef0123456789abcdef',
+      sshboss_public_key_file: 'vaultpub://0123456789abcdef0123456789abcdef',
     }),
     {
       name: 'Workspaces/DualLocal',
@@ -3022,7 +3022,7 @@ function options(id) {
    * and put "Disconnected" on the badge - a backend that could not be reached
    * is not a server that went away, and this is asked on a timer and whenever
    * the window is looked at again. */
-  responses['/api/status'] = { success: false, error: 'Cannot reach the LinSCP backend.' };
+  responses['/api/status'] = { success: false, error: 'Cannot reach the SSHBoss backend.' };
   await window.refreshStatus();
   check('a status answer that failed the request leaves the tabs it last drew',
     doc.getElementById('tabStrip').children.length === savedStatus.tabs.length,
@@ -3046,7 +3046,7 @@ function options(id) {
 
   // Late replies must not replace the newest navigation.
   {
-    const transport = window.LinSCPTransport;
+    const transport = window.SSHBossTransport;
     const original = transport.request;
     let release;
     transport.request = async function(method, url, body) {
@@ -3460,8 +3460,8 @@ function options(id) {
    * message has to end up in the Logs panel with the popup left alone. */
   const logTab = doc.getElementById('tabLogBtn');
   const popup = doc.getElementById('toast');
-  const realRequest = window.LinSCPTransport.request;
-  const unreachable = 'Cannot reach the LinSCP backend';
+  const realRequest = window.SSHBossTransport.request;
+  const unreachable = 'Cannot reach the SSHBoss backend';
   popup.textContent = '';
   popup.className = 'toast';
   // The checks before this one logged refusals of their own. Opening the
@@ -3469,7 +3469,7 @@ function options(id) {
   window.switchTab('log');
   await window.refreshLogs();
   window.switchTab('queue');
-  window.LinSCPTransport.request = async () => { throw new Error('the stub backend is not there'); };
+  window.SSHBossTransport.request = async () => { throw new Error('the stub backend is not there'); };
   await window.refreshQueue();
   check('an error is written into the Logs panel instead of a popup',
     countIn(errorLog(), unreachable) === 1 &&
@@ -3486,7 +3486,7 @@ function options(id) {
   check('a repeating error replaces its own entry instead of stacking up',
     countIn(errorLog(), unreachable) === 1 && logTab.getAttribute('data-count') === '1',
     countIn(errorLog(), unreachable) + ' | ' + logTab.getAttribute('data-count'));
-  window.LinSCPTransport.request = realRequest;
+  window.SSHBossTransport.request = realRequest;
   await window.refreshQueue();
   window.switchTab('log');
   await window.refreshLogs();
@@ -3518,13 +3518,13 @@ function options(id) {
   // dist/index.html inlines the real bundle; the source page has none, so a
   // stub standing in for its contract proves the wiring in both runs.
   let safStubInstalled = false;
-  if (!window.LinSCPCore || typeof window.LinSCPCore.safLimitationReason !== 'function') {
-    window.LinSCPCore = window.LinSCPCore || {};
-    window.LinSCPCore.safLimitationReason = (action, path) =>
+  if (!window.SSHBossCore || typeof window.SSHBossCore.safLimitationReason !== 'function') {
+    window.SSHBossCore = window.SSHBossCore || {};
+    window.SSHBossCore.safLimitationReason = (action, path) =>
       (typeof path === 'string' && path.startsWith('content://') ? 'stub refuses ' + action : null);
     safStubInstalled = true;
   }
-  const safReason = action => window.LinSCPCore.safLimitationReason(action, SAF_DIR);
+  const safReason = action => window.SSHBossCore.safLimitationReason(action, SAF_DIR);
   const posted = path => calls.filter(call => call.path === path).length;
 
   const editsBefore = posted('/api/local/edit');
@@ -3591,7 +3591,7 @@ function options(id) {
   responses['/api/status'] = {
     tabs: [{ id: 1, name: 'local tab', connected: true, is_local: true,
       local_dir: SAF_DIR, remote_dir: '/tmp/slowlocal', error: '' }],
-    active_tab: 1, paused: false, binary: '/usr/bin/linscp',
+    active_tab: 1, paused: false, binary: '/usr/bin/sshboss',
     local_dir: SAF_DIR, remote_dir: '/tmp/slowlocal',
     sessions_file: '/tmp/cfg/sessions.ini'
   };
@@ -3616,7 +3616,7 @@ function options(id) {
   responses['/api/status'] = savedStatusForLocalTab;
   await window.refreshStatus();
   await window.loadLocal('/tmp/slowlocal');
-  if (safStubInstalled) window.LinSCPCore.safLimitationReason = undefined;
+  if (safStubInstalled) window.SSHBossCore.safLimitationReason = undefined;
 
   // ---- Local symbolic links ---------------------------------------------
   // The link dialog works on the local pane through /api/local/link and is
@@ -3633,9 +3633,9 @@ function options(id) {
       text('toast').includes('Created the symbolic link'),
     text('toast'));
 
-  if (!window.LinSCPCore || typeof window.LinSCPCore.safLimitationReason !== 'function') {
-    window.LinSCPCore = window.LinSCPCore || {};
-    window.LinSCPCore.safLimitationReason = (action, path) =>
+  if (!window.SSHBossCore || typeof window.SSHBossCore.safLimitationReason !== 'function') {
+    window.SSHBossCore = window.SSHBossCore || {};
+    window.SSHBossCore.safLimitationReason = (action, path) =>
       (typeof path === 'string' && path.startsWith('content://') ? 'stub refuses ' + action : null);
     safStubInstalled = true;
   }
@@ -3650,7 +3650,7 @@ function options(id) {
       posted('/api/local/link') === linksBefore,
     lastLogLine());
   await window.loadLocal('/tmp/slowlocal');
-  if (safStubInstalled) window.LinSCPCore.safLimitationReason = undefined;
+  if (safStubInstalled) window.SSHBossCore.safLimitationReason = undefined;
 
   // ---- Missing SSH agent ------------------------------------------------
   // The site dialog names the reason agent login is not offered instead of
@@ -3666,9 +3666,9 @@ function options(id) {
     String(doc.getElementById('siteAgentHint').hidden));
 
   let agentStubInstalled = false;
-  if (!window.LinSCPCore || typeof window.LinSCPCore.hostDifferenceReason !== 'function') {
-    window.LinSCPCore = window.LinSCPCore || {};
-    window.LinSCPCore.hostDifferenceReason = () => 'stub no agent';
+  if (!window.SSHBossCore || typeof window.SSHBossCore.hostDifferenceReason !== 'function') {
+    window.SSHBossCore = window.SSHBossCore || {};
+    window.SSHBossCore.hostDifferenceReason = () => 'stub no agent';
     agentStubInstalled = true;
   }
   const agentReason = window.sshAgentGap({ sshAgent: false });
@@ -3676,15 +3676,15 @@ function options(id) {
     (agentStubInstalled ? agentReason === 'stub no agent' : agentReason.includes('private key')) &&
       window.sshAgentGap({ sshAgent: true }) === null,
     String(agentReason));
-  if (agentStubInstalled) window.LinSCPCore.hostDifferenceReason = undefined;
+  if (agentStubInstalled) window.SSHBossCore.hostDifferenceReason = undefined;
 
   // ---- Kerberos limits --------------------------------------------------
   // The Kerberos section explains its runtime requirement, and key exchange —
   // which no build honors — is noted where a runtime is available.
   let gssapiStubInstalled = false;
-  if (!window.LinSCPCore || typeof window.LinSCPCore.hostDifferenceReason !== 'function') {
-    window.LinSCPCore = window.LinSCPCore || {};
-    window.LinSCPCore.hostDifferenceReason = (capability) => 'stub no ' + capability;
+  if (!window.SSHBossCore || typeof window.SSHBossCore.hostDifferenceReason !== 'function') {
+    window.SSHBossCore = window.SSHBossCore || {};
+    window.SSHBossCore.hostDifferenceReason = (capability) => 'stub no ' + capability;
     gssapiStubInstalled = true;
   }
   const kerberosReason = window.gssapiGap({ gssapi: false });
@@ -3703,14 +3703,14 @@ function options(id) {
   // unavailable the note names supported runtimes, and where it is available
   // the note is the unwired key exchange.
   const gssapiHostMissing = !gssapiStubInstalled &&
-    window.LinSCPCore.hostCapabilities({ host: window }).gssapi === false;
+    window.SSHBossCore.hostCapabilities({ host: window }).gssapi === false;
   check('the Kerberos hint shows the gap reason',
     gssapiStubInstalled ? gssapiHintHidden === true :
       (gssapiHintHidden === false && text('siteGssapiHint').includes(
         gssapiHostMissing ? 'Linux' : 'key exchange')),
     JSON.stringify({ stub: gssapiStubInstalled, missing: gssapiHostMissing,
       hidden: gssapiHintHidden, hint: text('siteGssapiHint') }));
-  if (gssapiStubInstalled) window.LinSCPCore.hostDifferenceReason = undefined;
+  if (gssapiStubInstalled) window.SSHBossCore.hostDifferenceReason = undefined;
 
   // ---- Shared multi-server monitor --------------------------------------
   // Exercise both the Android in-page shell and the independent desktop
@@ -3727,8 +3727,8 @@ function options(id) {
   check('monitor renders telemetry', text('serverMonitorScreen').includes('25.0%'));
   check('monitor loads persisted settings and network rates', calls.some(call => call.path === '/api/monitor/settings') &&
     text('serverMonitorScreen').includes('1.00 Mbps') && text('serverMonitorScreen').includes('2.00 Mbps'));
-  const monitorCore = window.LinSCPCore;
-  window.LinSCPCore = new Proxy(monitorCore, { get(target, key) {
+  const monitorCore = window.SSHBossCore;
+  window.SSHBossCore = new Proxy(monitorCore, { get(target, key) {
     if (key === 'hostCapabilities') return () => ({ ...target.hostCapabilities({ host: window }), platform: 'android' });
     return Reflect.get(target, key);
   }});
@@ -3740,11 +3740,11 @@ function options(id) {
   await new Promise(resolve => setTimeout(resolve, 80));
   check('closing the monitor shell resumes monitoring', text('serverMonitorScreen').includes('Sampling selected servers') ||
     text('serverMonitorScreen').includes('servers selected'));
-  window.LinSCPCore = monitorCore;
+  window.SSHBossCore = monitorCore;
   {
     const internals = window.__TAURI_INTERNALS__;
     const originalInvoke = internals.invoke;
-    internals.invoke = async (command, args) => command === 'linscp_open_terminal_window'
+    internals.invoke = async (command, args) => command === 'sshboss_open_terminal_window'
       ? { label: 'terminal-monitor' } : originalInvoke(command, args);
     [...doc.querySelectorAll('#serverMonitorScreen button')].find(b => b.textContent === 'SSH shell').click();
     await new Promise(resolve => setTimeout(resolve, 80));
@@ -3754,7 +3754,7 @@ function options(id) {
       !doc.getElementById('terminalModal').classList.contains('open'));
     const closedBefore = calls.filter(call => call.path === '/api/terminal/close').length;
     internals.invoke = async (command, args) => {
-      if (command === 'linscp_open_terminal_window') throw new Error('cannot create monitor window');
+      if (command === 'sshboss_open_terminal_window') throw new Error('cannot create monitor window');
       return originalInvoke(command, args);
     };
     [...doc.querySelectorAll('#serverMonitorScreen button')].find(b => b.textContent === 'SSH shell').click();
@@ -3785,7 +3785,7 @@ function options(id) {
     let openedVisible = null;
     const frames = [];
     let lastWindow = null;
-    window.LinSCPCore.terminalWindow = function (options) {
+    window.SSHBossCore.terminalWindow = function (options) {
       /* The real window attaches a keyboard to the canvas when the host asks
        * for one; a stand-in without it would let the page ship a terminal
        * nobody can type into and still pass. */
@@ -3794,7 +3794,7 @@ function options(id) {
        * base64 body on `/api/terminal/input`. */
       const send = data => {
         painted.push(data);
-        void window.LinSCPTransport.request('POST', '/api/terminal/input', {
+        void window.SSHBossTransport.request('POST', '/api/terminal/input', {
           terminal: options.terminal,
           data: window.btoa(unescape(encodeURIComponent(data))),
           cols: 80,
@@ -3843,7 +3843,7 @@ function options(id) {
           // The page's own transport is the only door to the backend, so the
           // stand-in goes through it exactly as the real session does.
           try {
-            const frame = await window.LinSCPTransport.request('GET',
+            const frame = await window.SSHBossTransport.request('GET',
               '/api/terminal/frame?terminal=' + encodeURIComponent(options.terminal), {});
             if (!frame || !frame.success) {
               // An answer that is not a frame is the session ending: the page
@@ -3878,7 +3878,7 @@ function options(id) {
          * which is exactly what it did. */
         close: async () => {
           keyboard = null;
-          await window.LinSCPTransport.request('POST', '/api/terminal/close',
+          await window.SSHBossTransport.request('POST', '/api/terminal/close',
             { terminal: options.terminal });
         },
         paste: () => {},
@@ -3908,7 +3908,7 @@ function options(id) {
     /* The bundle's exports are getter-only, so the platform cannot be
      * stubbed by assignment; wrapping the whole namespace in a Proxy is the
      * only door from the outside, and it is scoped to this block. */
-    const realCore = window.LinSCPCore;
+    const realCore = window.SSHBossCore;
     const asPlatform = platform => new Proxy(realCore, {
       get(target, key) {
         if (key === 'hostCapabilities') {
@@ -3923,7 +3923,7 @@ function options(id) {
     // testing that installation scripts reach the selected remote shell.
     const internals = window.__TAURI_INTERNALS__;
     const originalInvoke = internals.invoke;
-    internals.invoke = async (command, args) => command === 'linscp_open_terminal_window'
+    internals.invoke = async (command, args) => command === 'sshboss_open_terminal_window'
       ? { label: 'terminal-installer' } : originalInvoke(command, args);
     // A missing X2Go server is offered for installation on the selected
     // authenticated host, never run until the user presses Install.
@@ -4124,10 +4124,10 @@ function options(id) {
     doc.getElementById('remoteDesktopKind').value = 'x2go';
     window.remoteDesktopKindChanged();
     await new Promise(resolve => setTimeout(resolve, 50));
-    const realX2GoRequest = window.LinSCPTransport.request;
+    const realX2GoRequest = window.SSHBossTransport.request;
     let finishX2GoOpen;
-    window.LinSCPTransport.request = (method, path, body) => path === '/api/x2go/open'
-      ? new Promise(resolve => { finishX2GoOpen = resolve; }) : realX2GoRequest.call(window.LinSCPTransport, method, path, body);
+    window.SSHBossTransport.request = (method, path, body) => path === '/api/x2go/open'
+      ? new Promise(resolve => { finishX2GoOpen = resolve; }) : realX2GoRequest.call(window.SSHBossTransport, method, path, body);
     const closesBeforeCancel = calls.filter(call => call.path === '/api/x2go/close').length;
     const pendingX2Go = window.launchRemoteDesktop();
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -4148,7 +4148,7 @@ function options(id) {
       !!finishX2GoOpen && calls.filter(call => call.path === '/api/x2go/close').length === closesBeforeCancel + 1 &&
       JSON.parse(calls.filter(call => call.path === '/api/x2go/close').pop().options.body).generation === '2' &&
       !doc.getElementById('x2goViewerModal').classList.contains('open'));
-    window.LinSCPTransport.request = realX2GoRequest;
+    window.SSHBossTransport.request = realX2GoRequest;
     window.HTMLCanvasElement.prototype.getContext = savedContext;
     window.createImageBitmap = savedBitmap;
     delete responses['/api/x2go/open']; delete responses['/api/x2go/input'];
@@ -4173,15 +4173,15 @@ function options(id) {
       const savedTermResp = responses['/api/session/terminal'];
       const moshWindows = [];
       internals.invoke = async (command, args) => {
-        if (command === 'linscp_open_terminal_window') {
+        if (command === 'sshboss_open_terminal_window') {
           moshWindows.push(args);
           return { label: 'terminal-mosh-test' };
         }
         return originalInvoke(command, args);
       };
       const fakeMoshScript = '#!/bin/bash\necho install-mosh-server\n';
-      const realMoshTransport = window.LinSCPTransport.request;
-      window.LinSCPTransport.request = async (method, path, body) => {
+      const realMoshTransport = window.SSHBossTransport.request;
+      window.SSHBossTransport.request = async (method, path, body) => {
         if (path === '/api/session/terminal' && body && body.mosh && !body.force_ssh && !window.__moshInstalledTest) {
           return {
             success: false,
@@ -4201,7 +4201,7 @@ function options(id) {
           calls.push({ path, url: path, options: { method, body: JSON.stringify(body) } });
           return { success: true, terminal: 'term-mosh-1', transport: 'mosh', udp_port: 60011, cols: 100, rows: 30 };
         }
-        return realMoshTransport.call(window.LinSCPTransport, method, path, body);
+        return realMoshTransport.call(window.SSHBossTransport, method, path, body);
       };
       window.__moshInstalledTest = false;
       const moshMissingOpened = await window.openTerminal(null, false, null, { mosh: true });
@@ -4258,13 +4258,13 @@ function options(id) {
 
       delete window.__moshInstalledTest;
       delete responses['/api/mosh/check'];
-      window.LinSCPTransport.request = realMoshTransport;
+      window.SSHBossTransport.request = realMoshTransport;
       responses['/api/session/terminal'] = savedTermResp;
     }
 
     internals.invoke = originalInvoke;
     /* The Android path starts here: a touch host, no OS windows. */
-    window.LinSCPCore = asPlatform('android');
+    window.SSHBossCore = asPlatform('android');
 
     await window.openTerminal();
     await new Promise(resolve => setTimeout(resolve, 120));
@@ -4315,8 +4315,8 @@ function options(id) {
     shrink.click(); grow.click(); grow.click();
     check('embedded terminal size buttons adjust by a single step and persist font size',
       painted.includes('size:-1->10') && painted.includes('size:1->11') && painted.includes('size:1->12') &&
-      window.localStorage.getItem('lscp-terminal-font-size') === '12',
-      JSON.stringify(painted) + ' | saved=' + window.localStorage.getItem('lscp-terminal-font-size'));
+      window.localStorage.getItem('sshboss-terminal-font-size') === '12',
+      JSON.stringify(painted) + ' | saved=' + window.localStorage.getItem('sshboss-terminal-font-size'));
     await window.copyTerminalAllText();
     lastWindow.selectAll();
     check('selecting text offers to copy it',
@@ -4488,7 +4488,7 @@ function options(id) {
 
     // Android mobile terminal survival across app switches + WebView reload reattachment.
     {
-      const savedCoreTermBg = window.LinSCPCore;
+      const savedCoreTermBg = window.SSHBossCore;
       const savedTransfersBg = responses['/api/transfers'];
       const savedTermListBg = responses['/api/terminal/list'];
       let termFgStarts = [];
@@ -4511,7 +4511,7 @@ function options(id) {
           return true;
         };
       };
-      window.LinSCPCore = new Proxy(realCore, {
+      window.SSHBossCore = new Proxy(realCore, {
         get(target, key) {
           if (key === 'hostCapabilities') {
             return () => Object.assign(target.hostCapabilities({ host: window }), {
@@ -4577,14 +4577,14 @@ function options(id) {
       await new Promise(resolve => setTimeout(resolve, 80));
 
       delete doc.visibilityState;
-      window.LinSCPCore = savedCoreTermBg;
+      window.SSHBossCore = savedCoreTermBg;
       responses['/api/transfers'] = savedTransfersBg;
       if (savedTermListBg === undefined) delete responses['/api/terminal/list'];
       else responses['/api/terminal/list'] = savedTermListBg;
     }
 
-    window.LinSCPCore = realCore;
-    delete window.LinSCPCore.terminalWindow;
+    window.SSHBossCore = realCore;
+    delete window.SSHBossCore.terminalWindow;
   }
 
   /* Transfer default resume alignment, S3 object versions, WebDAV locks/properties,
@@ -4771,13 +4771,13 @@ function options(id) {
     delete responses['/api/x2go/input'];
     delete responses['/api/x2go/suspend'];
 
-    const savedCoreForAndroid = window.LinSCPCore;
+    const savedCoreForAndroid = window.SSHBossCore;
     let openedExternalUri = null;
     let fgStarted = false;
     let fgStartArgs = null;
     let fgStopped = false;
     let allowOpenExternal = true;
-    window.LinSCPCore = Object.assign({}, savedCoreForAndroid, {
+    window.SSHBossCore = Object.assign({}, savedCoreForAndroid, {
       hostCapabilities: () => ({
         platform: 'android', desktopLaunchers: true, saf: true, share: true, separateWindows: false
       }),
@@ -4829,7 +4829,7 @@ function options(id) {
     check('Failed Android viewer intent stops tunneled foreground keepalive immediately',
       fgStarted === true && fgStopped === true);
     window.closeModal('remoteDesktopModal');
-    window.LinSCPCore = savedCoreForAndroid;
+    window.SSHBossCore = savedCoreForAndroid;
     delete responses['/api/desktop/launch'];
     delete responses['/api/desktop/tunnel-close'];
 
@@ -4837,7 +4837,7 @@ function options(id) {
     const internals = window.__TAURI_INTERNALS__;
     const prevInvokeForScripts = internals.invoke;
     internals.invoke = async (command, args) => {
-      if (command === 'linscp_open_terminal_window') return { label: 'terminal-script-test' };
+      if (command === 'sshboss_open_terminal_window') return { label: 'terminal-script-test' };
       return prevInvokeForScripts(command, args);
     };
     check('installer script views are editable textareas',
@@ -5223,13 +5223,13 @@ function options(id) {
     delete responses['/api/logs/xml/clear'];
 
     // 5. Android remote share staging progress & cancel.
-    const origCore = window.LinSCPCore;
+    const origCore = window.SSHBossCore;
     let releaseShare = null;
     responses['/api/android/share/status'] = {
       success: true, active: true, cancelled: false, files_done: 0, files_total: 1, bytes_done: 4096, bytes_total: 8192
     };
     responses['/api/android/share/cancel'] = { success: true };
-    window.LinSCPCore = new Proxy(origCore, { get(target, key) {
+    window.SSHBossCore = new Proxy(origCore, { get(target, key) {
       if (key === 'hostCapabilities') return () => ({ ...target.hostCapabilities({ host: window }), platform: 'android', nativeIpc: true });
       if (key === 'shareFiles') return () => new Promise(resolve => { releaseShare = resolve; });
       return Reflect.get(target, key);
@@ -5249,7 +5249,7 @@ function options(id) {
     if (releaseShare) releaseShare();
     await pendingShare;
     window.clearFocusedSelection();
-    window.LinSCPCore = origCore;
+    window.SSHBossCore = origCore;
     delete responses['/api/android/share/status'];
     delete responses['/api/android/share/cancel'];
 
@@ -5278,8 +5278,8 @@ function options(id) {
     const prevBackupExport = responses['/api/backup/export'];
     responses['/api/backup/export'] = {
       success: true,
-      filename: 'linscp-full-backup-direct.lscpbak',
-      saved_path: '/tmp/slowlocal/linscp-full-backup-direct.lscpbak',
+      filename: 'sshboss-full-backup-direct.sshbossbak',
+      saved_path: '/tmp/slowlocal/sshboss-full-backup-direct.sshbossbak',
       data_base64: 'TFNDUEJBSzE='
     };
     const listsBeforeExport = calls.filter(c => c.path && c.path.startsWith('/api/local/list')).length;
@@ -5385,9 +5385,9 @@ function options(id) {
     delete responses['/api/editor/external'];
 
     // 12. Native desktop drop onto right pane of a dual-local tab routes target='local' to state.remote.path.
-    const prevDropCore = window.LinSCPCore;
+    const prevDropCore = window.SSHBossCore;
     let capturedDropTarget = null;
-    window.LinSCPCore = new Proxy(prevDropCore, { get(target, key) {
+    window.SSHBossCore = new Proxy(prevDropCore, { get(target, key) {
       if (key === 'dropPaths') {
         return async (_transport, _items, opts) => {
           capturedDropTarget = opts;
@@ -5426,7 +5426,7 @@ function options(id) {
       capturedDropTarget.target === 'local' &&
       capturedDropTarget.directory === '/tmp/otherlocal' &&
       capturedDropTarget.tab === 99);
-    window.LinSCPCore = prevDropCore;
+    window.SSHBossCore = prevDropCore;
     responses['/api/status'] = prevStatusResp;
     responses['/api/remote/list'] = prevRemoteListResp;
     await window.refreshStatus();
@@ -5459,7 +5459,7 @@ function options(id) {
     };
     const origInvokeSearch = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path.startsWith('/api/local/list')) {
+      if (cmd === 'sshboss_invoke' && args && args.envelope && args.envelope.path.startsWith('/api/local/list')) {
         const q = args.envelope.path.split('?')[1] || '';
         const params = new URLSearchParams(q);
         lastLocalListPath = params.get('path');
@@ -5591,7 +5591,7 @@ function options(id) {
     let syncedLocalTarget = null;
     const origSyncInvoke = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path.startsWith('/api/local/list')) {
+      if (cmd === 'sshboss_invoke' && args && args.envelope && args.envelope.path.startsWith('/api/local/list')) {
         const params = new URLSearchParams(args.envelope.path.split('?')[1] || '');
         syncedLocalTarget = params.get('path');
         return { status: 200, payload: { path: syncedLocalTarget, entries: [] } };
@@ -5639,14 +5639,14 @@ function options(id) {
     window.closeModal('siteModal');
 
     // Embedded terminal UTF-8 initialCommand + Escape forwarded to PTY + Ctrl+C copies canvas selection.
-    const prevTermCore = window.LinSCPCore;
+    const prevTermCore = window.SSHBossCore;
     const prevSessionTerm = responses['/api/session/terminal'];
     const prevTermInput = responses['/api/terminal/input'];
     const prevTermFrame = responses['/api/terminal/frame'];
     const prevTermClose = responses['/api/terminal/close'];
     let copiedEmbeddedText = '';
     let mockEmbeddedSelection = null;
-    window.LinSCPCore = new Proxy(prevTermCore, {
+    window.SSHBossCore = new Proxy(prevTermCore, {
       get(target, key) {
         if (key === 'hostCapabilities') {
           return () => Object.assign(target.hostCapabilities({ host: window }), { platform: 'android' });
@@ -5657,7 +5657,7 @@ function options(id) {
             handleKey(ev) {
               if (ev.key === 'Escape') {
                 ev.preventDefault();
-                void window.LinSCPTransport.request('POST', '/api/terminal/input', {
+                void window.SSHBossTransport.request('POST', '/api/terminal/input', {
                   terminal: opts.terminal, data: window.btoa('\x1b'), cols: 80, rows: 24
                 });
                 return true;
@@ -5732,7 +5732,7 @@ function options(id) {
       doc.getElementById('terminalModal').classList.contains('open'));
     window.closeTerminal();
     await wait(40);
-    window.LinSCPCore = prevTermCore;
+    window.SSHBossCore = prevTermCore;
     responses['/api/session/terminal'] = prevSessionTerm;
     responses['/api/terminal/input'] = prevTermInput;
     responses['/api/terminal/frame'] = prevTermFrame;
@@ -5881,7 +5881,7 @@ function options(id) {
     const prevCreateObjectUrl = window.URL && window.URL.createObjectURL;
     const prevRevokeObjectUrl = window.URL && window.URL.revokeObjectURL;
     if (window.URL) {
-      window.URL.createObjectURL = () => { createdBlobUrl = true; return 'blob:linscp-spice-test'; };
+      window.URL.createObjectURL = () => { createdBlobUrl = true; return 'blob:sshboss-spice-test'; };
       window.URL.revokeObjectURL = () => {};
     }
     window.openRemoteDesktop(1);
@@ -6266,7 +6266,7 @@ function options(id) {
     let s3DownloadAttempts = 0;
     const origInvokeS3 = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path === '/api/s3/version-download') {
+      if (cmd === 'sshboss_invoke' && args && args.envelope && args.envelope.path === '/api/s3/version-download') {
         s3DownloadAttempts++;
         const body = args.envelope.body || {};
         calls.push({ path: '/api/s3/version-download', options: { method: 'POST', body: JSON.stringify(body) } });
@@ -6294,7 +6294,7 @@ function options(id) {
     // 3. Session Import File Picker: content-based scan + import + omitted external key notice.
     const origInvokeImport = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path === '/api/sessions/import' && args.envelope.method === 'POST') {
+      if (cmd === 'sshboss_invoke' && args && args.envelope && args.envelope.path === '/api/sessions/import' && args.envelope.method === 'POST') {
         const body = args.envelope.body || {};
         calls.push({ path: '/api/sessions/import', options: { method: 'POST', body: JSON.stringify(body) } });
         if (body.scan_only) {
@@ -6425,7 +6425,7 @@ function options(id) {
     // 7. Properties visual POSIX permissions matrix, recursive chmod, and directory size calculation.
     const origInvokeProps = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path === '/api/remote/properties') {
+      if (cmd === 'sshboss_invoke' && args && args.envelope && args.envelope.path === '/api/remote/properties') {
         const bodyObj = typeof args.envelope.body === 'string' ? JSON.parse(args.envelope.body) : (args.envelope.body || {});
         calls.push({ path: args.envelope.path, options: { method: 'POST', body: JSON.stringify(bodyObj) } });
         if (bodyObj.calculate_size) {
@@ -6624,7 +6624,7 @@ function options(id) {
       { name: 'HashFiles', command: 'sha256sum {file}', description: 'Digest files only', scope: 'remote', apply_to_directories: false }
     ];
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path === '/api/custom-commands') {
+      if (cmd === 'sshboss_invoke' && args && args.envelope && args.envelope.path === '/api/custom-commands') {
         const b = typeof args.envelope.body === 'string' ? JSON.parse(args.envelope.body) : (args.envelope.body || {});
         calls.push({ path: args.envelope.path, options: { method: 'POST', body: JSON.stringify(b) } });
         if (b.action === 'list') {
@@ -6692,7 +6692,7 @@ function options(id) {
       pin: 'ssh-ed25519 SHA256:BastionKey1'
     }];
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope) {
+      if (cmd === 'sshboss_invoke' && args && args.envelope) {
         const p = args.envelope.path || '';
         const m = String(args.envelope.method || 'GET').toUpperCase();
         const b = typeof args.envelope.body === 'string' ? JSON.parse(args.envelope.body) : (args.envelope.body || {});
@@ -6782,7 +6782,7 @@ function options(id) {
     let pendingUrl = 'sftp://alice:launch-secret@example.test/path%20name';
     const beforeLaunchInvoke = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_take_launch_url') { launchCalls++; const url = pendingUrl; pendingUrl = null; return url; }
+      if (cmd === 'sshboss_take_launch_url') { launchCalls++; const url = pendingUrl; pendingUrl = null; return url; }
       return beforeLaunchInvoke(cmd, args);
     };
     // Ignore unrelated dialogs left by other fixture cases.
@@ -6804,7 +6804,7 @@ function options(id) {
     let localSaveCalls = [];
     let simulateExistsOnce = true;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path === '/api/local/save') {
+      if (cmd === 'sshboss_invoke' && args && args.envelope && args.envelope.path === '/api/local/save') {
         const b = typeof args.envelope.body === 'string' ? JSON.parse(args.envelope.body) : (args.envelope.body || {});
         localSaveCalls.push(b);
         if (b.create_only && simulateExistsOnce) {
@@ -6845,7 +6845,7 @@ function options(id) {
     window.closeModal('editorModal');
     const remoteSaveCalls = [];
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      if (cmd === 'linscp_invoke' && args && args.envelope && args.envelope.path === '/api/remote/save') {
+      if (cmd === 'sshboss_invoke' && args && args.envelope && args.envelope.path === '/api/remote/save') {
         const b = typeof args.envelope.body === 'string' ? JSON.parse(args.envelope.body) : args.envelope.body;
         remoteSaveCalls.push(b);
         if (b.create_only) return { status: 409, payload: { success: false, exists: true, conflict_etag: '"target-v1"' } };
@@ -7182,7 +7182,7 @@ function options(id) {
     await window.closeEditor();
     delete responses['/api/local/edit'];
 
-    // 27. Session URL format switcher (Session URL / LinSCP script / OpenSSH command).
+    // 27. Session URL format switcher (Session URL / SSHBoss script / OpenSSH command).
     wfState.tabs = [{ id: 1, name: 'sftp-box', connected: true, is_local: false, remote_dir: '/srv/app' }];
     wfState.activeTab = 1;
     responses['/api/session/url'] = {
@@ -7629,7 +7629,7 @@ function options(id) {
       check('switching away from CLI Console blurs #cliInput so file-pane shortcuts work normally',
         doc.activeElement !== doc.getElementById('cliInput'));
 
-      check('Help menu and LinSCP Help modal both expose Terminal Help',
+      check('Help menu and SSHBoss Help modal both expose Terminal Help',
         !!doc.querySelector('#helpMenu button[onclick*="showTerminalCopyHelp"]') &&
         !!doc.querySelector('#helpModal button[onclick*="showTerminalCopyHelp"]'));
       window.showTerminalCopyHelp();
@@ -7828,7 +7828,7 @@ function options(id) {
       check('Search content match renders Edit action button', !!matchEditBtn);
       matchEditBtn.click();
       await new Promise(resolve => setTimeout(resolve, 70));
-      if (window.LinSCPEditor) {
+      if (window.SSHBossEditor) {
         check('Search Edit action opens #editorModal jumped directly to match.line and updates #editorCursorPos',
           doc.getElementById('editorModal').classList.contains('open') &&
           doc.getElementById('editorCursorPos').textContent.indexOf('4') >= 0);

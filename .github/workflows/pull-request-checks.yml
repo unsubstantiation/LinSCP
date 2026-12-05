@@ -54,8 +54,8 @@ jobs:
       - name: Exercise the offline workspace unit tests
         run: |
           set -euo pipefail
-          python3 tools/run_cargo_ci.py cargo test -p linscp-platform -p linscp-types -p linscp-i18n -p linscp-crypto -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-tauri -- --nocapture
-          python3 tools/run_cargo_ci.py cargo test -p linscp-service -- --nocapture --test-threads=1 --skip live_
+          python3 tools/run_cargo_ci.py cargo test -p sshboss-platform -p sshboss-types -p sshboss-i18n -p sshboss-crypto -p sshboss-proto -p sshboss-engine -p sshboss-terminal -p sshboss-tauri -- --nocapture
+          python3 tools/run_cargo_ci.py cargo test -p sshboss-service -- --nocapture --test-threads=1 --skip live_
 
       - name: Check the parity ledger and its repo-state suites
         run: |

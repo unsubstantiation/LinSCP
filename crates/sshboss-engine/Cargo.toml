@@ -1,0 +1,38 @@
+[package]
+name = "sshboss-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs2 = "0.4"
+async-trait.workspace = true
+aes-gcm.workspace = true
+argon2.workspace = true
+base64.workspace = true
+data-encoding.workspace = true
+encoding_rs.workspace = true
+sshboss-crypto = { path = "../sshboss-crypto" }
+sshboss-i18n = { path = "../sshboss-i18n" }
+sshboss-platform = { path = "../sshboss-platform" }
+sshboss-proto = { path = "../sshboss-proto", features = ["gssapi"] }
+sshboss-types = { path = "../sshboss-types" }
+roxmltree.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tempfile = "3"
+tokio.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+futures-util = "0.3"
+axum.workspace = true
+filetime.workspace = true
+sshboss-test-support.workspace = true
+
+[lints]
+workspace = true

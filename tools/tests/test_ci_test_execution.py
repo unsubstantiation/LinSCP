@@ -62,7 +62,7 @@ class CiTestExecutionTests(unittest.TestCase):
         self.crate('alpha')
         self.workflow('cargo test -p alpha')
         self.write('debian/rules',
-                   'build-stamp:\n\tcargo build --release -p linscp-tauri\n')
+                   'build-stamp:\n\tcargo build --release -p sshboss-tauri\n')
         self.assertFalse(check.package_build_runs_workspace_tests(self.root))
 
     def test_a_commented_workspace_run_is_not_a_workspace_run(self):
@@ -72,7 +72,7 @@ class CiTestExecutionTests(unittest.TestCase):
         self.crate('alpha')
         self.write('debian/rules',
                    'build-stamp:\n\t# cargo test --workspace --all-targets\n'
-                   '\tcargo build --release -p linscp-tauri\n')
+                   '\tcargo build --release -p sshboss-tauri\n')
         self.assertFalse(check.package_build_runs_workspace_tests(self.root))
 
     def test_the_real_repository_executes_every_crate_with_tests(self):

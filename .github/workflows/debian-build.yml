@@ -114,17 +114,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_import_process_death_recovers_service_publication_boundaries -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --lib restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --lib restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-service --lib tests::legacy_import_process_death_recovers_service_publication_boundaries -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-service --lib tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback -- --exact --nocapture
 
 
       - name: Exercise S3 checkpoint HTTPS regression
         timeout-minutes: 15
         shell: bash
-        run: python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --test webdav_and_s3 s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture
+        run: python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-proto --test webdav_and_s3 s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture
 
 
       - name: Exercise captured upload recovery acceptance
@@ -132,19 +132,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::process_death_preserves_capture_and_publication_boundaries -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::failed_directory_barrier_prevents_network_publication_and_recovers_unknown -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::wrong_or_missing_live_scope_refuses_before_network_or_state_mutation -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::indexed_recovery_binds_reopened_record_to_live_session_without_network -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index -- --exact --nocapture
-          python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-service --lib tests::captured_upload_queue_reports_publication_and_refuses_unknown_retry -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --lib upload_operation::tests::process_death_preserves_capture_and_publication_boundaries -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --lib upload_operation::tests::failed_directory_barrier_prevents_network_publication_and_recovers_unknown -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --lib upload_operation::tests::wrong_or_missing_live_scope_refuses_before_network_or_state_mutation -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --lib upload_operation::tests::indexed_recovery_binds_reopened_record_to_live_session_without_network -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-service --lib tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-service --lib tests::retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index -- --exact --nocapture
+          python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-service --lib tests::captured_upload_queue_reports_publication_and_refuses_unknown_retry -- --exact --nocapture
 
       - name: Exercise offline workspace unit tests
         run: |
           set -euo pipefail
-          python3 tools/run_cargo_ci.py cargo test -p linscp-platform -p linscp-types -p linscp-i18n -p linscp-crypto -p linscp-proto -p linscp-engine -p linscp-terminal -p linscp-tauri -- --nocapture
-          python3 tools/run_cargo_ci.py cargo test -p linscp-service -- --nocapture --test-threads=1 --skip live_
+          python3 tools/run_cargo_ci.py cargo test -p sshboss-platform -p sshboss-types -p sshboss-i18n -p sshboss-crypto -p sshboss-proto -p sshboss-engine -p sshboss-terminal -p sshboss-tauri -- --nocapture
+          python3 tools/run_cargo_ci.py cargo test -p sshboss-service -- --nocapture --test-threads=1 --skip live_
 
       - name: Exercise isolated Kerberos and SSH delegation
         run: python3 tools/run_cargo_ci.py bash tools/live_kerberos_ci.sh
@@ -152,33 +152,33 @@ jobs:
       - name: Validate XML action log against the pinned schema
         run: |
           set -euo pipefail
-          python3 -m venv /tmp/linscp-xmlschema
-          /tmp/linscp-xmlschema/bin/pip install 'xmlschema>=3,<5'
-          export LINSCP_XML_SCHEMA_TEST_OUTPUT="$RUNNER_TEMP/linscp-schema-test.xml"
-          python3 tools/run_cargo_ci.py cargo test -p linscp-engine --test script_engine_cases test_xml_log_matches_the_upstream_schema -- --nocapture
-          export LINSCP_XML_SERVICE_OUTPUT="$RUNNER_TEMP/linscp-gui-schema-test.xml"
-          python3 tools/run_cargo_ci.py cargo test -p linscp-service queue_and_gui_xml_records_share_a_lock_and_preserve_existing_log -- --nocapture
-          /tmp/linscp-xmlschema/bin/python -m unittest discover -s tools/tests -p test_xml_schema.py
+          python3 -m venv /tmp/sshboss-xmlschema
+          /tmp/sshboss-xmlschema/bin/pip install 'xmlschema>=3,<5'
+          export SSHBOSS_XML_SCHEMA_TEST_OUTPUT="$RUNNER_TEMP/sshboss-schema-test.xml"
+          python3 tools/run_cargo_ci.py cargo test -p sshboss-engine --test script_engine_cases test_xml_log_matches_the_upstream_schema -- --nocapture
+          export SSHBOSS_XML_SERVICE_OUTPUT="$RUNNER_TEMP/sshboss-gui-schema-test.xml"
+          python3 tools/run_cargo_ci.py cargo test -p sshboss-service queue_and_gui_xml_records_share_a_lock_and_preserve_existing_log -- --nocapture
+          /tmp/sshboss-xmlschema/bin/python -m unittest discover -s tools/tests -p test_xml_schema.py
 
       - name: Exercise live protocol integration tests
         env:
-          LSCP_LIVE_SFTP: "1"
-          LSCP_LIVE_WEBDAV: "1"
-          LSCP_LIVE_FTP: "1"
-          LSCP_LIVE_FTPES: "1"
-          LSCP_LIVE_FTPS_IMPLICIT: "1"
-          LSCP_LIVE_S3: "1"
+          SSHBOSS_LIVE_SFTP: "1"
+          SSHBOSS_LIVE_WEBDAV: "1"
+          SSHBOSS_LIVE_FTP: "1"
+          SSHBOSS_LIVE_FTPES: "1"
+          SSHBOSS_LIVE_FTPS_IMPLICIT: "1"
+          SSHBOSS_LIVE_S3: "1"
           RUST_MIN_STACK: "16777216"
-        run: python3 tools/run_cargo_ci.py cargo test -p linscp-service live_ -- --nocapture --test-threads=1
+        run: python3 tools/run_cargo_ci.py cargo test -p sshboss-service live_ -- --nocapture --test-threads=1
 
       - name: Validate live WebDAV action log against the pinned schema
         run: |
           set -euo pipefail
-          export LSCP_LIVE_WEBDAV=1
+          export SSHBOSS_LIVE_WEBDAV=1
           export RUST_MIN_STACK=16777216
-          export LINSCP_XML_LIVE_OUTPUT="$RUNNER_TEMP/linscp-live-schema-test.xml"
-          python3 tools/run_cargo_ci.py cargo test -p linscp-service live_webdav_gui_upload_download -- --nocapture --test-threads=1
-          /tmp/linscp-xmlschema/bin/python -m unittest discover -s tools/tests -p test_xml_schema.py
+          export SSHBOSS_XML_LIVE_OUTPUT="$RUNNER_TEMP/sshboss-live-schema-test.xml"
+          python3 tools/run_cargo_ci.py cargo test -p sshboss-service live_webdav_gui_upload_download -- --nocapture --test-threads=1
+          /tmp/sshboss-xmlschema/bin/python -m unittest discover -s tools/tests -p test_xml_schema.py
 
       - name: Record Cargo dependency resolution
         if: ${{ always() && hashFiles('Cargo.lock') != '' }}
@@ -243,20 +243,20 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          debs=(../linscp_*_*.deb)
+          debs=(../sshboss_*_*.deb)
           test "${#debs[@]}" -eq 1 || { echo "::error::Expected exactly one .deb, found ${#debs[@]}"; exit 1; }
           deb="${debs[0]}"
           echo "Built $deb"
           dpkg-deb --contents "$deb"
           contents=$(dpkg-deb --contents "$deb" | awk '{print $NF}' | sed 's|^\./||' | sort)
-          for path in usr/bin/linscp-gui \
-                      usr/share/applications/linscp.desktop \
-                      usr/share/pixmaps/linscp.png \
-                      usr/share/icons/hicolor/scalable/apps/linscp.svg; do
+          for path in usr/bin/sshboss-gui \
+                      usr/share/applications/sshboss.desktop \
+                      usr/share/pixmaps/sshboss.png \
+                      usr/share/icons/hicolor/scalable/apps/sshboss.svg; do
             echo "$contents" | grep -qx "$path" ||
               { echo "::error::$path is missing from the package"; exit 1; }
           done
-          if echo "$contents" | grep -qx usr/bin/linscp; then
+          if echo "$contents" | grep -qx usr/bin/sshboss; then
             echo "::error::The retired console executable must not be packaged"
             exit 1
           fi
@@ -265,15 +265,15 @@ jobs:
       - name: Install and smoke test the package
         run: |
           set -euo pipefail
-          sudo dpkg -i ../linscp_*_*.deb
-          test -x /usr/bin/linscp-gui
+          sudo dpkg -i ../sshboss_*_*.deb
+          test -x /usr/bin/sshboss-gui
 
       - name: Smoke test the native window
         run: |
           set -euo pipefail
-          export LINSCP_CONFIG_DIR=$(mktemp -d)
+          export SSHBOSS_CONFIG_DIR=$(mktemp -d)
           export SMOKE_LOG_DIR=$(mktemp -d)
-          trap 'rm -rf "$LINSCP_CONFIG_DIR" "$SMOKE_LOG_DIR"' EXIT
+          trap 'rm -rf "$SSHBOSS_CONFIG_DIR" "$SMOKE_LOG_DIR"' EXIT
           # Through tools/run_cargo_ci.py, so a failure anywhere in here carries
           # its own output out as annotations. Two of these paths emitted a
           # workflow command and the rest did not, and at 7254497 the step failed
@@ -303,9 +303,9 @@ jobs:
             # step: whose it is, whether it is viewable, and what it is called.
             # Names alone - all this dump printed at 4629b65 - cannot separate a
             # window that was never mapped from one that was mapped and then
-            # hidden, and cannot say whether the window called LinSCP belongs to
-            # this process. That run listed a window named LinSCP and a window
-            # named linscp-gui and still reported that no window had opened: the
+            # hidden, and cannot say whether the window called SSHBoss belongs to
+            # this process. That run listed a window named SSHBoss and a window
+            # named sshboss-gui and still reported that no window had opened: the
             # dump was taken with search --name "", which carries no visibility
             # and no pid condition, so it was a wider set than the poll ever
             # looked at and could neither support nor refute the verdict.
@@ -318,11 +318,11 @@ jobs:
                 echo "  window $wid: pid=$wpid map=${wmap:-?} name=$wname"
               done
             }
-            # A window called LinSCP that belongs to somebody else is the case
+            # A window called SSHBoss that belongs to somebody else is the case
             # the old one-shot search accepted, so it is reported with its pid.
             named_windows() {
               local wid out=
-              for wid in $(xdotool search --all --onlyvisible --name "^LinSCP" 2>/dev/null || true); do
+              for wid in $(xdotool search --all --onlyvisible --name "^SSHBoss" 2>/dev/null || true); do
                 out="$out $wid pid=$(xdotool getwindowpid "$wid" 2>/dev/null || echo none)"
               done
               printf "%s" "${out:- none}" | sed "s/%/%25/g"
@@ -331,7 +331,7 @@ jobs:
             evidence() {
               echo "::notice::process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1 | tr "\n\r" "  " | sed "s/%/%25/g")" >&2
               echo "::notice::windows on the display: $(window_report 2>&1 | tr "\n\r" "| " | sed "s/%/%25/g")" >&2
-              echo "::notice::viewable windows named LinSCP and their pids: $(named_windows)" >&2
+              echo "::notice::viewable windows named SSHBoss and their pids: $(named_windows)" >&2
               echo "::notice::memory: $(grep -E "^(MemAvailable|MemTotal)" /proc/meminfo | tr "\n\r" "  " | sed "s/%/%25/g")" >&2
               echo "::notice::gui.log tail: $(tail -n 25 "$SMOKE_LOG_DIR/gui.log" 2>/dev/null | tr "\n\r" "| " | sed "s/%/%25/g")" >&2
               echo "process $app: $(ps -o stat=,rss=,etime=,cmd= -p "$app" 2>&1)" >&2
@@ -340,14 +340,14 @@ jobs:
               echo "memory: $(grep -E "^(MemAvailable|MemTotal)" /proc/meminfo | tr "\n" " ")" >&2
               tail -n 200 "$SMOKE_LOG_DIR/gui.log" >&2
             }
-            linscp-gui >"$SMOKE_LOG_DIR/gui.log" 2>&1 &
+            sshboss-gui >"$SMOKE_LOG_DIR/gui.log" 2>&1 &
             app=$!
             trap "kill $app $wm 2>/dev/null || true" EXIT
             # Stage one asks only whether this process has a viewable window.
             # --all, because xdotool combines its tests with OR unless told
             # otherwise (cmd_search.c sets require to SEARCH_ANY), so the
             # one-shot search this replaces - onlyvisible, pid and name together
-            # - was satisfied by any viewable window called LinSCP whoever owned
+            # - was satisfied by any viewable window called SSHBoss whoever owned
             # it, and the listener check below audits this pid. xdotool also
             # documents --pid as not supported by all X11 applications, so a
             # window with no _NET_WM_PID is now named as one by window_report
@@ -359,7 +359,7 @@ jobs:
                 # why an earlier failure here had no diagnosis: a crash, a refusal
                 # and a kill all printed the same sentence.
                 wait "$app" && status=0 || status=$?
-                echo "::error::linscp-gui exited with status $status before opening a window" >&2
+                echo "::error::sshboss-gui exited with status $status before opening a window" >&2
                 tail -n 200 "$SMOKE_LOG_DIR/gui.log" >&2
                 exit 1
               fi
@@ -371,38 +371,38 @@ jobs:
               window=
               for wid in $windows; do
                 case $(xdotool getwindowname "$wid" 2>/dev/null || true) in
-                  LinSCP*) window=$wid; break ;;
+                  SSHBoss*) window=$wid; break ;;
                 esac
               done
               test -n "$window" && break
               sleep 1
             done
             if test -z "$windows"; then
-              echo "::error::no viewable window belonged to linscp-gui (pid $app) within 120 seconds" >&2
+              echo "::error::no viewable window belonged to sshboss-gui (pid $app) within 120 seconds" >&2
               evidence
               exit 1
             fi
             # Stage two is the title, which is what says the page loaded: the
-            # window is declared in tauri.conf.json with the title LinSCP, so
+            # window is declared in tauri.conf.json with the title SSHBoss, so
             # viewable windows of this process that all carry another name - the
             # GTK default is the program name - opened and never took it. That is
             # a different failure from no window at all, and at 4629b65 both of
-            # them read "the LinSCP window did not open within 120 seconds".
+            # them read "the SSHBoss window did not open within 120 seconds".
             if test -z "$window"; then
               names=
               for wid in $windows; do
                 names="$names $(xdotool getwindowname "$wid" 2>/dev/null || echo "?")"
               done
-              echo "::error::the viewable window of linscp-gui (pid $app) is named$names, not LinSCP: it opened and never took its title" >&2
+              echo "::error::the viewable window of sshboss-gui (pid $app) is named$names, not SSHBoss: it opened and never took its title" >&2
               evidence
               exit 1
             fi
-            echo "LinSCP window $window opened for pid $app after $i seconds"
-            python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR" --watch 3
+            echo "SSHBoss window $window opened for pid $app after $i seconds"
+            python3 tools/check_native_listeners.py "$app" "$SSHBOSS_CONFIG_DIR" --watch 3
             # A pass publishes what it saw, so a green run is readable (D10):
             # which window, whose pid, after how long, and what else was
             # viewable under the same name at that moment.
-            echo "::notice::native window smoke passed: window $window of pid $app viewable and titled after $i seconds; viewable LinSCP windows: $(named_windows)" >&2
+            echo "::notice::native window smoke passed: window $window of pid $app viewable and titled after $i seconds; viewable SSHBoss windows: $(named_windows)" >&2
             exit 0
           ' > native-smoke.log 2>&1; then
             cat native-smoke.log
@@ -412,13 +412,13 @@ jobs:
           fi
 
       - name: Exercise portable executable copied from the package
-        run: tools/desktop_container_gui_smoke.sh /usr/bin/linscp-gui
+        run: tools/desktop_container_gui_smoke.sh /usr/bin/sshboss-gui
 
       - name: Exercise native session editing, backup, restore and rekey
         run: |
           for attempt in 1 2; do
             echo "attempt $attempt: dbus-run-session -- xvfb-run -a desktop_vault_lifecycle_smoke.py"
-            if dbus-run-session -- xvfb-run -a /usr/bin/python3 tools/desktop_vault_lifecycle_smoke.py target/release/linscp-gui; then exit 0; fi
+            if dbus-run-session -- xvfb-run -a /usr/bin/python3 tools/desktop_vault_lifecycle_smoke.py target/release/sshboss-gui; then exit 0; fi
             if [ "$attempt" = 2 ]; then exit 1; fi
             echo "::notice::retried after Exercise native session editing, backup, restore and rekey refused on attempt $attempt"
           done
@@ -433,7 +433,7 @@ jobs:
           # and the counts of the three requests that make a toplevel a window -
           # stayed in the job log. The script names each cause, and the wrapper
           # carries whatever it printed out as an annotation.
-          python3 tools/run_cargo_ci.py bash -euo pipefail tools/desktop_wayland_smoke.sh /usr/bin/linscp-gui
+          python3 tools/run_cargo_ci.py bash -euo pipefail tools/desktop_wayland_smoke.sh /usr/bin/sshboss-gui
 
       - name: Validate per-user Make and CMake vault setup
         run: |
@@ -444,12 +444,12 @@ jobs:
           export HOME="$test_home/make home"
           mkdir -p "$HOME"
           make -C source/linux -o all install
-          tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/linscp-gui" --in-place
+          tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/sshboss-gui" --in-place
           export HOME="$test_home/cmake home"
           mkdir -p "$HOME"
           cmake -S . -B "$build_dir"
           cmake --install "$build_dir"
-          tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/linscp-gui" --in-place
+          tools/desktop_container_gui_smoke.sh "$HOME/.local/bin/sshboss-gui" --in-place
 
       - name: Run the CTest entries CMake registers
         run: |
@@ -473,9 +473,9 @@ jobs:
           trap 'rm -rf "$stage"' EXIT
           export PREFIX_DIR="$stage/custom prefix"
           make -C source/linux install PREFIX="$PREFIX_DIR"
-          test -x "$PREFIX_DIR/bin/linscp-gui"
-          test -f "$PREFIX_DIR/share/applications/linscp.desktop"
-          tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/linscp-gui" --in-place
+          test -x "$PREFIX_DIR/bin/sshboss-gui"
+          test -f "$PREFIX_DIR/share/applications/sshboss.desktop"
+          tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/sshboss-gui" --in-place
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           tools/desktop_uri_smoke.sh "$PREFIX_DIR" make
 
@@ -492,34 +492,34 @@ jobs:
           build=$(mktemp -d)
           trap 'rm -rf "$stage" "$build"' EXIT
           export PREFIX_DIR="$stage/custom prefix"
-          cmake -S . -B "$build" -DCMAKE_INSTALL_PREFIX=/opt/linscp
+          cmake -S . -B "$build" -DCMAKE_INSTALL_PREFIX=/opt/sshboss
           cmake --build "$build"
           cmake --install "$build" --prefix "$PREFIX_DIR"
-          test -x "$PREFIX_DIR/bin/linscp-gui"
-          test -f "$PREFIX_DIR/share/applications/linscp.desktop"
-          tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/linscp-gui" --in-place
+          test -x "$PREFIX_DIR/bin/sshboss-gui"
+          test -f "$PREFIX_DIR/share/applications/sshboss.desktop"
+          tools/desktop_container_gui_smoke.sh "$PREFIX_DIR/bin/sshboss-gui" --in-place
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           tools/desktop_uri_smoke.sh "$PREFIX_DIR" cmake
 
       - name: Smoke test the file-manager actions
         run: |
           set -euo pipefail
-          export LINSCP_CONFIG_DIR=$(mktemp -d)
+          export SSHBOSS_CONFIG_DIR=$(mktemp -d)
           export XDG_DATA_HOME=$(mktemp -d)
-          trap 'rm -rf "$LINSCP_CONFIG_DIR" "$XDG_DATA_HOME"' EXIT
+          trap 'rm -rf "$SSHBOSS_CONFIG_DIR" "$XDG_DATA_HOME"' EXIT
 
-          linscp-gui --install-shell-integration
-          for path in "kio/servicemenus/linscp-upload.desktop" \
-                      "nautilus/scripts/Upload with LinSCP" \
-                      "nemo/actions/linscp-upload.nemo_action"; do
+          sshboss-gui --install-shell-integration
+          for path in "kio/servicemenus/sshboss-upload.desktop" \
+                      "nautilus/scripts/Upload with SSHBoss" \
+                      "nemo/actions/sshboss-upload.nemo_action"; do
             test -f "$XDG_DATA_HOME/$path" || { echo "::error::$path was not written"; exit 1; }
           done
-          grep -q -- '--shell-upload' "$XDG_DATA_HOME/kio/servicemenus/linscp-upload.desktop" ||
+          grep -q -- '--shell-upload' "$XDG_DATA_HOME/kio/servicemenus/sshboss-upload.desktop" ||
             { echo "::error::the Dolphin action does not call --shell-upload"; exit 1; }
 
           selection=$(mktemp)
-          timeout 60 linscp-gui --shell-upload "$selection"
-          manifests=$(find "$LINSCP_CONFIG_DIR" -path '*shell-manifests/*.json' -print -quit)
+          timeout 60 sshboss-gui --shell-upload "$selection"
+          manifests=$(find "$SSHBOSS_CONFIG_DIR" -path '*shell-manifests/*.json' -print -quit)
           test -n "$manifests" || { echo "::error::--shell-upload recorded no manifest"; exit 1; }
           python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['items'], d" "$manifests"
 
@@ -527,19 +527,19 @@ jobs:
           second="$PWD/second*.glob"
           : > "$first"
           : > "$second"
-          rm -rf "$LINSCP_CONFIG_DIR"/shell-manifests
+          rm -rf "$SSHBOSS_CONFIG_DIR"/shell-manifests
           selected=$(printf '%s\n%s' "$first" "$second")
           NAUTILUS_SCRIPT_SELECTED_FILE_PATHS="$selected" \
-            timeout 60 "$XDG_DATA_HOME/nautilus/scripts/Upload with LinSCP"
-          staged=$(find "$LINSCP_CONFIG_DIR" -path '*shell-manifests/*.json' -print -quit)
+            timeout 60 "$XDG_DATA_HOME/nautilus/scripts/Upload with SSHBoss"
+          staged=$(find "$SSHBOSS_CONFIG_DIR" -path '*shell-manifests/*.json' -print -quit)
           python3 -c "import json,sys; d=json.load(open(sys.argv[1])); paths=sorted(i['path'] for i in d['items']); assert len(paths)==2, paths; assert paths[0].endswith('first file&odd.txt'), paths; assert paths[1].endswith('second*.glob'), paths" "$staged"
           rm -f "$first" "$second" "$selection"
 
-          linscp-gui --uninstall-shell-integration
-          test ! -f "$XDG_DATA_HOME/kio/servicemenus/linscp-upload.desktop" ||
+          sshboss-gui --uninstall-shell-integration
+          test ! -f "$XDG_DATA_HOME/kio/servicemenus/sshboss-upload.desktop" ||
             { echo "::error::uninstall left the Dolphin action behind"; exit 1; }
 
-          usage=$(linscp-gui --help)
+          usage=$(sshboss-gui --help)
           case "$usage" in
             *--shell-upload*) ;;
             *) echo "::error::--help did not document --shell-upload"; exit 1 ;;
@@ -548,7 +548,7 @@ jobs:
       - name: Exercise Debian upgrade and removal
         run: |
           set -euo pipefail
-          deb=$(find .. -maxdepth 1 -name 'linscp_*_*.deb' -print -quit)
+          deb=$(find .. -maxdepth 1 -name 'sshboss_*_*.deb' -print -quit)
           test -n "$deb"
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
@@ -558,26 +558,26 @@ jobs:
           sed -i 's/^Version:.*/Version: 0.0.0~chunk8/' "$work/old/DEBIAN/control"
           dpkg-deb -b "$work/old" "$work/old.deb"
           sudo dpkg -i --force-downgrade "$work/old.deb"
-          test "$(dpkg-query -W -f='${Version}' linscp)" = '0.0.0~chunk8'
-          export LINSCP_CONFIG_DIR="$work/config" XDG_DATA_HOME="$work/data"
-          mkdir -p "$LINSCP_CONFIG_DIR"
-          echo preserve-user-data > "$LINSCP_CONFIG_DIR/sentinel"
-          linscp-gui --install-shell-integration
+          test "$(dpkg-query -W -f='${Version}' sshboss)" = '0.0.0~chunk8'
+          export SSHBOSS_CONFIG_DIR="$work/config" XDG_DATA_HOME="$work/data"
+          mkdir -p "$SSHBOSS_CONFIG_DIR"
+          echo preserve-user-data > "$SSHBOSS_CONFIG_DIR/sentinel"
+          sshboss-gui --install-shell-integration
           sudo dpkg -i "$deb"
-          test "$(cat "$LINSCP_CONFIG_DIR/sentinel")" = preserve-user-data
-          test -x /usr/bin/linscp-gui
-          sudo dpkg --remove linscp
-          test ! -e /usr/bin/linscp-gui
-          test "$(cat "$LINSCP_CONFIG_DIR/sentinel")" = preserve-user-data
+          test "$(cat "$SSHBOSS_CONFIG_DIR/sentinel")" = preserve-user-data
+          test -x /usr/bin/sshboss-gui
+          sudo dpkg --remove sshboss
+          test ! -e /usr/bin/sshboss-gui
+          test "$(cat "$SSHBOSS_CONFIG_DIR/sentinel")" = preserve-user-data
           # Integration is per-user and is not a dpkg-managed file.
-          test -f "$XDG_DATA_HOME/kio/servicemenus/linscp-upload.desktop"
-          sudo dpkg --purge linscp
-          test "$(cat "$LINSCP_CONFIG_DIR/sentinel")" = preserve-user-data
+          test -f "$XDG_DATA_HOME/kio/servicemenus/sshboss-upload.desktop"
+          sudo dpkg --purge sshboss
+          test "$(cat "$SSHBOSS_CONFIG_DIR/sentinel")" = preserve-user-data
 
       - name: Upload the portable Linux executable
         uses: actions/upload-artifact@v7
         with:
-          path: target/release/linscp-gui
+          path: target/release/sshboss-gui
           if-no-files-found: error
           archive: false
           retention-days: 14

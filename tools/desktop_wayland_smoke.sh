@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch an installed LinSCP under headless Weston and require a configured,
+# Launch an installed SSHBoss under headless Weston and require a configured,
 # committed GTK toplevel instead of treating a live process as a window.
 #
 # This was an inline step in debian-build.yml with four `exit 1` paths, none of
@@ -13,13 +13,13 @@
 # and each refusal below names its own cause and the counts behind it.
 set -euo pipefail
 
-gui=${1:-linscp-gui}
+gui=${1:-sshboss-gui}
 
 runtime=$(mktemp -d)
 config=$(mktemp -d)
 chmod 700 "$runtime"
-export XDG_RUNTIME_DIR="$runtime" LINSCP_CONFIG_DIR="$config"
-export WAYLAND_DISPLAY=linscp-wayland-smoke XDG_SESSION_TYPE=wayland
+export XDG_RUNTIME_DIR="$runtime" SSHBOSS_CONFIG_DIR="$config"
+export WAYLAND_DISPLAY=sshboss-wayland-smoke XDG_SESSION_TYPE=wayland
 export GDK_BACKEND=wayland LIBGL_ALWAYS_SOFTWARE=1
 export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
 unset DISPLAY
@@ -32,7 +32,7 @@ unset DISPLAY
 # the log is not there yet, so the default is applied after the substitution
 # rather than with `|| echo 0`, which would print a second 0 beside the first.
 count_requests() {
-  title=$(grep -cE 'xdg_toplevel@[0-9]+\.set_title\("LinSCP' wayland-smoke.log 2>/dev/null || true)
+  title=$(grep -cE 'xdg_toplevel@[0-9]+\.set_title\("SSHBoss' wayland-smoke.log 2>/dev/null || true)
   ack=$(grep -cE 'xdg_surface@[0-9]+\.ack_configure' wayland-smoke.log 2>/dev/null || true)
   commit=$(grep -cE 'wl_surface@[0-9]+\.commit' wayland-smoke.log 2>/dev/null || true)
   title=${title:-0}
@@ -98,8 +98,8 @@ for i in $(seq 1 120); do
   # toplevel instead of treating process liveness as a window.
   count_requests
   if [ "$title" -gt 0 ] && [ "$ack" -gt 0 ] && [ "$commit" -gt 0 ]; then
-    python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR" --watch 3
-    echo "Native LinSCP Wayland toplevel configured and committed under headless Weston"
+    python3 tools/check_native_listeners.py "$app" "$SSHBOSS_CONFIG_DIR" --watch 3
+    echo "Native SSHBoss Wayland toplevel configured and committed under headless Weston"
     # A pass publishes what it saw, so a green run is readable (D10): the three
     # protocol requests the claim rests on, counted.
     echo "::notice::wayland smoke passed: set_title=$title ack_configure=$ack commit=$commit on $WAYLAND_DISPLAY; listener check clean" >&2
@@ -107,6 +107,6 @@ for i in $(seq 1 120); do
   fi
   sleep 1
 done
-echo "::error::no configured and committed LinSCP toplevel within 120 seconds: set_title=$title ack_configure=$ack commit=$commit" >&2
+echo "::error::no configured and committed SSHBoss toplevel within 120 seconds: set_title=$title ack_configure=$ack commit=$commit" >&2
 evidence
 exit 1

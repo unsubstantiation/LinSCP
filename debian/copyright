@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: LinSCP
-Source: https://github.com/unsubstantiation/linscp
+Upstream-Name: SSHBoss
+Source: https://github.com/unsubstantiation/sshboss
 
 Files: *
 Copyright: 2026 unsubstantiation (https://fairuniversal.com)
@@ -19,7 +19,7 @@ Comment:
  grant the rights Debian's Social Contract requires, and in particular it does
  not permit commercial use or redistribution for commercial purposes.
 
-Files: crates/linscp-terminal/*
+Files: crates/sshboss-terminal/*
 Copyright: 2026 unsubstantiation (https://fairuniversal.com)
  This crate is original work of this project. It depends on
  `alacritty_terminal`, which is distributed under the Apache License 2.0 by
@@ -28,13 +28,13 @@ License: PolyForm-Noncommercial-1.0.0
  This crate is licensed under the PolyForm Noncommercial License 1.0.0;
  see the LICENSE file.
 
-Files: logo/* debian/linscp.png debian/linscp.svg source/gui/web/favicon.png
+Files: logo/* debian/sshboss.png debian/sshboss.svg source/gui/web/favicon.png
  source/gui/web/icon.svg
 Copyright: 2026 unsubstantiation (https://fairuniversal.com)
-License: LicenseRef-LinSCP-Logo
+License: LicenseRef-SSHBoss-Logo
  This original artwork is not licensed under the PolyForm Noncommercial
  License and may not be redistributed with another program. Its inclusion in
- the LinSCP source tree does not grant permission to use the artwork
+ the SSHBoss source tree does not grant permission to use the artwork
  independently.
 
  Licensed under the Apache License, Version 2.0 (the "License");

@@ -13,7 +13,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DOCUMENT = ROOT / "docs/automation-channel.md"
-SERVICE = ROOT / "crates/linscp-service/src/lib.rs"
+SERVICE = ROOT / "crates/sshboss-service/src/lib.rs"
 
 ROW = re.compile(r"^\| `(?P<action>[a-z0-9-]+)` \| `(?P<method>GET|POST)` \| `(?P<path>/api/[a-z0-9/.-]+)` \| (?P<what>.+) \|$")
 

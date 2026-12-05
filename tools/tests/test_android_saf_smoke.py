@@ -19,7 +19,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPTS = [ROOT / "tools" / "android_saf_smoke.sh", ROOT / "tools" / "android_saf_smoke.mjs"]
 HARNESS = ROOT / "tools" / "android_saf_smoke.mjs"
-SERVICE = ROOT / "crates" / "linscp-service" / "src" / "lib.rs"
+SERVICE = ROOT / "crates" / "sshboss-service" / "src" / "lib.rs"
 LEDGER = ROOT / "docs" / "upstream-parity.json"
 # The rows whose gap is specifically "no real DocumentsProvider".
 DEVICE_ROWS = [
@@ -64,7 +64,7 @@ class AndroidSafSmokeTests(unittest.TestCase):
         user's own files is the timestamped run id inside the name.
         """
         text = HARNESS.read_text(encoding="utf-8")
-        self.assertIn("linscp-saf-", text, "every name must carry the run prefix")
+        self.assertIn("sshboss-saf-", text, "every name must carry the run prefix")
 
         # Every identifier built from the run id, e.g.
         #   const fileName = run + '.txt'
@@ -101,7 +101,7 @@ class AndroidSafSmokeTests(unittest.TestCase):
     def test_the_name_to_id_resolution_matches_what_each_provider_returns(self):
         """The plugin resolves a name to the provider's own document id.
 
-        This mirrors `resolveDocument` in LinSCPAndroidPlugin.kt. It cannot run
+        This mirrors `resolveDocument` in SSHBossAndroidPlugin.kt. It cannot run
         the Kotlin, but it pins the rule the Kotlin implements, because the bug
         it fixes is invisible on shared storage and fatal on Google Drive:
         there the id is an opaque token, so `.../document/<name>` names a
@@ -156,8 +156,8 @@ class AndroidSafSmokeTests(unittest.TestCase):
 
     def test_the_plugin_resolves_before_it_builds_a_document_uri(self):
         """The five commands must not append a name to a parent URI unlooked-up."""
-        plugin = (ROOT / "crates" / "linscp-tauri" / "android"
-                  / "LinSCPAndroidPlugin.kt").read_text(encoding="utf-8")
+        plugin = (ROOT / "crates" / "sshboss-tauri" / "android"
+                  / "SSHBossAndroidPlugin.kt").read_text(encoding="utf-8")
         self.assertIn("private fun resolveDocument", plugin)
         resolver = plugin[plugin.index("private fun resolveDocument"):plugin.index("private fun listChildren")]
         self.assertNotIn("existsDirectly", resolver)

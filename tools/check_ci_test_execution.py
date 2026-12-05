@@ -38,7 +38,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / '.github' / 'workflows'
 WORKSPACE = ROOT / 'Cargo.toml'
 # The job that must run every crate: the Debian build is the Linux gate, and
-# Linux is the platform LinSCP ships on first. The Windows job runs the whole
+# Linux is the platform SSHBoss ships on first. The Windows job runs the whole
 # workspace, which is why a crate can look covered while Linux never runs it.
 REQUIRED_WORKFLOW = 'debian-build.yml'
 

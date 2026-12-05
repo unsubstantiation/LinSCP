@@ -78,7 +78,7 @@ CASE_SOURCES = {
     # that launches the window, both clients, and the guards they are supposed to
     # keep. Repo state only - the harness itself needs a Windows desktop.
     "automation-wrappers": "tools/tests/test_automation_wrappers.py",
-    "backup": "crates/linscp-engine/src/backup.rs",
+    "backup": "crates/sshboss-engine/src/backup.rs",
     # The shared TypeScript bundle every host embeds: the touch shell, the dual
     # transport, the path-drop request and the capability matrix live here, so
     # their behaviour is asserted by node against the built bundle instead of
@@ -109,12 +109,12 @@ CASE_SOURCES = {
     # The service's own Rust tests drive the same dispatch the three hosts call,
     # so a handler they share (the drop endpoints, remote delete) is evidenced
     # by the code that serves it rather than by a host that happens to wrap it.
-    "service": "crates/linscp-service/src/lib.rs",
+    "service": "crates/sshboss-service/src/lib.rs",
     # The monitor's own module. `service` maps to lib.rs, so the ten cases that
     # parse sensor output, hold a custom block to a nonce and fire the outage
     # threshold were citable by no row at all. They carry no platform gate, so
     # all three jobs run them - Android's included, on its Linux host.
-    "service-monitor": "crates/linscp-service/src/monitor.rs",
+    "service-monitor": "crates/sshboss-service/src/monitor.rs",
     # The transfer queue's own module. `service` maps to lib.rs, so the cases
     # that decide what a queued transfer does before it moves a byte - the
     # "only if newer" filter's three answers, the ASCII upload site that filter
@@ -124,31 +124,31 @@ CASE_SOURCES = {
     # service to report when its XML log cannot be written - were citable by no
     # row at all. Two of them have a `#[cfg(not(windows))]` and a
     # `#[cfg(windows)]` arm under one name, so each host runs its own arm.
-    "service-queue": "crates/linscp-service/src/queue.rs",
+    "service-queue": "crates/sshboss-service/src/queue.rs",
     # The native window's own command line: `main.rs` starts the window and the
     # platform crate decides what else the arguments mean. A shell-integration claim
     # is only evidence if the shipped binary actually parses its arguments, so the
     # tests cited for it live in those two crates.
-    "gui-cli": "crates/linscp-platform/src/cli_args.rs",
+    "gui-cli": "crates/sshboss-platform/src/cli_args.rs",
     # The file-manager definitions themselves, written by the platform crate.
-    "gui-shell-definitions": "crates/linscp-platform/src/gui_os.rs",
+    "gui-shell-definitions": "crates/sshboss-platform/src/gui_os.rs",
     # What those actions *do* once the arguments are decided: stage a manifest,
     # refuse an empty selection, report an install that cannot be carried out.
-    "gui-shell-actions": "crates/linscp-service/src/cli_actions.rs",
+    "gui-shell-actions": "crates/sshboss-service/src/cli_actions.rs",
     # The saved-command run path: the endpoint the page's Run button posts to and
     # the expansion/interpreter layer behind it. Nothing here reaches a shell, so
     # the tests assert the tokenizer's view of the expanded line, not a string a
     # shell would have read.
-    "service-commands": "crates/linscp-service/src/ops.rs",
+    "service-commands": "crates/sshboss-service/src/ops.rs",
     # The owner-only DACL on the Windows configuration directory: the tests read
     # the ACL back (exactly one ACE, allow + full-access + inherit flags) rather
     # than trusting the call that set it, so they fail on an inherited DACL even
     # where only one user exists. Windows-only; the other platforms flag it.
-    "platform-windows-acl": "crates/linscp-platform/src/windows.rs",
+    "platform-windows-acl": "crates/sshboss-platform/src/windows.rs",
     # The POSIX platform layer: the private temporary directory and file, the
     # configuration directory the desktop expects. The file is Linux-only, so a Windows build
     # carries none of these cases.
-    "platform-linux": "crates/linscp-platform/src/linux.rs",
+    "platform-linux": "crates/sshboss-platform/src/linux.rs",
     # The platform crate's own cases: the SAF document-URI parser, the
     # granted-folder LocalFs and the DocumentsProvider fixtures. One models
     # shared storage, where a document id happens to spell the path, and one
@@ -156,15 +156,15 @@ CASE_SOURCES = {
     # document that is listed and then refused, duplicate display names - which
     # is the only way to reach those paths without a device and a third-party
     # provider. A fixture is a model of the documented contract, not a provider.
-    "platform-saf": "crates/linscp-platform/src/lib.rs",
+    "platform-saf": "crates/sshboss-platform/src/lib.rs",
     # The synchronization planner's own cases: the decision a pair of existing
     # entries produces (including a side that reports no timestamp), the
     # entry-name and case-alias refusals, and the baseline state format.
-    "engine-sync": "crates/linscp-engine/src/sync_planner.rs",
-    "platform-signals": "crates/linscp-platform/tests/signal_handling.rs",
+    "engine-sync": "crates/sshboss-engine/src/sync_planner.rs",
+    "platform-signals": "crates/sshboss-platform/tests/signal_handling.rs",
     # The SSH/SFTP/SCP/tunnel protocol behaviour against the mock server.
     # Android runs no Rust tests, so Android rows cite other suites instead.
-    "proto-ssh": "crates/linscp-proto/tests/ssh_sftp_scp_tunnel.rs",
+    "proto-ssh": "crates/sshboss-proto/tests/ssh_sftp_scp_tunnel.rs",
     # The dialers themselves, not the transcript that drives them: proxy.rs owns
     # the SOCKS5 handshake and the rule that a failed proxy never falls back to a
     # direct connection, tunnel.rs owns the port-forward relay and the spec
@@ -172,98 +172,98 @@ CASE_SOURCES = {
     # mean - including the proxy policy built from them. Their cases run in every
     # `cargo test` of those crates, so a proxy or raw-setting claim can cite them
     # on all three platforms instead of the retired live fixtures.
-    "proto-proxy": "crates/linscp-proto/src/proxy.rs",
-    "proto-tunnel": "crates/linscp-proto/src/tunnel.rs",
-    "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs",
+    "proto-proxy": "crates/sshboss-proto/src/proxy.rs",
+    "proto-tunnel": "crates/sshboss-proto/src/tunnel.rs",
+    "engine-url-raw": "crates/sshboss-engine/src/url_and_raw.rs",
     # The embedded terminal's own screen: the VT parser, the scrollback, the
     # selection and the queries a renderer answers from the stream. The page's
     # terminal cases drive the modal around it; this is the model underneath.
-    "terminal": "crates/linscp-terminal/src/lib.rs",
+    "terminal": "crates/sshboss-terminal/src/lib.rs",
     # The bridge between the page's embedded terminal and the shell it opened.
     # It is not the `service` suite: that one maps to lib.rs, and a citation has
     # to name the file whose cases run.
-    "service-terminal": "crates/linscp-service/src/terminal_bridge.rs",
+    "service-terminal": "crates/sshboss-service/src/terminal_bridge.rs",
     # The FTP/FTPS behaviour against the mock server: the native engine's
     # passive and active data connections, the MLSD/MLST and LIST dialects,
     # the resume and append transfers and the TLS policy.
-    "proto-ftp": "crates/linscp-proto/tests/ftp_and_ftps.rs",
+    "proto-ftp": "crates/sshboss-proto/tests/ftp_and_ftps.rs",
     # The WebDAV and S3 behaviour against the mock servers: PROPFIND, MKCOL,
     # PUT, COPY/MOVE, LOCK/UNLOCK, dead properties, ETag preconditions, SigV4
     # signing, resumable multipart uploads and object versioning.
-    "proto-dav-s3": "crates/linscp-proto/tests/webdav_and_s3.rs",
+    "proto-dav-s3": "crates/sshboss-proto/tests/webdav_and_s3.rs",
     # The WebDAV helpers the protocol is built from: the RFC 4918 If-header
     # and entity-tag forms, the lock-token and dead-property XML.
-    "proto-webdav": "crates/linscp-proto/src/webdav.rs",
+    "proto-webdav": "crates/sshboss-proto/src/webdav.rs",
     # The protocol library's own cases: the host-key policy that refuses a
     # wildcard and tells a tunnel challenge from a destination one.
-    "proto-hostkey": "crates/linscp-proto/src/lib.rs",
+    "proto-hostkey": "crates/sshboss-proto/src/lib.rs",
     # The SCP engine's own cases: the shell quoting a remote path needs, the
     # path hardening that refuses a traversal and a name the shell would
     # read as an option, and the rcp wire headers.
-    "proto-scp": "crates/linscp-proto/src/scp.rs",
+    "proto-scp": "crates/sshboss-proto/src/scp.rs",
     # The script interpreter end to end against the mock server: the
     # live-sftp cases ported to Rust, plus the change-guards that pin the
     # guarded-upload refusal until guarded SFTP uploads exist. Android runs
     # no Rust tests, so Android rows cite other suites instead.
-    "engine-sftp": "crates/linscp-engine/tests/sftp_live_cases.rs",
-    "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs",
+    "engine-sftp": "crates/sshboss-engine/tests/sftp_live_cases.rs",
+    "engine-watcher": "crates/sshboss-engine/src/keepuptodate.rs",
     # Two engine modules that record what a vault operation could not do and
     # nothing else would surface: a staged private key whose public half cannot be
     # read, and decrypted material the process could not delete. Their cases ran in
-    # every job - they are ordinary `cargo test -p linscp-engine` cases - but no key
+    # every job - they are ordinary `cargo test -p sshboss-engine` cases - but no key
     # named either file, so two rows described those reports as "has run nowhere"
     # while the cases that pin them ran three times per merge.
-    "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs",
-    "engine-vault-material": "crates/linscp-engine/src/vault_material.rs",
-    "engine-xml": "crates/linscp-engine/src/xml_log.rs",
+    "engine-vault-staging": "crates/sshboss-engine/src/vault_staging.rs",
+    "engine-vault-material": "crates/sshboss-engine/src/vault_material.rs",
+    "engine-xml": "crates/sshboss-engine/src/xml_log.rs",
     # Conditional text uploads exercised through the WebDAV protocol.
-    "engine-dav-ascii": "crates/linscp-engine/tests/conditional_ascii_upload.rs",
+    "engine-dav-ascii": "crates/sshboss-engine/tests/conditional_ascii_upload.rs",
     # FTP STOU publication of converted text through the engine and protocol.
-    "engine-ftp-ascii": "crates/linscp-engine/tests/ftp_staged_ascii.rs",
-    "engine-conditional-resume": "crates/linscp-engine/tests/ordinary_conditional_resume.rs",
+    "engine-ftp-ascii": "crates/sshboss-engine/tests/ftp_staged_ascii.rs",
+    "engine-conditional-resume": "crates/sshboss-engine/tests/ordinary_conditional_resume.rs",
     # The SCP engine end to end against the mock server: the live-scp cases
     # ported to Rust - the directory engine, the shell commands, the
     # transfers and the refusals.
-    "engine-scp": "crates/linscp-engine/tests/scp_engine_cases.rs",
+    "engine-scp": "crates/sshboss-engine/tests/scp_engine_cases.rs",
     # The script interpreter's own cases: the parameter and timestamp
     # expansion, the transfer presets and the resume modes, the stored
     # sessions and their export, the raw session settings, and the XML
-    # action log. The retired Python suite drove a `linscp` binary this
+    # action log. The retired Python suite drove a `sshboss` binary this
     # repository does not build, so these cases drive the same behaviour
     # through the engine instead.
-    "engine-script": "crates/linscp-engine/tests/script_engine_cases.rs",
+    "engine-script": "crates/sshboss-engine/tests/script_engine_cases.rs",
     # The live GSSAPI exchange. tools/live_kerberos_ci.sh builds a disposable
     # loopback MIT KDC and an OpenSSH server that accepts GSSAPI only, then
     # runs the #[ignore]d case with --ignored, so the step decides whether it
     # ran at all. Linux-only by `#![cfg(target_os = "linux")]` and by its
     # dependencies: krb5kdc, kdb5_util and a root-privileged sshd.
-    "engine-kerberos": "crates/linscp-engine/tests/live_kerberos.rs",
+    "engine-kerberos": "crates/sshboss-engine/tests/live_kerberos.rs",
     # The engine's own editor workflow: the monitored save and the refusal
     # to overwrite a file the server changed meanwhile, both driven against
     # the engine's local session. The editor double is a shell command, so
     # these cases run on the Unix hosts only.
-    "engine-editor": "crates/linscp-engine/src/editor.rs",
+    "engine-editor": "crates/sshboss-engine/src/editor.rs",
     # The password-only vault: setup/unlock/lock and the retired prefixes.
-    # android-build.yml runs `cargo test -p linscp-platform`, so these cases
+    # android-build.yml runs `cargo test -p sshboss-platform`, so these cases
     # execute in the Android job too - on its Linux host, which proves the code
     # the APK carries rather than the Android runtime's own Keystore.
-    "vault-password": "crates/linscp-platform/src/password_vault.rs",
+    "vault-password": "crates/sshboss-platform/src/password_vault.rs",
     # The GUI session parser: the site manager's settings must reach the
     # engine's raw fields instead of being dropped, and explicit Kerberos
     # settings must fail closed naming Linux where no runtime exists.
-    # android-build.yml runs `cargo test -p linscp-service`, so these cases
+    # android-build.yml runs `cargo test -p sshboss-service`, so these cases
     # execute in the Android job on its Linux host as well.
-    "service-tabs": "crates/linscp-service/src/tabs.rs",
+    "service-tabs": "crates/sshboss-service/src/tabs.rs",
     # The bounded sink a remote share is written through: server metadata is
     # not a trustworthy size limit, so the 512 MiB export cap is enforced on
-    # the bytes actually written. Part of linscp-service, so the Android job
+    # the bytes actually written. Part of sshboss-service, so the Android job
     # runs it on its Linux host.
-    "service-share": "crates/linscp-service/src/share_export.rs",
+    "service-share": "crates/sshboss-service/src/share_export.rs",
     # The shell's own IPC bridge: what the WebView's envelope reaches, the
     # incoming-share hand-off order, and the desktop no-ops. The Android job
-    # tests linscp-platform, -proto, -engine and -service only, so these cases
+    # tests sshboss-platform, -proto, -engine and -service only, so these cases
     # run on the desktop hosts and the emulator smoke drives the installed app.
-    "shell-bridge": "crates/linscp-tauri/src/lib.rs",
+    "shell-bridge": "crates/sshboss-tauri/src/lib.rs",
 }
 
 
@@ -550,7 +550,7 @@ def check_command_coverage(inventory, dispatched, errors):
     """Every implemented dispatcher name belongs to exactly one ledger group."""
     known = set(inventory['commands'])
     additions = set()
-    for entry in inventory.get('linscp_additions', []):
+    for entry in inventory.get('sshboss_additions', []):
         names = entry.get('commands')
         if not isinstance(names, list) or not names or any(
                 not isinstance(name, str) or not name for name in names):
@@ -615,7 +615,7 @@ def matrix_report(inventory):
     rows = inventory['capabilities']
     counts = Counter(row['status'] for row in rows)
     commands = inventory['commands']
-    additions = inventory.get('linscp_additions', [])
+    additions = inventory.get('sshboss_additions', [])
     features = inventory['features']
     lines = [
         '# Linux feature inventory', '',
@@ -636,7 +636,7 @@ def matrix_report(inventory):
         '| --- | --- | --- | --- | --- |',
     ]
     for name, entries in [('Upstream command registrations', list(commands.values())),
-                          ('LinSCP addition groups', additions),
+                          ('SSHBoss addition groups', additions),
                           ('Feature areas', features), ('Granular capabilities', rows)]:
         c = Counter(e['status'] for e in entries)
         lines.append(f"| {name} | {len(entries)} | {c['verified']} | {c['partial']} | {c['missing']} |")
@@ -652,7 +652,7 @@ def matrix_report(inventory):
     for name, entry in sorted(commands.items()):
         lines.append(f"| `{name}` | {entry['status']} | {source_links(entry.get('source', ['source/linux/Script.cpp']))} | "
                      f"{suite_links(entry)} | {markdown_cell(entry['notes'])} |")
-    lines += ['', '## LinSCP-specific additions', '',
+    lines += ['', '## SSHBoss-specific additions', '',
               'These additions are not counted as upstream command coverage.', '',
               '| Addition group | Status | Implementation | Evidence suites | Behavior / boundary |',
               '| --- | --- | --- | --- | --- |']
@@ -729,13 +729,13 @@ def main():
     inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
     commands = inventory["commands"]
     entries = (list(commands.values()) + inventory["features"] +
-               inventory.get("linscp_additions", []))
+               inventory.get("sshboss_additions", []))
     errors = []
     for entry in entries:
         if entry["status"] not in {"partial", "missing", "verified"} or not entry["notes"]:
             errors.append("Invalid or unexplained status: " + repr(entry))
     # Phase 6 pure-Rust: prefer Rust script engine, fallback to legacy C++ file for local dev
-    src_candidates = [ROOT / "crates/linscp-engine/src/script.rs", ROOT / "source/linux/Script.cpp"]
+    src_candidates = [ROOT / "crates/sshboss-engine/src/script.rs", ROOT / "source/linux/Script.cpp"]
     source = None
     src_path = None
     for cand in src_candidates:
@@ -744,7 +744,7 @@ def main():
             src_path = cand
             break
     if source is None:
-        raise FileNotFoundError("No script source found (tried crates/linscp-engine/src/script.rs and source/linux/Script.cpp)")
+        raise FileNotFoundError("No script source found (tried crates/sshboss-engine/src/script.rs and source/linux/Script.cpp)")
     is_rust_source = src_path is not None and src_path.suffix == ".rs"
     # C++ dispatch uses `command == "name"`; Rust uses match arms like `"name" =>` or `Command::Name`
     dispatched = set(re.findall(r'command == "([^"]+)"', source))
@@ -766,7 +766,7 @@ def main():
     table = command_table(source)
     # Pure-Rust workspace: skip strict kCommandNames vs dispatch cross-check when source is Rust
     # (the Rust engine parses commands differently and the inventory is the source of truth)
-    is_rust = "crates/linscp-engine/src/script.rs" in str((ROOT / "crates/linscp-engine/src/script.rs")) and (ROOT / "crates/linscp-engine/src/script.rs").is_file()
+    is_rust = "crates/sshboss-engine/src/script.rs" in str((ROOT / "crates/sshboss-engine/src/script.rs")) and (ROOT / "crates/sshboss-engine/src/script.rs").is_file()
     # Detect Rust source by looking for Rust-specific syntax
     is_rust_source = "fn " in source and "match" in source
     if not is_rust_source and (table or dispatched):
@@ -787,14 +787,14 @@ def main():
     evidence = check_verification(inventory, entries + capabilities, errors)
     gaps = sum(entry["status"] != "verified" for entry in entries)
     capability_gaps = sum(row.get("status") != "verified" for row in capabilities)
-    additions = len(inventory.get("linscp_additions", []))
+    additions = len(inventory.get("sshboss_additions", []))
     if evidence:
         summary = ", ".join(f"{name}: {count}"
                             for name, count in sorted(evidence["covered"].items()))
         print(f"Evidence recorded per platform ({summary}); "
               f"{evidence['verified']} of {evidence['entries']} entries verified.")
     print(f"Upstream {inventory['upstream']['commit']}: "
-          f"{len(commands)} commands, {additions} LinSCP-specific entries, "
+          f"{len(commands)} commands, {additions} SSHBoss-specific entries, "
           f"{len(inventory['features'])} feature areas, {gaps} broad gaps; "
           f"{len(capabilities)} granular capabilities, {capability_gaps} "
           "capability gaps. Inventory validation is not a parity certification.")

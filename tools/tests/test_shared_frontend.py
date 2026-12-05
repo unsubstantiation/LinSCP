@@ -41,10 +41,10 @@ class SharedFrontendTests(unittest.TestCase):
 
     def test_commander_workflow_contracts(self):
         root = pathlib.Path(__file__).resolve().parents[2]
-        lib_rs = (root / "crates/linscp-service/src/lib.rs").read_text(encoding="utf-8")
-        queue_rs = (root / "crates/linscp-service/src/queue.rs").read_text(encoding="utf-8")
-        tabs_rs = (root / "crates/linscp-service/src/tabs.rs").read_text(encoding="utf-8")
-        hostkeys_rs = (root / "crates/linscp-engine/src/hostkeys.rs").read_text(encoding="utf-8")
+        lib_rs = (root / "crates/sshboss-service/src/lib.rs").read_text(encoding="utf-8")
+        queue_rs = (root / "crates/sshboss-service/src/queue.rs").read_text(encoding="utf-8")
+        tabs_rs = (root / "crates/sshboss-service/src/tabs.rs").read_text(encoding="utf-8")
+        hostkeys_rs = (root / "crates/sshboss-engine/src/hostkeys.rs").read_text(encoding="utf-8")
         index_html = (root / "source/gui/web/index.html").read_text(encoding="utf-8")
 
         self.assertIn('("POST", "/api/local/properties") => self.handle_local_properties(req.body)', lib_rs)
@@ -129,19 +129,19 @@ class SharedFrontendTests(unittest.TestCase):
         ):
             self.assertIn(route, lib_rs)
 
-        ops_rs = (root / "crates/linscp-service/src/ops.rs").read_text(encoding="utf-8")
+        ops_rs = (root / "crates/sshboss-service/src/ops.rs").read_text(encoding="utf-8")
         for cleanup_id in ('"presets"', '"sync_state"', '"monitor"', '"auto_reconnect"'):
             self.assertIn(cleanup_id, ops_rs)
 
     def test_terminal_window_focus_and_key_isolation_contracts(self):
         root = pathlib.Path(__file__).resolve().parents[2]
-        tauri_lib = (root / "crates/linscp-tauri/src/lib.rs").read_text(encoding="utf-8")
+        tauri_lib = (root / "crates/sshboss-tauri/src/lib.rs").read_text(encoding="utf-8")
         term_input = (root / "ui/src/platform/terminal-input.ts").read_text(encoding="utf-8")
         term_session = (root / "ui/src/platform/terminal-session.ts").read_text(encoding="utf-8")
         term_canvas = (root / "ui/src/platform/terminal.ts").read_text(encoding="utf-8")
         index_html = (root / "source/gui/web/index.html").read_text(encoding="utf-8")
 
-        open_fn = tauri_lib.split("pub async fn linscp_open_terminal_window", 1)[1].split("pub async fn ", 1)[0]
+        open_fn = tauri_lib.split("pub async fn sshboss_open_terminal_window", 1)[1].split("pub async fn ", 1)[0]
         self.assertIn(".focused(true)", open_fn)
         self.assertIn("builder.show()", open_fn)
         self.assertIn("builder.set_focus()", open_fn)

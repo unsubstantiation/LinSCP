@@ -29,7 +29,7 @@ fs.mkdirSync(distDir, { recursive: true });
 
 await build({
   entryPoints: [path.join(uiRoot, 'src', 'index.ts')],
-  outfile: path.join(distDir, 'linscp-core.mjs'),
+  outfile: path.join(distDir, 'sshboss-core.mjs'),
   bundle: true,
   format: 'esm',
   platform: 'browser',
@@ -42,15 +42,15 @@ const iifeResult = await build({
   bundle: true,
   write: false,
   format: 'iife',
-  globalName: 'LinSCPCore',
+  globalName: 'SSHBossCore',
   platform: 'browser',
   target: ['es2022'],
 });
 const iifeCode = iifeResult.outputFiles[0].text;
-fs.writeFileSync(path.join(distDir, 'linscp-core.iife.js'), iifeCode, 'utf8');
+fs.writeFileSync(path.join(distDir, 'sshboss-core.iife.js'), iifeCode, 'utf8');
 
 // The editor is its own bundle with its own global: the page only needs it
-// when the editor modal opens, and keeping it out of linscp-core keeps each
+// when the editor modal opens, and keeping it out of sshboss-core keeps each
 // piece focused. It is inlined into the built page below, exactly like the
 // core bundle, so there is one file to serve and CSP stays unchanged.
 const editorResult = await build({
@@ -58,7 +58,7 @@ const editorResult = await build({
   bundle: true,
   write: false,
   format: 'iife',
-  globalName: 'LinSCPEditor',
+  globalName: 'SSHBossEditor',
   platform: 'browser',
   target: ['es2022'],
   // Only this bundle is minified: it ships the whole CodeMirror toolchain,
@@ -66,7 +66,7 @@ const editorResult = await build({
   minify: true,
 });
 const editorIifeCode = editorResult.outputFiles[0].text;
-fs.writeFileSync(path.join(distDir, 'linscp-editor.iife.js'), editorIifeCode, 'utf8');
+fs.writeFileSync(path.join(distDir, 'sshboss-editor.iife.js'), editorIifeCode, 'utf8');
 
 fs.copyFileSync(
   path.join(legacyWebDir, 'theme.css'),
@@ -95,18 +95,18 @@ if (!rawHtml.includes(anchor)) {
 // The page's own `api()` is the native implementation; the bundle only has to
 // hand it the transport, the shared components and the shell mount. The shim
 // ends by re-emitting the anchor so the page's function body stays intact.
-const nativeShim = `  window.LinSCPTransport = window.LinSCPCore
-    ? window.LinSCPCore.createTransport({ host: window })
+const nativeShim = `  window.SSHBossTransport = window.SSHBossCore
+    ? window.SSHBossCore.createTransport({ host: window })
     : null;
 
   // The local root switcher is a real component with behaviour (SAF picker,
   // root matching, empty-list handling), so it is not re-implemented in the
   // page. The page only borrows an instance and owns the DOM element.
-  window.LinSCPCore.localRootSwitcher = function (options) {
-    return new window.LinSCPCore.LocalRootSwitcher(options);
+  window.SSHBossCore.localRootSwitcher = function (options) {
+    return new window.SSHBossCore.LocalRootSwitcher(options);
   };
-  window.LinSCPCore.requestAndroidFolder = function () {
-    return window.LinSCPCore.requestSafTree();
+  window.SSHBossCore.requestAndroidFolder = function () {
+    return window.SSHBossCore.requestSafTree();
   };
 
   // The touch shell (bottom navigation, swipe, long-press selection and the
@@ -114,8 +114,8 @@ const nativeShim = `  window.LinSCPTransport = window.LinSCPCore
   // in the shared bundle as well. The page owns the elements and the actions;
   // every host - the desktop window and the Android app - mounts this same
   // object, which is why the narrow layout behaves the same in both.
-  window.LinSCPCore.mountAppShell = function (options) {
-    return new window.LinSCPCore.AppShell(options);
+  window.SSHBossCore.mountAppShell = function (options) {
+    return new window.SSHBossCore.AppShell(options);
   };
 
   // A terminal window ("terminal-term-1") and the Android app show one
@@ -126,7 +126,7 @@ const nativeShim = `  window.LinSCPTransport = window.LinSCPCore
   // The label comes from the shell's own window metadata rather than from a
   // guess about the URL: the page is the same document in every window, so the
   // window is the only thing that says which terminal this one is for.
-  window.LinSCPCore.terminalWindowLabel = function () {
+  window.SSHBossCore.terminalWindowLabel = function () {
     try {
       const internals = window.__TAURI_INTERNALS__;
       const label = internals && internals.metadata && internals.metadata.currentWindow
@@ -137,8 +137,8 @@ const nativeShim = `  window.LinSCPTransport = window.LinSCPCore
       return null;
     }
   };
-  window.LinSCPCore.terminalWindow = function (options) {
-    return new window.LinSCPCore.TerminalWindow(options);
+  window.SSHBossCore.terminalWindow = function (options) {
+    return new window.SSHBossCore.TerminalWindow(options);
   };
 
   async function api(url, options) {
@@ -148,7 +148,7 @@ const nativeShim = `  window.LinSCPTransport = window.LinSCPCore
 // window, the Android app. Inserted before the bundle, so the page's own
 // script sees it; a page served without the build (the bare source tree)
 // reads the absence and prints no version line.
-const buildVersionLine = `window.LinSCPBuildVersion = ${JSON.stringify(BUILD_STAMP)};`;
+const buildVersionLine = `window.SSHBossBuildVersion = ${JSON.stringify(BUILD_STAMP)};`;
 
 const pageScriptAnchor = '  <script>\n  // Catalog data is generated';
 if (rawHtml.split(pageScriptAnchor).length !== 2) throw new Error('Expected exactly one page script anchor');
@@ -158,4 +158,4 @@ const distHtml = rawHtml
   .replace(anchor, nativeShim);
 
 fs.writeFileSync(path.join(distDir, 'index.html'), distHtml, 'utf8');
-console.log(`Built ui/dist (linscp-core.mjs, linscp-core.iife.js, linscp-editor.iife.js, index.html, theme.css). Version: ${BUILD_STAMP}`);
+console.log(`Built ui/dist (sshboss-core.mjs, sshboss-core.iife.js, sshboss-editor.iife.js, index.html, theme.css). Version: ${BUILD_STAMP}`);

@@ -2,7 +2,7 @@
  * A terminal *renderer*, not a terminal emulator.
  *
  * The emulation - VT parsing, the grid, scrollback, colour resolution - belongs
- * to the Rust model (`crates/linscp-terminal`, built on `alacritty_terminal`).
+ * to the Rust model (`crates/sshboss-terminal`, built on `alacritty_terminal`).
  * This module receives that model's frames and paints them. It deliberately
  * knows nothing about escape sequences: if it ever needs to know one, the
  * emulation has leaked out of the model and into a window.
@@ -34,7 +34,7 @@ export interface CellSnapshot {
   text: number[];
   fg: CellColor;
   bg: CellColor;
-  /** Attribute bitmask; the flags match `linscp_terminal::ATTR_*`. */
+  /** Attribute bitmask; the flags match `sshboss_terminal::ATTR_*`. */
   attrs: number;
 }
 
@@ -80,7 +80,7 @@ export interface RendererTheme {
   selection?: string;
 }
 
-/** The default colours, matching `linscp_terminal::DEFAULT_PALETTE`. */
+/** The default colours, matching `sshboss_terminal::DEFAULT_PALETTE`. */
 export const DEFAULT_RENDERER_THEME: RendererTheme = {
   palette: [
     '#000000', '#cd3131', '#0dbc79', '#e5e510',
@@ -93,7 +93,7 @@ export const DEFAULT_RENDERER_THEME: RendererTheme = {
   cursor: '#e5e5e5',
 };
 
-/** Attribute bits, as `linscp_terminal` defines them. */
+/** Attribute bits, as `sshboss_terminal` defines them. */
 const ATTR = {
   bold: 1 << 0,
   italic: 1 << 1,
@@ -110,7 +110,7 @@ export const DEFAULT_TERMINAL_FONT_SIZE = 11;
 export const MIN_TERMINAL_FONT_SIZE = 8;
 export const MAX_TERMINAL_FONT_SIZE = 32;
 export const TERMINAL_FONT_SIZE_STEP = 1;
-export const TERMINAL_FONT_SIZE_STORAGE_KEY = 'lscp-terminal-font-size';
+export const TERMINAL_FONT_SIZE_STORAGE_KEY = 'sshboss-terminal-font-size';
 
 export function clampTerminalFontSize(size: number): number {
   if (!Number.isFinite(size)) {

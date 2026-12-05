@@ -128,8 +128,8 @@ class EnvironmentTests(unittest.TestCase):
 
     def test_an_unknown_alias_lists_the_keystore_contents(self):
         with self.assertRaises(SystemExit) as raised:
-            signing.resolve_alias({'linscp': 'PrivateKeyEntry'}, 'release')
-        self.assertIn('linscp', str(raised.exception))
+            signing.resolve_alias({'sshboss': 'PrivateKeyEntry'}, 'release')
+        self.assertIn('sshboss', str(raised.exception))
 
     def test_several_keys_need_an_explicit_alias(self):
         with self.assertRaises(SystemExit) as raised:
@@ -209,7 +209,7 @@ class PropertiesTests(unittest.TestCase):
     # flag, so `st_mode` there reports 0o666 for a file nobody but the owner can
     # open, and asserting it would be a claim about Python rather than about this
     # tool. The Windows guarantee is the owner-only DACL that
-    # crates/linscp-platform/src/windows.rs applies and the platform-windows-acl
+    # crates/sshboss-platform/src/windows.rs applies and the platform-windows-acl
     # suite reads back; the signing tool itself runs in the Android job, on
     # Ubuntu.
     @unittest.skipUnless(os.name == 'posix', 'a Windows file has no 0o600 to read back')
@@ -238,12 +238,12 @@ class ApkVerificationTests(unittest.TestCase):
                  'Verified using v1 scheme (JAR signing): false\n'
                  'Verified using v2 APK Signature Scheme v2: true\n'
                  'Number of signers: 1\n'
-                 'Signer #1 certificate DN: CN=LinSCP\n'
+                 'Signer #1 certificate DN: CN=SSHBoss\n'
                  f'Signer #1 certificate SHA-256 digest: {DIGEST}\n'
                  'Signer #1 certificate SHA-1 digest: abcd0123\n')
 
-    def proof(self, keystore='release.jks', password='secret', alias='linscp'):
-        path = self.root / 'crates/linscp-tauri/gen/android/app/keystore.properties'
+    def proof(self, keystore='release.jks', password='secret', alias='sshboss'):
+        path = self.root / 'crates/sshboss-tauri/gen/android/app/keystore.properties'
         path.parent.mkdir(parents=True, exist_ok=True)
         signing.write_private(path, signing.signing_properties(
             keystore, alias, password, password))
@@ -287,14 +287,14 @@ class ApkVerificationTests(unittest.TestCase):
         self.assertIn('It said:', str(raised.exception))
 
     def test_the_expected_digest_is_asked_of_the_keystore(self):
-        self.proof(keystore='/keys/release.jks', password='store-secret', alias='linscp')
+        self.proof(keystore='/keys/release.jks', password='store-secret', alias='sshboss')
         asked = []
         self.verify.certificate_digest = \
             lambda keystore, password, alias: asked.append((keystore, password, alias)) or 'abc'
         self.assertEqual(self.verify.expected_release_digest(), 'abc')
         # The store password from the properties file opens the keystore; the
         # alias is the one the signing step resolved, not one invented here.
-        self.assertEqual(asked, [('/keys/release.jks', 'store-secret', 'linscp')])
+        self.assertEqual(asked, [('/keys/release.jks', 'store-secret', 'sshboss')])
 
     def test_a_release_build_without_signing_material_is_refused(self):
         with self.assertRaises(SystemExit) as raised:
@@ -315,10 +315,10 @@ class RepositoryConfigurationTests(unittest.TestCase):
 
     def test_the_published_apk_is_the_release_build(self):
         workflow = self.workflow()
-        self.assertIn('path: android-artifacts/linscp-android-release.apk', workflow)
+        self.assertIn('path: android-artifacts/sshboss-android-release.apk', workflow)
         # Publish the APK itself rather than an artifact ZIP envelope.
         self.assertIn('archive: false', workflow)
-        self.assertNotIn('linscp-android-debug', workflow)
+        self.assertNotIn('sshboss-android-debug', workflow)
         # The release build is the one without --debug; the debug flag may only
         # appear on builds that feed a test (the DevTools smoke test, or the
         # unsigned check job's verification) — never on the build
@@ -349,7 +349,7 @@ class RepositoryConfigurationTests(unittest.TestCase):
     def test_the_release_build_type_is_not_debuggable(self):
         # A debug `applicationIdSuffix` would install under another name, and a
         # debuggable release build would expose the WebView to adb.
-        config = (ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8')
+        config = (ROOT / 'crates/sshboss-tauri/tauri.conf.json').read_text(encoding='utf-8')
         self.assertNotIn('debugApplicationIdSuffix', config)
 
     def test_signing_material_cannot_be_committed(self):
@@ -361,7 +361,7 @@ class RepositoryConfigurationTests(unittest.TestCase):
         docs = (ROOT / 'docs/android.md').read_text(encoding='utf-8')
         for expected in ('ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD',
                          'android-release', 'tools/android_release_signing.py',
-                         'linscp-android-release.apk'):
+                         'sshboss-android-release.apk'):
             self.assertIn(expected, docs)
 
 
@@ -383,7 +383,7 @@ class RepositoryConfigurationTests(unittest.TestCase):
         # release" is a comparison and not an inference from a byte size.
         self.assertIn('sha256', step)
         self.assertIn('jniLibs', step)
-        self.assertIn("entry.filename.endswith('liblinscp_tauri.so')", step)
+        self.assertIn("entry.filename.endswith('libsshboss_tauri.so')", step)
         # The claim itself, and the refusal that carries it.
         self.assertIn("CALL = b'setWebContentsDebuggingEnabled'", step)
         self.assertIn('::error::a release library can turn WebView debugging on', step)
@@ -554,7 +554,7 @@ class KeytoolIntegrationTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = pathlib.Path(self.tmp.name)
-        self.generated = self.root / 'crates/linscp-tauri/gen/android'
+        self.generated = self.root / 'crates/sshboss-tauri/gen/android'
         (self.generated / 'app').mkdir(parents=True)
         self.gradle = self.generated / 'app/build.gradle.kts'
         self.gradle.write_text(TEMPLATE, encoding='utf-8')
@@ -579,13 +579,13 @@ class KeytoolIntegrationTests(unittest.TestCase):
         }
 
     def test_a_real_keystore_signs_the_release_build_type(self):
-        self.make_keystore('linscp')
+        self.make_keystore('sshboss')
         configured = signing.configure(self.generated, self.environment())
-        self.assertEqual(configured['alias'], 'linscp')
+        self.assertEqual(configured['alias'], 'sshboss')
         # The digest is what verify_android_apk.py compares an APK against, so
         # it has to be the certificate's, not a hash of something else.
         self.assertEqual(configured['digest'],
-                         signing.certificate_digest(self.keystore, self.PASSWORD, 'linscp'))
+                         signing.certificate_digest(self.keystore, self.PASSWORD, 'sshboss'))
         self.assertEqual(len(configured['digest']), 64)
         self.assertIn(signing.RELEASE_SIGNING, configured['gradle'].read_text(encoding='utf-8'))
         properties = signing.read_signing_properties(configured['properties'])
@@ -597,18 +597,18 @@ class KeytoolIntegrationTests(unittest.TestCase):
     # flag, so `st_mode` there reports 0o666 for a file nobody but the owner can
     # open, and asserting it would be a claim about Python rather than about this
     # tool. The Windows guarantee is the owner-only DACL that
-    # crates/linscp-platform/src/windows.rs applies and the platform-windows-acl
+    # crates/sshboss-platform/src/windows.rs applies and the platform-windows-acl
     # suite reads back; the signing tool itself runs in the Android job, on
     # Ubuntu.
     @unittest.skipUnless(os.name == 'posix', 'a Windows file has no 0o600 to read back')
     def test_the_configured_keystore_and_properties_are_private(self):
-        self.make_keystore('linscp')
+        self.make_keystore('sshboss')
         configured = signing.configure(self.generated, self.environment())
         self.assertEqual(configured['keystore'].stat().st_mode & 0o777, 0o600)
         self.assertEqual(configured['properties'].stat().st_mode & 0o777, 0o600)
 
     def test_running_it_twice_changes_nothing(self):
-        self.make_keystore('linscp')
+        self.make_keystore('sshboss')
         first = signing.configure(self.generated, self.environment())
         patched = first['gradle'].read_text(encoding='utf-8')
         second = signing.configure(self.generated, self.environment())
@@ -616,13 +616,13 @@ class KeytoolIntegrationTests(unittest.TestCase):
         self.assertEqual(second['gradle'].read_text(encoding='utf-8'), patched)
 
     def test_a_wrong_password_fails_and_leaves_the_project_unsigned(self):
-        self.make_keystore('linscp')
+        self.make_keystore('sshboss')
         environment = dict(self.environment(), ANDROID_KEYSTORE_PASSWORD='not-the-password')
         with self.assertRaises(SystemExit) as raised:
             signing.configure(self.generated, environment)
         self.assertIn('keytool error', str(raised.exception))
-        self.assertFalse((self.generated / 'linscp-release.jks').exists())
-        self.assertFalse((self.generated / 'linscp-release.staged').exists())
+        self.assertFalse((self.generated / 'sshboss-release.jks').exists())
+        self.assertFalse((self.generated / 'sshboss-release.staged').exists())
         self.assertEqual(self.gradle.read_text(encoding='utf-8'), TEMPLATE)
 
     def test_two_keys_need_an_alias_and_the_alias_picks_the_certificate(self):

@@ -20,8 +20,8 @@ one that quietly went around it:
     AUTH <user>               per successful authentication
     REJECT <reason>           per refused request
 
-    LSCP_TEST_PORT=0 LSCP_TEST_PROXY_KIND=socks5 \\
-    LSCP_TEST_PROXY_AUTH=user:pass python3 TestProxyServer.py
+    SSHBOSS_TEST_PORT=0 SSHBOSS_TEST_PROXY_KIND=socks5 \\
+    SSHBOSS_TEST_PROXY_AUTH=user:pass python3 TestProxyServer.py
 
 Standard library only, on every platform the suites run on.
 """
@@ -236,7 +236,7 @@ class ProxyServer(threading.Thread):
             if headers.get("proxy-authorization", "") != expected:
                 client.sendall(
                     b"HTTP/1.1 407 Proxy Authentication Required\r\n"
-                    b"Proxy-Authenticate: Basic realm=\"linscp-test\"\r\n"
+                    b"Proxy-Authenticate: Basic realm=\"sshboss-test\"\r\n"
                     b"Connection: close\r\n"
                     b"Content-Length: 4\r\n\r\n407\n")
                 client.close()
@@ -280,9 +280,9 @@ def connect_to(host, port):
 
 
 def main():
-    port = int(os.environ.get("LSCP_TEST_PORT", "0"))
-    kind = os.environ.get("LSCP_TEST_PROXY_KIND", "socks5")
-    credentials = os.environ.get("LSCP_TEST_PROXY_AUTH", "")
+    port = int(os.environ.get("SSHBOSS_TEST_PORT", "0"))
+    kind = os.environ.get("SSHBOSS_TEST_PROXY_KIND", "socks5")
+    credentials = os.environ.get("SSHBOSS_TEST_PROXY_AUTH", "")
     server = ProxyServer(kind=kind, credentials=credentials, port=port)
     server.start()
     print("READY %d" % server.port, flush=True)

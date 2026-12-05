@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
-import { KDriveViewerSession } from '../dist/linscp-core.mjs';
+import { KDriveViewerSession } from '../dist/sshboss-core.mjs';
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const packetType = p => new DataView(p.buffer, p.byteOffset, p.byteLength).getUint32(0, true);
 function setup(options = {}) {

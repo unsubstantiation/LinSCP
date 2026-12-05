@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 35
     env:
       CARGO_BUILD_JOBS: 2
-      LSCP_CROSS_EXPORT_DIR: ${{ github.workspace }}/cross-fixture
+      SSHBOSS_CROSS_EXPORT_DIR: ${{ github.workspace }}/cross-fixture
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,10 +26,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config openssh-client
       - name: Test journaled restore key publication
         shell: bash
-        run: python3 tools/run_cargo_ci.py cargo test -p linscp-engine --lib restored_key_publication_is_exclusive_and_has_no_unjournaled_staging_file -- --nocapture
+        run: python3 tools/run_cargo_ci.py cargo test -p sshboss-engine --lib restored_key_publication_is_exclusive_and_has_no_unjournaled_staging_file -- --nocapture
       - name: Export disposable encrypted fixture
         shell: bash
-        run: python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib cross_os_interchange_export_fixture -- --nocapture
+        run: python3 tools/run_cargo_ci.py cargo test -p sshboss-service --lib cross_os_interchange_export_fixture -- --nocapture
       - uses: actions/upload-artifact@v4
         with:
           name: cross-${{ matrix.name }}
@@ -52,8 +52,8 @@ jobs:
     timeout-minutes: 35
     env:
       CARGO_BUILD_JOBS: 2
-      LSCP_CROSS_IMPORT_DIR: ${{ github.workspace }}/cross-fixture
-      LSCP_TEST_PYTHON: ${{ matrix.python }}
+      SSHBOSS_CROSS_IMPORT_DIR: ${{ github.workspace }}/cross-fixture
+      SSHBOSS_TEST_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -68,4 +68,4 @@ jobs:
           path: cross-fixture/
       - name: Import, restart, and authenticate restored key
         shell: bash
-        run: python3 tools/run_cargo_ci.py cargo test -p linscp-service --lib cross_os_interchange_import_authenticates_after_restart -- --nocapture
+        run: python3 tools/run_cargo_ci.py cargo test -p sshboss-service --lib cross_os_interchange_import_authenticates_after_restart -- --nocapture

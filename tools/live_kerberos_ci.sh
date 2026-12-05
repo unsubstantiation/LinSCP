@@ -3,7 +3,7 @@
 set -euo pipefail
 # The SSH login has a different uid; all parent directories of its Kerberos
 # configuration must be traversable. Individual keytabs remain mode 0600.
-root="$(mktemp -d /tmp/linscp-krb.XXXXXX)"
+root="$(mktemp -d /tmp/sshboss-krb.XXXXXX)"
 chmod 755 "$root"
 cleanup() {
   if [[ -s "$root/sshd.pid" ]]; then sudo kill "$(cat "$root/sshd.pid")" 2>/dev/null || true; fi
@@ -16,10 +16,10 @@ trap cleanup EXIT
 port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
 kdcport=$(port)
 sshport=$(port)
-realm=LINSCP.TEST
+realm=SSHBOSS.TEST
 # A disposable unlocked account is needed because GitHub's runner account is
 # locked. sshd below disables password and public-key authentication.
-fixture_user="lscpkrb${RANDOM}"
+fixture_user="sshbosskrb${RANDOM}"
 sudo useradd -M -d /tmp -s /bin/sh -p "$(openssl rand -hex 32 | openssl passwd -6 -stdin)" "$fixture_user"
 user_created=1
 export KRB5_CONFIG="$root/krb5.conf" KRB5_KDC_PROFILE="$root/kdc.conf"
@@ -37,7 +37,7 @@ cat > "$KRB5_CONFIG" <<CONF
   kdc = 127.0.0.1:$kdcport
  }
 [domain_realm]
- linscp-fixture.invalid = $realm
+ sshboss-fixture.invalid = $realm
 CONF
 cat > "$KRB5_KDC_PROFILE" <<CONF
 [kdcdefaults]
@@ -53,9 +53,9 @@ cat > "$KRB5_KDC_PROFILE" <<CONF
  }
 CONF
 kdb5_util create -s -P fixture-master -r "$realm"
-kadmin.local -r "$realm" -q "addprinc -randkey host/linscp-fixture.invalid@$realm"
-kadmin.local -r "$realm" -q "modprinc +ok_as_delegate +allow_forwardable host/linscp-fixture.invalid@$realm"
-kadmin.local -r "$realm" -q "ktadd -k $root/host.keytab host/linscp-fixture.invalid@$realm"
+kadmin.local -r "$realm" -q "addprinc -randkey host/sshboss-fixture.invalid@$realm"
+kadmin.local -r "$realm" -q "modprinc +ok_as_delegate +allow_forwardable host/sshboss-fixture.invalid@$realm"
+kadmin.local -r "$realm" -q "ktadd -k $root/host.keytab host/sshboss-fixture.invalid@$realm"
 kadmin.local -r "$realm" -q "addprinc -randkey $fixture_user@$realm"
 kadmin.local -r "$realm" -q "ktadd -k $root/user.keytab $fixture_user@$realm"
 krb5kdc -n -r "$realm" >"$root/kdc.log" 2>&1 & kdc_pid=$!
@@ -87,8 +87,8 @@ LogLevel DEBUG3
 CONF
 sudo mkdir -p /run/sshd
 sudo env -u KRB5CCNAME KRB5_CONFIG="$KRB5_CONFIG" KRB5_KTNAME="FILE:$root/host.keytab" /usr/sbin/sshd -D -e -f "$root/sshd_config" >"$root/sshd.log" 2>&1 & sshd_pid=$!
-export LINSCP_KRB_PORT="$sshport" LINSCP_KRB_USER="$fixture_user" LINSCP_KRB_CACHE="$KRB5CCNAME"
-export LINSCP_KRB_HOSTKEY="$(ssh-keygen -lf "$root/ssh_host_key.pub" | awk '{print $2}')"
+export SSHBOSS_KRB_PORT="$sshport" SSHBOSS_KRB_USER="$fixture_user" SSHBOSS_KRB_CACHE="$KRB5CCNAME"
+export SSHBOSS_KRB_HOSTKEY="$(ssh-keygen -lf "$root/ssh_host_key.pub" | awk '{print $2}')"
 # A single readiness check retries the TCP connection; failure is a test failure.
 python3 - "$sshport" <<'PY'
 import socket, sys, time
@@ -98,7 +98,7 @@ for _ in range(100):
     except OSError: time.sleep(.1)
 else: raise SystemExit('sshd fixture did not start')
 PY
-if ! cargo test -q -p linscp-engine --test live_kerberos -- --ignored --nocapture >"$root/test.log" 2>&1; then
+if ! cargo test -q -p sshboss-engine --test live_kerberos -- --ignored --nocapture >"$root/test.log" 2>&1; then
   echo '--- test log ---'; tail -80 "$root/test.log"
   echo '--- sshd GSSAPI diagnostics ---'; grep -Ei 'gss|krb|delegat|credential|error|failed|accept' "$root/sshd.log" | tail -100 || true
   echo '--- sshd log ---'; tail -50 "$root/sshd.log"

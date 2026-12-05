@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
-import { KDriveImageDecoder } from '../dist/linscp-core.mjs';
+import { KDriveImageDecoder } from '../dist/sshboss-core.mjs';
 
 // Locally generated 2x1 red fixtures, not captured from a KDrive session.
 const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABAQMAAADO7O3JAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAABlBMVEX/AAD///9BHTQRAAAAAWJLR0QB/wIt3gAAAAd0SU1FB+oLEwUrBtevwZMAAAAKSURBVAjXY2AAAAACAAHiIbwzAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTE5VDA1OjQzOjA2KzAwOjAwsyQMWQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0xOVQwNTo0MzowNiswMDowMMJ5tOUAAAAASUVORK5CYII=', 'base64'));
@@ -74,11 +74,11 @@ test('rejects concurrent decoding and resets after native failure', async () => 
   assert.equal((await decoder.decode(PNG, 2, 1)).pixels.length, 8);
 });
 
-test('real PNG and JPEG decoding via an optional native-canvas test adapter', { skip: !process.env.LINSCP_TEST_CANVAS }, async () => {
+test('real PNG and JPEG decoding via an optional native-canvas test adapter', { skip: !process.env.SSHBOSS_TEST_CANVAS }, async () => {
   // The adapter exercises the same Blob/image/canvas flow without claiming it
   // substitutes for the WebViews on Linux, Windows, and macOS.
   const require = createRequire(import.meta.url);
-  const { createCanvas, loadImage } = require(process.env.LINSCP_TEST_CANVAS);
+  const { createCanvas, loadImage } = require(process.env.SSHBOSS_TEST_CANVAS);
   const doc = {
     defaultView: {
       Blob,

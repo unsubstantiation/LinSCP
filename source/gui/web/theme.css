@@ -1036,7 +1036,7 @@ table.file-table tr.selected td { color: var(--selection-text); }
 #cliInput { flex: 1; min-width: 0; background: var(--code-bg); color: var(--code-text); border: 1px solid var(--border-strong); padding: var(--space-2) var(--space-3); border-radius: var(--r-sm); font-family: var(--font-mono); }
 .cli-run { background: var(--surface-active); color: var(--text); border-color: var(--border-strong); }
 
-/* The classic F1-F10 strip used by the LinSCP Commander. */
+/* The classic F1-F10 strip used by the SSHBoss Commander. */
 .function-keys {
   flex: none;
   display: grid;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decodeKDriveViewerMessage } from '../dist/linscp-core.mjs';
+import { decodeKDriveViewerMessage } from '../dist/sshboss-core.mjs';
 const ipc = () => ({type:'frame',frame:{width:2,height:1,x:-1,y:-1,cacheId:0,windowId:0,regions:[{sourceId:0,sourceX:0,sourceY:0,x:0,y:0,width:2,height:1,data:'AQID'}]}});
 
 test('decodes the backend frame contract and leaves references empty', () => {

@@ -1,6 +1,6 @@
 // Key/session backup dialog. Dependencies are supplied by the shared page;
 // the same source is inlined in the desktop and Android distribution.
-window.LinSCPKeySession = {
+window.SSHBossKeySession = {
   create({ $, t, state, openModal, apiPost, loadLocal, loadSessions,
     refreshSshKeyVaultPicker, readFileAsArrayBuffer, bytesToBase64 }) {
     function startsWithMagic(bytes, magic) {
@@ -10,7 +10,7 @@ window.LinSCPKeySession = {
       }
       return true;
     }
-    const KEY_SESSION_MAGIC = [76, 83, 67, 80, 86, 76, 84, 50]; // 'LSCPVLT2' 
+    const KEY_SESSION_MAGIC = [76, 83, 67, 80, 86, 76, 84, 50]; // 'SSHBOSSVLT2' 
     function siteSubline(site) {
       const proto = site.protocol || 'sftp';
       if (proto === 'local') {
@@ -91,8 +91,8 @@ window.LinSCPKeySession = {
           site.private_key ||
           site.keyfile ||
           site.tunnel_private_key ||
-          site.linscp_public_key_file ||
-          site.linscp_tunnel_public_key_file ||
+          site.sshboss_public_key_file ||
+          site.sshboss_tunnel_public_key_file ||
           (site.tunnel && site.tunnel.keyfile)
         ),
       }));
@@ -172,7 +172,7 @@ window.LinSCPKeySession = {
         $('keyImportStatus').textContent = ignored
           ? t('Found {count} session(s) in the backup; {ignored} unsupported entries were ignored.', { count: total, ignored })
           : t('Found {count} session(s) in the backup.', { count: total });
-        renderKeySessionRows($('keyImportList'), data.entries || [], t('The backup contains no LinSCP sessions.'));
+        renderKeySessionRows($('keyImportList'), data.entries || [], t('The backup contains no SSHBoss sessions.'));
       } catch(e) { $('keyImportStatus').textContent = String(e && e.message ? e.message : e); }
     }
     async function openKeySessionImport() {

@@ -12,7 +12,7 @@ import {
   TerminalWindow,
   encodeKey,
   encodePaste,
-} from '../dist/linscp-core.mjs';
+} from '../dist/sshboss-core.mjs';
 
 /**
  * A canvas that records what it was asked to draw.
@@ -1408,7 +1408,7 @@ test('switching apps on mobile pauses frame polling while hidden and resumes wit
   assert.equal(ended.length, 0, 'backgrounding must never end a live terminal');
   assert.ok(callsWhileHidden <= callsAtHide + 1, 'polling pauses while the app is hidden');
 
-  // Simulate output arriving while backgrounded and switching back to LinSCP.
+  // Simulate output arriving while backgrounded and switching back to SSHBoss.
   frameText = 'resumed!';
   const framesBeforeReturn = frames.length;
   visibility = 'visible';
@@ -1560,10 +1560,10 @@ test('right-click paste and mouse copy use native Tauri clipboard when WebView c
   let errors = 0;
   dom.dom.window.__TAURI_INTERNALS__ = {
     invoke: async (cmd, args) => {
-      if (cmd === 'linscp_read_clipboard') {
+      if (cmd === 'sshboss_read_clipboard') {
         return { success: true, text: nativeClip };
       }
-      if (cmd === 'linscp_write_clipboard') {
+      if (cmd === 'sshboss_write_clipboard') {
         nativeClip = args.text;
         return { success: true };
       }

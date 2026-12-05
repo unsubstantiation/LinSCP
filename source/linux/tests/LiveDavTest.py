@@ -87,7 +87,7 @@ class LiveDavTests(unittest.TestCase):
 
     # -- the server ---------------------------------------------------------
     def start_server(self):
-        env = dict(os.environ, LSCP_TEST_PORT="0")
+        env = dict(os.environ, SSHBOSS_TEST_PORT="0")
         # Its own process group, so that teardown can stop the server and
         # anything it left behind without touching the test runner.
         popen_args = dict(env=env, stdout=subprocess.PIPE,
@@ -129,8 +129,8 @@ class LiveDavTests(unittest.TestCase):
         a listing that arrives is not evidence on its own, the proxy has to
         have seen the connection.
         """
-        env = dict(os.environ, LSCP_TEST_PORT="0", LSCP_TEST_PROXY_KIND=kind,
-                   LSCP_TEST_PROXY_AUTH=credentials)
+        env = dict(os.environ, SSHBOSS_TEST_PORT="0", SSHBOSS_TEST_PROXY_KIND=kind,
+                   SSHBOSS_TEST_PROXY_AUTH=credentials)
         popen_args = dict(env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True,
                           start_new_session=True)
@@ -180,7 +180,7 @@ class LiveDavTests(unittest.TestCase):
                 "-log=" + str(self.config / "session.log"),
                 "-command=open dav://%s:%s@127.0.0.1:%d/ %s ; %s" %
                 (user, secret, self.port, " ".join(open_args), commands)]
-        env = dict(os.environ, LINSCP_CONFIG_DIR=str(self.config))
+        env = dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config))
         return subprocess.run(argv, capture_output=True, text=True,
                               timeout=timeout, env=env)
 
@@ -190,7 +190,7 @@ class LiveDavTests(unittest.TestCase):
                 "-log=" + str(self.config / "session.log"),
                 "-command=open dav://%s:%s@127.0.0.1:%d/ %s ; %s" %
                 (user, secret, self.port, " ".join(open_args), commands)]
-        env = dict(os.environ, LINSCP_CONFIG_DIR=str(self.config))
+        env = dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config))
         return subprocess.Popen(argv, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=env)
 
@@ -258,7 +258,7 @@ class LiveDavTests(unittest.TestCase):
                 (USER, PASSWORD, self.port, target, target, source, target)]
         result = subprocess.run(argv, capture_output=True, text=True,
                                 timeout=30, env=dict(os.environ,
-                                                     LINSCP_CONFIG_DIR=str(self.config)))
+                                                     SSHBOSS_CONFIG_DIR=str(self.config)))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("DROPPED", result.stdout)
         received = self.root / "received-drop.bin"

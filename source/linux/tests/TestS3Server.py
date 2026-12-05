@@ -2,7 +2,7 @@
 
 TestSftpServer.py covers the SFTP protocol; Amazon S3 is a different
 transport (signed HTTP) and needs its own server. This one speaks the
-subset LinSCP's S3 client uses - ListBuckets, ListObjectsV2 with a
+subset SSHBoss's S3 client uses - ListBuckets, ListObjectsV2 with a
 delimiter, PUT/GET/HEAD/DELETE of objects, CopyObject for rename,
 zero-byte "key/" markers for directories, byte ranges for resumed
 downloads - and it refuses anything whose signature it cannot
@@ -20,7 +20,7 @@ Run it directly; it prints "READY <port>" when listening over TLS
 (the client maps s3:// to https, and the certificate is the test
 fixture in fixtures/):
 
-    LSCP_TEST_ROOT=... LSCP_TEST_PORT=0 python3 TestS3Server.py
+    SSHBOSS_TEST_ROOT=... SSHBOSS_TEST_PORT=0 python3 TestS3Server.py
 """
 
 import base64
@@ -40,8 +40,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = pathlib.Path(__file__).resolve().parent
-ACCESS_KEY = os.environ.get("LSCP_TEST_ACCESS", "AKIDTEST")
-SECRET_KEY = os.environ.get("LSCP_TEST_SECRET", "testsecret42")
+ACCESS_KEY = os.environ.get("SSHBOSS_TEST_ACCESS", "AKIDTEST")
+SECRET_KEY = os.environ.get("SSHBOSS_TEST_SECRET", "testsecret42")
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 UNRESERVED = frozenset(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
@@ -213,7 +213,7 @@ class Store:
         self.multipart_history = []
         self.copy_count = 0
         self.embedded_errors = set()
-        self.drop_next_get = os.environ.get("LSCP_TEST_DROP_ONCE", "")
+        self.drop_next_get = os.environ.get("SSHBOSS_TEST_DROP_ONCE", "")
 
     def ensure_bucket(self, bucket, epoch):
         if bucket not in self.buckets:
@@ -286,7 +286,7 @@ class Store:
 
 
 STORE = Store()
-if os.environ.get("LSCP_TEST_SEED") == "1":
+if os.environ.get("SSHBOSS_TEST_SEED") == "1":
     STORE.put("photos", "seed.txt", b"S3 verified download", datetime.datetime.now(datetime.timezone.utc).timestamp())
     STORE.put("photos", "slow.bin", b"s" * (4 * 1024 * 1024), datetime.datetime.now(datetime.timezone.utc).timestamp())
 
@@ -348,7 +348,7 @@ class S3Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 self.connection.shutdown(2)
                 return
-            delay = float(os.environ.get("LSCP_TEST_GET_DELAY", "0"))
+            delay = float(os.environ.get("SSHBOSS_TEST_GET_DELAY", "0"))
             if self.command == "GET" and delay:
                 for offset in range(0, len(data), 32768):
                     self.wfile.write(data[offset:offset + 32768])
@@ -934,7 +934,7 @@ class S3Handler(BaseHTTPRequestHandler):
                           "<LastModified>%s</LastModified></CopyPartResult>"
                           % (etag, iso8601(now)))
             return
-        delay = float(os.environ.get("LSCP_TEST_PART_DELAY", "0"))
+        delay = float(os.environ.get("SSHBOSS_TEST_PART_DELAY", "0"))
         if delay:
             time.sleep(delay)
         etag = '"%s"' % hashlib.sha256(body).hexdigest()[:32]
@@ -1082,7 +1082,7 @@ class S3Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    port = int(os.environ.get("LSCP_TEST_PORT", "0"))
+    port = int(os.environ.get("SSHBOSS_TEST_PORT", "0"))
     cert = HERE / "fixtures" / "s3-server-cert.pem"
     key = HERE / "fixtures" / "s3-server-key.pem"
     if not cert.is_file() or not key.is_file():

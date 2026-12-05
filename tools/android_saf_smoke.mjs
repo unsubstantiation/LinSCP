@@ -2,14 +2,14 @@
 //
 // The emulator smoke proves the app reaches its own private storage through
 // Rust. This proves something different: that a folder granted by Android's
-// system picker behaves the way crates/linscp-service's in-memory MockBridge
+// system picker behaves the way crates/sshboss-service's in-memory MockBridge
 // says it does. Four `platform.android-saf-*` rows carry the same gap - "no
 // suite has touched a real DocumentsProvider" - and this is the suite that
 // touches one.
 //
 // It goes through the same HTTP-API surface the page uses, not the plugin's
 // internals. That matters twice: the routes are what the app actually depends
-// on, and they are stable in a way that `plugin:linscp-android|...` is not.
+// on, and they are stable in a way that `plugin:sshboss-android|...` is not.
 //
 // Two things it deliberately does not do. It does not click the system
 // picker: `pickTree` raises an activity result no DevTools client can answer,
@@ -41,10 +41,10 @@ const expression = `
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const fail = message => { throw new Error(message); };
-  for (let i = 0; i < 60 && !window.LinSCPTransport; i++) await sleep(1000);
-  if (window.LinSCPTransport?.mode !== 'tauri') fail('Tauri frontend transport not initialized');
+  for (let i = 0; i < 60 && !window.SSHBossTransport; i++) await sleep(1000);
+  if (window.SSHBossTransport?.mode !== 'tauri') fail('Tauri frontend transport not initialized');
 
-  const invoke = (method, path, body = {}) => window.LinSCPTransport.request(method, path, body);
+  const invoke = (method, path, body = {}) => window.SSHBossTransport.request(method, path, body);
   const steps = [];
   const notes = [];
   const step = name => steps.push(name);
@@ -92,7 +92,7 @@ const expression = `
   // Local routes take a leaf name and refuse anything with a separator, so the
   // suite names leaves rather than paths - which is exactly how the page drives
   // these routes too.
-  const run = 'linscp-saf-' + Date.now();
+  const run = 'sshboss-saf-' + Date.now();
   const fileName = run + '.txt';
   const text = 'granted text ' + run + '\n';
 
@@ -209,7 +209,7 @@ async function evaluate(source, timeout = 120000) {
 // so state is only mutated after two stable ready probes.
 let stable = 0;
 for (let i = 0; i < 60 && stable < 2; i++) {
-  const probe = await evaluate("document.readyState === 'complete' && window.LinSCPTransport?.mode === 'tauri'");
+  const probe = await evaluate("document.readyState === 'complete' && window.SSHBossTransport?.mode === 'tauri'");
   stable = probe.result?.result?.value === true ? stable + 1 : 0;
   if (stable < 2) await new Promise(resolve => setTimeout(resolve, 1000));
 }

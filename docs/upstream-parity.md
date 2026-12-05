@@ -1,6 +1,6 @@
 # Upstream parity inventory guide
 
-**Full feature parity is not achieved.** LinSCP is an independent, experimental
+**Full feature parity is not achieved.** SSHBoss is an independent, experimental
 native GUI application for Linux, Windows and Android, not a build of the upstream application.
 Similar interfaces or passing tests do not establish behavioral equivalence.
 

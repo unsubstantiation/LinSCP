@@ -20,13 +20,13 @@ set -euo pipefail
 
 prefix=${1:?pass the installed prefix}
 label=${2:?pass a label for the logs}
-uri=${LINSCP_URI_SMOKE_URI:-sftp://example.invalid/}
-scheme=${LINSCP_URI_SMOKE_SCHEME:-x-scheme-handler/sftp}
-budget=${LINSCP_URI_SMOKE_BUDGET:-120}
-wm_budget=${LINSCP_URI_SMOKE_WM_BUDGET:-30}
+uri=${SSHBOSS_URI_SMOKE_URI:-sftp://example.invalid/}
+scheme=${SSHBOSS_URI_SMOKE_SCHEME:-x-scheme-handler/sftp}
+budget=${SSHBOSS_URI_SMOKE_BUDGET:-120}
+wm_budget=${SSHBOSS_URI_SMOKE_WM_BUDGET:-30}
 
-entry=$prefix/share/applications/linscp.desktop
-executable=$prefix/bin/linscp-gui
+entry=$prefix/share/applications/sshboss.desktop
+executable=$prefix/bin/sshboss-gui
 
 fail() {
   echo "::error::[$label] $*" >&2
@@ -44,7 +44,7 @@ need() {
 exec_line=$(sed -n 's/^Exec=//p' "$entry" | head -n 1)
 [[ -n $exec_line ]] || fail "the entry has no Exec line"
 # GIO checks the first Exec word for existence before expanding field codes, so
-# an entry naming a bare `linscp-gui` only launches while the prefix is on PATH
+# an entry naming a bare `sshboss-gui` only launches while the prefix is on PATH
 # - which is exactly what a custom prefix is not.
 case $exec_line in
   *"$executable"*) ;;
@@ -102,8 +102,8 @@ update-desktop-database "$prefix/share/applications" ||
   fail "update-desktop-database refused $prefix/share/applications"
 cache=$prefix/share/applications/mimeinfo.cache
 [[ -f $cache ]] || fail "no mimeinfo.cache was written for the prefix's applications directory"
-grep -q "^$scheme=.*linscp\.desktop" "$cache" ||
-  fail "the prefix's mimeinfo.cache does not list linscp.desktop for $scheme: $(cat "$cache")"
+grep -q "^$scheme=.*sshboss\.desktop" "$cache" ||
+  fail "the prefix's mimeinfo.cache does not list sshboss.desktop for $scheme: $(cat "$cache")"
 
 # An empty or wrong answer has at least four separate causes - no mimeapps.list
 # was written, one was written where the query does not look, the entry is not in
@@ -143,15 +143,15 @@ selection_evidence() {
   notice "$cache: $(grep -F "$scheme=" "$cache" || echo 'no row')"
 }
 
-xdg-mime default linscp.desktop "$scheme" ||
-  fail "the desktop refused to make linscp.desktop the default for $scheme"
+xdg-mime default sshboss.desktop "$scheme" ||
+  fail "the desktop refused to make sshboss.desktop the default for $scheme"
 
 # What the desktop was asked to do and what one witness says afterwards are two
 # different things, and at 4629b65 the annotations proved they can disagree on a
 # runner without contradicting the claim:
-#   /tmp/.../mimeapps.list: x-scheme-handler/sftp=linscp.desktop
+#   /tmp/.../mimeapps.list: x-scheme-handler/sftp=sshboss.desktop
 #   gio mime x-scheme-handler/sftp -> Default application for
-#     "x-scheme-handler/sftp": linscp.desktop
+#     "x-scheme-handler/sftp": sshboss.desktop
 #   xdg-mime query default x-scheme-handler/sftp -> ''
 # The registration landed where the desktop reads it, and the resolver the
 # delivery below actually goes through - gio, which is what `gio open` uses -
@@ -165,9 +165,9 @@ if [[ ! -f $registered ]]; then
   selection_evidence
   fail "the desktop accepted the registration but wrote no $registered"
 fi
-if ! grep -q "^$scheme=linscp\.desktop" "$registered"; then
+if ! grep -q "^$scheme=sshboss\.desktop" "$registered"; then
   selection_evidence
-  fail "the registration in $registered does not name linscp.desktop for $scheme: $(cat "$registered")"
+  fail "the registration in $registered does not name sshboss.desktop for $scheme: $(cat "$registered")"
 fi
 selected=$(xdg-mime query default "$scheme" || true)
 # No `head` here: gio prints more lines than the one wanted, and a `head` that
@@ -177,12 +177,12 @@ selected=$(xdg-mime query default "$scheme" || true)
 # empty resolution that the check below reports with its evidence.
 resolved=$(gio mime "$scheme" 2>/dev/null | sed -n 's/^Default application for .*: //p' || true)
 resolved=${resolved%%$'\n'*}
-if [[ $resolved != linscp.desktop ]]; then
+if [[ $resolved != sshboss.desktop ]]; then
   selection_evidence
-  fail "the desktop resolved '$resolved' for $scheme, not linscp.desktop"
+  fail "the desktop resolved '$resolved' for $scheme, not sshboss.desktop"
 fi
-if [[ $selected != linscp.desktop ]]; then
-  notice "xdg-mime query default answered '$selected' for $scheme while $registered names linscp.desktop and gio resolves it, so the query is reported rather than asserted: the delivery below goes through gio"
+if [[ $selected != sshboss.desktop ]]; then
+  notice "xdg-mime query default answered '$selected' for $scheme while $registered names sshboss.desktop and gio resolves it, so the query is reported rather than asserted: the delivery below goes through gio"
 fi
 echo "[$label] the prefix's entry is discovered and selected for $scheme"
 
@@ -191,17 +191,17 @@ echo "[$label] the prefix's entry is discovered and selected for $scheme"
 # does not - it asks the database for the scheme's default, which is the
 # selection asserted above. Both have to end in a visible window owned by a
 # process whose executable is the prefix's own.
-export LINSCP_URI_PREFIX=$prefix LINSCP_URI_LABEL=$label LINSCP_URI_URI=$uri
-export LINSCP_URI_BUDGET=$budget LINSCP_URI_WM_BUDGET=$wm_budget
-export LINSCP_URI_DATA_HOME=$xdg_data_home LINSCP_URI_CONFIG_HOME=$xdg_config_home
+export SSHBOSS_URI_PREFIX=$prefix SSHBOSS_URI_LABEL=$label SSHBOSS_URI_URI=$uri
+export SSHBOSS_URI_BUDGET=$budget SSHBOSS_URI_WM_BUDGET=$wm_budget
+export SSHBOSS_URI_DATA_HOME=$xdg_data_home SSHBOSS_URI_CONFIG_HOME=$xdg_config_home
 need xvfb-run
 xvfb-run -a bash -euo pipefail <<'LAUNCH'
-prefix=$LINSCP_URI_PREFIX
-label=$LINSCP_URI_LABEL
-uri=$LINSCP_URI_URI
-budget=$LINSCP_URI_BUDGET
-wm_budget=$LINSCP_URI_WM_BUDGET
-executable=$prefix/bin/linscp-gui
+prefix=$SSHBOSS_URI_PREFIX
+label=$SSHBOSS_URI_LABEL
+uri=$SSHBOSS_URI_URI
+budget=$SSHBOSS_URI_BUDGET
+wm_budget=$SSHBOSS_URI_WM_BUDGET
+executable=$prefix/bin/sshboss-gui
 wanted=$(realpath "$executable")
 
 fail() {
@@ -213,7 +213,7 @@ fail() {
 # old inline smoke threw away along with the launcher's exit status.
 diagnose() {
   local how=$1
-  echo "[$label] $how: no LinSCP window within $budget seconds" >&2
+  echo "[$label] $how: no SSHBoss window within $budget seconds" >&2
   { xdotool search --name '' getwindowname %@ 2>/dev/null || echo "  (no windows at all)"; } >&2
   { pgrep -a -f "$executable" || echo "  (no process from $executable)"; } >&2
   command -v gio >/dev/null 2>&1 && { gio version 2>&1 || true; } >&2
@@ -248,7 +248,7 @@ attribute() {
   # and the prefix claim would be unearned.
   local how=$1 window='' pid='' exe=''
   for _ in $(seq 1 "$budget"); do
-    window=$(xdotool search --onlyvisible --name '^LinSCP' 2>/dev/null | head -n 1 || true)
+    window=$(xdotool search --onlyvisible --name '^SSHBoss' 2>/dev/null | head -n 1 || true)
     [[ -n $window ]] && break
     sleep 1
   done
@@ -264,12 +264,12 @@ attribute() {
 }
 
 launch_log=$(mktemp)
-gio launch "$prefix/share/applications/linscp.desktop" "$uri" >"$launch_log" 2>&1 ||
+gio launch "$prefix/share/applications/sshboss.desktop" "$uri" >"$launch_log" 2>&1 ||
   { cat "$launch_log" >&2; fail "gio launch of the prefix's entry failed"; }
 attribute "the named entry"
 pkill -f "^$executable" 2>/dev/null || true
 for _ in $(seq 1 30); do
-  xdotool search --onlyvisible --name '^LinSCP' >/dev/null 2>&1 || break
+  xdotool search --onlyvisible --name '^SSHBoss' >/dev/null 2>&1 || break
   sleep 1
 done
 

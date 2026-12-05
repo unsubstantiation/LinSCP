@@ -12,7 +12,7 @@ language under locales/<lang>.json:
 
 Keeping the "cli" and "gui" namespaces distinct preserves context-specific
 grammatical forms (for example, CLI operation nouns vs. GUI action labels for
-"upload" and "download") while allowing Rust (linscp-i18n) and TypeScript
+"upload" and "download") while allowing Rust (sshboss-i18n) and TypeScript
 (ui/) to consume one validated source of truth.
 
 Usage:

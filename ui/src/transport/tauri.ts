@@ -39,7 +39,7 @@ export class TauriTransport implements TransportClient {
       body: body ?? {},
     };
     const reply = await this.internals.invoke<ApiReply<T & ErrorPayload>>(
-      'linscp_invoke',
+      'sshboss_invoke',
       { envelope },
     );
     if (reply.status >= 400) {

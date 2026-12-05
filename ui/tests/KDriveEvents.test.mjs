@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { kdriveKeyEvent, kdriveButtonEvent, kdriveMotionEvent, kdriveUpdateEvent, kdriveGeometryEvent, kdriveControlEvent } from '../dist/linscp-core.mjs';
+import { kdriveKeyEvent, kdriveButtonEvent, kdriveMotionEvent, kdriveUpdateEvent, kdriveGeometryEvent, kdriveControlEvent } from '../dist/sshboss-core.mjs';
 
 function fields(bytes, count) {
   assert.equal(bytes.length, 41);

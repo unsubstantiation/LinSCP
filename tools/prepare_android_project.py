@@ -22,7 +22,7 @@ REQUIRED_ACTIVITY_CONFIG_CHANGES = (
 )
 
 root = Path(__file__).resolve().parents[1]
-manifest = root / 'crates/linscp-tauri/gen/android/app/src/main/AndroidManifest.xml'
+manifest = root / 'crates/sshboss-tauri/gen/android/app/src/main/AndroidManifest.xml'
 text = manifest.read_text(encoding='utf-8')
 if text.count('<application') != 1:
     raise SystemExit('Unexpected Tauri Android manifest; review backup policy')
@@ -105,39 +105,39 @@ if 'android.intent.action.SEND_MULTIPLE' not in text:
         '            </intent-filter>\n'
     )
     text = text.replace('</activity>', filters + '        </activity>', 1)
-if 'LinSCPTransferService' not in text:
+if 'SSHBossTransferService' not in text:
     if text.count('</application>') != 1:
         raise SystemExit('Unexpected Android application closing tag; register the transfer service')
     text = text.replace('    </application>',
-        '        <service android:name=".LinSCPTransferService" '
+        '        <service android:name=".SSHBossTransferService" '
         'android:exported="false" android:foregroundServiceType="dataSync" />\n'
         '    </application>', 1)
 # Only this app-private cache subtree can be handed to another app. The
 # provider itself is not exported; chooser recipients get explicit read grants.
-if '@xml/linscp_outgoing_files' not in text:
+if '@xml/sshboss_outgoing_files' not in text:
     if text.count('    </application>') != 1:
         raise SystemExit('Unexpected Android application closing tag; register outgoing share provider')
     text = text.replace('    </application>',
-        '        <provider android:name=".LinSCPExportProvider"\n'
+        '        <provider android:name=".SSHBossExportProvider"\n'
         '            android:authorities="${applicationId}.outgoing" android:exported="false"\n'
         '            android:grantUriPermissions="true">\n'
         '            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"\n'
-        '                android:resource="@xml/linscp_outgoing_files" />\n'
+        '                android:resource="@xml/sshboss_outgoing_files" />\n'
         '        </provider>\n'
         '    </application>', 1)
 android = '{http://schemas.android.com/apk/res/android}'
 application_node = ET.fromstring(text).find('application')
 providers = [] if application_node is None else [p for p in application_node.findall('provider')
-    if p.get(android + 'name') == '.LinSCPExportProvider']
+    if p.get(android + 'name') == '.SSHBossExportProvider']
 if len(providers) != 1 or providers[0].get(android + 'exported') != 'false' or \
         providers[0].get(android + 'grantUriPermissions') != 'true' or \
         providers[0].get(android + 'authorities') != '${applicationId}.outgoing' or \
         not any(m.get(android + 'name') == 'android.support.FILE_PROVIDER_PATHS' and
-                m.get(android + 'resource') == '@xml/linscp_outgoing_files'
+                m.get(android + 'resource') == '@xml/sshboss_outgoing_files'
                 for m in providers[0].findall('meta-data')):
     raise SystemExit('Invalid outgoing share provider configuration')
 manifest.write_text(text, encoding='utf-8')
-share_paths = root / 'crates/linscp-tauri/gen/android/app/src/main/res/xml/linscp_outgoing_files.xml'
+share_paths = root / 'crates/sshboss-tauri/gen/android/app/src/main/res/xml/sshboss_outgoing_files.xml'
 share_paths.parent.mkdir(parents=True, exist_ok=True)
 share_paths.write_text('<?xml version="1.0" encoding="utf-8"?>\n'
     '<paths xmlns:android="http://schemas.android.com/apk/res/android">\n'
@@ -152,11 +152,11 @@ application = application_id()
 # Tauri's Android project is generated under an ignored directory. Keep the
 # native bridge source tracked here and copy it into the generated app each time
 # the project is prepared.
-plugin_source = root / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt'
-plugin_target = root / 'crates/linscp-tauri/gen/android/app/src/main/java' / Path(*application.split('.')) / plugin_source.name
+plugin_source = root / 'crates/sshboss-tauri/android/SSHBossAndroidPlugin.kt'
+plugin_target = root / 'crates/sshboss-tauri/gen/android/app/src/main/java' / Path(*application.split('.')) / plugin_source.name
 plugin_target.parent.mkdir(parents=True, exist_ok=True)
 plugin_target.write_text(plugin_source.read_text(encoding='utf-8'), encoding='utf-8')
-gradle = root / 'crates/linscp-tauri/gen/android/app/build.gradle.kts'
+gradle = root / 'crates/sshboss-tauri/gen/android/app/build.gradle.kts'
 if not gradle.is_file():
     raise SystemExit(f'The generated Gradle module is missing: {gradle}')
 gradle_text = gradle.read_text(encoding='utf-8')
@@ -174,7 +174,7 @@ if 'applicationIdSuffix' in gradle_text:
         'The generated Android project installs under a suffixed application ID, '
         'so its data directory would not be the configured identifier; remove '
         'bundle.android.debugApplicationIdSuffix and regenerate the project')
-activities = list((root / 'crates/linscp-tauri/gen/android/app/src/main').rglob('MainActivity.kt'))
+activities = list((root / 'crates/sshboss-tauri/gen/android/app/src/main').rglob('MainActivity.kt'))
 if len(activities) != 1:
     raise SystemExit('Unexpected Tauri Android activity layout')
 activity = activities[0]

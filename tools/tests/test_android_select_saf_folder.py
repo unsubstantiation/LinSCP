@@ -35,26 +35,26 @@ def then_stuck(*screens):
 
 class AndroidSafPickerTests(unittest.TestCase):
     def test_navigates_leaf_controls_and_accepts_uppercase_confirmation(self):
-        screens = [screen('Documents'), screen('LinSCP-Ungranted-Smoke'),
+        screens = [screen('Documents'), screen('SSHBoss-Ungranted-Smoke'),
                    screen('USE THIS FOLDER'), screen('ALLOW')]
         selected = []
         with patch.object(picker, 'dump', side_effect=screens), \
              patch.object(picker.time, 'sleep'), \
              patch.object(picker, 'click', side_effect=lambda node: selected.append(node.get('text'))):
             picker.main()
-        self.assertEqual(selected, ['Documents', 'LinSCP-Ungranted-Smoke', 'USE THIS FOLDER', 'ALLOW'])
+        self.assertEqual(selected, ['Documents', 'SSHBoss-Ungranted-Smoke', 'USE THIS FOLDER', 'ALLOW'])
 
     def test_waits_for_transient_android_system_anr_before_navigating(self):
         anr = ("<hierarchy><node text=\"Process system isn't responding\" />"
                '<node text="Wait" bounds="[0,0][100,100]" /></hierarchy>')
-        screens = [anr, screen('Documents'), screen('LinSCP-Ungranted-Smoke'),
+        screens = [anr, screen('Documents'), screen('SSHBoss-Ungranted-Smoke'),
                    screen('USE THIS FOLDER'), screen('ALLOW')]
         selected = []
         with patch.object(picker, 'dump', side_effect=screens), \
              patch.object(picker.time, 'sleep'), \
              patch.object(picker, 'click', side_effect=lambda node: selected.append(node.get('text'))):
             picker.main()
-        self.assertEqual(selected, ['Wait', 'Documents', 'LinSCP-Ungranted-Smoke', 'USE THIS FOLDER', 'ALLOW'])
+        self.assertEqual(selected, ['Wait', 'Documents', 'SSHBoss-Ungranted-Smoke', 'USE THIS FOLDER', 'ALLOW'])
 
 
     def give_up(self, dump, clicks=None):
@@ -87,7 +87,7 @@ class AndroidSafPickerTests(unittest.TestCase):
         # driver that recognized only the system's would poll this to its bound.
         report, selected = self.give_up(anr('Pixel Launcher'))
         self.assertIn("still waiting for the route to the fixture folder", report)
-        self.assertIn("'LinSCP-Ungranted-Smoke'", report)
+        self.assertIn("'SSHBoss-Ungranted-Smoke'", report)
         # It answers the dialog rather than staring at it, and says whose it was.
         self.assertEqual(set(selected), {'Wait'})
         self.assertIn("Pixel Launcher isn't responding", report)
@@ -108,7 +108,7 @@ class AndroidSafPickerTests(unittest.TestCase):
         # and the run failed with a dialog it had answered every time. The
         # dialogs are bounded separately now, which is what makes this pass.
         screens = [anr('Pixel Launcher')] * 60 + [
-            screen('Documents'), screen('LinSCP-Ungranted-Smoke'),
+            screen('Documents'), screen('SSHBoss-Ungranted-Smoke'),
             screen('USE THIS FOLDER'), screen('ALLOW')]
         selected = []
         with patch.object(picker, 'dump', side_effect=screens), \
@@ -116,7 +116,7 @@ class AndroidSafPickerTests(unittest.TestCase):
              patch.object(picker, 'click', side_effect=lambda node: selected.append(node.get('text'))):
             picker.main()
         self.assertEqual(selected.count('Wait'), 60)
-        self.assertEqual(selected[-4:], ['Documents', 'LinSCP-Ungranted-Smoke', 'USE THIS FOLDER', 'ALLOW'])
+        self.assertEqual(selected[-4:], ['Documents', 'SSHBoss-Ungranted-Smoke', 'USE THIS FOLDER', 'ALLOW'])
 
     def test_answering_dialogs_forever_is_still_bounded(self):
         # The budget that replaced the shared one is still a budget: an emulator
@@ -138,17 +138,17 @@ class AndroidSafPickerTests(unittest.TestCase):
         # folder is not usable yet, and it is a different failure from never
         # having found the folder at all.
         report, selected = self.give_up(then_stuck(
-            screen('Documents'), screen('LinSCP-Ungranted-Smoke'),
+            screen('Documents'), screen('SSHBoss-Ungranted-Smoke'),
             screen('USE THIS FOLDER', enabled='false')))
-        self.assertEqual(selected, ['Documents', 'LinSCP-Ungranted-Smoke'])
+        self.assertEqual(selected, ['Documents', 'SSHBoss-Ungranted-Smoke'])
         self.assertIn("still waiting for an enabled 'Use this folder'", report)
         self.assertIn('reached: the fixture folder', report)
 
     def test_giving_up_after_confirming_names_the_grant_it_never_got(self):
         report, selected = self.give_up(then_stuck(
-            screen('Documents'), screen('LinSCP-Ungranted-Smoke'),
+            screen('Documents'), screen('SSHBoss-Ungranted-Smoke'),
             screen('USE THIS FOLDER'), screen('Something else entirely')))
-        self.assertEqual(selected, ['Documents', 'LinSCP-Ungranted-Smoke', 'USE THIS FOLDER'])
+        self.assertEqual(selected, ['Documents', 'SSHBoss-Ungranted-Smoke', 'USE THIS FOLDER'])
         self.assertIn("still waiting for 'Allow', which is what grants the fixture folder", report)
         self.assertIn('and confirmed the folder', report)
 

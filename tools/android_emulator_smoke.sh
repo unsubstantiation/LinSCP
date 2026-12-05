@@ -19,7 +19,7 @@ cleanup() {
   rm -f "${oversize_download_fixture:-}" "$log" "$ssh_log" "$smoke_log" "$smoke_log.import" "${app_root_file:-}" "${key_file:-}" "${sessions_file:-}" "${tampered:-}" "${observed:-}" "${portable_file:-}" "${source_key:-}" "${source_ssh_key:-}"
   rm -rf -- "$ssh_root" "$ssh_key_dir"
 }
-LSCP_TEST_PORT=0 LSCP_TEST_DROP_DELETE=/android-partial/b.txt python3 source/linux/tests/TestDavServer.py >"$log" 2>&1 &
+SSHBOSS_TEST_PORT=0 SSHBOSS_TEST_DROP_DELETE=/android-partial/b.txt python3 source/linux/tests/TestDavServer.py >"$log" 2>&1 &
 server=$!
 trap cleanup EXIT
 for _ in $(seq 1 60); do
@@ -35,31 +35,31 @@ test -n "$port"
 ssh-keygen -q -t ed25519 -N '' -f "$ssh_key_dir/backup-fixture"
 mkdir -p "$ssh_root/.ssh"
 cp "$ssh_key_dir/backup-fixture.pub" "$ssh_root/.ssh/authorized_keys"
-LINSCP_ANDROID_SSH_KEY_B64=$(base64 -w0 "$ssh_key_dir/backup-fixture")
-export LINSCP_ANDROID_SSH_KEY_B64
+SSHBOSS_ANDROID_SSH_KEY_B64=$(base64 -w0 "$ssh_key_dir/backup-fixture")
+export SSHBOSS_ANDROID_SSH_KEY_B64
 # A throwaway SSH fixture makes the Android agent refusal traverse the real
 # handshake, host-key challenge and authentication path inside the APK.
-LSCP_TEST_PORT=0 LSCP_TEST_ROOT="$ssh_root" python3 source/linux/tests/TestSftpServer.py >"$ssh_log" 2>&1 &
+SSHBOSS_TEST_PORT=0 SSHBOSS_TEST_ROOT="$ssh_root" python3 source/linux/tests/TestSftpServer.py >"$ssh_log" 2>&1 &
 ssh_server=$!
 for _ in $(seq 1 60); do
   grep -q '^READY ' "$ssh_log" && break
   kill -0 "$ssh_server" || { cat "$ssh_log"; exit 1; }
   sleep 1
 done
-LINSCP_ANDROID_SSH_PORT=$(sed -n 's/^READY //p' "$ssh_log" | head -n 1)
-test -n "$LINSCP_ANDROID_SSH_PORT"
-export LINSCP_ANDROID_SSH_PORT
-adb reverse "tcp:$LINSCP_ANDROID_SSH_PORT" "tcp:$LINSCP_ANDROID_SSH_PORT"
+SSHBOSS_ANDROID_SSH_PORT=$(sed -n 's/^READY //p' "$ssh_log" | head -n 1)
+test -n "$SSHBOSS_ANDROID_SSH_PORT"
+export SSHBOSS_ANDROID_SSH_PORT
+adb reverse "tcp:$SSHBOSS_ANDROID_SSH_PORT" "tcp:$SSHBOSS_ANDROID_SSH_PORT"
 # The package is the one the configuration names, read rather than repeated:
 # a rename that reaches only some of these places would leave the harness
 # driving an app that is not installed.
 application=$(python3 tools/android_application_id.py)
 adb reverse "tcp:$port" "tcp:$port"
-adb install -r android-artifacts/linscp-android-debug.apk
+adb install -r android-artifacts/sshboss-android-debug.apk
 # The shared folder exists outside the app sandbox, but the app has not been
 # granted its tree URI. Never depend on this fixture on a physical device.
-adb shell mkdir -p /sdcard/Documents/LinSCP-Ungranted-Smoke
-adb shell sh -c "'printf saf-original > /sdcard/Documents/LinSCP-Ungranted-Smoke/marker.txt'"
+adb shell mkdir -p /sdcard/Documents/SSHBoss-Ungranted-Smoke
+adb shell sh -c "'printf saf-original > /sdcard/Documents/SSHBoss-Ungranted-Smoke/marker.txt'"
 # Avoid an interactive Android 13+ notification permission prompt in the
 # emulator smoke run; production installs still request it on the first queue.
 adb shell pm grant "$application" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
@@ -103,7 +103,7 @@ exercise_biometrics() {
   restart_and_run bio-enroll-start
   python3 tools/android_confirm_emulator_biometric.py 1
   if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" bio-enroll-finish; then
-    adb logcat -d -s LinSCPBiometric:W || true
+    adb logcat -d -s SSHBossBiometric:W || true
     exit 1
   fi
   restart_and_run bio-unlock-start
@@ -111,7 +111,7 @@ exercise_biometrics() {
   node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" bio-wrong-check
   python3 tools/android_confirm_emulator_biometric.py 1
   if ! node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" bio-unlock-finish; then
-    adb logcat -d -s LinSCPBiometric:W || true
+    adb logcat -d -s SSHBossBiometric:W || true
     exit 1
   fi
   # Re-enroll the application credential, then add another device fingerprint.
@@ -124,7 +124,7 @@ exercise_biometrics() {
 # Run the backup path independently of the broader UI/provider smoke. The
 # app and SSH server are disposable; this still uses the packaged APK, a real
 # process restart, Android Keystore and loopback public-key authentication.
-if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
+if [[ ${SSHBOSS_BACKUP_ONLY:-0} == 1 ]]; then
   node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" backup-setup
   restart_and_run backup-restore
   portable_file=$(mktemp)
@@ -200,7 +200,7 @@ if [[ ${LINSCP_BACKUP_ONLY:-0} == 1 ]]; then
   exit 0
 fi
 # A focused disposable-emulator run avoids unrelated provider/UI fixtures.
-if [[ ${LINSCP_BIOMETRIC_ONLY:-0} == 1 ]]; then
+if [[ ${SSHBOSS_BIOMETRIC_ONLY:-0} == 1 ]]; then
   node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" bio-setup
   exercise_biometrics
   exit 0
@@ -215,7 +215,7 @@ cat "$smoke_log"
 # Again after the transfers, tabs and vault work: an idle app that opened a
 # listener while it worked would have left it open.
 python3 tools/check_android_listeners.py "$application" --foreign-listener "$port"
-if [[ $(adb shell cat /sdcard/Documents/LinSCP-Ungranted-Smoke/marker.txt | tr -d '\r') != saf-original ]]; then
+if [[ $(adb shell cat /sdcard/Documents/SSHBoss-Ungranted-Smoke/marker.txt | tr -d '\r') != saf-original ]]; then
   echo "Ungranted SAF write changed the shared-storage marker" >&2; exit 1
 fi
 # The smoke test proves the app reads and writes the storage it calls its own,
@@ -228,7 +228,7 @@ fi
 if ! adb shell cmd package list packages --user 0 | tr -d '\r' \
     | sed -n 's/^package:\(.*\)$/\1/p' | grep -Fx "$application" >/dev/null; then
   echo "The installed app is not $application; the APK was built under another application ID" >&2
-  adb shell cmd package list packages --user 0 | tr -d '\r' | grep -i linscp >&2 || true
+  adb shell cmd package list packages --user 0 | tr -d '\r' | grep -i sshboss >&2 || true
   exit 1
 fi
 sandbox=$(adb shell run-as "$application" pwd | tr -d '\r')
@@ -258,8 +258,8 @@ adb exec-out run-as "$application" cat "$sandbox/config/sessions.ini" > "$sessio
 python3 - "$key_file" "$sessions_file" <<'PYCODE'
 import pathlib, sys
 key, sessions = (pathlib.Path(p).read_bytes() for p in sys.argv[1:])
-assert key.startswith(b'LSCPKST1'), 'vault key was not Android Keystore wrapped'
-assert sessions.startswith(b'LSCP-SESSION-VAULT-1$'), 'saved sites were not sealed'
+assert key.startswith(b'SSHBOSSKST1'), 'vault key was not Android Keystore wrapped'
+assert sessions.startswith(b'SSHBOSS-SESSION-VAULT-1$'), 'saved sites were not sealed'
 for secret in (b'android-smoke-vault-site', b'testuser', b'testpass', b'127.0.0.1'):
     assert secret not in sessions, 'saved site metadata appeared in plaintext'
 PYCODE
@@ -282,10 +282,10 @@ import pathlib, sys
 target, src, dst = sys.argv[1:]
 data = bytearray(pathlib.Path(src).read_bytes())
 if target == 'key':
-    assert data.startswith(b'LSCPKST1') and len(data) > 36
+    assert data.startswith(b'SSHBOSSKST1') and len(data) > 36
     data[-1] ^= 1  # corrupt the GCM authentication tag, not the format marker
 else:
-    marker = b'LSCP-SESSION-VAULT-1$'
+    marker = b'SSHBOSS-SESSION-VAULT-1$'
     assert data.startswith(marker) and len(data) > len(marker) + 8
     i = len(marker) + 4
     data[i] = ord('A') if data[i] != ord('A') else ord('B')
@@ -377,11 +377,11 @@ oversize_download_fixture=$(mktemp)
 truncate -s 67108865 "$oversize_download_fixture"
 curl --fail --silent --show-error --user testuser:testpass \
   --upload-file "$oversize_download_fixture" "http://127.0.0.1:$port/oversize-download.bin" >/dev/null
-adb shell mkdir -p /sdcard/Documents/LinSCP-Ungranted-Smoke/cap-fixture
-adb shell "dd if=/dev/zero of=/sdcard/Documents/LinSCP-Ungranted-Smoke/cap-fixture/oversize.bin bs=1048576 count=64 && printf x >> /sdcard/Documents/LinSCP-Ungranted-Smoke/cap-fixture/oversize.bin"
+adb shell mkdir -p /sdcard/Documents/SSHBoss-Ungranted-Smoke/cap-fixture
+adb shell "dd if=/dev/zero of=/sdcard/Documents/SSHBoss-Ungranted-Smoke/cap-fixture/oversize.bin bs=1048576 count=64 && printf x >> /sdcard/Documents/SSHBoss-Ungranted-Smoke/cap-fixture/oversize.bin"
 node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" saf-pick-finish
-adb shell rm /sdcard/Documents/LinSCP-Ungranted-Smoke/cap-fixture/oversize.bin
-if [[ $(adb shell cat /sdcard/Documents/LinSCP-Ungranted-Smoke/marker.txt | tr -d '\r') != saf-edited ]]; then
+adb shell rm /sdcard/Documents/SSHBoss-Ungranted-Smoke/cap-fixture/oversize.bin
+if [[ $(adb shell cat /sdcard/Documents/SSHBoss-Ungranted-Smoke/marker.txt | tr -d '\r') != saf-edited ]]; then
   echo "SAF provider did not persist edited bytes" >&2; exit 1
 fi
 # A mixed valid/invalid URI was rejected after the first file opened. No
@@ -394,7 +394,7 @@ restart_and_run saf-reopen
 # Force publication to fail without damaging any existing manifests, then
 # verify a real SEND survives the error and a process restart.
 adb shell run-as "$application" sh -c "'if [ -d config/shell-manifests ]; then mv config/shell-manifests config/shell-manifests-smoke-backup; fi; touch config/shell-manifests'"
-share_uri='content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FLinSCP-Ungranted-Smoke/document/primary%3ADocuments%2FLinSCP-Ungranted-Smoke%2Fmarker.txt'
+share_uri='content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FSSHBoss-Ungranted-Smoke/document/primary%3ADocuments%2FSSHBoss-Ungranted-Smoke%2Fmarker.txt'
 adb shell am start -n "$application/.MainActivity" -a android.intent.action.SEND -t text/plain --eu android.intent.extra.STREAM "$share_uri"
 node tools/android_emulator_smoke.mjs "$port" "$application" "$app_root_file" share-fail
 adb shell am force-stop "$application"

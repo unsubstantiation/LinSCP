@@ -23,8 +23,8 @@ def adb(*args, timeout=30):
 
 
 def dump():
-    adb('shell', 'uiautomator', 'dump', '/sdcard/linscp-ui.xml')
-    return adb('exec-out', 'cat', '/sdcard/linscp-ui.xml')
+    adb('shell', 'uiautomator', 'dump', '/sdcard/sshboss-ui.xml')
+    return adb('exec-out', 'cat', '/sdcard/sshboss-ui.xml')
 
 
 def click(node):
@@ -69,7 +69,7 @@ def anr_dialog(nodes):
 def wanted_next(visited_folder, used):
     """Which of the four screens the driver is still waiting for."""
     if not visited_folder:
-        return ("the route to the fixture folder: 'LinSCP-Ungranted-Smoke', or"
+        return ("the route to the fixture folder: 'SSHBoss-Ungranted-Smoke', or"
                 " 'Documents', or 'Internal storage', or the navigation drawer")
     if not used:
         return "an enabled 'Use this folder'"
@@ -164,7 +164,7 @@ def main():
                 click(use)
                 used = True
                 continue
-        folder = matching('LinSCP-Ungranted-Smoke')
+        folder = matching('SSHBoss-Ungranted-Smoke')
         if folder is not None:
             open_directory(folder)
             visited_folder = True

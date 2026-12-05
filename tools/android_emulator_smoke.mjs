@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 const port = Number(process.argv[2]);
-const sshPort = Number(process.env.LINSCP_ANDROID_SSH_PORT);
+const sshPort = Number(process.env.SSHBOSS_ANDROID_SSH_PORT);
 assert.ok(Number.isInteger(sshPort) && sshPort > 0 && sshPort < 65536, 'SSH fixture port is required');
-const fixtureKey = process.env.LINSCP_ANDROID_SSH_KEY_B64;
+const fixtureKey = process.env.SSHBOSS_ANDROID_SSH_KEY_B64;
 assert.ok(fixtureKey && /^[A-Za-z0-9+/=]+$/.test(fixtureKey), 'disposable SSH fixture key is required');
 // The installed package, handed over by the harness that read it from the
 // configuration, so the storage this run finds is the storage of *this* app.
@@ -35,9 +35,9 @@ await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror
 const expression = `
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  for (let i = 0; i < 60 && !window.LinSCPTransport; i++) await sleep(1000);
-  if (window.LinSCPTransport?.mode !== 'tauri') throw new Error('Tauri frontend transport not initialized');
-  const invoke = (method, path, body = {}) => window.LinSCPTransport.request(method, path, body);
+  for (let i = 0; i < 60 && !window.SSHBossTransport; i++) await sleep(1000);
+  if (window.SSHBossTransport?.mode !== 'tauri') throw new Error('Tauri frontend transport not initialized');
+  const invoke = (method, path, body = {}) => window.SSHBossTransport.request(method, path, body);
   if (${JSON.stringify(phase)} === 'backup-setup') {
     const root = (await invoke('GET', '/api/status')).local_dir;
     if ((await invoke('GET', '/api/vault/status')).vault !== 'setup_required') throw new Error('Backup fixture expected a fresh vault');
@@ -120,18 +120,18 @@ const expression = `
     if (phase === 'bio-enroll-start') {
       if ((await invoke('GET', '/api/vault/status')).vault !== 'locked') throw new Error('Biometric enrollment expected a locked vault');
       await invoke('POST', '/api/vault/unlock', {password: 'different destination vault password'});
-      const status = await native.invoke('linscp_biometric_status');
+      const status = await native.invoke('sshboss_biometric_status');
       if (!status.available || status.enabled) throw new Error('Enrolled emulator fingerprint unavailable: ' + JSON.stringify(status));
-      window.__bioResult = native.invoke('linscp_biometric_enroll', {password: 'different destination vault password'}).then(() => ({ok: true}), error => ({ok: false, error: String(error)}));
+      window.__bioResult = native.invoke('sshboss_biometric_enroll', {password: 'different destination vault password'}).then(() => ({ok: true}), error => ({ok: false, error: String(error)}));
       return {root, biometricPrompt: 'enroll'};
     }
     if (phase === 'bio-enroll-finish') {
       const result = await window.__bioResult;
-      if (!result.ok || !(await native.invoke('linscp_biometric_status')).enabled) throw new Error('Biometric enrollment failed: ' + JSON.stringify(result));
+      if (!result.ok || !(await native.invoke('sshboss_biometric_status')).enabled) throw new Error('Biometric enrollment failed: ' + JSON.stringify(result));
       // The password-bearing native plugin must not be callable directly from
       // the WebView; only the Rust command may consume the decrypted password.
       const direct = await Promise.race([
-        native.invoke('plugin:linscp-android|biometricUnlock').then(() => 'accepted', () => 'refused'),
+        native.invoke('plugin:sshboss-android|biometricUnlock').then(() => 'accepted', () => 'refused'),
         sleep(3000).then(() => 'pending'),
       ]);
       if (direct !== 'refused') throw new Error('WebView could invoke password-bearing biometric plugin: ' + direct);
@@ -140,19 +140,19 @@ const expression = `
     if (phase === 'bio-invalidated') {
       if ((await invoke('GET', '/api/vault/status')).vault !== 'locked') throw new Error('Invalidation test expected locked vault');
       let refused = false;
-      try { await native.invoke('linscp_biometric_unlock'); } catch (_) { refused = true; }
+      try { await native.invoke('sshboss_biometric_unlock'); } catch (_) { refused = true; }
       if (!refused || (await invoke('GET', '/api/vault/status')).vault !== 'locked') throw new Error('Enrollment change did not invalidate biometric unlock');
       await invoke('POST', '/api/vault/unlock', {password: 'different destination vault password'});
       const opened = await invoke('POST', '/api/tabs/open', {site_name: 'android-smoke-vault-site'});
       if (!opened.tab?.connected) throw new Error('Password recovery after biometric invalidation failed');
       await invoke('POST', '/api/tabs/close', {tab: opened.tab.id});
-      await native.invoke('linscp_biometric_disable');
+      await native.invoke('sshboss_biometric_disable');
       return {root, enrollmentChangeInvalidated: true, passwordRecovery: true};
     }
     if (phase === 'bio-unlock-start') {
       if ((await invoke('GET', '/api/vault/status')).vault !== 'locked') throw new Error('Biometric unlock expected a locked vault');
-      if (!(await native.invoke('linscp_biometric_status')).enabled) throw new Error('Biometric enrollment did not survive restart');
-      window.__bioResult = native.invoke('linscp_biometric_unlock').then(() => ({ok: true}), error => ({ok: false, error: String(error)}));
+      if (!(await native.invoke('sshboss_biometric_status')).enabled) throw new Error('Biometric enrollment did not survive restart');
+      window.__bioResult = native.invoke('sshboss_biometric_unlock').then(() => ({ok: true}), error => ({ok: false, error: String(error)}));
       return {root, biometricPrompt: 'unlock'};
     }
     if (phase === 'bio-wrong-check') {
@@ -164,11 +164,11 @@ const expression = `
     const opened = await invoke('POST', '/api/tabs/open', {site_name: 'android-smoke-vault-site'});
     if (!opened.tab?.connected) throw new Error('Biometric unlock did not recover saved credentials');
     await invoke('POST', '/api/tabs/close', {tab: opened.tab.id});
-    await native.invoke('linscp_biometric_disable');
-    if ((await native.invoke('linscp_biometric_status')).enabled) throw new Error('Biometric disable left the credential enabled');
+    await native.invoke('sshboss_biometric_disable');
+    if ((await native.invoke('sshboss_biometric_status')).enabled) throw new Error('Biometric disable left the credential enabled');
     await invoke('POST', '/api/vault/lock');
     let refused = false;
-    try { await native.invoke('linscp_biometric_unlock'); } catch (_) { refused = true; }
+    try { await native.invoke('sshboss_biometric_unlock'); } catch (_) { refused = true; }
     if (!refused || (await invoke('GET', '/api/vault/status')).vault !== 'locked') throw new Error('Disabled biometrics still unlocked the vault');
     await invoke('POST', '/api/vault/unlock', {password: 'different destination vault password'});
     return {root, biometricUnlock: true, savedCredentialRecovered: true, disableAndPasswordFallback: true};
@@ -217,7 +217,7 @@ const expression = `
     await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
     const backupPassword = 'independent android backup password';
     const backup = await invoke('POST', '/api/backup/export', {password: backupPassword});
-    if (!backup.success || !backup.data_base64 || !atob(backup.data_base64).startsWith('LSCPBAK1')) throw new Error('Invalid encrypted backup envelope');
+    if (!backup.success || !backup.data_base64 || !atob(backup.data_base64).startsWith('SSHBOSSBAK1')) throw new Error('Invalid encrypted backup envelope');
     const encrypted = atob(backup.data_base64);
     for (const secret of ['android-smoke-vault-site', 'testuser', 'testpass']) {
       if (encrypted.includes(secret)) throw new Error('Backup exposed site metadata in plaintext');
@@ -267,7 +267,7 @@ const expression = `
       if (!key.success || !(key.reference?.startsWith('vaultkey://') && /^[a-f0-9]{32}$/.test(key.reference.slice(11)))) throw new Error('Fixture key import failed');
       await invoke('POST', '/api/sessions/save', {name: 'portable-key-site', session: {protocol: 'sftp', host: '127.0.0.1', port: ${sshPort}, username: 'testuser', keyfile: key.reference, local_dir: root, initial_dir: '/'}});
       const exported = await invoke('POST', '/api/backup/export', {password: 'portable android backup password'});
-      if (!exported.success || !atob(exported.data_base64).startsWith('LSCPBAK1')) throw new Error('Portable backup export failed');
+      if (!exported.success || !atob(exported.data_base64).startsWith('SSHBOSSBAK1')) throw new Error('Portable backup export failed');
       const selective = await invoke('POST', '/api/vault/export', {password: 'portable interchange password'});
       if (!selective.success || !selective.data_base64) throw new Error('Selective export failed');
       return {root, portableData: {backupBase64: exported.data_base64, selectiveBase64: selective.data_base64, keyReference: key.reference}};
@@ -335,7 +335,7 @@ const expression = `
     if (phase === 'saf-pick-start') {
       // Do not await: the host must drive the real system picker before the
       // pending activity-result promise can resolve.
-      window.__smokeSafPicker = window.__TAURI_INTERNALS__.invoke('linscp_pick_saf_tree');
+      window.__smokeSafPicker = window.__TAURI_INTERNALS__.invoke('sshboss_pick_saf_tree');
       return {safPickerStarted: true};
     }
     const roots = await invoke('GET', '/api/local/roots');
@@ -344,9 +344,9 @@ const expression = `
       const picked = await window.__smokeSafPicker;
       if (!picked.success || picked.cancelled || !picked.uri) throw new Error('System picker did not grant a folder');
       tree = picked.uri;
-      if (!tree.includes('LinSCP-Ungranted-Smoke')) throw new Error('Picker returned the wrong folder: ' + tree);
+      if (!tree.includes('SSHBoss-Ungranted-Smoke')) throw new Error('Picker returned the wrong folder: ' + tree);
     } else {
-      tree = roots.roots?.find(entry => entry.kind === 'saf_tree' && entry.path.includes('LinSCP-Ungranted-Smoke'))?.path;
+      tree = roots.roots?.find(entry => entry.kind === 'saf_tree' && entry.path.includes('SSHBoss-Ungranted-Smoke'))?.path;
     }
     if (!tree) throw new Error('Persisted SAF root missing');
     const rootsAfter = await invoke('GET', '/api/local/roots');
@@ -361,9 +361,9 @@ const expression = `
     if (before.content !== expected) throw new Error('Unexpected provider bytes');
     if (phase === 'saf-pick-finish') {
       // A later invalid URI must roll back the first staged provider file.
-      const document = tree + '/document/' + encodeURIComponent('primary:Documents/LinSCP-Ungranted-Smoke/marker.txt');
+      const document = tree + '/document/' + encodeURIComponent('primary:Documents/SSHBoss-Ungranted-Smoke/marker.txt');
       let refusal = '';
-      try { await window.__TAURI_INTERNALS__.invoke('linscp_handle_share_intent', {uris: [document, 'file:///not-a-content-uri']}); }
+      try { await window.__TAURI_INTERNALS__.invoke('sshboss_handle_share_intent', {uris: [document, 'file:///not-a-content-uri']}); }
       catch (error) { refusal = String(error); }
       if (!refusal.includes('only content URIs')) throw new Error('Mixed share did not reach the invalid second URI: ' + refusal);
       const stale = String(BigInt(before.info.mtime) * 1000000000n - 1n);
@@ -792,7 +792,7 @@ const expression = `
   if (${JSON.stringify(phase)} === 'share-intent') return await verifyAndroidIncomingShareIntent();
   if (${JSON.stringify(phase)} === 'reopen-vault') return await verifyAndroidVaultRestart();
   if (${JSON.stringify(phase)} === 'tampered-key' || ${JSON.stringify(phase)} === 'tampered-sessions') return await verifyAndroidVaultTampering();
-  const caps = window.LinSCPCore.hostCapabilities({host: window});
+  const caps = window.SSHBossCore.hostCapabilities({host: window});
   for (const bridge of ['safTrees', 'shareIntents', 'foregroundTransfers', 'desktopLaunchers']) {
     if (!caps[bridge]) throw new Error('Native Android capability not registered: ' + bridge);
   }
@@ -804,19 +804,19 @@ const expression = `
                        'vnc://example.com/?password=secret', 'spice://example.com/#fragment',
                        'rdp://user:secret@example.com/', 'rdp://example.com/with space']) {
       let unsafeUriRejected = false;
-      try { await nativeInvoke('linscp_open_external_uri', {uri}); }
+      try { await nativeInvoke('sshboss_open_external_uri', {uri}); }
       catch (_) { unsafeUriRejected = true; }
       if (!unsafeUriRejected) throw new Error('Android external URI bridge accepted an unsafe URI: ' + uri);
     }
   }
   await verifyAndroidViewerUriRefusals();
   async function verifyAndroidUngrantedSafRefusals() {
-    const tree = 'content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FLinSCP-Ungranted-Smoke';
+    const tree = 'content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FSSHBoss-Ungranted-Smoke';
     const documentUri = tree + '/document/marker.txt';
     const roots = await invoke('GET', '/api/local/roots');
     if (roots.roots?.some(entry => entry.path === tree)) throw new Error('Ungranted folder appeared among persisted roots');
     let registered = false;
-    try { await nativeInvoke('linscp_request_saf_tree', {uri: tree}); registered = true; }
+    try { await nativeInvoke('sshboss_request_saf_tree', {uri: tree}); registered = true; }
     catch (_) { /* The system provider must deny access without a grant. */ }
     if (registered) throw new Error('Ungranted SAF folder registration succeeded');
     async function expectRefusal(method, path, body) {
@@ -830,9 +830,9 @@ const expression = `
     if (after.roots?.some(entry => entry.path === tree)) throw new Error('Refused SAF folder was persisted');
   }
   await verifyAndroidUngrantedSafRefusals();
-  await nativeInvoke('linscp_foreground_start', {title: 'Android smoke transfer', ongoing: 1});
-  await nativeInvoke('linscp_foreground_update', {done: 512, total: 1024});
-  await nativeInvoke('linscp_foreground_stop');
+  await nativeInvoke('sshboss_foreground_start', {title: 'Android smoke transfer', ongoing: 1});
+  await nativeInvoke('sshboss_foreground_update', {done: 512, total: 1024});
+  await nativeInvoke('sshboss_foreground_stop');
   const status = await invoke('GET', '/api/status');
   const root = status.local_dir;
   if (!root || !root.includes(${JSON.stringify(application)})) throw new Error('Not using app-private storage: ' + root);
@@ -849,7 +849,7 @@ const expression = `
     const guiState = state; // DevTools shares the page's global lexical scope; CSP forbids eval.
     const previousTabs = guiState.tabs, previousActive = guiState.activeTab;
     const previousEntries = guiState.local.entries, previousSelection = guiState.local.selection;
-    const originalRequest = window.LinSCPTransport.request;
+    const originalRequest = window.SSHBossTransport.request;
     const hostileName = '<img src=x onerror=alert(1)>.txt';
     const saved = await invoke('POST', '/api/local/save', {path: root + '/' + hostileName, content: 'rendering fixture'});
     if (!saved.success) throw new Error('Cannot create rendering fixture');
@@ -870,7 +870,7 @@ const expression = `
       if (!tabs.textContent.includes(hostileName) || tabs.querySelector('img,svg,[onmouseover],[onerror]')) throw new Error('Tab data became executable WebView markup');
       // The real service supplies numeric IDs; override just this response to
       // test the frontend boundary against a malformed IPC payload.
-      window.LinSCPTransport.request = function(method, path, body) {
+      window.SSHBossTransport.request = function(method, path, body) {
         if (method === 'GET' && path === '/api/transfers') return Promise.resolve({paused: false, transfers: [
           {id: '1)\" onmouseover=\"window.__queuePwned=1', status: 'Queued', type: 'Download'},
           {id: 7, status: 'Running', type: hostileName, source: hostileName, bytes_total: 10, bytes_done: 1, percent: '0\" onmouseover=\"window.__queuePwned=1'}
@@ -881,7 +881,7 @@ const expression = `
       const queue = document.getElementById('queueList');
       if (queue.children.length !== 1 || !queue.textContent.includes(hostileName) || queue.querySelector('img,svg,[onmouseover],[onerror]') || queue.querySelector('.progress-bar')?.style.width !== '0%') throw new Error('Malformed queue data became executable WebView markup');
     } finally {
-      window.LinSCPTransport.request = originalRequest;
+      window.SSHBossTransport.request = originalRequest;
       guiState.tabs = previousTabs; guiState.activeTab = previousActive;
       guiState.local.entries = previousEntries; guiState.local.selection = previousSelection;
       window.renderTabs(); window.renderPane('local');
@@ -1100,12 +1100,12 @@ const expression = `
   const vault = await invoke('GET', '/api/vault/status');
   if (vault.vault !== 'setup_required') throw new Error('Expected a fresh emulator vault: ' + JSON.stringify(vault));
   await invoke('POST', '/api/vault/unlock', {password: 'android smoke vault password'});
-  const biometricStatus = await window.__TAURI_INTERNALS__.invoke('linscp_biometric_status');
+  const biometricStatus = await window.__TAURI_INTERNALS__.invoke('sshboss_biometric_status');
   if (biometricStatus.enabled !== false || typeof biometricStatus.available !== 'boolean') throw new Error('Fresh vault unexpectedly enabled biometrics');
   let wrongEnrollmentRefused = false;
-  try { await window.__TAURI_INTERNALS__.invoke('linscp_biometric_enroll', {password: 'wrong vault password'}); }
+  try { await window.__TAURI_INTERNALS__.invoke('sshboss_biometric_enroll', {password: 'wrong vault password'}); }
   catch (_) { wrongEnrollmentRefused = true; }
-  if (!wrongEnrollmentRefused || (await window.__TAURI_INTERNALS__.invoke('linscp_biometric_status')).enabled) throw new Error('Wrong password enabled biometrics');
+  if (!wrongEnrollmentRefused || (await window.__TAURI_INTERNALS__.invoke('sshboss_biometric_status')).enabled) throw new Error('Wrong password enabled biometrics');
   const savedSite = await invoke('POST', '/api/sessions/save', {name: 'android-smoke-vault-site', session: {protocol: 'dav', host: '127.0.0.1', port: ${port}, username: 'testuser', password: 'testpass', local_dir: root, initial_dir: '/'}});
   if (!savedSite.success) throw new Error('Cannot save Android vault site');
   async function verifyAndroidSiteManager() {
@@ -1140,9 +1140,9 @@ const expression = `
   const locked = await invoke('POST', '/api/vault/lock');
   if (!locked.success || (await invoke('GET', '/api/vault/status')).vault !== 'locked') throw new Error('Vault did not lock');
   let biometricRefused = false;
-  try { await window.__TAURI_INTERNALS__.invoke('linscp_biometric_unlock'); } catch (_) { biometricRefused = true; }
+  try { await window.__TAURI_INTERNALS__.invoke('sshboss_biometric_unlock'); } catch (_) { biometricRefused = true; }
   if (!biometricRefused || (await invoke('GET', '/api/vault/status')).vault !== 'locked') throw new Error('Unenrolled biometric unlock did not fail closed');
-  return {transport: window.LinSCPTransport.mode, root, title: document.title, upload: true, download: true, resume: true, resumeSafetyRefusals: true, conflict: true, externalUriValidation: true, webViewRendering: true, ungrantedSafRefused: true, unenrolledBiometricsRefused: true};
+  return {transport: window.SSHBossTransport.mode, root, title: document.title, upload: true, download: true, resume: true, resumeSafetyRefusals: true, conflict: true, externalUriValidation: true, webViewRendering: true, ungrantedSafRefused: true, unenrolledBiometricsRefused: true};
 })()`;
 let nextId = 0;
 async function evaluate(expression, timeout = 10000) {
@@ -1167,7 +1167,7 @@ async function evaluate(expression, timeout = 10000) {
 // window.open through the device WebView and refuses to accept a moved document.
 async function verifyNavigationGuard(summary) {
   const documentState = async () => JSON.parse((await evaluate(
-    'JSON.stringify({href: location.href, title: document.title, ready: document.readyState, transport: window.LinSCPTransport?.mode ?? null})'
+    'JSON.stringify({href: location.href, title: document.title, ready: document.readyState, transport: window.SSHBossTransport?.mode ?? null})'
   )).result?.result?.value ?? 'null');
   const pageTargets = async () => (await (await fetch('http://127.0.0.1:9222/json')).json())
     .filter(item => item.type === 'page');
@@ -1196,7 +1196,7 @@ async function verifyNavigationGuard(summary) {
 // already available. Only start mutating state after two stable ready probes.
 let stable = 0;
 for (let i = 0; i < 60 && stable < 2; i++) {
-  const probe = await evaluate("document.readyState === 'complete' && window.LinSCPTransport?.mode === 'tauri'");
+  const probe = await evaluate("document.readyState === 'complete' && window.SSHBossTransport?.mode === 'tauri'");
   stable = probe.result?.result?.value === true ? stable + 1 : 0;
   if (stable < 2) await new Promise(resolve => setTimeout(resolve, 1000));
 }

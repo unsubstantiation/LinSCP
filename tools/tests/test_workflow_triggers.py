@@ -176,9 +176,9 @@ class WorkflowTriggerTests(unittest.TestCase):
 
     def test_build_artifacts_are_uploaded_as_single_files(self):
         expected = {
-            'windows-build.yml': 'target/release/linscp-gui.exe',
-            'debian-build.yml': 'target/release/linscp-gui',
-            'android-build.yml': 'android-artifacts/linscp-android-release.apk',
+            'windows-build.yml': 'target/release/sshboss-gui.exe',
+            'debian-build.yml': 'target/release/sshboss-gui',
+            'android-build.yml': 'android-artifacts/sshboss-android-release.apk',
         }
         for filename, artifact in expected.items():
             with self.subTest(workflow=filename):
@@ -286,11 +286,11 @@ class WorkflowTriggerTests(unittest.TestCase):
 
     def test_recovery_gates_keep_exact_nonempty_tests_on_both_desktop_platforms(self):
         fixtures = [
-            ('linscp-proto', 's3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure'),
-            ('linscp-engine', 'restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen'),
-            ('linscp-engine', 'restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently'),
-            ('linscp-service', 'tests::legacy_import_process_death_recovers_service_publication_boundaries'),
-            ('linscp-service', 'tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback'),
+            ('sshboss-proto', 's3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure'),
+            ('sshboss-engine', 'restore_journal::tests::selective_material_process_death_after_partial_write_recovers_on_reopen'),
+            ('sshboss-engine', 'restore_journal::tests::selective_material_recovery_refuses_unsafe_target_then_retries_idempotently'),
+            ('sshboss-service', 'tests::legacy_import_process_death_recovers_service_publication_boundaries'),
+            ('sshboss-service', 'tests::legacy_staged_existing_key_metadata_is_tracked_for_rollback'),
         ]
         marker = '      - name: Exercise selective recovery process-death boundaries\n'
         for filename in ['debian-build.yml', 'windows-build.yml']:
@@ -307,7 +307,7 @@ class WorkflowTriggerTests(unittest.TestCase):
                 integration = text.split(integration_marker, 1)[1].split('\n      - ', 1)[0]
                 self.assertIn('timeout-minutes: 15', integration)
                 self.assertNotIn('continue-on-error', integration)
-                self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p linscp-proto --test webdav_and_s3 '
+                self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-proto --test webdav_and_s3 '
                     's3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture', integration)
                 for crate, fixture in fixtures:
                     self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p '
@@ -315,13 +315,13 @@ class WorkflowTriggerTests(unittest.TestCase):
 
     def test_captured_upload_acceptance_gates_are_exact_nonempty_and_fail_closed(self):
         fixtures = [
-            ('linscp-engine', 'upload_operation::tests::process_death_preserves_capture_and_publication_boundaries'),
-            ('linscp-engine', 'upload_operation::tests::failed_directory_barrier_prevents_network_publication_and_recovers_unknown'),
-            ('linscp-engine', 'upload_operation::tests::wrong_or_missing_live_scope_refuses_before_network_or_state_mutation'),
-            ('linscp-engine', 'upload_operation::tests::indexed_recovery_binds_reopened_record_to_live_session_without_network'),
-            ('linscp-service', 'tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown'),
-            ('linscp-service', 'tests::retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index'),
-            ('linscp-service', 'tests::captured_upload_queue_reports_publication_and_refuses_unknown_retry'),
+            ('sshboss-engine', 'upload_operation::tests::process_death_preserves_capture_and_publication_boundaries'),
+            ('sshboss-engine', 'upload_operation::tests::failed_directory_barrier_prevents_network_publication_and_recovers_unknown'),
+            ('sshboss-engine', 'upload_operation::tests::wrong_or_missing_live_scope_refuses_before_network_or_state_mutation'),
+            ('sshboss-engine', 'upload_operation::tests::indexed_recovery_binds_reopened_record_to_live_session_without_network'),
+            ('sshboss-service', 'tests::retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown'),
+            ('sshboss-service', 'tests::retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index'),
+            ('sshboss-service', 'tests::captured_upload_queue_reports_publication_and_refuses_unknown_retry'),
         ]
         marker = '      - name: Exercise captured upload recovery acceptance\n'
         for name in ['debian-build.yml', 'windows-build.yml']:
@@ -336,7 +336,7 @@ class WorkflowTriggerTests(unittest.TestCase):
             for crate, fixture in fixtures:
                 self.assertIn('tools/run_cargo_ci.py --require-one-test cargo test -p '
                     + crate + ' --lib ' + fixture + ' -- --exact --nocapture', block)
-                source = 'upload_operation.rs' if crate == 'linscp-engine' else 'lib.rs'
+                source = 'upload_operation.rs' if crate == 'sshboss-engine' else 'lib.rs'
                 rust = (WORKFLOWS.parents[1] / 'crates' / crate / 'src' / source).read_text()
                 self.assertIn('fn ' + fixture.split('::')[-1] + '(', rust)
 

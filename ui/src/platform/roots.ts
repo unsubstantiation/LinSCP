@@ -19,7 +19,7 @@ export interface LocalRootSwitcherOptions {
   onError?: (message: string) => void;
 }
 
-const SAF_ADD_SENTINEL = '__linscp_add_saf_tree__';
+const SAF_ADD_SENTINEL = '__sshboss_add_saf_tree__';
 
 /**
  * Renders and drives a cross-platform Local Root Switcher:

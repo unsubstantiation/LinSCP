@@ -1,6 +1,6 @@
 """The Android application ID has one definition, and everything reads it there.
 
-The identifier in `crates/linscp-tauri/tauri.conf.json` is the Android
+The identifier in `crates/sshboss-tauri/tauri.conf.json` is the Android
 `applicationId`: Tauri derives the Gradle project, the `MainActivity` package
 and the app's private data directory from it. The emulator harness launches the
 activity by name and the smoke test checks which storage the app is using, so a
@@ -24,7 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from android_application_id import application_id  # noqa: E402
 
-EXPECTED = 'com.fairuniversal.linscp'
+EXPECTED = 'com.fairuniversal.sshboss'
 
 
 class AndroidApplicationIdTests(unittest.TestCase):
@@ -44,7 +44,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
         for name in readers:
             text = (ROOT / name).read_text(encoding='utf-8')
             self.assertNotIn(EXPECTED, text, f'{name} repeats the application ID')
-        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8'))
+        config = json.loads((ROOT / 'crates/sshboss-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         self.assertEqual(config['identifier'], EXPECTED)
 
     def test_the_android_harness_passes_the_identifier_to_the_smoke_test(self):
@@ -96,7 +96,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
         # `applicationIdSuffix` would install under a different name than the
         # one asserted here. Neither is configured, so the folder keeps the
         # application ID's name in both debug and release builds.
-        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8'))
+        config = json.loads((ROOT / 'crates/sshboss-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         self.assertNotIn('appDirectoriesOverride', config.get('app', {}))
         android = config.get('bundle', {}).get('android', {})
         self.assertNotIn('debugApplicationIdSuffix', android)
@@ -107,7 +107,7 @@ class AndroidApplicationIdTests(unittest.TestCase):
         self.assertIn('app_data_dir', docs)
 
     def test_android_native_bridge_is_copied_and_registered(self):
-        source = ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt'
+        source = ROOT / 'crates/sshboss-tauri/android/SSHBossAndroidPlugin.kt'
         self.assertTrue(source.is_file())
         kotlin = source.read_text(encoding='utf-8')
         for command in ['pickTree', 'grantedTrees', 'listTree', 'statUri', 'readUri',
@@ -117,16 +117,16 @@ class AndroidApplicationIdTests(unittest.TestCase):
                         'foregroundStart', 'foregroundUpdate', 'foregroundStop']:
             self.assertIn('fun ' + command + '(', kotlin)
         self.assertIn('"rdp", "vnc", "spice"', kotlin)
-        self.assertIn('commands::linscp_open_external_uri',
-                      (ROOT / 'crates/linscp-tauri/src/lib.rs').read_text(encoding='utf-8'))
-        rust_bridge = (ROOT / 'crates/linscp-tauri/src/android.rs').read_text(encoding='utf-8')
+        self.assertIn('commands::sshboss_open_external_uri',
+                      (ROOT / 'crates/sshboss-tauri/src/lib.rs').read_text(encoding='utf-8'))
+        rust_bridge = (ROOT / 'crates/sshboss-tauri/src/android.rs').read_text(encoding='utf-8')
         self.assertIn('use super::AndroidState;', rust_bridge)
         self.assertIn('set_external_uri(bridge.clone())', rust_bridge)
         smoke = (ROOT / 'tools/android_emulator_smoke.mjs').read_text(encoding='utf-8')
-        self.assertIn("'linscp_open_external_uri'", smoke)
+        self.assertIn("'sshboss_open_external_uri'", smoke)
         self.assertIn('unsafeUriRejected', smoke)
         page = (ROOT / 'source/gui/web/index.html').read_text(encoding='utf-8')
-        self.assertIn('LinSCPCore.androidDesktopViewerUri(kind, endpoint, !!data.tunneled)', page)
+        self.assertIn('SSHBossCore.androidDesktopViewerUri(kind, endpoint, !!data.tunneled)', page)
         self.assertIn("androidViewers.includes(option.value)", page)
         self.assertIn("kindSelect.value = 'rdp'", page)
         # Content providers may block for remote/cloud-backed documents. Keep
@@ -154,8 +154,8 @@ class AndroidApplicationIdTests(unittest.TestCase):
         prepare = (ROOT / 'tools/prepare_android_project.py').read_text(encoding='utf-8')
         self.assertIn('plugin_source', prepare)
         self.assertIn('android.intent.action.SEND_MULTIPLE', prepare)
-        self.assertIn('LinSCPTransferService', prepare)
-        host = (ROOT / 'crates/linscp-tauri/src/lib.rs').read_text(encoding='utf-8')
+        self.assertIn('SSHBossTransferService', prepare)
+        host = (ROOT / 'crates/sshboss-tauri/src/lib.rs').read_text(encoding='utf-8')
         self.assertIn('android::mobile_plugin()', host)
 
     def test_outgoing_share_provider_is_private_and_prepare_is_idempotent(self):
@@ -164,11 +164,11 @@ class AndroidApplicationIdTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             for name in ['tools/prepare_android_project.py', 'tools/android_application_id.py',
-                         'crates/linscp-tauri/tauri.conf.json', 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt']:
+                         'crates/sshboss-tauri/tauri.conf.json', 'crates/sshboss-tauri/android/SSHBossAndroidPlugin.kt']:
                 target = root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, target)
-            app = root / 'crates/linscp-tauri/gen/android/app'
+            app = root / 'crates/sshboss-tauri/gen/android/app'
             manifest = app / 'src/main/AndroidManifest.xml'
             manifest.parent.mkdir(parents=True)
             manifest.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -202,11 +202,11 @@ class AndroidApplicationIdTests(unittest.TestCase):
             providers = manifest_root.find('application').findall('provider')
             self.assertEqual(len(providers), 1)
             provider = providers[0]
-            self.assertEqual(provider.get(android + 'name'), '.LinSCPExportProvider')
+            self.assertEqual(provider.get(android + 'name'), '.SSHBossExportProvider')
             self.assertEqual(provider.get(android + 'exported'), 'false')
             self.assertEqual(provider.get(android + 'grantUriPermissions'), 'true')
             self.assertEqual(provider.get(android + 'authorities'), '${applicationId}.outgoing')
-            paths = ET.parse(app / 'src/main/res/xml/linscp_outgoing_files.xml').getroot()
+            paths = ET.parse(app / 'src/main/res/xml/sshboss_outgoing_files.xml').getroot()
             self.assertEqual([(item.tag, item.get('path')) for item in paths], [('cache-path', 'outgoing-shares/')])
             # A pre-existing provider that weakens the policy must fail closed.
             manifest.write_text(manifest.read_text(encoding='utf-8').replace('android:exported="false"\n            android:grantUriPermissions', 'android:exported="true"\n            android:grantUriPermissions'), encoding='utf-8')
@@ -217,11 +217,11 @@ class AndroidApplicationIdTests(unittest.TestCase):
     def prepared_project(self, root, activity_text):
         """A disposable generated project whose MainActivity is `activity_text`."""
         for name in ['tools/prepare_android_project.py', 'tools/android_application_id.py',
-                     'crates/linscp-tauri/tauri.conf.json', 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt']:
+                     'crates/sshboss-tauri/tauri.conf.json', 'crates/sshboss-tauri/android/SSHBossAndroidPlugin.kt']:
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
-        app = root / 'crates/linscp-tauri/gen/android/app'
+        app = root / 'crates/sshboss-tauri/gen/android/app'
         (app / 'src/main').mkdir(parents=True)
         (app / 'src/main/AndroidManifest.xml').write_text(
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
@@ -286,10 +286,10 @@ class AndroidApplicationIdTests(unittest.TestCase):
                              'the generator must not add a second call of its own')
 
     def test_outgoing_share_uses_read_grants_and_an_isolated_cache(self):
-        kotlin = (ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt').read_text(encoding='utf-8')
+        kotlin = (ROOT / 'crates/sshboss-tauri/android/SSHBossAndroidPlugin.kt').read_text(encoding='utf-8')
         for command in ['prepareExport', 'stageLocalExport', 'openExport', 'discardExport']:
             self.assertIn('fun ' + command + '(invoke: Invoke)', kotlin)
-        self.assertIn('class LinSCPExportProvider : FileProvider()', kotlin)
+        self.assertIn('class SSHBossExportProvider : FileProvider()', kotlin)
         self.assertIn('FileProvider.getUriForFile', kotlin)
         self.assertIn('Intent.ACTION_SEND_MULTIPLE', kotlin)
         self.assertIn('ClipData.Item(it)', kotlin)
@@ -304,11 +304,11 @@ class AndroidApplicationIdTests(unittest.TestCase):
         # host compiles and the service suite tests, so pin both halves: the
         # command has to use it, and dropping a batch that never reached a
         # chooser has to discard it.
-        host = (ROOT / 'crates/linscp-tauri/src/lib.rs').read_text(encoding='utf-8')
+        host = (ROOT / 'crates/sshboss-tauri/src/lib.rs').read_text(encoding='utf-8')
         self.assertIn('share_export::ExportBatch::prepare(bridge.clone())?', host)
         self.assertIn('batch.open(&names)?', host)
         self.assertIn('state.service.stage_remote_share', host)
-        service = (ROOT / 'crates/linscp-service/src/share_export.rs').read_text(encoding='utf-8')
+        service = (ROOT / 'crates/sshboss-service/src/share_export.rs').read_text(encoding='utf-8')
         self.assertIn('pub const MAX_EXPORT_BYTES', service)
         self.assertIn('struct LimitedWriter', service)
         self.assertIn('pub struct ExportBatch', service)
@@ -330,14 +330,14 @@ class AndroidApplicationIdTests(unittest.TestCase):
     def test_a_launcher_does_not_claim_the_old_identifier(self):
         # The desktop entries name executables, not the bundle identifier, so a
         # rename must not have left a launcher pointing at the old name.
-        for name in ['debian/linscp.desktop']:
+        for name in ['debian/sshboss.desktop']:
             desktop = (ROOT / name).read_text(encoding='utf-8')
             self.assertNotIn('io.', desktop, name)
-        self.assertIn('Exec=linscp-gui',
-                      (ROOT / 'debian/linscp.desktop').read_text(encoding='utf-8'))
+        self.assertIn('Exec=sshboss-gui',
+                      (ROOT / 'debian/sshboss.desktop').read_text(encoding='utf-8'))
 
     def test_foreground_service_declares_data_sync_type_timeout_and_resume_intent(self):
-        kotlin = (ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt').read_text(encoding='utf-8')
+        kotlin = (ROOT / 'crates/sshboss-tauri/android/SSHBossAndroidPlugin.kt').read_text(encoding='utf-8')
         self.assertIn('ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC', kotlin)
         self.assertIn('override fun onTimeout(startId: Int)', kotlin)
         self.assertIn('Intent.FLAG_ACTIVITY_SINGLE_TOP', kotlin)
@@ -385,7 +385,7 @@ for (const phase of ['initial', 'portable-import', 'portable-reopen']) {
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
     def test_android_navigation_bar_is_hidden_while_app_is_active(self):
-        kotlin = (ROOT / 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt').read_text(encoding='utf-8')
+        kotlin = (ROOT / 'crates/sshboss-tauri/android/SSHBossAndroidPlugin.kt').read_text(encoding='utf-8')
         self.assertIn('internal fun hideAndroidNavigationBar(activity: Activity)', kotlin)
         self.assertIn('WindowCompat.getInsetsController(', kotlin)
         self.assertIn('WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE', kotlin)
@@ -399,11 +399,11 @@ for (const phase of ['initial', 'portable-import', 'portable-reopen']) {
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             for name in ['tools/prepare_android_project.py', 'tools/android_application_id.py',
-                         'crates/linscp-tauri/tauri.conf.json', 'crates/linscp-tauri/android/LinSCPAndroidPlugin.kt']:
+                         'crates/sshboss-tauri/tauri.conf.json', 'crates/sshboss-tauri/android/SSHBossAndroidPlugin.kt']:
                 target = root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, target)
-            app = root / 'crates/linscp-tauri/gen/android/app'
+            app = root / 'crates/sshboss-tauri/gen/android/app'
             manifest = app / 'src/main/AndroidManifest.xml'
             manifest.parent.mkdir(parents=True)
             manifest.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android">

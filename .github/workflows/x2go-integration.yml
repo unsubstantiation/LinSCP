@@ -63,11 +63,11 @@ jobs:
           sudo /usr/sbin/sshd -p 22222 -o ListenAddress=127.0.0.1 -o PasswordAuthentication=yes -o KbdInteractiveAuthentication=no -o UsePAM=yes
       - name: Exercise KDrive startup, frames, input and recovery
         env:
-          LSCP_LIVE_X2GO: '1'
+          SSHBOSS_LIVE_X2GO: '1'
         run: |
           for attempt in 1 2; do
-            echo "attempt $attempt: cargo test -p linscp-proto --test live_x2go"
-            if cargo test -p linscp-proto --test live_x2go -- --nocapture; then exit 0; fi
+            echo "attempt $attempt: cargo test -p sshboss-proto --test live_x2go"
+            if cargo test -p sshboss-proto --test live_x2go -- --nocapture; then exit 0; fi
             if [ "$attempt" = 2 ]; then exit 1; fi
             echo "::notice::retried after Exercise KDrive startup, frames, input and recovery refused on attempt $attempt"
           done

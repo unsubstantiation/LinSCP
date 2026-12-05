@@ -10,7 +10,7 @@
 # introduces at startup.
 set -euo pipefail
 application=$(python3 tools/android_application_id.py)
-apk=android-artifacts/linscp-android-release.apk
+apk=android-artifacts/sshboss-android-release.apk
 if [[ ! -f "$apk" ]]; then
   echo "Missing $apk; run tools/verify_android_apk.py --build-type release first" >&2
   exit 1
@@ -20,7 +20,7 @@ echo "::notice title=Release APK identity::sha256 $(sha256sum "$apk" | cut -d' '
 ro_debuggable=$(adb shell getprop ro.debuggable 2>/dev/null | tr -d '\r' || true)
 echo "::notice title=Release device::ro.debuggable ${ro_debuggable:-unreadable}; fingerprint $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
 adb shell dumpsys webviewupdate || true
-if [[ ${LINSCP_REQUIRE_USER_BUILD:-0} == 1 && $ro_debuggable != 0 ]]; then
+if [[ ${SSHBOSS_REQUIRE_USER_BUILD:-0} == 1 && $ro_debuggable != 0 ]]; then
   echo "::error title=Release user-image check::expected ro.debuggable=0, got ${ro_debuggable:-unreadable}; refusing an invalid test environment" >&2
   exit 1
 fi
@@ -60,7 +60,7 @@ fi
 if ! adb shell cmd package list packages --user 0 | tr -d '\r' \
     | sed -n 's/^package:\(.*\)$/\1/p' | grep -Fx "$application" >/dev/null; then
   echo "The installed package is not $application" >&2
-  adb shell cmd package list packages --user 0 | tr -d '\r' | grep -i linscp >&2 || true
+  adb shell cmd package list packages --user 0 | tr -d '\r' | grep -i sshboss >&2 || true
   exit 1
 fi
 data_dir=$(adb shell dumpsys package "$application" | tr -d '\r' \

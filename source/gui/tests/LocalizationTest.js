@@ -33,9 +33,9 @@ async function page({ saved, server, browsers = ['en-US'], blocked = false } = {
           [Symbol.iterator]: [][Symbol.iterator],
         });
       }
-      window.LSCP_LANGUAGE = server;
+      window.SSHBOSS_LANGUAGE = server;
       Object.defineProperty(window.navigator, 'languages', {value: browsers});
-      if (saved) window.localStorage.setItem('lscp-language', saved);
+      if (saved) window.localStorage.setItem('sshboss-language', saved);
       if (blocked) Object.defineProperty(window, 'localStorage', {get() { throw new Error('disabled'); }});
       window.setInterval = () => 1;
       window.prompt = question => { prompts.push(question); return 'new name {path} %n.txt'; };
@@ -163,7 +163,7 @@ async function run() {
   try {
     p.window.eval('state.editor.dirty = true');
     p.window.changeLanguage('en');
-    check('unsaved editor prevents language reload', p.window.localStorage.getItem('lscp-language') === 'es');
+    check('unsaved editor prevents language reload', p.window.localStorage.getItem('sshboss-language') === 'es');
     check('localized unsaved-change confirmation', p.prompts.some(x => x.includes('sin guardar')));
   } finally {p.dom.window.close();}
   console.log(`${checks} localization checks passed`);

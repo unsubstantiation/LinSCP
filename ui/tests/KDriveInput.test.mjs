@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
-import { KDriveInputTranslator, DesktopFrameRenderer, DesktopInput } from '../dist/linscp-core.mjs';
+import { KDriveInputTranslator, DesktopFrameRenderer, DesktopInput } from '../dist/sshboss-core.mjs';
 const create = (options = {}) => new KDriveInputTranslator({capsLock: false, numLock: false, rightAltIsAltGr: false, ...options});
 const key = (code, down, repeat = false) => ({type:'key', code, key:'', location:0, down, repeat});
 const button = (button, down, x=3, y=4) => ({type:'button', button, down, x, y});

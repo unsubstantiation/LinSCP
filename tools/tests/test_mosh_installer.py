@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SOURCE = ROOT / 'crates/linscp-proto/src/mosh.rs'
+SOURCE = ROOT / 'crates/sshboss-proto/src/mosh.rs'
 
 
 # These cases run a Debian installer script, so they need a POSIX platform and
