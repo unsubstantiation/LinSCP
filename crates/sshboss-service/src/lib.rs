@@ -1255,7 +1255,10 @@ impl CommanderService {
             ("POST", "/api/uploads/recovery/retire") => self.upload_recovery_async(req.body, "retire").await,
             ("POST", "/api/transfer/upload") => self.queue_transfer_async(req.body, true, false).await,
             ("POST", "/api/transfer/conflict-decision") => self.handle_conflict_decision(req.body).await,
-            ("POST", "/api/automation/run") => self.handle_automation_run(req.body).await,
+            // The runner dispatches each line through this same table, so the
+            // recursion has to be boxed: an unboxed call would need a future
+            // whose size contains itself.
+            ("POST", "/api/automation/run") => Box::pin(self.handle_automation_run(req.body)).await,
             ("POST", "/api/transfer/download") => self.queue_transfer_async(req.body, false, false).await,
             ("POST", "/api/transfer/move") => {
                 let upload = match req.body.get("direction").and_then(Value::as_str) {
