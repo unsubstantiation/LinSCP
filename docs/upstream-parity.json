@@ -111,7 +111,9 @@
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
           "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
           "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
-          "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports"
+          "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports",
+          "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
+          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone."
         },
         "not_runnable": {
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -196,7 +198,9 @@
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
           "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
           "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
-          "ui-transfer-status": "the same bundle suite in the Windows job's `npm test` step"
+          "ui-transfer-status": "the same bundle suite in the Windows job's `npm test` step",
+          "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
+          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone."
         },
         "not_runnable": {
           "engine-kerberos": "Linux-only: the test file is `#![cfg(target_os = \"linux\")]`, so it compiles to zero tests in the Windows job's `cargo test --workspace`, and no Windows step builds the KDC and privileged sshd fixture the case needs",
@@ -286,7 +290,9 @@
           "engine-xml": "crates/linscp-engine/src/xml_log.rs - XML and text logging unit tests, including multiple credential-bearing URLs in failure messages.",
           "engine-dav-ascii": "Conditional ASCII upload via engine and loopback WebDAV, including stale ETag refusal; exercised in Linux CI.",
           "engine-ftp-ascii": "Loopback FTP STOU text upload through the engine, including conversion, progress and refusal of conflicting destination guards.",
-          "engine-conditional-resume": "crates/linscp-engine/tests/ordinary_conditional_resume.rs - loopback WebDAV and S3 conditional prefix comparison, stale and weak ETag refusal, concurrent source change and direct partial refusal."
+          "engine-conditional-resume": "crates/linscp-engine/tests/ordinary_conditional_resume.rs - loopback WebDAV and S3 conditional prefix comparison, stale and weak ETag refusal, concurrent source change and direct partial refusal.",
+          "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
+          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone."
         },
         "not_runnable": {
           "engine-kerberos": "the case is #[ignore]d and only tools/live_kerberos_ci.sh runs it, after building a KDC and a privileged sshd; no Android step does, so the Android job's `cargo test -p linscp-engine` compiles the file and skips the case, and a device has no realm to talk to",
@@ -3161,6 +3167,7 @@
           "locking_a_private_dir_twice_changes_nothing"
         ],
         "service": [
+          "a_leftover_decrypted_key_is_reported_once_in_the_user_log",
           "saved_site_vault_reopens_and_rejects_wrong_password_and_tampering",
           "sessions_save_round_trip_stores_and_reports_the_key_password",
           "vault_migrates_and_encrypts_full_session_and_reconnect_state"
@@ -3168,24 +3175,32 @@
         "android-emulator": [
           "verifyAndroidVaultRestart",
           "verifyAndroidVaultTampering"
+        ],
+        "engine-vault-material": [
+          "material_that_cannot_be_removed_is_kept_for_the_service_to_report",
+          "a_stage_dropped_without_a_coordinator_still_removes_its_material"
         ]
       },
       "verified_on": {
         "linux": [
+          "engine-vault-material",
           "live-sftp",
           "service"
         ],
         "windows": [
+          "engine-vault-material",
           "live-sftp",
           "platform-windows-acl",
           "service"
         ],
         "android": [
+          "android-emulator",
+          "engine-vault-material",
           "live-sftp",
-          "android-emulator"
+          "service"
         ]
       },
-      "gap": "Linux and Windows host tests cover vault sealing, reopen, wrong-password and tamper refusal and preservation, migration, and redaction. The Android emulator covers setup, lock, restart, wrong-password refusal, Keystore wrapping, separate key and site-store corruption refusals with file preservation, and saved-site credential recovery. Physical-device behavior and compatibility with retired Python/core clients remain unverified; the old live-sftp suite requires a CLI binary this distribution does not build. The stage-material report has run nowhere either: no host here has a Rust toolchain, and no case can make a filesystem refuse a removal it is entitled to make, so what the two new cases pin is that a path which cannot be removed is recorded once with a reason and that taking the record empties it, and that the service turns one into a single error-level log line naming the file. What they cannot pin is a real refusal on a real host, or that a user sees the line before the 500-entry ring moves on. The case pinning a coordinator-less drop that still removes its material has not run either, and it retargets the stage root under a regular file to make the coordinator fail, because no runner can make the real one unreadable; what it cannot pin is a tampered `.coordinator.lock` on a host that is actually being attacked.",
+      "gap": "Linux and Windows host tests cover vault sealing, reopen, wrong-password and tamper refusal and preservation, migration, and redaction. The Android emulator covers setup, lock, restart, wrong-password refusal, Keystore wrapping, separate key and site-store corruption refusals with file preservation, and saved-site credential recovery. Physical-device behavior and compatibility with retired Python/core clients remain unverified; the old live-sftp suite requires a CLI binary this distribution does not build. The stage-material report is pinned by two cases that run in every job - `material_that_cannot_be_removed_is_kept_for_the_service_to_report` records a path that cannot be removed once with its reason and shows that taking the record empties it, and `a_leftover_decrypted_key_is_reported_once_in_the_user_log` turns one into a single error-level line naming the file. Until these keys existed no row could cite either file, which is why this paragraph used to say the report had run nowhere. What they cannot pin is a filesystem refusing a removal it is entitled to make on a real host, or that a user sees the line before the 500-entry ring moves on. `a_stage_dropped_without_a_coordinator_still_removes_its_material` runs too, and retargets the stage root under a regular file to make the coordinator fail because no runner can make the real one unreadable; what it cannot pin is a tampered `.coordinator.lock` on a host that is actually being attacked.",
       "acceptance": [
         "Exercise vault lifecycle and tamper refusal on physical Android devices, including different Keystore implementations.",
         "Only claim compatibility with historical Python/core clients if the actual current encrypted vault format is tested with them."
@@ -4446,10 +4461,10 @@
           "service-queue"
         ]
       },
-      "gap": "The schema is derived locally from the pinned upstream emitter, not independent proof of full upstream or consumer compatibility. Linux live WebDAV upload/download and GUI service samples are schema-checked; other real-server operations and Android schema behavior remain unverified. Logging stays best-effort in the sense that matters to the operation - a record that cannot be written never fails it - and the reporting of that now exists in code but has not run in CI; a process that dies between an operation and its record still leaves no reason anywhere, and concurrent external writers, crashes and I/O failure can still cause loss or malformed logs. The log is not a tamper-proof audit trail: its owner and any administrator can edit, truncate or redirect it, including through the preference that names the path. Secret redaction is not exhaustive.",
+      "gap": "The schema is derived locally from the pinned upstream emitter, not independent proof of full upstream or consumer compatibility. Linux live WebDAV upload/download and GUI service samples are schema-checked; other real-server operations and Android schema behavior remain unverified. Logging stays best-effort in the sense that matters to the operation - a record that cannot be written never fails it - and the report of a dropped record runs in every job that runs the service suite: `a_queue_record_that_cannot_be_written_reaches_the_same_user_log` drives an unwritable path, asserts nothing is said until the page asks for the queue, asserts one error naming the reason, and asserts a second poll does not repeat it. What no case can produce is a process that dies between an operation and its record - that still leaves no reason anywhere - and concurrent external writers, crashes and I/O failure can still cause loss or malformed logs. The log is not a tamper-proof audit trail: its owner and any administrator can edit, truncate or redirect it, including through the preference that names the path. Secret redaction is not exhaustive.",
       "acceptance": [
         "Validate additional supported GUI operations and failures against real protocol fixtures and independent consumers.",
-        "Run the new failure reporting (first censored reason kept per log, reported once per configured path, queue reason drained on listing) on the desktop hosts and on Android where applicable; crash and interprocess handling stay open, and the log must not be treated as a reliable audit trail."
+        "Exercise the failure report on a desktop host and on Android where applicable - the queue's drained reason and the per-path deduplication - while crash and interprocess handling stay open, and the log is never treated as a reliable audit trail."
       ]
     },
     {
@@ -4927,7 +4942,7 @@
           "platform-linux"
         ]
       },
-      "gap": "Linux host tests cover isolated signal handling as well as filesystem/configuration, and Linux/Windows tests cover bounded mock-SSH exec output. Local child stdout/stderr capture, real SSH servers, Windows console control events, and Android runtime behavior remain unverified. The handler-failure reporting has run nowhere: no host here has a Rust toolchain, the two terminal-mode warnings need a terminal that refuses a mode change, which no runner with a piped stdin can produce, and the Windows console half - whether SetConsoleCtrlHandler is granted or refused in a watch loop, and what the user is told either way - has never run on any runner.",
+      "gap": "Linux host tests cover isolated signal handling as well as filesystem/configuration, and Linux/Windows tests cover bounded mock-SSH exec output. Local child stdout/stderr capture, real SSH servers, Windows console control events, and Android runtime behavior remain unverified. The handler install itself runs in CI - `posix_watch_signal_handlers_are_isolated_and_restore_defaults` asserts that every handler is accepted - but the failure report cannot be provoked anywhere: nothing a runner can do makes `sigaction` or `SetConsoleCtrlHandler` refuse, so the sentences the code returns stay unread. The two terminal-mode warnings need a terminal that refuses a mode change, which no runner with a piped stdin can produce, and the Windows console half - whether the handler is granted or refused in a watch loop, and what the user is told either way - has never run on any runner. The local-shell surface this row used to ask for a test of has no caller in the product at all; that is the next chunk's finding, not a missing test.",
       "acceptance": [
         "If local child output capture remains a supported requirement, test the actual child-process path with simultaneous stdout and stderr output.",
         "Validate Windows console control events and relevant runtime behavior on an Android device."
@@ -5535,7 +5550,7 @@
           "service"
         ]
       },
-      "gap": "The schema is derived locally from the pinned upstream emitter, not independent proof of full upstream or consumer compatibility. Linux live WebDAV upload/download and GUI service samples are schema-checked; other real-server operations and Android schema behavior remain unverified. Logging stays best-effort in the sense that matters to the operation - a record that cannot be written never fails it - and the reporting of that now exists in code but has not run in CI; a process that dies between an operation and its record still leaves no reason anywhere, and concurrent external writers, crashes and I/O failure can still cause loss or malformed logs. The log is not a tamper-proof audit trail: its owner and any administrator can edit, truncate or redirect it, including through the preference that names the path. Secret redaction is not exhaustive.",
+      "gap": "The schema is derived locally from the pinned upstream emitter, not independent proof of full upstream or consumer compatibility. Linux live WebDAV upload/download and GUI service samples are schema-checked; other real-server operations and Android schema behavior remain unverified. Logging stays best-effort in the sense that matters to the operation - a record that cannot be written never fails it - and the report of a dropped record runs in every job that runs the service suite: `a_queue_record_that_cannot_be_written_reaches_the_same_user_log` drives an unwritable path, asserts nothing is said until the page asks for the queue, asserts one error naming the reason, and asserts a second poll does not repeat it. What no case can produce is a process that dies between an operation and its record - that still leaves no reason anywhere - and concurrent external writers, crashes and I/O failure can still cause loss or malformed logs. The log is not a tamper-proof audit trail: its owner and any administrator can edit, truncate or redirect it, including through the preference that names the path. Secret redaction is not exhaustive.",
       "acceptance": [
         "Validate additional supported GUI operations and failures against real protocol fixtures and independent consumers.",
         "Run the new failure reporting (first censored reason kept per log, reported once per configured path, queue reason drained on listing) on the desktop hosts and on Android where applicable; crash and interprocess handling stay open, and the log must not be treated as a reliable audit trail."
@@ -6149,27 +6164,33 @@
         "ui-key-session": [
           "the packaged page embeds the exact shared dialog script",
           "controller instances keep import scan state private and expose only dialog actions"
+        ],
+        "engine-vault-staging": [
+          "a_public_key_that_cannot_be_read_is_recorded_with_its_reason_and_drained"
         ]
       },
       "verified_on": {
         "linux": [
           "backup",
           "engine-script",
+          "engine-vault-staging",
           "ui-key-session"
         ],
         "windows": [
           "backup",
           "engine-script",
+          "engine-vault-staging",
           "ui-key-session"
         ],
         "android": [
+          "android-emulator",
           "backup",
           "engine-script",
-          "android-emulator",
+          "engine-vault-staging",
           "ui-key-session"
         ]
       },
-      "gap": "Android emulator coverage includes same-install restore, saved-site and SSH-key-fixture recovery into a fresh vault, and fail-closed handling of a damaged recovery journal. SSH authentication with the restored key is exercised against a disposable fixture on the same emulator, not across physical devices or operating systems. Recovery of an interrupted transaction is exercised too: the harness force-stops the application mid-import and restarts it, and the cited case then meets a pending journal with configuration gated, a wrong password refused, and the original site set restored without the transaction's own site. At fe75acd that ran for the selective transaction and not for the full one, whose interruption the watcher missed, so the full transaction's recovery rests on run 46373659761 - the same watcher, fixture and journal byte for byte, in a green job whose only harness difference is a log annotation - rather than on a current master run. Cross-device and cross-OS portability and physical-device behavior remain unverified; Rust backup format tests run on CI hosts. The key-metadata report has run nowhere either, and no case can make a configuration directory refuse a sidecar write or hand the engine an encrypted key it is entitled to read. Both decisions this raised are taken rather than left open. No passphrase prompt: the vault is optional storage for a pair the user supplies, completing the pair from an encrypted private half is a convenience rather than the point, and a prompt would ask for a secret in order to fill in metadata. No new field on the interchange reply either - it is counts only today, and a field the page does not render would be invisible - so the log the page already polls is the channel.",
+      "gap": "Android emulator coverage includes same-install restore, saved-site and SSH-key-fixture recovery into a fresh vault, and fail-closed handling of a damaged recovery journal. SSH authentication with the restored key is exercised against a disposable fixture on the same emulator, not across physical devices or operating systems. Recovery of an interrupted transaction is exercised too: the harness force-stops the application mid-import and restarts it, and the cited case then meets a pending journal with configuration gated, a wrong password refused, and the original site set restored without the transaction's own site. At fe75acd that ran for the selective transaction and not for the full one, whose interruption the watcher missed, so the full transaction's recovery rests on run 46373659761 - the same watcher, fixture and journal byte for byte, in a green job whose only harness difference is a log annotation - rather than on a current master run. Cross-device and cross-OS portability and physical-device behavior remain unverified; Rust backup format tests run on CI hosts. The key-metadata report is pinned by `a_public_key_that_cannot_be_read_is_recorded_with_its_reason_and_drained`, which runs in every job and bounds the named examples while counting the rest - the paragraph here used to say it had run nowhere, because no key named that module. What no case can make is a configuration directory refusing a sidecar write, or an engine being handed an encrypted key it is entitled to read. Both decisions this raised are taken rather than left open. No passphrase prompt: the vault is optional storage for a pair the user supplies, completing the pair from an encrypted private half is a convenience rather than the point, and a prompt would ask for a secret in order to fill in metadata. No new field on the interchange reply either - it is counts only today, and a field the page does not render would be invisible - so the log the page already polls is the channel.",
       "acceptance": [
         "Test backup portability across real Linux, Windows and Android devices, including authentication with restored SSH keys on each destination.",
         "Recover an interrupted full-restore transaction in a green run of the Android job, and exercise interrupted-restore recovery and the rest of this row on a physical device."

@@ -192,6 +192,14 @@ CASE_SOURCES = {
     # no Rust tests, so Android rows cite other suites instead.
     "engine-sftp": "crates/linscp-engine/tests/sftp_live_cases.rs",
     "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs",
+    # Two engine modules that record what a vault operation could not do and
+    # nothing else would surface: a staged private key whose public half cannot be
+    # read, and decrypted material the process could not delete. Their cases ran in
+    # every job - they are ordinary `cargo test -p linscp-engine` cases - but no key
+    # named either file, so two rows described those reports as "has run nowhere"
+    # while the cases that pin them ran three times per merge.
+    "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs",
+    "engine-vault-material": "crates/linscp-engine/src/vault_material.rs",
     "engine-xml": "crates/linscp-engine/src/xml_log.rs",
     # Conditional text uploads exercised through the WebDAV protocol.
     "engine-dav-ascii": "crates/linscp-engine/tests/conditional_ascii_upload.rs",
