@@ -46,11 +46,25 @@ class ConversionCheckTests(unittest.TestCase):
                             for p, _, name, _, _ in findings), findings)
 
     def test_platform_host_exclusions_are_explicit(self):
-        for name in ('crates/linscp-platform/src/windows.rs',
-                     'crates/linscp-platform/src/android.rs',
-                     'crates/linscp-tauri/src/windows.rs'):
+        for name in ('crates/sshboss-platform/src/windows.rs',
+                     'crates/sshboss-platform/src/android.rs',
+                     'crates/sshboss-tauri/src/windows.rs'):
             path = self.write(name, 'int f() { return CreateFile(); }')
             self.assertEqual(check.find_windows_constructs(path, path.read_text(encoding='utf-8'), self.root), [])
+
+    def test_the_retired_product_name_is_found(self):
+        retired = 'lin' + 'scp'
+        self.write('docs/brand.md', 'This program was renamed from ' + retired + '.\n')
+        findings = check.check_former_name_absent(self.root)
+        self.assertIn('former-name', self.names(findings))
+
+    def test_the_checker_does_not_spell_the_name_it_retired(self):
+        """A literal copy here would be the one occurrence it cannot report."""
+        source = pathlib.Path(check.__file__).read_text(encoding='utf-8')
+        self.assertNotIn('lin' + 'scp', source.lower())
+
+    def test_the_real_tree_has_no_retired_product_name(self):
+        self.assertEqual(check.check_former_name_absent(), [])
 
     def test_a_stale_upstream_product_reference_is_found(self):
         stale = 'Win' + 'SCP-style interface'
@@ -65,7 +79,7 @@ class ConversionCheckTests(unittest.TestCase):
         origin, and nothing else in the repository carries the name.
         """
         product = 'Win' + 'SCP'
-        notice = ('LinSCP began as a fork of ' + product + '.\n'
+        notice = ('SSHBoss began as a fork of ' + product + '.\n'
                   'Provenance: https://github.com/'
                   + product.lower() + '/' + product.lower()
                   + '/tree/246bbd42342c4443bd9ff806e91dc0bca9f83869\n')
@@ -75,7 +89,7 @@ class ConversionCheckTests(unittest.TestCase):
     def test_an_inherited_identifier_outside_the_acknowledgement_is_a_finding(self):
         """The XML namespace used to be allowlisted as a compatibility identifier.
 
-        It is LinSCP's own namespace now, so a file that still carries the old one
+        It is SSHBoss's own namespace now, so a file that still carries the old one
         is describing a format this program does not write - a reference like any
         other, and one a consumer would act on.
         """
@@ -107,7 +121,7 @@ class ConversionCheckTests(unittest.TestCase):
         self.assertIn('win32-macros', self.names(findings))
 
     def test_a_windows_environment_variable_is_found(self):
-        path = self.write('source/gui/linscp_gui.py',
+        path = self.write('source/gui/sshboss_gui.py',
                           'root = os.environ["APPDATA"]\n')
         findings = check.find_windows_constructs(
             path, check.strip_comments(path, path.read_text(encoding='utf-8')), self.root)
@@ -141,7 +155,7 @@ class ConversionCheckTests(unittest.TestCase):
         self.assertIn('windows-file', self.names(findings))
 
     def test_a_removed_artefact_is_found(self):
-        self.write('source/linux/liblinscp.h', '/* the Windows C ABI */\n')
+        self.write('source/linux/libsshboss.h', '/* the Windows C ABI */\n')
         findings = check.check_removed_artefacts(self.root)
         self.assertIn('windows-artefact', self.names(findings))
 

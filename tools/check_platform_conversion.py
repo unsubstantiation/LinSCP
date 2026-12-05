@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check selected legacy Linux source and packaging conversion invariants.
 
-LinSCP also ships native Windows and Android hosts. This repository-state
+SSHBoss also ships native Windows and Android hosts. This repository-state
 checker does not certify those hosts, the entire codebase, or complete
 conversion: it scans selected text paths for legacy Windows constructs,
 retired artefacts, installer-list drift, error templates and unlisted product
@@ -55,9 +55,15 @@ CROSS_PLATFORM_WORKFLOWS = {
 # The name is assembled here so this checker adds no reference of its own.
 UPSTREAM_PRODUCT = 'win' + 'scp'
 BRAND_REFERENCE = re.compile(UPSTREAM_PRODUCT, re.I)
+
+# The name this repository carried before it became SSHBoss. Assembled from
+# parts on purpose: this file is scanned by its own check, and a literal copy
+# here would be the one occurrence the check could never report.
+FORMER_PRODUCT = 'lin' + 'scp'
+FORMER_REFERENCE = re.compile(FORMER_PRODUCT, re.I)
 ALLOWED_BRAND_SPANS = tuple(re.compile(pattern, re.I) for pattern in (
     # The acknowledgement sentence...
-    re.escape('LinSCP began as a fork of ' + UPSTREAM_PRODUCT + '.'),
+    re.escape('SSHBoss began as a fork of ' + UPSTREAM_PRODUCT + '.'),
     # ...and the provenance URL inside it, which is what makes the pinned commit
     # checkable by a reader.
     re.escape('https://github.com/' + UPSTREAM_PRODUCT + '/' + UPSTREAM_PRODUCT + '/tree/'),
@@ -73,7 +79,7 @@ TEXT_SUFFIXES = {'.c', '.h', '.cpp', '.py', '.psm1', '.md', '.txt', '.json',
                   '.yml', '.yaml', '.mk', '.in', '.desktop', '.svg', '.rules'}
 
 # Files that are not text but are in the tree by name.
-EXTRA_TEXT_FILES = {'Makefile', 'CMakeLists.txt', 'rules', 'linscp-gui'}
+EXTRA_TEXT_FILES = {'Makefile', 'CMakeLists.txt', 'rules', 'sshboss-gui'}
 
 
 def scanned_files(root=ROOT):
@@ -189,25 +195,25 @@ WINDOWS_FILE_SUFFIXES = ('.bat', '.cmd', '.sln', '.vcxproj', '.vcproj', '.dsp',
 # The file manager extension and the public C header that the Windows
 # port left behind are gone; a file of either kind is a leftover.
 REMOVED_ARTEFACTS = [
-    ('source/linux/liblinscp.h',
+    ('source/linux/libsshboss.h',
      'the C ABI header of the Windows automation API; it declared a '
      'library that no build produces'),
-    ('debian/linscp-nautilus.py',
+    ('debian/sshboss-nautilus.py',
      'the half-translated Nautilus extension; it ran no session, so it '
      'uploaded nothing'),
 ]
 
 # The files an installation has to contain. Every installer named below
 # has to install every one of them.
-# Phase 6 pure-Rust: the Python GUI (linscp_gui.py/linscp_crypto.py) and the
+# Phase 6 pure-Rust: the Python GUI (sshboss_gui.py/sshboss_crypto.py) and the
 # explorer-commands.json template are now embedded in the Rust workspace
-# (crates/linscp-tauri, crates/linscp-service, ui/dist) and no longer installed
-# as loose files under /usr/share/linscp/gui/. The Debian/CMake/Make installers
+# (crates/sshboss-tauri, crates/sshboss-service, ui/dist) and no longer installed
+# as loose files under /usr/share/sshboss/gui/. The Debian/CMake/Make installers
 # were updated to ship the Rust binary instead.
 INSTALLED_FILES = [
-    'debian/linscp.desktop',
-    'debian/linscp.png',
-    'debian/linscp.svg',
+    'debian/sshboss.desktop',
+    'debian/sshboss.png',
+    'debian/sshboss.svg',
 ]
 
 # The installers, and the file that describes each of them.
@@ -230,7 +236,7 @@ def rule_scope(rule_scope_name, path, root=ROOT):
     relative = path.relative_to(root).as_posix()
     if rule_scope_name == 'code':
         # Pure-Rust platform crates intentionally contain Windows/Android cfg
-        if relative.startswith('crates/linscp-platform/') or relative.startswith('crates/linscp-tauri/'):
+        if relative.startswith('crates/sshboss-platform/') or relative.startswith('crates/sshboss-tauri/'):
             return False
         return (relative.startswith('source/') or
                 relative.startswith('automation/') or
@@ -283,7 +289,7 @@ def find_windows_constructs(path, text, root=ROOT):
     findings = []
     # Allow Windows/Android platform code to use Windows APIs behind cfg
     rel = path.relative_to(root).as_posix()
-    if rel.startswith('crates/linscp-platform/src/windows') or rel.startswith('crates/linscp-platform/src/android') or 'crates/linscp-tauri' in rel:
+    if rel.startswith('crates/sshboss-platform/src/windows') or rel.startswith('crates/sshboss-platform/src/android') or 'crates/sshboss-tauri' in rel:
         return []
     for name, scope, pattern, description in RULES:
         if not rule_scope(scope, path, root):
@@ -307,9 +313,9 @@ def check_windows_files(root=ROOT):
         if any(part in SKIP_DIRECTORIES for part in relative.parts):
             continue
         # Android Gradle wrapper batch file is required for `gradlew assembleDebug`
-        # on Windows hosts and lives under crates/linscp-tauri/gen/android;
+        # on Windows hosts and lives under crates/sshboss-tauri/gen/android;
         # it is not a leftover of the Windows port.
-        if relative.as_posix() == 'crates/linscp-tauri/gen/android/gradlew.bat':
+        if relative.as_posix() == 'crates/sshboss-tauri/gen/android/gradlew.bat':
             continue
         if path.suffix.lower() in WINDOWS_FILE_SUFFIXES:
             findings.append((path, 0, 'windows-file',
@@ -416,6 +422,27 @@ def check_brand_references(root=ROOT):
     return findings
 
 
+def check_former_name_absent(root=ROOT):
+    """No file may still carry the name the program had before SSHBoss."""
+    findings = []
+    for path in sorted(root.rglob('*')):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root)
+        if any(part in SKIP_DIRECTORIES for part in relative.parts):
+            continue
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        for match in FORMER_REFERENCE.finditer(text):
+            line = text.count('\n', 0, match.start()) + 1
+            findings.append((path, line, 'former-name',
+                             'the program name this repository retired',
+                             match.group(0)))
+    return findings
+
+
 def collect(root=ROOT):
     """Every problem this check finds, as a list of findings."""
     findings = []
@@ -436,6 +463,7 @@ def collect(root=ROOT):
     findings.extend(check_installed_files(root))
     findings.extend(check_error_templates(root))
     findings.extend(check_brand_references(root))
+    findings.extend(check_former_name_absent(root))
     return findings
 
 
