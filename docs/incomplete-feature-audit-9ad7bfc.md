@@ -164,8 +164,9 @@ terminal now lives in the one terminal this product has: `transferStatusLine`
 reads the rows the transfer queue already renders, and `TerminalWindow` shows it
 in a strip beside the canvas — a sibling element, not painted cells, because text
 injected into the emulated grid would overwrite what the remote shell owns. Six
-node cases cover the reading and were run in this workspace; what is missing is
-the page's poll calling it, and one rendered line on a host.
+node cases cover the reading and were run in this workspace. The page's poll was
+added afterwards (PR #196) with three page cases; what is still missing is a run
+on Windows and Android and one rendered line on a host.
 
 The four automation interfaces have left this list and are now `partial`:
 `docs/automation-channel.md` describes an authenticated loopback channel the

@@ -34,9 +34,10 @@ are not themselves Android runtime evidence.
 
 ## Outcome and remaining limits
 
-The ledger records 117 granular capabilities: 72 verified, 41 partial and 4
-missing. Across all 185 comparison entries, 78 are marked verified; 45
-capability gaps remain. Counts reflect the ledger's scoped definitions, not
+At `7a71b27` the ledger recorded 117 granular capabilities: 72 verified, 41
+partial and 4 missing, with 78 of 185 comparison entries verified and 45
+capability gaps. The tree has moved since: `docs/upstream-parity.json` now
+carries 119 capabilities, 72 verified, 45 partial and 2 missing, 47 gaps. Counts reflect the ledger's scoped definitions, not
 release readiness. Historical tests requiring the removed CLI are not evidence
 for a shipped GUI.
 

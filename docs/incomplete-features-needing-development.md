@@ -134,8 +134,9 @@ written: it is the record of what red CI said at `7c603a7`, `c2b47ce`,
 to today's tree. §2 is not that kind of record — it is the work list — so each of
 its items now carries a status (**landed**, **open** or **unverified**) and its
 numbers are re-derived from this tree rather than carried over from the base
-commit: 740 Rust test attributes in 88 files with 221 of them uncitable by a
-ledger row, 20 refusal literals for 17 distinct sentences whose four duplicate
+commit: 811 Rust test cases in 91 files with 253 of them uncitable by a ledger
+row (812 attributes; one in `cli_actions.rs` is mentioned in a comment, not
+declared), 20 refusal literals for 17 distinct sentences whose four duplicate
 groups are now five constants, and the ledger's own
 47 non-verified capability rows. Every gate passes here — `check_upstream_parity`,
 `check_ci_test_execution` ("All 9 crates with tests have a Debian step of their
@@ -1365,9 +1366,10 @@ not runnable nowhere. Four rows rest a claim on it — `transfer.ascii-automatic
 `tools/tests/test_parity_inventory.py` pins the set complete: the other four are
 named in that test with the reason each is left out, so a twentieth case has to
 be cited or added to the list rather than overlooked. That took the uncitable
-count from 241 to 221 and `service`'s share from 34 to 13.
+count from 241 to 221 and `service`'s share from 34 to 13 at that commit; the
+survey today reads 253 uncitable cases in 53 files, `service` 13.
 
-The remaining 221 are still prose-only, and one class of them has no row to be
+The remaining 253 are still prose-only, and one class of them has no row to be
 cited by at all: the 47 cases in `tools/tests/test_android_release_signing.py`,
 which run in the Android job's check and build steps
 (`android-build.yml:100`, `:247`) and in the Windows job's `test_*.py` discovery
