@@ -396,7 +396,7 @@ jobs:
               exit 1
             fi
             echo "LinSCP window $window opened for pid $app after $i seconds"
-            python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR"
+            python3 tools/check_native_listeners.py "$app" "$LINSCP_CONFIG_DIR" --watch 3
             # A pass publishes what it saw, so a green run is readable (D10):
             # which window, whose pid, after how long, and what else was
             # viewable under the same name at that moment.

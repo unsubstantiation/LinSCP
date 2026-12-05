@@ -113,7 +113,8 @@
           "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
           "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports",
           "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
-          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone."
+          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone.",
+          "native-listeners": "tools/tests/test_native_listeners.py - the idle GUI's activation record and process tree: one private loopback listener, unauthenticated HTTP and activation refused, and every descendant held to loopback-only listeners; the cases build a synthetic /proc tree, and the check itself runs against the packaged window."
         },
         "not_runnable": {
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -3572,16 +3573,24 @@
         ],
         "android-emulator": [
           "verifyAndroidWebViewRendering"
+        ],
+        "native-listeners": [
+          "test_only_private_listener_and_no_unauthenticated_replies",
+          "test_a_descendant_listening_on_a_routable_address_fails_the_audit",
+          "test_a_descendant_on_loopback_is_reported_rather_than_refused",
+          "test_the_walk_reaches_grandchildren_and_survives_a_cycle",
+          "test_a_descendant_that_exited_mid_walk_is_not_an_error"
         ]
       },
-      "gap": "The idle Linux package smoke sees no GUI-process HTTP listener, but does not audit child processes or active sessions. The Android WebView smoke covers file-pane rendering from a real IPC listing and injected tab/queue data; neither establishes IPC isolation. Desktop GUI rendering cases use jsdom with a mock backend. Tauri IPC accessibility to other local processes, other rendering surfaces, untrusted web content and physical-device behavior need security validation.",
+      "gap": "The idle Linux package smoke now audits the application's process tree as well as its own pid: the window must own exactly one listener and it must be the private loopback activation socket, unauthenticated HTTP and activation must be answered with silence, and every descendant the window spawned may listen on the loopback interface only - a helper reachable from another host fails the run. The step samples that tree for three seconds as well as at the idle moment, so a listener a child opens just after the window appears is caught. What this does not establish is IPC isolation: a same-user process can still read the activation record and command the window, an active session's own sockets are only observed for those three seconds, and nothing audits Windows or Android this way (the Android smoke checks the app's own listeners but not a tree). The Android WebView smoke covers file-pane rendering from a real IPC listing and injected tab/queue data; neither establishes IPC isolation. Desktop GUI rendering cases use jsdom with a mock backend. Other rendering surfaces, untrusted web content and physical-device behavior still need security validation.",
       "acceptance": [
         "Exercise packaged desktop and Android IPC boundaries, including attempts from untrusted web content and local processes.",
-        "Audit and test the remaining untrusted-data rendering surfaces, and validate the absence of any unintended API listener in the shipped application."
+        "Audit the remaining untrusted-data rendering surfaces, and extend the tree audit to a session that is actually transferring rather than the first seconds of an idle window."
       ],
       "verified_on": {
         "linux": [
-          "gui"
+          "gui",
+          "native-listeners"
         ],
         "windows": [
           "gui"
