@@ -26,6 +26,31 @@ class RepoHygieneTests(unittest.TestCase):
     def test_real_repository_passes_hygiene(self):
         self.assertEqual(hygiene.collect(), [])
 
+    def test_only_the_acknowledgement_names_the_upstream_project(self):
+        """The name lives in NOTICE and nowhere else, checked against the tree.
+
+        `test_real_repository_passes_hygiene` asks the checker whether any
+        allowlisted span is out of place; this asks the weaker, more direct
+        question a reader cares about - which files mention it at all - so that a
+        new allowlist entry, or a file the checker skips, cannot quietly widen it.
+        """
+        import check_platform_conversion as conversion
+        name = 'win' + 'scp'
+        offenders = []
+        for path in sorted(pathlib.Path(hygiene.ROOT).rglob('*')):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(hygiene.ROOT)
+            if any(part in conversion.SKIP_DIRECTORIES for part in relative.parts):
+                continue
+            try:
+                text = path.read_text(encoding='utf-8')
+            except (OSError, UnicodeDecodeError):
+                continue
+            if name in text.lower():
+                offenders.append(str(relative))
+        self.assertEqual(offenders, ['NOTICE'])
+
     def test_os_cfg_in_portable_crate_is_rejected(self):
         self.write(
             'crates/linscp-proto/src/lib.rs',

@@ -46,23 +46,21 @@ CROSS_PLATFORM_WORKFLOWS = {
     '.github/workflows/rust-cross-platform.yml',
 }
 
-# Only these external identifiers may retain the upstream product name:
-# upstream repository/API paths, XML namespaces, compatibility API names,
-# external documentation URLs, Windows executable patterns and the fork
-# notice. The name is assembled so this checker adds no reference.
+# The upstream product name may appear in exactly one place: the acknowledgement
+# in NOTICE, which states the fork's history and records the upstream tree the
+# parity ledger is pinned to. It is not an identifier this repository uses, so no
+# code, test, fixture, workflow or other document may carry it - not in an XML
+# namespace, not in a file extension, not in a compatibility class name. Anything
+# that needs to refer to the lineage says "upstream" and points at NOTICE.
+# The name is assembled here so this checker adds no reference of its own.
 UPSTREAM_PRODUCT = 'win' + 'scp'
 BRAND_REFERENCE = re.compile(UPSTREAM_PRODUCT, re.I)
 ALLOWED_BRAND_SPANS = tuple(re.compile(pattern, re.I) for pattern in (
-    re.escape('http://' + UPSTREAM_PRODUCT + '.net/schema/session/1.0'),
-    re.escape(UPSTREAM_PRODUCT + '/' + UPSTREAM_PRODUCT),
-    re.escape(UPSTREAM_PRODUCT + '.net/eng/docs/logging_xml'),
-    re.escape(UPSTREAM_PRODUCT + r'\.exe'),
-    re.escape(UPSTREAM_PRODUCT + r'\.com'),
-    re.escape('namespace ' + UPSTREAM_PRODUCT),
-    re.escape('using ' + UPSTREAM_PRODUCT + ';'),
-    re.escape(UPSTREAM_PRODUCT + '.sessionremoteexception'),
-    re.escape(UPSTREAM_PRODUCT + '.sessionlocalexception'),
+    # The acknowledgement sentence...
     re.escape('LinSCP began as a fork of ' + UPSTREAM_PRODUCT + '.'),
+    # ...and the provenance URL inside it, which is what makes the pinned commit
+    # checkable by a reader.
+    re.escape('https://github.com/' + UPSTREAM_PRODUCT + '/' + UPSTREAM_PRODUCT + '/tree/'),
 ))
 
 # A directory whose files are fixtures rather than the client's own

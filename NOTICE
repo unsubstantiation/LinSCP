@@ -71,6 +71,21 @@ above, and are licensed as described in LICENSE. The C++ implementation
 (source/linux/*.cpp, source/gui/*.py) was retired in Phase 6; the pure-Rust
 crates (crates/*) and TypeScript UI (ui/*) are now authoritative.
 
+This section is the repository's acknowledgement of that history, and it is the
+only place in the tree where the upstream project is named. Everything else -
+source, tests, fixtures, packaging, workflows, tooling and documentation - uses
+LinSCP's own identifiers rather than inherited ones. The clearest example is the
+XML action log: it is written in this program's own urn:linscp:session:1.0
+namespace (docs/linscp-session-1.0.xsd), not in a namespace that names another
+program.
+
+Provenance: the upstream development snapshot the parity ledger in
+docs/upstream-parity.json is pinned to is
+https://github.com/winscp/winscp/tree/246bbd42342c4443bd9ff806e91dc0bca9f83869
+(the commit is recorded there as 246bbd42342c4443bd9ff806e91dc0bca9f83869). It is
+named here for attribution and for a reader who wants to check the record, not as
+an identifier this project's code uses.
+
 
 Privacy
 

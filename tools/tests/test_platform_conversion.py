@@ -58,10 +58,32 @@ class ConversionCheckTests(unittest.TestCase):
         findings = check.check_brand_references(self.root)
         self.assertIn('brand-reference', self.names(findings))
 
-    def test_an_external_compatibility_identifier_is_allowed(self):
+    def test_the_acknowledgement_is_the_one_allowed_reference(self):
+        """NOTICE states the history and records the pinned upstream tree.
+
+        Those two spans are the whole allowlist: a reader can check the fork's
+        origin, and nothing else in the repository carries the name.
+        """
+        product = 'Win' + 'SCP'
+        notice = ('LinSCP began as a fork of ' + product + '.\n'
+                  'Provenance: https://github.com/'
+                  + product.lower() + '/' + product.lower()
+                  + '/tree/246bbd42342c4443bd9ff806e91dc0bca9f83869\n')
+        self.write('NOTICE', notice)
+        self.assertEqual(check.check_brand_references(self.root), [])
+
+    def test_an_inherited_identifier_outside_the_acknowledgement_is_a_finding(self):
+        """The XML namespace used to be allowlisted as a compatibility identifier.
+
+        It is LinSCP's own namespace now, so a file that still carries the old one
+        is describing a format this program does not write - a reference like any
+        other, and one a consumer would act on.
+        """
         xmlns = 'http://' + 'win' + 'scp' + '.net/schema/session/1.0'
         self.write('docs/brand.md', 'The log namespace is ' + xmlns + '.\n')
-        self.assertEqual(check.check_brand_references(self.root), [])
+        findings = check.check_brand_references(self.root)
+        self.assertIn('brand-reference', self.names(findings))
+        self.assertTrue(any('win' + 'scp' in str(finding[-1]).lower() for finding in findings), findings)
 
     def test_a_windows_api_call_is_found(self):
         path = self.write('source/linux/Platform.cpp',
