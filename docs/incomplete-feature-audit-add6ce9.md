@@ -14,24 +14,50 @@ to work that is already done, and hides work that is not.
 
 ## 0. What the merge's own runs show
 
-| Run | Workflow | Verdict at the time of writing |
+| Run | Workflow | Verdict |
 | --- | --- | --- |
 | 47480044358 | X2Go KDrive integration | **success** |
-| 47480044367 | Cross-OS backup portability | in progress |
-| 47480044437 | Windows build | in progress |
-| 47480044404 | Android build | in progress |
-| 47480044429 | Debian build | in progress |
+| 47480044367 | Cross-OS backup portability | **success** |
+| 47480044429 | Debian build | **success**, every step |
+| 47480044437 | Windows build | **failure**, step 17, "Run both automation clients against the running window" |
+| 47480044404 | Android build | **failure**, step 11, the repo-state suite before the emulator |
 
-The previous baseline (`5aadf51`) is fully green except Android, whose emulator
+The previous baseline (`5aadf51`) was fully green except Android, whose emulator
 step failed in the DocumentsUI driver: a launcher ANR reappearing after each
 "Wait" consumed the driver's whole 45-poll budget. PR #198 gave the dialogs their
-own budget (45 picker screens, 90 answers) and pinned the job's own shape as a
-case. **Whether that fixed the runner is the single most valuable fact this
-session can obtain**, and it is in the Android run above.
+own budget and pinned the job's own shape as a case. **That fix is still
+unverified**: `add6ce9` is red one step *before* the emulator, so the Android run
+never reached the driver it was meant to fix. What it reached instead is
+`tools/tests/test_android_pause_during_restore.py`:
 
-The same runs carry two other firsts: the Windows symlink probe that
-`gui.local-symlink` asks for, and the state-changing half of the automation
-harness that `automation.dotnet` and `automation.powershell` say has not run.
+```
+FAIL: test_a_commit_that_races_the_pause_is_not_reported_as_a_pause
+AssertionError: 'WATCHER_COMMITTED' not found in 'WATCHER_NOTHING no restore journal
+appeared in 2640 attempts over 60s, config/keys held 1 published keys ...'
+```
+
+A directory holding one published key, described as one where a journal never
+appeared. The watcher read its "keys were already here" baseline from inside the
+first stopped look, so a commit landing in the very lookup used to stop the app
+was recorded as pre-existing state; the harness's 0.1 s-0.2 s timers could also
+land before the watcher's first look on a loaded runner. Both are fixed on this
+branch (chunk 7) - the baseline is read once before the first lookup, a dirty
+directory is `WATCHER_STALE`, and the cases act on lookup numbers - and the suite
+went from 257 s and a red to 17 s and green. Master stays red at that step until
+this lands.
+
+The Windows run reached the automation harness and failed there. Its only notice
+was the module's `/api/status` read, so the failing line is the vault-setup POST
+or the .NET half, and the annotation cannot say which: the step log is on a blob
+host a reader of the annotations cannot open. Chunk 8 makes that answerable - the
+harness now formats the service's own status and payload, retries the service's
+`Configuration is busy; try again.` against a deadline, and names the `status=` /
+`vault=` lines - but nothing here can re-run it, so the cause stays unknown.
+
+The same runs answer one of the two others: the Windows symlink probe's
+annotation says that runner created a directory symbolic link in a plain
+directory and read it back, which is `gui.local-symlink`'s Windows half observed
+on a runner (not on a user's machine, and not the refused-runner explanation).
 
 ## 1. Statements about the tree that are false
 
@@ -145,8 +171,10 @@ Each is independently reviewable and states what it cannot prove.
 
 ## 4a. Progress on this branch
 
-Chunks 2 to 5 are done, each says what it could not prove, and chunk 1 is still
-waiting on the merge's own runs - the Android verdict above all.
+All six chunks are worked, each says what it could not prove. Chunk 1 needed the
+merge's runs to finish; they did, and §0 records what they decided - including
+that the Android job is red a step before the emulator, which is the chunk 7 fix,
+and that the Windows automation failure's cause is unreadable.
 
 - **2** (`e501db8`): the three Debian-integration rows cite run 47466723284 and the
   workflow comment that said the CMake step had never run is corrected.
