@@ -30,6 +30,7 @@ use sshboss_types::{
 use serde_json::{json, Value};
 
 pub mod auto_reconnect;
+pub mod automation_script;
 pub mod cli_actions;
 pub mod monitor;
 pub mod ops;
@@ -931,6 +932,80 @@ impl CommanderService {
         Ok(req)
     }
 
+    /// Run a script: one action per line, each dispatched where the page's own
+    /// request goes (`crates/sshboss-service/src/automation_script.rs` holds the
+    /// vocabulary).
+    ///
+    /// Every line is parsed before any of them runs, so a typo in the last line
+    /// cannot leave the first two done and the rest unread. The lines then run in
+    /// order and the script stops at the first route that refuses: a later line
+    /// usually depends on an earlier one - `open-tab` before `list-remote`, a
+    /// transfer before the `transfers` that waits for it - and continuing past a
+    /// refusal turns one failure into a page of unrelated ones.
+    ///
+    /// The answer is `200` with a `success` of its own, because the script ran:
+    /// whether the work it asked for succeeded is in each result's status and in
+    /// `stopped_at`, which names the line that refused.
+    pub(super) async fn handle_automation_run(&self, body: Value) -> ApiReply {
+        let lines: Vec<String> = match (body.get("script").and_then(Value::as_str), body.get("lines")) {
+            (Some(script), _) => script.lines().map(str::to_string).collect(),
+            (None, Some(Value::Array(items))) => {
+                let mut lines = Vec::with_capacity(items.len());
+                for item in items {
+                    let Some(line) = item.as_str() else {
+                        return api_error(400, "Every entry in `lines` must be a string.");
+                    };
+                    lines.push(line.to_string());
+                }
+                lines
+            }
+            (None, Some(_)) => return api_error(400, "`lines` must be an array of strings."),
+            (None, None) => return api_error(400, "A script needs `script` text or a `lines` array."),
+        };
+        // Comments and blank lines are what make a script readable; they are not
+        // lines the vocabulary has to know about.
+        let lines: Vec<String> = lines
+            .into_iter()
+            .filter(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with('#')
+            })
+            .collect();
+        if lines.is_empty() {
+            return api_error(400, "The script has no lines to run.");
+        }
+        if lines.len() > automation_script::MAX_SCRIPT_LINES {
+            return api_error(400, format!("A script may run at most {} lines.", automation_script::MAX_SCRIPT_LINES));
+        }
+        let mut invocations = Vec::with_capacity(lines.len());
+        for (index, line) in lines.iter().enumerate() {
+            match automation_script::parse_line(line) {
+                Ok(invocation) => invocations.push(invocation),
+                Err(error) => return api_error(400, format!("Line {}: {error}", index + 1)),
+            }
+        }
+        let mut results = Vec::with_capacity(invocations.len());
+        let mut stopped_at = None;
+        for (index, invocation) in invocations.into_iter().enumerate() {
+            let reply = self.dispatch_async(invocation.envelope).await;
+            let failed = reply.status >= 400;
+            results.push(json!({
+                "line": index + 1,
+                "action": invocation.action,
+                "status": reply.status,
+                "payload": reply.payload,
+            }));
+            if failed {
+                stopped_at = Some(index + 1);
+                break;
+            }
+        }
+        ApiReply {
+            status: 200,
+            payload: json!({ "success": stopped_at.is_none(), "results": results, "stopped_at": stopped_at }),
+        }
+    }
+
     fn dispatch_inner(&self, req: ApiEnvelope) -> ApiReply {
         if let Some(error) = self.config_dispatch_error(&req) { return error; }
         self.note_lost_connections();
@@ -1180,6 +1255,7 @@ impl CommanderService {
             ("POST", "/api/uploads/recovery/retire") => self.upload_recovery_async(req.body, "retire").await,
             ("POST", "/api/transfer/upload") => self.queue_transfer_async(req.body, true, false).await,
             ("POST", "/api/transfer/conflict-decision") => self.handle_conflict_decision(req.body).await,
+            ("POST", "/api/automation/run") => self.handle_automation_run(req.body).await,
             ("POST", "/api/transfer/download") => self.queue_transfer_async(req.body, false, false).await,
             ("POST", "/api/transfer/move") => {
                 let upload = match req.body.get("direction").and_then(Value::as_str) {
@@ -18471,6 +18547,93 @@ mod tests {
         let closed = call(&svc, "POST", "/api/tabs/close", json!({ "tab": id })).await;
         assert_eq!(closed["status"], 200, "{closed}");
         assert!(svc.state.lock().expect("state mutex").tabs.is_empty(), "the tab survived its close");
+    }
+
+    /// A script line is a request, typed the way a script author writes one.
+    #[test]
+    fn a_script_line_becomes_the_request_it_names() {
+        use crate::automation_script::{parse_line, ScriptError};
+
+        let invocation = parse_line("queue-pause").unwrap();
+        assert_eq!(invocation.action, "queue-pause");
+        assert_eq!(invocation.envelope.method, "POST");
+        assert_eq!(invocation.envelope.path, "/api/queue/pause");
+        assert_eq!(invocation.envelope.body, json!({}));
+
+        // A JSON object is passed through, and single quotes are what keep its
+        // own quotes out of the tokenizer's way.
+        let invocation = parse_line(r#"open-tab session='{"protocol":"dav","host":"127.0.0.1","port":8080}'"#).unwrap();
+        assert_eq!(invocation.envelope.body["session"]["port"], 8080);
+        assert_eq!(invocation.envelope.body["session"]["host"], "127.0.0.1");
+
+        // A GET carries its arguments in the query string, encoded; a quoted
+        // value keeps its spaces.
+        let invocation = parse_line("list-remote tab=7 path=/a b").unwrap();
+        assert_eq!(invocation.envelope.path, "/api/remote/list?tab=7&path=%2Fa%20b");
+        let invocation = parse_line("vault-unlock password='a passphrase with spaces'").unwrap();
+        assert_eq!(invocation.envelope.body["password"], "a passphrase with spaces");
+
+        // A leading zero makes a name, not a number.
+        assert_eq!(parse_line("list-local path=007").unwrap().envelope.path, "/api/local/list?path=007");
+
+        assert!(matches!(parse_line("open-the-gate"), Err(ScriptError::UnknownAction(_))));
+        assert!(matches!(parse_line("status extra"), Err(ScriptError::NotAnAssignment(_))));
+        assert!(matches!(parse_line("status path=a path=b"), Err(ScriptError::RepeatedArgument(_))));
+        assert!(matches!(parse_line(r#"list-local path='{"a":1}'"#), Err(ScriptError::NotScalar { .. })));
+        assert!(matches!(parse_line("   "), Err(ScriptError::Empty)));
+    }
+
+    /// The runner: a script of ordinary requests, refused as a whole if any line
+    /// is unknown, and stopped at the line whose route refuses.
+    #[tokio::test]
+    async fn a_script_runs_through_the_same_dispatch_as_the_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local dir");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("note.txt"), b"scripted").unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let run = |lines: Vec<String>| {
+            let svc = svc.clone();
+            async move {
+                svc.dispatch_async(ApiEnvelope {
+                    method: "POST".into(),
+                    path: "/api/automation/run".into(),
+                    body: json!({ "lines": lines }),
+                })
+                .await
+            }
+        };
+
+        let reply = run(vec![format!("list-local path='{}'", local.to_string_lossy())]).await;
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert_eq!(reply.payload["success"], true, "{}", reply.payload);
+        assert_eq!(reply.payload["results"][0]["action"], "list-local");
+        assert_eq!(reply.payload["results"][0]["status"], 200);
+        assert_eq!(reply.payload["results"][0]["payload"]["path"], local.to_string_lossy().to_string());
+        assert!(reply.payload["results"][0]["payload"]["entries"].to_string().contains("note.txt"), "{}", reply.payload);
+
+        // A typo anywhere runs nothing: the whole script is parsed first.
+        let reply = run(vec!["vault-lock".into(), "open-the-gate".into()]).await;
+        assert_eq!(reply.status, 400, "{}", reply.payload);
+        assert!(reply.payload["error"].as_str().unwrap().contains("Line 2"), "{}", reply.payload);
+        let status = svc.dispatch(ApiEnvelope { method: "GET".into(), path: "/api/vault/status".into(), body: json!({}) });
+        assert_eq!(status.payload["vault"], "unlocked", "an unknown line must not leave the earlier ones done");
+
+        // A refusal stops the script, and the answer names the line that refused.
+        let reply = run(vec!["vault-status".into(), "list-remote tab=99 path=/".into(), "status".into()]).await;
+        assert_eq!(reply.status, 200, "{}", reply.payload);
+        assert_eq!(reply.payload["success"], false, "{}", reply.payload);
+        assert_eq!(reply.payload["stopped_at"], 2, "{}", reply.payload);
+        assert_eq!(reply.payload["results"].as_array().unwrap().len(), 2, "{}", reply.payload);
+        assert!(reply.payload["results"][1]["status"].as_u64().unwrap() >= 400, "{}", reply.payload);
+
+        // Comments and blank lines are skipped rather than refused, and an empty
+        // script is a request the caller made with nothing in it.
+        let reply = run(vec!["# a comment".into(), "".into(), "status".into()]).await;
+        assert_eq!(reply.payload["results"][0]["action"], "status", "{}", reply.payload);
+        let reply = run(vec!["# only a comment".into()]).await;
+        assert_eq!(reply.status, 400, "{}", reply.payload);
     }
 
     /// The page's reorder controls post to `/api/queue/priority`, and nothing

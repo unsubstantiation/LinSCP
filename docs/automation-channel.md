@@ -156,14 +156,30 @@ client, or if the clients lose the guards (API-only paths, GET/POST, loopback,
 
 ## Named actions
 
-The channel carries routes, not names: `dispatch_automation` parses an envelope
-and dispatches it through the same `dispatch` the window uses, so there is no
-vocabulary above `/api/...` and a script has to know the path it wants. What
-follows is the mapping a script can be written against - the page's own name for
-an action, the method and route that perform it - and
-`tools/tests/test_automation_actions.py` fails if any row stops matching a route
-the service still serves. It is a table, not a resolver: nothing in the runtime
-turns `open-tab` into a request for you.
+A script writes names, not routes. `crates/sshboss-service/src/automation_script.rs`
+holds the vocabulary - one action per line, then `key=value` arguments - and
+`POST /api/automation/run` takes `{"script": "..."}` or `{"lines": [...]}`,
+parses the whole script, and dispatches each line through the same `dispatch_async`
+the page's own requests go through:
+
+```json
+{"lines": [
+  "open-tab session='{\"protocol\":\"dav\",\"host\":\"127.0.0.1\",\"port\":8080}'",
+  "list-remote tab=7 path=/photos",
+  "transfers"
+]}
+```
+
+A `GET` action turns its arguments into the query string, so `path=/a b` arrives
+as `path=%2Fa%20b`; a `POST` action turns them into the JSON body. `true`,
+`false` and `null` are those values, an integer is a number, a value that starts
+with `{` or `[` is passed through as JSON (single-quote it so its own quotes
+survive), and anything else is a string - so `path=007` is a path, not a number.
+A line whose action is unknown, whose token is not `key=value`, whose argument is
+repeated, or which sends an object to a `GET`, is refused with the line number
+before anything runs; a line whose route refuses stops the script, and the answer
+names the line that refused in `stopped_at`. Comments (`#`) and blank lines are
+skipped, and a script is capped at 64 lines.
 
 | Action | Method | Route | What the window calls it |
 | --- | --- | --- | --- |
@@ -184,7 +200,19 @@ turns `open-tab` into a request for you.
 | `vault-lock` | `POST` | `/api/vault/lock` | Lock now |
 | `pending-shares` | `GET` | `/api/shell/pending` | the hand-off a file manager or an Android share staged |
 
-A name is a convenience for a reader; the channel's guarantees are the route's.
-Every guard the page meets applies unchanged, because it is the same dispatch -
-a route that withholds something from the page withholds it here too, and the
-`1 MiB` envelope cap and the API-only path rule are the channel's own additions.
+`tools/tests/test_automation_actions.py` keeps the table and the resolver the
+same list in both directions: a name documented but not resolvable, a name
+resolvable but undocumented, or a route the service has stopped dispatching fails
+the check. What the vocabulary deliberately does not have is variables,
+conditionals, loops, includes or piping - a script is a sequence of requests, and
+a name that is not on this list cannot be invented into one. There is no
+standalone interpreter binary either: a script runs through the API of the
+instance it is talking to.
+
+A name is a convenience for a script author; the channel's guarantees are the
+route's. Every guard the page meets applies unchanged, because it is the same
+dispatcher - a route that withholds something from the page withholds it here
+too - and the `1 MiB` envelope cap, the API-only path rule and the 64-line cap
+are the channel's own additions. Naming an action adds reach, not privilege: the
+runner parses a line into an ordinary request and hands it to `dispatch_async`,
+so it cannot express anything a page could not.
