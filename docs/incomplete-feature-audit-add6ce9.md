@@ -167,6 +167,14 @@ waiting on the merge's own runs - the Android verdict above all.
   says the requirement is not part of the product rather than asking for a test of
   a function nothing could reach.
 
+- **7** (this commit): the merge's own Android run failed the restore-interruption
+  watcher - `47480044404` reported `WATCHER_NOTHING` for a directory holding a
+  published key. The watcher read its key baseline from inside the first stopped
+  look, so a commit landing in that lookup was absorbed into "already there"; the
+  baseline is now read before the first lookup, a genuinely dirty directory is
+  `WATCHER_STALE`, and the cases that drove it with 0.1 s timers drive it by lookup
+  count. The suite went from 257 s and a red to 17 s and green.
+
 ## 5. What would move this the most
 
 The Android verdict, by a wide margin: it is the only red in the retained

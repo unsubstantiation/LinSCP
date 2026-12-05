@@ -52,10 +52,10 @@
 #
 # Exits 0 only with the application stopped while both a journal and a published
 # key are on disk; the caller force-stops it from there. Every other exit names
-# which of the four things happened - the restore committed first, its journal
-# came and went, it stayed open without publishing, or no journal ever appeared -
-# and says what was on disk when it gave up, so a red run does not need its log
-# to be understood.
+# which of the five things happened - the restore committed first, its journal
+# came and went, it stayed open without publishing, no journal ever appeared, or
+# the directory held a key before the watcher looked - and says what was on disk
+# when it gave up, so a red run does not need its log to be understood.
 package=$1
 budget=${2:-300}
 # While waiting for a transaction, and while one is known to be open.
@@ -102,6 +102,14 @@ final_state() {
   echo "config/keys held $keys published keys, sessions.ini present=$ini, app pid ${app_pid:-never appeared}"
 }
 
+# The key baseline describes the directory as the caller left it, so it is read
+# once, before the first lookup and before anything is stopped. A commit that
+# lands inside the stop-lookup window publishes its keys and removes its journal
+# in the same instant, and a baseline read from a stopped look records that commit
+# as state that was already there - which is what run 47480044404 reported: a
+# directory holding one published key described as "no restore journal appeared".
+if key_published; then keys_at_start=yes; else keys_at_start=no; fi
+
 while :; do
   polls=$((polls + 1))
   # The clock costs a process, so it is read once every twenty attempts: the
@@ -134,11 +142,6 @@ while :; do
   published=no
   journal_open && open=yes
   key_published && published=yes
-  if [ -z "$keys_at_start" ] && [ "$open" = no ]; then
-    # Whether keys mean "the restore published them" depends on there having been
-    # none to begin with; the caller clears the application data before each run.
-    keys_at_start=$published
-  fi
   if [ "$open" = yes ] && [ "$seen" = 0 ]; then seen=1; seen_at=$polls; fi
   if [ "$open" = yes ] && [ "$published" = yes ]; then
     # A queued signal is not yet a frozen process, so wait for the kernel to say
@@ -188,6 +191,12 @@ if [ "$seen" = 0 ] && [ "$refused" -ge 10 ]; then
   echo "WATCHER_UNSTOPPABLE the application refused $refused consecutive stop signals from this shell and was never held still, so nothing on disk could be trusted: $polls attempts over ${budget}s, $(final_state)"
 elif [ "$seen" = 1 ]; then
   echo "WATCHER_NO_KEY the journal opened at poll $seen_at but no vault key was ever published beside it, $polls attempts over ${budget}s, $(final_state)"
+elif [ "$keys_at_start" = yes ]; then
+  # Keys were on disk before the first stop, so a commit cannot be told from a
+  # data directory the caller never cleared: a restore that committed in the gap
+  # before this watcher started looks exactly like one that was never attempted.
+  # Naming that is the difference between "widen the fixture" and "clear the app".
+  echo "WATCHER_STALE the data directory already held a published key before the first look, so a commit cannot be told from state left behind, $polls attempts over ${budget}s, $(final_state)"
 else
   echo "WATCHER_NOTHING no restore journal appeared in $polls attempts over ${budget}s, $(final_state)"
 fi
