@@ -80,6 +80,37 @@ class CiTestExecutionTests(unittest.TestCase):
         # failed to keep the property it was written for.
         self.assertEqual(check.collect(), [])
 
+    def test_a_filter_that_names_no_test_is_reported(self):
+        # Cargo exits successfully when a filter matches nothing, so a renamed
+        # case leaves a green step that runs no test at all.
+        self.workspace('alpha')
+        self.crate('alpha', tests=2)
+        self.workflow('cargo test -p alpha case_that_was_renamed')
+        self.assertEqual(check.missing_test_filters(self.root),
+                         [('debian-build.yml', 'alpha', 'case_that_was_renamed')])
+
+    def test_a_filter_that_names_a_test_is_accepted(self):
+        self.workspace('alpha')
+        self.crate('alpha', tests=2)
+        self.workflow('cargo test -p alpha case_1 -- --exact')
+        self.assertEqual(check.missing_test_filters(self.root), [])
+
+    def test_a_filter_is_read_as_a_substring_like_cargo_reads_it(self):
+        # Cargo matches filters as substrings, so a prefix is a real filter.
+        self.workspace('alpha')
+        self.crate('alpha', tests=2)
+        self.workflow('cargo test -p alpha case_ -- --nocapture')
+        self.assertEqual(check.missing_test_filters(self.root), [])
+
+    def test_shell_after_the_command_is_not_read_as_a_filter(self):
+        self.workspace('alpha')
+        self.crate('alpha', tests=1)
+        self.workflow('if cargo test -p alpha -- --nocapture; then exit 0; fi')
+        self.assertEqual(check.missing_test_filters(self.root), [])
+
+    def test_the_real_workflows_name_tests_that_exist(self):
+        self.assertEqual(check.missing_test_filters(), [])
+
     def test_a_crate_with_no_executing_step_is_reported(self):
         self.workspace('alpha', 'beta')
         self.crate('alpha')
