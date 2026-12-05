@@ -946,7 +946,7 @@ impl CommanderService {
     /// The answer is `200` with a `success` of its own, because the script ran:
     /// whether the work it asked for succeeded is in each result's status and in
     /// `stopped_at`, which names the line that refused.
-    pub(super) async fn handle_automation_run(&self, body: Value) -> ApiReply {
+    pub(crate) async fn handle_automation_run(&self, body: Value) -> ApiReply {
         let lines: Vec<String> = match (body.get("script").and_then(Value::as_str), body.get("lines")) {
             (Some(script), _) => script.lines().map(str::to_string).collect(),
             (None, Some(Value::Array(items))) => {
