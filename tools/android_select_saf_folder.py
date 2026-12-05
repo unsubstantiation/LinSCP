@@ -46,6 +46,16 @@ def open_directory(node):
 # whole retry budget looking at a dialog it could have answered.
 ANR_TEXT = "isn't responding"
 
+# Two budgets, because they measure two different things. A picker poll is a
+# chance for DocumentsUI to show the next screen; an ANR answer is the driver
+# getting an already-broken emulator out of the way. One budget for both is what
+# the Android job failed with: a launcher ANR that kept reappearing spent all 45
+# polls answering it, the picker was never reached, and the report could only
+# describe a dialog it had answered ninety times. Answering a dialog is not the
+# picker failing to arrive.
+PICKER_POLLS = 45
+ANR_ANSWERS = 90
+
 
 def anr_dialog(nodes):
     """The ANR dialog on screen, if any, as (its label, its node)."""
@@ -95,13 +105,19 @@ def main():
     other_anr = {}
     unanswerable = None
     screens = 0
+    polls = 0
+    answers = 0
+    gave_up_on_dialog = None
     started = time.monotonic()
-    for _ in range(45):
+    while polls < PICKER_POLLS:
         time.sleep(1)
         try:
             last = dump()
             root = ET.fromstring(last)
         except (subprocess.SubprocessError, ET.ParseError):
+            # A dump that failed is a poll the picker did not get to use, so it
+            # counts against the picker's budget rather than looping forever.
+            polls += 1
             continue
         nodes = list(root.iter('node'))
         screens += 1
@@ -118,13 +134,20 @@ def main():
         label, _dialog = anr_dialog(nodes)
         if label is not None:
             wait = matching('Wait', 'WAIT')
-            if wait is not None:
+            if wait is not None and answers < ANR_ANSWERS:
                 click(wait)
+                answers += 1
                 if label == "Process system isn't responding":
                     system_waits += 1
                 else:
                     other_anr[label] = other_anr.get(label, 0) + 1
                 continue
+            if wait is not None:
+                # The answers ran out. That is not the picker's failure and it is
+                # not "no Wait button" either: the emulator stayed unresponsive
+                # through every answer the driver was willing to give it.
+                gave_up_on_dialog = (label, answers)
+                break
             # A dialog with no Wait button is not something this driver can
             # answer, and it is worth saying so instead of polling it 45 times.
             unanswerable = (label, [n.get('text') or n.get('content-desc') for n in nodes
@@ -158,8 +181,10 @@ def main():
         if menu is not None:
             click(menu)
             continue
+        polls += 1
     waited = time.monotonic() - started
-    print(f'Could not select the test SAF folder: {screens} screens in {waited:.0f}s,'
+    print(f'Could not select the test SAF folder: {polls} picker screens'
+          f'{f" ({screens} dumps)" if screens != polls else ""} in {waited:.0f}s,'
           f' still waiting for {wanted_next(visited_folder, used)}.', file=sys.stderr)
     print(f'  reached: {"the fixture folder" if visited_folder else "the picker root"}'
           f'{" and confirmed the folder" if used else ""}', file=sys.stderr)
@@ -167,6 +192,11 @@ def main():
         answered = [f'{system_waits} system ANR'] if system_waits else []
         answered += [f'{count} x {label}' for label, count in sorted(other_anr.items())]
         print(f'  answered with Wait: {", ".join(answered)}', file=sys.stderr)
+    if gave_up_on_dialog is not None:
+        label, answered = gave_up_on_dialog
+        print(f"  the emulator was still showing '{label}' after {answered} answers"
+              ' with Wait, so it was the emulator that ended the run, not the'
+              ' picker: this driver never taps Close app', file=sys.stderr)
     if unanswerable is not None:
         label, buttons = unanswerable
         print(f'  the screen is showing \'{label}\' with {buttons}, which this driver'

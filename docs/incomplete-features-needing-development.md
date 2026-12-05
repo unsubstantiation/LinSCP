@@ -31,6 +31,15 @@ about a chooser - both named cases in the `gui` suite. The remainder of that row
 and of `gui.remote-delete` is a device or a real server, which is why they are
 where the branch stopped.
 
+The one red job had a cause that could be met without an emulator. The
+DocumentsUI driver answered an application-not-responding dialog out of the same
+45-poll budget it was waiting for the picker with, so a launcher ANR that kept
+reappearing spent the whole window; `polls` and `answers` are separate budgets
+now (45 picker screens, 90 answers), the run says which of the two ran out, and
+the case that reproduces the job's shape - sixty launcher dialogs before the
+picker appears - passes. Whether the emulator in the runner still starves is
+something only its next run can say.
+
 **Current baseline after PR #192:** [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md).
 Starts with enforced captured-upload session binding, then recovery workflows,
 runtime acceptance, lock adoption and unfinished capability work. Earlier
