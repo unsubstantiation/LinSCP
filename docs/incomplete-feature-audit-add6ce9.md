@@ -171,65 +171,23 @@ Each is independently reviewable and states what it cannot prove.
 
 ## 4a. Progress on this branch
 
-All six chunks are worked, each says what it could not prove. Chunk 1 needed the
-merge's runs to finish; they did, and §0 records what they decided - including
-that the Android job is red a step before the emulator, which is the chunk 7 fix,
-and that the Windows automation failure's cause is unreadable.
+All six chunks are worked, and five further ones follow what the merge's runs and
+the new cases turned up. Each says what it could not prove.
 
-- **2** (`e501db8`): the three Debian-integration rows cite run 47466723284 and the
-  workflow comment that said the CMake step had never run is corrected.
-- **3** (`b8b1460`): `engine-vault-staging` and `engine-vault-material` are suite
-  keys now, so the four cases behind "has run nowhere" are cited; the XML rows and
-  `platform.posix-runtime-services` say what actually ran.
-- **4** (`b3a129c`): `check_native_listeners.py` walks the window's process tree,
-  holds a descendant to loopback, samples for three seconds, and five cases pin the
-  walk against a synthetic `/proc` under a new `native-listeners` key.
-- **6** (this commit): the automation channel has the named-action table its own
-  acceptance asked for - sixteen actions against the method and route that perform
-  each - pinned by `tools/tests/test_automation_actions.py`, which fails when a row
-  stops matching an arm the service dispatches. It is a document, not a resolver,
-  and both rows say so.
-- **5** (`c1f3459`): `run_local_shell_command`, `stderr_is_terminal` and
-  `launch_gui_application` are deleted - 176 lines of the retired CLI's
-  `-gui` launcher among them, which appended a debug log under `/tmp` - and the row
-  says the requirement is not part of the product rather than asking for a test of
-  a function nothing could reach.
-
-- **7** (this commit): the merge's own Android run failed the restore-interruption
-  watcher - `47480044404` reported `WATCHER_NOTHING` for a directory holding a
-  published key. The watcher read its key baseline from inside the first stopped
-  look, so a commit landing in that lookup was absorbed into "already there"; the
-  baseline is now read before the first lookup, a genuinely dirty directory is
-  `WATCHER_STALE`, and the cases that drove it with 0.1 s timers drive it by lookup
-  count. The suite went from 257 s and a red to 17 s and green.
-
-- **8** (this commit): the Windows automation harness's first run of its
-  vault-setup half failed (`47480044437` at `add6ce9`) and the annotation carried
-  only the exit code, because the step log is on a blob host. The harness now
-  formats every refusal as the service's own status and payload, retries only
-  `503 Configuration is busy; try again.` against a deadline, and points the next
-  reader at the `status=`/`vault=` lines; five cases pin that, and the point they
-  make - that a red run has to name its cause - is the one thing this branch could
-  not do for that run.
-
-- **9** (this commit): `incomplete-features-needing-development.md` no longer
-  opens on a two-merge-old audit - it opens on `add6ce9`, the eleven older audits
-  are a list, and §1 leads with the two current reds instead of `c2b47ce`.
-
-- **10** (this commit): the "six unresolved key-session inline handlers" this pass
-  had left open are none of them unresolved - they were read against `ui/src`
-  instead of the two sources the page loads - and a case now pins all 235.
-
-- **11** (this commit): the listener audit is now exercised against real sockets
-  as well as a synthetic `/proc` - a real child on `0.0.0.0` fails the run, one on
-  loopback is reported, a window with a second listener of its own is refused - and
-  the first run of those cases found a defect: a peer that held the connection
-  open without answering crashed `assert_no_reply` on a timeout instead of
-  counting silence as silence. Three cases and the fix are in.
-
-- **12** (this commit): having taught the refusal check that a held connection is
-  silence, a case pins the other direction - a peer that *does* answer is still a
-  failure - so the relaxation cannot quietly become a check that never fails.
+| Chunk | Commit | What it settled |
+| --- | --- | --- |
+| 1 | `1dc5196` | The merge's five runs read: three green, Android red before its emulator, Windows red in the automation harness with an unreadable reason. Five rows corrected. |
+| 2 | `e501db8` | The Debian-integration rows cite run 47466723284; the workflow comment that said the CMake step had never run is fixed. |
+| 3 | `b8b1460` | `engine-vault-staging` and `engine-vault-material` are suite keys, so four "has run nowhere" rows cite the case that runs. |
+| 4 | `b3a129c` | `check_native_listeners.py` walks the process tree, holds a descendant to loopback, samples three seconds; five synthetic cases under a new `native-listeners` key. |
+| 5 | `c1f3459` | `run_local_shell_command`, `stderr_is_terminal` and 176 lines of `launch_gui_application` deleted; the row says the requirement is not part of the product. |
+| 6 | `b338d47` | Sixteen named actions in `docs/automation-channel.md`, pinned against the service's `(method, path)` arms by `tools/tests/test_automation_actions.py`. |
+| 7 | `bf0804e` | The Android red: the watcher's key baseline was read inside the first stopped look. Read once before the first lookup now, a dirty directory is `WATCHER_STALE`, and the cases act on lookup numbers. 257 s and a red became 17 s and green. |
+| 8 | `f7426ad` | The Windows harness cannot say why it failed: it now formats the service's own status and payload, retries only `Configuration is busy` against a deadline, and names the lines to read. |
+| 9 | `3cd86f3` | `incomplete-features-needing-development.md` opens on `add6ce9`; the eleven older audits are one list and §1 leads with the current reds. |
+| 10 | `1934e86` | The "six unresolved key-session handlers" were read against the wrong sources; all 235 resolve, and a case pins it. |
+| 11 | `1dcce7e` | The listener audit runs against real sockets, and its first run found that a held connection crashed the refusal check instead of counting as silence. |
+| 12 | `de2f915` | A peer that does answer is still a failure, so the relaxation in chunk 11 cannot become a check that never fails. |
 
 ## 5. What would move this the most
 
