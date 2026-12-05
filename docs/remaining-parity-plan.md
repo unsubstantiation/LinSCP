@@ -233,11 +233,11 @@ The browser editor and search enforce UTF-8 text and reject binary files, while 
 
 A running instance publishes an authenticated loopback channel (`<config dir>/.instance-ipc`, a 0600 record of address and 64-hex token) that accepts `REQUEST <token> <base64 envelope>` and answers `OK <status> <base64 payload>`. The envelope is the one the page sends, so a script reaches the same routes the window reaches, through the same guards. Protocol and threat model: docs/automation-channel.md.
 
-**Next:** The channel carries the envelopes the window sends and nothing above them: there is no named command vocabulary, no discovery beyond the endpoint file, and no wrapper has been executed anywhere yet (this workspace has neither pwsh nor dotnet).
+**Next:** The channel carries the envelopes the window sends and nothing above them: no interpreter, no discovery beyond the endpoint file, and no vocabulary a script can be written in. The sixteen named actions in `docs/automation-channel.md` are a documented mapping, pinned by `tools/tests/test_automation_actions.py`, and not an interpreter - nothing parses a name, expands an argument or runs a sequence. One wrapper execution on a host with its runtime is still missing; the harness that reached `/api/status` and set the vault up ran on Windows (run 47466723414), which is not this row's acceptance.
 
 **Acceptance criteria:**
 
-- [ ] A named command vocabulary over the channel, if one is wanted, with a case per command.
+- [ ] Decide whether a named command vocabulary is wanted at all; the table covers the reading, not the running.
 - [ ] One wrapper execution on a host that has its runtime, recorded against a run.
 
 ## automation.literal-gui-command
@@ -246,11 +246,12 @@ A running instance publishes an authenticated loopback channel (`<config dir>/.i
 
 Every action the page can take is an API envelope, and the automation channel dispatches that envelope unchanged (docs/automation-channel.md). What the upstream row named was invoking a GUI command literally; here the literal name is the route, not a command string.
 
-**Next:** No command-name layer exists above the routes, so a script must know the route it wants. Nothing has been executed from a wrapper yet.
+**Next:** No command-name layer exists above the routes, so a script must still know the route it wants and nothing resolves a name at runtime. What does exist now is the table the row's acceptance asked for: `docs/automation-channel.md` names sixteen actions - status, sessions, hostkeys, both listings, open and close, the queue's pause/resume/clear, the log, the three vault actions and the shell hand-off - against the method and route that perform each, and `tools/tests/test_automation_actions.py` fails if a row stops matching an arm the service dispatches. A wrapper executed a route on Windows at `5aadf51` (run 47466723414), but that was `/api/status` and a vault write, not one of these names.
 
 **Acceptance criteria:**
 
-- [ ] A documented route-to-action table, if literal names are wanted, and a case that pins it.
+- [ ] Keep the table honest as routes change; it is a document, not a resolver.
+- [ ] Resolve a name at runtime only if a script is shown to need it, with a case per command.
 
 ## automation.xml-action-log
 

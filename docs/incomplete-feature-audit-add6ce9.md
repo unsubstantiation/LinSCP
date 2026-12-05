@@ -156,7 +156,12 @@ waiting on the merge's own runs - the Android verdict above all.
 - **4** (`b3a129c`): `check_native_listeners.py` walks the window's process tree,
   holds a descendant to loopback, samples for three seconds, and five cases pin the
   walk against a synthetic `/proc` under a new `native-listeners` key.
-- **5** (this commit): `run_local_shell_command`, `stderr_is_terminal` and
+- **6** (this commit): the automation channel has the named-action table its own
+  acceptance asked for - sixteen actions against the method and route that perform
+  each - pinned by `tools/tests/test_automation_actions.py`, which fails when a row
+  stops matching an arm the service dispatches. It is a document, not a resolver,
+  and both rows say so.
+- **5** (`c1f3459`): `run_local_shell_command`, `stderr_is_terminal` and
   `launch_gui_application` are deleted - 176 lines of the retired CLI's
   `-gui` launcher among them, which appended a debug log under `/tmp` - and the row
   says the requirement is not part of the product rather than asking for a test of

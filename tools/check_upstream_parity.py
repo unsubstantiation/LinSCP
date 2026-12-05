@@ -69,6 +69,11 @@ CASE_SOURCES = {
     # The cases build a synthetic /proc tree, so they need no window - and they
     # skip off Linux, which is why only the Linux job cites them.
     "native-listeners": "tools/tests/test_native_listeners.py",
+    # The named actions `docs/automation-channel.md` documents: each row has to
+    # match a `(method, path)` arm the service still dispatches, so a renamed or
+    # withdrawn route fails instead of leaving the document describing an API that
+    # is gone. Python, so the Linux and Windows harness runs it; Android does not.
+    "automation-actions": "tools/tests/test_automation_actions.py",
     "backup": "crates/linscp-engine/src/backup.rs",
     # The shared TypeScript bundle every host embeds: the touch shell, the dual
     # transport, the path-drop request and the capability matrix live here, so

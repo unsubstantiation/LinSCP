@@ -61,6 +61,7 @@ jobs:
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_native_chooser.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_ci_attribution.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_native_listeners.py
+          python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_automation_actions.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_listeners.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_android_pause_during_restore.py
           python3 tools/run_cargo_ci.py python3 -m unittest discover -s tools/tests -p test_native_ipc_policy.py

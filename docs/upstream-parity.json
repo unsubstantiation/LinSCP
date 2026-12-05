@@ -114,7 +114,8 @@
           "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports",
           "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
           "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone.",
-          "native-listeners": "tools/tests/test_native_listeners.py - the idle GUI's activation record and process tree: one private loopback listener, unauthenticated HTTP and activation refused, and every descendant held to loopback-only listeners; the cases build a synthetic /proc tree, and the check itself runs against the packaged window."
+          "native-listeners": "tools/tests/test_native_listeners.py - the idle GUI's activation record and process tree: one private loopback listener, unauthenticated HTTP and activation refused, and every descendant held to loopback-only listeners; the cases build a synthetic /proc tree, and the check itself runs against the packaged window.",
+          "automation-actions": "tools/tests/test_automation_actions.py - every action the channel document names must match a (method, path) arm the service dispatches, so a renamed route fails instead of leaving the document describing an API that no longer exists."
         },
         "not_runnable": {
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -201,7 +202,8 @@
           "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
           "ui-transfer-status": "the same bundle suite in the Windows job's `npm test` step",
           "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
-          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone."
+          "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone.",
+          "automation-actions": "tools/tests/test_automation_actions.py - every action the channel document names must match a (method, path) arm the service dispatches, so a renamed route fails instead of leaving the document describing an API that no longer exists."
         },
         "not_runnable": {
           "engine-kerberos": "Linux-only: the test file is `#![cfg(target_os = \"linux\")]`, so it compiles to zero tests in the Windows job's `cargo test --workspace`, and no Windows step builds the KDC and privileged sshd fixture the case needs",
@@ -4369,11 +4371,27 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "The channel carries the envelopes the window sends and nothing above them: there is no named command vocabulary, no discovery beyond the endpoint file, and no wrapper has been executed anywhere yet (this workspace has neither pwsh nor dotnet).",
+      "gap": "The channel carries the envelopes the window sends and nothing above them: no interpreter, no discovery beyond the endpoint file, and no vocabulary a script can be written in. The sixteen named actions in `docs/automation-channel.md` are a documented mapping, pinned by `tools/tests/test_automation_actions.py`, and not an interpreter - nothing parses a name, expands an argument or runs a sequence. One wrapper execution on a host with its runtime is still missing; the harness that reached `/api/status` and set the vault up ran on Windows (run 47466723414), which is not this row's acceptance.",
       "acceptance": [
-        "A named command vocabulary over the channel, if one is wanted, with a case per command.",
+        "Decide whether a named command vocabulary is wanted at all; the table covers the reading, not the running.",
         "One wrapper execution on a host that has its runtime, recorded against a run."
-      ]
+      ],
+      "checks": {
+        "automation-actions": [
+          "test_every_named_action_is_a_route_the_service_serves",
+          "test_a_route_that_was_withdrawn_fails_the_check",
+          "test_a_table_that_stopped_parsing_is_a_failure_not_an_empty_pass",
+          "test_a_duplicate_or_descriptionless_row_is_refused"
+        ]
+      },
+      "verified_on": {
+        "linux": [
+          "automation-actions"
+        ],
+        "windows": [
+          "automation-actions"
+        ]
+      }
     },
     {
       "id": "automation.parameter-and-timestamp",
@@ -4414,10 +4432,27 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "No command-name layer exists above the routes, so a script must know the route it wants. Nothing has been executed from a wrapper yet.",
+      "gap": "No command-name layer exists above the routes, so a script must still know the route it wants and nothing resolves a name at runtime. What does exist now is the table the row's acceptance asked for: `docs/automation-channel.md` names sixteen actions - status, sessions, hostkeys, both listings, open and close, the queue's pause/resume/clear, the log, the three vault actions and the shell hand-off - against the method and route that perform each, and `tools/tests/test_automation_actions.py` fails if a row stops matching an arm the service dispatches. A wrapper executed a route on Windows at `5aadf51` (run 47466723414), but that was `/api/status` and a vault write, not one of these names.",
       "acceptance": [
-        "A documented route-to-action table, if literal names are wanted, and a case that pins it."
-      ]
+        "Keep the table honest as routes change; it is a document, not a resolver.",
+        "Resolve a name at runtime only if a script is shown to need it, with a case per command."
+      ],
+      "checks": {
+        "automation-actions": [
+          "test_every_named_action_is_a_route_the_service_serves",
+          "test_a_route_that_was_withdrawn_fails_the_check",
+          "test_a_table_that_stopped_parsing_is_a_failure_not_an_empty_pass",
+          "test_a_duplicate_or_descriptionless_row_is_refused"
+        ]
+      },
+      "verified_on": {
+        "linux": [
+          "automation-actions"
+        ],
+        "windows": [
+          "automation-actions"
+        ]
+      }
     },
     {
       "id": "automation.xml-action-log",
