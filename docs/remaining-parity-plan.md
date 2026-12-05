@@ -76,14 +76,14 @@ Named, per-site and rule-selected presets change transfer settings. The queue re
 
 **Area:** Transfers · **Status:** partial
 
-Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the terminal window polls `/api/transfers`, `transferStatusLine` (ui/src/platform/transfer-status.ts) turns the queue rows into one line - arrow, name, percent, bytes done of total, rate, and how many transfers are behind it - and `TerminalWindow.setTransferStatus` shows it in a strip between the canvas and the toolbar, giving the screen exactly the strip's height while it is visible. The strip is a sibling element, never painted cells, so it cannot overwrite what the remote shell owns; the line carries no words, only arrows and units, so it reads the same in every locale.
+The page cases pass on Linux and Windows; the desktop frame they would appear in is covered by the layout suites, which is why this row is evidence rather than implementation.
 
-**Next:** Implemented and passing on Linux, not yet verified: the ledger only marks a row verified when every platform it ships on has run its cases, and the Windows and Android jobs have not run these. The page case is also jsdom: no real terminal window has rendered a line yet, which is the one thing a screenshot or a host run would settle.
+**Next:** The Windows and Linux jobs run `npm --prefix ui test` and passed at `5aadf51`, so the strip, the reader and the three page cases are proven there. Android is not: the job's UI suite runs inside the same step as the emulator work, and that step is the one that is red, so nothing on the Android side has been shown to pass. No real window on either platform has rendered the line yet either - the cases boot the page, not the desktop frame.
 
 **Acceptance criteria:**
 
-- [ ] Run ui-transfer-status and the gui case in the Windows and Android jobs, and cite those runs.
-- [ ] Record one rendered line in a real terminal window on a host with a live transfer.
+- [ ] Show the line on a real window while a transfer runs, and that it disappears when none does.
+- [ ] Pass the UI suite in the Android job before citing it.
 
 ## sync.one-way
 
@@ -541,11 +541,10 @@ Symbolic links can be created in a local pane, not just over SFTP: the other pan
 
 Remote deletes walk the selected tree, unlink symlinks without following them, reject unsafe server-provided child names, and report errors per selected name. A missing top-level entry is treated as already deleted. Partial failures are included in the service response and shown in the GUI error log; a failed child operation never counts the whole tree as deleted. A selected directory now goes through `/api/remote/delete` with `recursive: true`, which enqueues a `RemoteTreeDelete` row instead of holding the walk inside the request: the row reports how many entries this pass deleted, a failure says where it stopped and that the rest was not attempted, and retrying continues from what is left. The page asks for the queued form only when the selection contains a directory; a file list still answers in one reply.
 
-**Next:** Recursive remote deletion is not transactional and can leave a partially deleted tree; that warning stays. The queued path is written but its case has not run - this workspace has no Rust toolchain - and the page's directory branch has not been exercised against a real session, so no host has yet seen a stopped delete row retried to completion. Linux loopback WebDAV and a packaged Android emulator deliberately drop TCP during a child delete and verify the partial result through the older inline path; Windows uses a mock failure. Physical devices and production-server interruption remain unverified.
+**Next:** Recursive remote deletion is not transactional and can leave a partially deleted tree; that warning stays. The queued path's case passed in the master runs at `5aadf51` - every job runs the service suite, which includes it - so a stopped delete, its retry and the count starting over are proven on all three platforms. What remains is one real server per protocol family dropping the connection mid-delete, and the non-transactional warning that no amount of retrying removes.
 
 **Acceptance criteria:**
 
-- [ ] Run the service cases, including the queued tree delete, and cite the run.
 - [ ] Drop the connection during a queued tree delete on one real server per protocol family and retry it to completion.
 - [ ] Exercise interruption against other production-like servers and physical devices; retain the non-transactional warning.
 
