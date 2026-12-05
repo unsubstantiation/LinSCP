@@ -191,6 +191,11 @@ def missing_test_filters(root=ROOT):
     Cargo treats a filter that matches nothing as success, so a renamed case
     leaves a step that runs no tests and reports green. The step that follows
     then fails for a reason that names nothing.
+
+    Matching is substring-wise, as Cargo's is, so this catches a stale name and
+    not a filter that names a test at the wrong depth: `--exact` needs the
+    module path (`tests::case_name`), and `--require-one-test` is what refuses a
+    filter that matches nothing at run time.
     """
     missing = []
     for workflow, crate, filter_text in focused_filters(root):
