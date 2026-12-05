@@ -626,8 +626,11 @@ fn build_native_app_with_bridge(
                 // The automation handler dispatches into the same service the
                 // window drives, so a script can reach exactly what the page can
                 // and nothing more. It runs on the channel's own thread, one
-                // request at a time, which is why `dispatch` (not the async
-                // variant) is the right call here.
+                // request at a time; that thread is not a runtime worker, so it
+                // waits on the async dispatcher here. Dispatching synchronously
+                // instead would answer every session route - opening a tab,
+                // listing a remote directory, queueing a transfer - with the
+                // not-found shape, because those live in the async table.
                 let automation = bridge.clone();
                 if let Ok(instance_guard) = sshboss_platform::SingleInstanceServer::start_with_automation(
                     &sshboss_platform::config_dir(),
@@ -641,7 +644,12 @@ fn build_native_app_with_bridge(
                         });
                         true
                     },
-                    move |envelope| automation.service.dispatch_automation(envelope),
+                    move |envelope| {
+                        let service = automation.service.clone();
+                        tauri::async_runtime::block_on(async move {
+                            service.dispatch_automation_async(envelope).await
+                        })
+                    },
                 ) {
                     app.manage(instance_guard);
                 }

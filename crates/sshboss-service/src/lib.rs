@@ -879,25 +879,56 @@ impl CommanderService {
     /// envelope the page sends, from a script that holds this instance's token.
     ///
     /// The channel adds reach, not privilege. It dispatches through the same
-    /// `dispatch` the window uses, so a route that withholds something from the
+    /// dispatcher the window uses, so a route that withholds something from the
     /// page withholds it here too, and every guard the route carries applies
     /// unchanged. What it cannot reach is a non-API path, or a method the local
     /// API does not serve.
+    ///
+    /// This is the asynchronous half, for hosts whose channel thread can wait on
+    /// the runtime. It is the half that reaches a session: opening a tab, listing
+    /// a remote directory and queueing a transfer live in the async table, and the
+    /// synchronous dispatcher answers every one of them with the not-found shape.
+    /// A channel wired only to `dispatch_automation` therefore cannot carry a
+    /// session at all, which is what the desktop host did until this existed.
+    pub async fn dispatch_automation_async(&self, envelope: &str) -> (u16, String) {
+        match Self::automation_envelope(envelope) {
+            Ok(req) => {
+                let reply = self.dispatch_async(req).await;
+                (reply.status, serde_json::json!({"status": reply.status, "payload": reply.payload}).to_string())
+            }
+            Err(reply) => reply,
+        }
+    }
+
+    /// The synchronous half, kept for a host whose channel thread cannot wait on
+    /// the runtime. It reaches the local and file-backed routes only.
     pub fn dispatch_automation(&self, envelope: &str) -> (u16, String) {
+        match Self::automation_envelope(envelope) {
+            Ok(req) => {
+                let reply = self.dispatch(req);
+                (reply.status, serde_json::json!({"status": reply.status, "payload": reply.payload}).to_string())
+            }
+            Err(reply) => reply,
+        }
+    }
+
+    /// The channel's own guards, shared by both halves so they cannot drift: a
+    /// size cap checked before anything parses, a JSON object envelope, GET or
+    /// POST, and an `/api/` path.
+    fn automation_envelope(envelope: &str) -> Result<ApiEnvelope, (u16, String)> {
         if envelope.len() > Self::AUTOMATION_MAX_ENVELOPE {
-            return automation_error(413, "An automation request must be 1 MiB or smaller.");
+            return Err(automation_error(413, "An automation request must be 1 MiB or smaller."));
         }
         let Ok(req) = serde_json::from_str::<ApiEnvelope>(envelope) else {
-            return automation_error(400, "An automation request must be a JSON object with a method and a path.");
+            return Err(automation_error(400, "An automation request must be a JSON object with a method and a path."));
         };
         if !matches!(req.method.to_ascii_uppercase().as_str(), "GET" | "POST") {
-            return automation_error(400, "An automation request must use GET or POST.");
+            return Err(automation_error(400, "An automation request must use GET or POST."));
         }
         if !req.path.starts_with("/api/") {
-            return automation_error(400, "Automation requests address the local API only (/api/...).");
+            return Err(automation_error(400, "Automation requests address the local API only (/api/...)."));
         }
-        let reply = self.dispatch(req);
-        (reply.status, serde_json::json!({"status": reply.status, "payload": reply.payload}).to_string())
+        Ok(req)
     }
 
     fn dispatch_inner(&self, req: ApiEnvelope) -> ApiReply {
@@ -18333,6 +18364,113 @@ mod tests {
         assert_eq!(svc.dispatch_automation(&huge).0, 413);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The channel's synchronous half cannot carry a session, and that is the half
+    /// a desktop host wired up first. It answers a remote listing with "Remote
+    /// listing requires connected session" even when a session is connected,
+    /// because the route that reads one lives in the asynchronous table. The
+    /// asynchronous half is the same envelope and the same guards, dispatched
+    /// where the page's own requests go.
+    #[tokio::test]
+    async fn an_automation_envelope_reaches_a_route_that_needs_a_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        session.add_file("/session.txt", b"read through the channel");
+        let id = insert_remote_tab(&svc, session, "/tmp");
+        let envelope = format!(r#"{{"method":"GET","path":"/api/remote/list?tab={id}&path=%2F"}}"#);
+
+        // The synchronous half, which is what the desktop host called before this:
+        // the refusal names the session it cannot see rather than the file it was
+        // asked for.
+        let (sync_status, sync_payload) = svc.dispatch_automation(&envelope);
+        assert_eq!(sync_status, 400, "{sync_payload}");
+        assert!(sync_payload.contains("requires connected session"), "{sync_payload}");
+        assert!(!sync_payload.contains("session.txt"), "{sync_payload}");
+
+        let (status, payload) = svc.dispatch_automation_async(&envelope).await;
+        assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains("session.txt"), "{payload}");
+
+        // The guards belong to the channel, not to either half, so the async one
+        // refuses exactly what the synchronous one refuses.
+        for (bad, expected) in [
+            (r#"{"method":"GET","path":"/etc/passwd"}"#, 400u16),
+            (r#"{"method":"PUT","path":"/api/status"}"#, 400),
+            (r#"{"path":"/api/status"}"#, 400),
+            ("not json", 400),
+        ] {
+            assert_eq!(svc.dispatch_automation_async(bad).await.0, expected, "{bad}");
+        }
+        let huge = format!(
+            r#"{{"method":"GET","path":"/api/status","body":"{}"}}"#,
+            "a".repeat(CommanderService::AUTOMATION_MAX_ENVELOPE)
+        );
+        assert_eq!(svc.dispatch_automation_async(&huge).await.0, 413);
+    }
+
+    /// A whole session's worth of work through the channel: a remote listing, a
+    /// remote read, a queued download and the close, each as the envelope a script
+    /// would send. The tab is a fixture rather than a dial - what a dial needs is a
+    /// server, and the live suites own that - so this is the channel's half: that a
+    /// session-backed route is reached at all, and that the reply is the documented
+    /// `{status, payload}` object the page's own transport reads.
+    #[tokio::test]
+    async fn the_channel_carries_a_session_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local");
+        std::fs::create_dir_all(&local).unwrap();
+        let svc = CommanderService::new(tmp.path().join("config"), Arc::new(NativeLocalFs::new()));
+        unlock_for_test(&svc);
+        let session = Arc::new(MockSession::new());
+        session.add_file("/channel.txt", b"carried by the channel");
+        let id = insert_remote_tab(&svc, session, &local.to_string_lossy());
+
+        async fn call(svc: &CommanderService, method: &str, path: &str, body: Value) -> Value {
+            let envelope = json!({ "method": method, "path": path, "body": body }).to_string();
+            let (status, payload) = svc.dispatch_automation_async(&envelope).await;
+            let reply: Value = serde_json::from_str(&payload).expect("the channel answers JSON");
+            // The shape every client unwraps: the transport status outside, the
+            // route's own status and payload inside.
+            assert_eq!(reply["status"], status, "{path}: {payload}");
+            assert!(reply.get("payload").is_some(), "{path}: {payload}");
+            reply
+        }
+
+        let listing = call(&svc, "GET", &format!("/api/remote/list?tab={id}&path=%2F"), json!({})).await;
+        assert_eq!(listing["status"], 200, "{listing}");
+        assert!(listing["payload"]["entries"].to_string().contains("channel.txt"), "{listing}");
+
+        let read = call(&svc, "GET", &format!("/api/remote/edit?tab={id}&path=%2Fchannel.txt"), json!({})).await;
+        assert_eq!(read["status"], 200, "{read}");
+        assert_eq!(read["payload"]["content"], "carried by the channel");
+
+        let queued = call(&svc, "POST", "/api/transfer/download", json!({
+            "tab": id, "local_dir": local.to_string_lossy(), "remote_dir": "/", "names": ["channel.txt"],
+        })).await;
+        assert_eq!(queued["status"], 200, "{queued}");
+
+        let mut completed = false;
+        for _ in 0..600 {
+            let transfers = call(&svc, "GET", "/api/transfers", json!({})).await;
+            let tasks = transfers["payload"]["transfers"].as_array().cloned().unwrap_or_default();
+            if let Some(task) = tasks.first() {
+                match task["status"].as_str() {
+                    Some("Completed") => { completed = true; break; }
+                    Some("Failed") | Some("Cancelled") => panic!("the download failed: {task}"),
+                    _ => {}
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(completed, "the channel's download never completed");
+        assert_eq!(std::fs::read(local.join("channel.txt")).unwrap(), b"carried by the channel");
+
+        let closed = call(&svc, "POST", "/api/tabs/close", json!({ "tab": id })).await;
+        assert_eq!(closed["status"], 200, "{closed}");
+        assert!(svc.state.lock().expect("state mutex").tabs.is_empty(), "the tab survived its close");
     }
 
     /// The page's reorder controls post to `/api/queue/priority`, and nothing

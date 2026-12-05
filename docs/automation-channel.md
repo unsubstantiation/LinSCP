@@ -50,7 +50,19 @@ client parses one shape for successes and refusals alike.
 
 - method must be `GET` or `POST`; the path must start with `/api/`;
 - an envelope over 1 MiB is refused by size, before it is parsed;
-- anything else is dispatched through the **same** `dispatch` the window calls.
+- anything else is dispatched through the **same** dispatcher the window calls.
+
+There are two dispatchers, and which one a host uses decides what the channel can
+carry. `CommanderService::dispatch` answers the local and file-backed routes;
+`dispatch_async` answers those and the ones that need a live session - opening a
+tab, listing a remote directory, reading and saving a remote file, queueing a
+transfer, the monitor sample. A host wired only to the synchronous half therefore
+reaches configuration and refuses a session route with the route's own answer
+("Remote listing requires connected session") even when a session is connected.
+`dispatch_automation_async` is the other half: the same envelope, the same
+guards, dispatched where the page's own requests go. The desktop host waits on it
+from the channel's thread, so the packaged window's channel carries a session;
+run 47524417743 was still on the synchronous half.
 
 So the channel adds reach, not privilege. Every guard a route already carries —
 vault lock, scope binding, overwrite confirmation, granted-folder refusals —
