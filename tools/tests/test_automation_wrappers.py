@@ -39,6 +39,14 @@ class AutomationWrapperHarnessTest(unittest.TestCase):
                          "the harness must be told which binary to launch")
         self.assertIn(".instance-ipc", smoke,
                       "the harness must wait for the published endpoint, not guess a port")
+        # A read proves the channel exists; a write proves the envelope carries a
+        # body and that the other client can see what it did.
+        self.assertIn("'/api/vault/unlock'", smoke,
+                      "the harness no longer exercises a state-changing route")
+        # The .NET program inside the harness is C#, so its path carries double
+        # quotes; assert the route, not the quoting.
+        self.assertIn("api/vault/status", smoke,
+                      "the .NET client no longer reads the state the module produced")
 
     def test_the_harness_stays_inside_the_api(self):
         smoke = SMOKE.read_text(encoding="utf-8")

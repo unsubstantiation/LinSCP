@@ -284,12 +284,12 @@ The optional GUI XML action log uses the upstream session namespace and operatio
 
 automation/LinscpAutomationClient.cs implements the same channel for .NET: `AutomationClient.Send(configDir, method, path, bodyJson)` (docs/automation-channel.md).
 
-**Next:** No session-backed automation has been exercised: the harness calls `/api/status` only, so a route that needs a live session, a vault or a grant is still unproven through this channel. The channel itself now has evidence - Windows run 47466723414, step "Run both automation clients against the running window", passed on master `5aadf51`: the module loaded and read `/api/status`, refused a path outside `/api/`, and the .NET client compiled as a net8.0 console project and read the same route.
+**Next:** No session-backed automation has been exercised: the harness reads `/api/status`, sets the vault up through one client and reads that state through the other, so a route that needs a live session, a grant or a remote server is still unproven through this channel. The channel itself has one run: Windows run 47466723414 on master `5aadf51` passed the step, and the state-changing half has not run yet.
 
 **Acceptance criteria:**
 
 - [ ] Exercise one authenticated, session-backed route through each client and cite the run.
-- [ ] Re-cite the harness step when a later master run covers a route that changes state.
+- [ ] Re-cite the harness step when a later master run covers the vault write as well as the read.
 
 ## automation.powershell
 
@@ -297,12 +297,12 @@ automation/LinscpAutomationClient.cs implements the same channel for .NET: `Auto
 
 automation/LinSCP.Automation.psm1 implements the channel in PowerShell: read the endpoint file, present the token, send one base64 envelope, decode the reply payload (docs/automation-channel.md).
 
-**Next:** No session-backed automation has been exercised: the harness calls `/api/status` only, so a route that needs a live session, a vault or a grant is still unproven through this channel. The channel itself now has evidence - Windows run 47466723414, step "Run both automation clients against the running window", passed on master `5aadf51`: the module loaded and read `/api/status`, refused a path outside `/api/`, and the .NET client compiled as a net8.0 console project and read the same route.
+**Next:** No session-backed automation has been exercised: the harness reads `/api/status`, sets the vault up through one client and reads that state through the other, so a route that needs a live session, a grant or a remote server is still unproven through this channel. The channel itself has one run: Windows run 47466723414 on master `5aadf51` passed the step, and the state-changing half has not run yet.
 
 **Acceptance criteria:**
 
 - [ ] Exercise one authenticated, session-backed route through each client and cite the run.
-- [ ] Re-cite the harness step when a later master run covers a route that changes state.
+- [ ] Re-cite the harness step when a later master run covers the vault write as well as the read.
 
 ## desktop.scheme-handlers
 

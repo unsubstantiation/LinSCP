@@ -99,8 +99,14 @@ step fails the Windows job, so the run is the evidence the ledger rows cite.
 
 It first ran on master `5aadf51` (Windows run 47466723414): both clients read
 `/api/status`, the module refused a path outside `/api/`, and the .NET file
-compiled with warnings as errors. That is one route on one platform - the ledger
-rows stay partial until a session-backed route has gone through both clients.
+compiled with warnings as errors.
+
+The harness now also proves the envelope rather than only the connection: it sets
+the vault up through the module with a `POST` (`/api/vault/unlock`, which is why
+the window is started with an empty configuration directory) and the .NET client
+reads `/api/vault/status` and has to see `unlocked`. That revision has not run
+yet. Either way it is one platform and no session, so the ledger rows stay
+partial until a session-backed route has gone through both clients.
 `tools/tests/test_automation_wrappers.py` holds the wiring in place: it fails if
 the workflow stops calling the harness, if the harness stops naming either
 client, or if the clients lose the guards (API-only paths, GET/POST, loopback,

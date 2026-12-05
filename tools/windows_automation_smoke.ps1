@@ -64,6 +64,16 @@ try {
     }
     Write-Output "::notice::the PowerShell module reached /api/status and read a payload"
 
+    # A read proves the channel; a write proves the envelope. The vault is set up
+    # by this call because the window started with an empty configuration
+    # directory, so the .NET client below can read the state it produced.
+    $setup = Invoke-LinScpRequest -ConfigDir $configDir -Method 'POST' -Path '/api/vault/unlock' `
+        -Body @{ password = 'automation smoke vault password' }
+    if ($setup.Status -ne 200 -or -not $setup.Payload.success) {
+        throw "The PowerShell module could not set up the vault: status $($setup.Status)"
+    }
+    Write-Output '::notice::the PowerShell module carried a state-changing POST and the vault was set up'
+
     # A /api/ path outside the API is refused by the client before any socket is
     # opened; assert the guard here so the refusal stays a property of the file.
     $refused = $false
@@ -93,16 +103,28 @@ try {
 
     @'
 using System;
+using System.Text.Json;
 using LinScp.Automation;
 
 public static class Program
 {
     public static int Main(string[] args)
     {
-        var reply = AutomationClient.Send(args[0], "GET", "/api/status");
-        Console.WriteLine("status=" + reply.Status);
-        Console.WriteLine("bytes=" + reply.PayloadJson.Length);
-        return reply.Status == 200 && reply.PayloadJson.Length > 0 ? 0 : 1;
+        var status = AutomationClient.Send(args[0], "GET", "/api/status");
+        Console.WriteLine("status=" + status.Status);
+        if (status.Status != 200 || status.PayloadJson.Length == 0) { return 1; }
+
+        // The vault was set up through the other client a moment ago. Reading
+        // that state here is what makes this a second client rather than a
+        // second copy of the same call.
+        var vault = AutomationClient.Send(args[0], "GET", "/api/vault/status");
+        using var document = JsonDocument.Parse(vault.PayloadJson);
+        var payload = document.RootElement.TryGetProperty("payload", out var inner)
+            ? inner
+            : document.RootElement;
+        var state = payload.TryGetProperty("vault", out var value) ? value.GetString() : null;
+        Console.WriteLine("vault=" + state);
+        return state == "unlocked" ? 0 : 1;
     }
 }
 '@ | Set-Content -LiteralPath (Join-Path $project 'Program.cs') -Encoding utf8
