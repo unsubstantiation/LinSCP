@@ -143,6 +143,19 @@ change; deciding it now is cheaper than discovering it while adding a language.
 Cannot prove: translation quality for a language nobody here speaks, so no
 catalog is added by this chunk.
 
+## Where the chunks stand
+
+| Chunk | State | Commit |
+| --- | --- | --- |
+| 1 - a session-backed route through both clients | **done** for the channel: the desktop host waits on `dispatch_automation_async`, and two service cases prove a session route and a whole round trip through it. The packaged harness still exercises configuration routes only, so "one wrapper execution against a session" stays in the rows' gaps. | `f558ca22` |
+| 2 - a command layer above the routes | **done**: `automation_script` resolves sixteen names to requests, `POST /api/automation/run` parses a whole script before running it and stops at the first refusal, and the document and the resolver are checked against each other in both directions. | `d7ab59cf` |
+| 3 - a real proxy in front of a real session | not started; the fixture and the service case it needs are described above. | |
+| 4 - a real shell behind the terminal bridge | not started | |
+| 5 - Windows evidence for local link creation | not started | |
+| 6 - local child output capture | not started | |
+| 7 - the encoding cases off the shell double | not started | |
+| 8 - plural categories in the catalog API | not started | |
+
 ## Order and what each chunk leaves behind
 
 Chunks are worked in the order above, one commit each, and each names the ledger
