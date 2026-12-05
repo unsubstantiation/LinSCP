@@ -76,6 +76,31 @@ class NativeListenerCheckTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, 'unexpected GUI TCP listeners'):
                     checkers.check(os.getpid(), tmp)
 
+    def test_a_peer_that_answers_is_not_mistaken_for_silence(self):
+        # `assert_no_reply` counts a held connection as silence, because that is
+        # what the contract says and what the live fake window does. That must not
+        # turn into counting an answer as silence: a process that replies to an
+        # unauthenticated request is the failure this whole check exists for.
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen(4)
+            port = listener.getsockname()[1]
+            endpoint = Path(tmp) / '.instance-ipc'
+            endpoint.write_text(f'127.0.0.1:{port} ' + 'a' * 64 + '\n', encoding='utf-8')
+            endpoint.chmod(0o600)
+
+            def serve():
+                for _ in range(2):
+                    with listener.accept()[0] as conn:
+                        conn.recv(1024)
+                        conn.sendall(b'OK 200 ZXJyb3I=\n')
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            with self.assertRaisesRegex(AssertionError, 'unexpected response'):
+                checkers.check(os.getpid(), tmp)
+            thread.join(timeout=3)
+
     def test_a_descendant_listening_on_a_routable_address_fails_the_audit(self):
         # The gap `security.gui-api-token` named: the idle check read one pid, so
         # a helper the window spawned could publish a listener to the network.

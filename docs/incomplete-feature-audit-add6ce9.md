@@ -227,6 +227,10 @@ and that the Windows automation failure's cause is unreadable.
   open without answering crashed `assert_no_reply` on a timeout instead of
   counting silence as silence. Three cases and the fix are in.
 
+- **12** (this commit): having taught the refusal check that a held connection is
+  silence, a case pins the other direction - a peer that *does* answer is still a
+  failure - so the relaxation cannot quietly become a check that never fails.
+
 ## 5. What would move this the most
 
 The Android verdict, by a wide margin: it is the only red in the retained
