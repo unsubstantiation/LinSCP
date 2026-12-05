@@ -1,6 +1,6 @@
 # Built-in X2Go rendering: current status
 
-LinSCP wires an **experimental** built-in X2Go KDrive viewer through the
+SSHBoss wires an **experimental** built-in X2Go KDrive viewer through the
 selected authenticated SSH tab. It lists resumable (`S`/`R`) server sessions,
 starts a new agent or resumes an existing session, opens its graphics channel,
 renders frames and server cursors, supports live window resizing (`resize`),
@@ -95,7 +95,7 @@ behavior cannot be proven safe solely by header checks.
 
 ## Decoded-image cache
 
-`crates/linscp-proto/src/desktop_frame_cache.rs` is a protocol-independent,
+`crates/sshboss-proto/src/desktop_frame_cache.rs` is a protocol-independent,
 bounded cache of tightly packed decoded RGBA images. It can build a new image
 from ordered pixel patches and rectangular copies of previous entries, with
 explicit removal and reset. It rejects missing entries, invalid rectangles,
@@ -107,10 +107,10 @@ at 8192 pixels per dimension and 16,777,216 total pixels, and composition work
 at four output images or 128 MiB (whichever is smaller). Building a replacement
 can temporarily allocate one additional image (up to 64 MiB), in addition to
 caller-owned decoded pixels and allocator/hash-table overhead. Callers must
-select lower limits as needed and bound input before decoding. These are LinSCP
+select lower limits as needed and bound input before decoding. These are SSHBoss
 safety limits, not negotiated KDrive limits: real protocol compatibility and
 how to recover after a limit or cache miss remain to be determined. In the
-backend bridge (`crates/linscp-service/src/x2go_bridge.rs`), `WireFrameTracker`
+backend bridge (`crates/sshboss-service/src/x2go_bridge.rs`), `WireFrameTracker`
 uses `FrameCache::apply_deleted_frames` and metadata tracking to validate cached
 region references and evictions on the incoming KDrive wire stream, while
 `FrameCache::compose_wire_rgba_frame` supports decoded RGBA region composition.
@@ -161,8 +161,8 @@ that a disconnected peer receives them.
 The [ArcticaProject nx-libs source](https://github.com/ArcticaProject/nx-libs/tree/58d42b6edf3b08c34878448ca0153cede91463cf)
 contains NX compression (`nxcomp`) and `nxproxy`, rather than a WebView-ready
 RGBA decoder. Its [NXCOMP license](https://github.com/ArcticaProject/nx-libs/blob/58d42b6edf3b08c34878448ca0153cede91463cf/LICENSE.nxcomp)
-is GPL version 2 only. LinSCP's own `LICENSE` is PolyForm Noncommercial. Before
-linking, modifying, or distributing those components with LinSCP, their license
+is GPL version 2 only. SSHBoss's own `LICENSE` is PolyForm Noncommercial. Before
+linking, modifying, or distributing those components with SSHBoss, their license
 compatibility and distribution requirements need review; this is not a legal
 conclusion. The nx-libs README also describes embedding nxproxy in another
 window as pending, so bundling it alone would not provide this canvas renderer.
@@ -210,7 +210,7 @@ is not authorization to install server packages without an explicit action.
   documents starting a `K` session, carrying the graphics port through the
   same SSH connection, a cookie handshake, JPEG/PNG frame updates and caching,
   input events, and lifecycle handling. Its implementation is GPL-3.0; no code
-  or captured test data has been copied into LinSCP. Its Windows-specific
+  or captured test data has been copied into SSHBoss. Its Windows-specific
   implementation and claimed tests are useful evidence, not proof that this
   project supports Linux, Windows, or macOS.
 - The viewer delivers parsed frame, cursor, and opt-in clipboard messages to
@@ -270,7 +270,7 @@ only on a disposable machine: it creates an account and starts services. The
 test starts XFCE, parses a main KDrive frame, sends A and Return to an X11
 terminal, checks the observed input, suspends, lists and resumes the same
 session, parses another main frame, and requests termination. Run
-[46139232341](https://github.com/unsubstantiation/LinSCP/actions/runs/46139232341)
+[46139232341](https://github.com/unsubstantiation/SSHBoss/actions/runs/46139232341)
 passed this fixture. It does not decode or display frame pixels, exercise the
 service/browser pipeline, validate clipboard, prove that XFCE remains healthy,
 or cover remote networks, other distributions, Windows clients or physical

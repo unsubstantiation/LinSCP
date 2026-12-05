@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KDriveInputQueue, KDriveInputTranslator } from '../dist/linscp-core.mjs';
+import { KDriveInputQueue, KDriveInputTranslator } from '../dist/sshboss-core.mjs';
 const packet = type => { const bytes = new Uint8Array(41); new DataView(bytes.buffer).setUint32(0, type, true); return { type:'packet', bytes }; };
 const barrier = { type:'barrier' };
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));

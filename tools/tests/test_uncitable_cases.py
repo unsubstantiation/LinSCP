@@ -31,7 +31,7 @@ class UncitedCaseSurveyTest(unittest.TestCase):
     def test_every_suite_key_names_a_file_with_a_case_in_it(self):
         # A key naming a file that holds no test can never be cited: the checker
         # would look for a case that is not there. `gui-cli-host` named
-        # `crates/linscp-tauri/src/main.rs` for a year, no platform listed it and
+        # `crates/sshboss-tauri/src/main.rs` for a year, no platform listed it and
         # no row cited it, so nothing failed.
         for suite, relative in sorted(parity.CASE_SOURCES.items()):
             path = ROOT / relative

@@ -1,5 +1,5 @@
-"""Cross-language parity tests pinning Python (`linscp_crypto.py`) and the
-shared Rust `crates/linscp-engine/tests/cross_language_sessions.rs` fixtures."""
+"""Cross-language parity tests pinning Python (`sshboss_crypto.py`) and the
+shared Rust `crates/sshboss-engine/tests/cross_language_sessions.rs` fixtures."""
 import base64
 import pathlib
 import sys
@@ -9,7 +9,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "source" / "gui"))
 try:
-    import linscp_crypto as lc
+    import sshboss_crypto as lc
 except ModuleNotFoundError:
     lc = None
 
@@ -17,9 +17,9 @@ except ModuleNotFoundError:
 class CrossLanguageParityTests(unittest.TestCase):
     def test_shared_rust_sessions_ini_fixture_decrypts_in_python(self):
         if lc is None:
-            self.skipTest("linscp_crypto Python module not available in pure-Rust build")
+            self.skipTest("sshboss_crypto Python module not available in pure-Rust build")
         rust_test = (
-            ROOT / "crates" / "linscp-engine" / "tests" / "cross_language_sessions.rs"
+            ROOT / "crates" / "sshboss-engine" / "tests" / "cross_language_sessions.rs"
         ).read_text(encoding="utf-8")
 
         key_bytes = bytes(range(32))

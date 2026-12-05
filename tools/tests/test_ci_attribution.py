@@ -30,7 +30,7 @@ class AttributionTests(unittest.TestCase):
             with self.subTest(ro_debuggable=value), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / 'android-artifacts').mkdir()
-                (root / 'android-artifacts/linscp-android-release.apk').write_bytes(b'fixture')
+                (root / 'android-artifacts/sshboss-android-release.apk').write_bytes(b'fixture')
                 adb = root / 'adb'
                 adb.write_text('#!/bin/sh\ncase "$*" in\n'
                                '"shell getprop ro.debuggable") printf "%s" "$TEST_PROP";;\n'
@@ -38,7 +38,7 @@ class AttributionTests(unittest.TestCase):
                 adb.chmod(0o755)
                 result = subprocess.run(['bash', '-c', prefix], cwd=root,
                                         env=dict(os.environ, PATH=tmp+os.pathsep+os.environ['PATH'],
-                                                 TEST_PROP=value, LINSCP_REQUIRE_USER_BUILD='1'),
+                                                 TEST_PROP=value, SSHBOSS_REQUIRE_USER_BUILD='1'),
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertIn('sha256 ', result.stdout)
@@ -64,7 +64,7 @@ class AttributionTests(unittest.TestCase):
             with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / 'android-artifacts').mkdir()
-                (root / 'android-artifacts/linscp-android-release.apk').write_bytes(b'fixture')
+                (root / 'android-artifacts/sshboss-android-release.apk').write_bytes(b'fixture')
                 tools = root / 'tools'
                 tools.mkdir()
                 (tools / 'android_application_id.py').write_text('print("com.example.fixture")')
@@ -98,7 +98,7 @@ exit 0
                     env=dict(os.environ, PATH=tmp+os.pathsep+os.environ['PATH'],
                              TEST_PROP=prop, TEST_OWN=str(int(own)),
                              TEST_FOREIGN=str(int(foreign)), TEST_SURVIVES=str(int(survives)),
-                             LINSCP_REQUIRE_USER_BUILD='0'),
+                             SSHBOSS_REQUIRE_USER_BUILD='0'),
                     text=True, capture_output=True, timeout=15)
                 self.assertEqual(result.returncode, expected, result.stdout+result.stderr)
                 if own:
@@ -120,8 +120,8 @@ exit 0
         self.assertIn('user-image-artifact-id: ${{ steps.user-image-apk.outputs.artifact-id }}', workflow)
         envelope = workflow.split('      - name: Upload signed APK envelope for the user-image job', 1)[1].split('      - name:', 1)[0]
         self.assertIn('archive: true', envelope)
-        self.assertIn('android-artifacts/linscp-android-release.apk\n', envelope)
-        self.assertIn('android-artifacts/linscp-android-release.apk.sha256', envelope)
+        self.assertIn('android-artifacts/sshboss-android-release.apk\n', envelope)
+        self.assertIn('android-artifacts/sshboss-android-release.apk.sha256', envelope)
         self.assertIn('if-no-files-found: error', envelope)
         public = workflow.split('        id: release-apk', 1)[1].split('      - name:', 1)[0]
         self.assertIn('archive: false', public)
@@ -171,7 +171,7 @@ exit 0
             root = Path(tmp)
             producer = root / 'producer'
             producer.mkdir()
-            apk = producer / 'linscp-android-release.apk'
+            apk = producer / 'sshboss-android-release.apk'
             # An APK is itself a ZIP; extracting it is not downloading its bytes.
             with zipfile.ZipFile(apk, 'w') as archive:
                 archive.writestr('AndroidManifest.xml', b'fixture, not an installable APK')
@@ -195,7 +195,7 @@ exit 0
             result = subprocess.run(['bash', '-ec', report], cwd=consumer, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('driving the signed job', result.stdout)
-            (destination / 'linscp-android-release.apk.sha256').unlink()
+            (destination / 'sshboss-android-release.apk.sha256').unlink()
             result = subprocess.run(['bash', '-ec', report], cwd=consumer, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('driving the signed job', result.stdout)
@@ -231,10 +231,10 @@ exit 0
                 if mode == 'smoke':
                     self.assertEqual(len(commands), 3)
                     self.assertEqual(commands[1][:4], ['adb', 'shell', 'pm', 'clear'])
-                    self.assertEqual(commands[2][:2], ['env', 'LINSCP_BACKUP_ONLY=1'])
+                    self.assertEqual(commands[2][:2], ['env', 'SSHBOSS_BACKUP_ONLY=1'])
                 else:
                     self.assertEqual(commands[0][-1], 'tools/android_release_launch_check.sh')
-                self.assertEqual(kwargs['env'].get('LINSCP_REQUIRE_USER_BUILD'),
+                self.assertEqual(kwargs['env'].get('SSHBOSS_REQUIRE_USER_BUILD'),
                                  '1' if mode == 'user-release' else None)
 
 

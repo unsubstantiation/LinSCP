@@ -1,4 +1,4 @@
-Source: linscp
+Source: sshboss
 Section: net
 Priority: optional
 Maintainer: nuipona <nuipona@users.noreply.github.com>
@@ -6,11 +6,11 @@ Build-Depends: dpkg-dev (>= 1.20), cargo, rustc, pkg-config, nodejs, npm, libweb
 Standards-Version: 4.7.4
 Rules-Requires-Root: no
 
-Package: linscp
+Package: sshboss
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
 Description: graphical file transfer client
- LinSCP is a noncommercial dual-pane file transfer client. Its native
+ SSHBoss is a noncommercial dual-pane file transfer client. Its native
  desktop application uses Tauri, WebKitGTK, and a Rust transfer engine.
  Protocol support varies by backend and full upstream feature parity is
  not provided.

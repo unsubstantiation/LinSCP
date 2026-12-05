@@ -42,7 +42,7 @@ exit 0
     'update-desktop-database': '''#!/bin/sh
 dir=${1:?}
 scheme=${STUB_CACHE_SCHEME:-x-scheme-handler/sftp}
-printf '[MIME Cache]\\n%s=linscp.desktop;\\n' "$scheme" > "$dir/mimeinfo.cache"
+printf '[MIME Cache]\\n%s=sshboss.desktop;\\n' "$scheme" > "$dir/mimeinfo.cache"
 ''',
     'xdg-mime': '''#!/bin/sh
 list="$XDG_CONFIG_HOME/mimeapps.list"
@@ -86,7 +86,7 @@ resolve() {
 # quotes included, because the script parses that line.
 default_for() {
   # Set-but-empty means "gio found no default", so the knob can drive that shape
-  # too; -n would fall through to the list and answer linscp.desktop instead.
+  # too; -n would fall through to the list and answer sshboss.desktop instead.
   if [ -n "${STUB_GIO_DEFAULT+x}" ]; then printf '%s' "$STUB_GIO_DEFAULT"; return 0; fi
   sed -n "s|^$1=||p" "${XDG_CONFIG_HOME}/mimeapps.list" 2>/dev/null | head -n 1
 }
@@ -134,7 +134,7 @@ case "$1 $2" in
     ;;
   'search --name')
     pid=$(alive) || { echo "stub: no windows"; exit 1; }
-    echo "LinSCP"
+    echo "SSHBoss"
     ;;
   'getwindowpid '*)
     pid=$(alive) || exit 1
@@ -169,23 +169,23 @@ class DesktopUriSmokeTests(unittest.TestCase):
         (prefix / 'bin').mkdir(parents=True, exist_ok=True)
         (prefix / 'share' / 'applications').mkdir(parents=True, exist_ok=True)
         source = executable or '/bin/sleep'
-        shutil.copy(source, prefix / 'bin' / 'linscp-gui')
-        os.chmod(prefix / 'bin' / 'linscp-gui', 0o755)
+        shutil.copy(source, prefix / 'bin' / 'sshboss-gui')
+        os.chmod(prefix / 'bin' / 'sshboss-gui', 0o755)
         if entry is None:
             subprocess.run(
                 ['python3', str(ROOT / 'tools' / 'install_desktop_entry.py'),
-                 '--prefix', str(prefix), '--template', str(ROOT / 'debian' / 'linscp.desktop')],
+                 '--prefix', str(prefix), '--template', str(ROOT / 'debian' / 'sshboss.desktop')],
                 check=True, capture_output=True, text=True)
         else:
-            (prefix / 'share' / 'applications' / 'linscp.desktop').write_text(entry, encoding='utf-8')
+            (prefix / 'share' / 'applications' / 'sshboss.desktop').write_text(entry, encoding='utf-8')
         return prefix
 
     def run_smoke(self, prefix, label='stub', env=None, budget=4):
         environment = dict(os.environ)
         environment['PATH'] = f'{self.stub_dir}:{environment["PATH"]}'
         environment['STUB_STATE_DIR'] = str(self.state)
-        environment['LINSCP_URI_SMOKE_BUDGET'] = str(budget)
-        environment['LINSCP_URI_SMOKE_WM_BUDGET'] = '2'
+        environment['SSHBOSS_URI_SMOKE_BUDGET'] = str(budget)
+        environment['SSHBOSS_URI_SMOKE_WM_BUDGET'] = '2'
         environment.update(env or {})
         return subprocess.run(['bash', str(SCRIPT), str(prefix), label],
                               capture_output=True, text=True, timeout=180,
@@ -199,17 +199,17 @@ class DesktopUriSmokeTests(unittest.TestCase):
         # Both deliveries, each attributed to the prefix's own executable.
         self.assertIn('the named entry delivered', result.stdout)
         self.assertIn("the database's selection delivered", result.stdout)
-        self.assertEqual(result.stdout.count(str(prefix / 'bin' / 'linscp-gui')), 2,
+        self.assertEqual(result.stdout.count(str(prefix / 'bin' / 'sshboss-gui')), 2,
                          result.stdout)
         # The database the script insisted on is the one the stubs wrote.
         cache = prefix / 'share' / 'applications' / 'mimeinfo.cache'
         self.assertTrue(cache.is_file())
-        self.assertIn('x-scheme-handler/sftp=linscp.desktop;',
+        self.assertIn('x-scheme-handler/sftp=sshboss.desktop;',
                       cache.read_text(encoding='utf-8'))
 
     def test_an_entry_that_relies_on_path_is_refused_before_any_launch(self):
-        template = (ROOT / 'debian' / 'linscp.desktop').read_text(encoding='utf-8')
-        prefix = self.prefix(entry=template)  # Exec=linscp-gui %u, TryExec=linscp-gui
+        template = (ROOT / 'debian' / 'sshboss.desktop').read_text(encoding='utf-8')
+        prefix = self.prefix(entry=template)  # Exec=sshboss-gui %u, TryExec=sshboss-gui
         result = self.run_smoke(prefix)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Exec does not name the prefix executable', result.stderr)
@@ -217,7 +217,7 @@ class DesktopUriSmokeTests(unittest.TestCase):
 
     def test_an_entry_that_cannot_take_a_url_is_refused(self):
         prefix = self.prefix()
-        entry = prefix / 'share' / 'applications' / 'linscp.desktop'
+        entry = prefix / 'share' / 'applications' / 'sshboss.desktop'
         entry.write_text(entry.read_text(encoding='utf-8').replace(' %u\n', '\n'),
                          encoding='utf-8')
         result = self.run_smoke(prefix)
@@ -226,7 +226,7 @@ class DesktopUriSmokeTests(unittest.TestCase):
 
     def test_an_entry_that_does_not_advertise_the_scheme_is_refused(self):
         prefix = self.prefix()
-        entry = prefix / 'share' / 'applications' / 'linscp.desktop'
+        entry = prefix / 'share' / 'applications' / 'sshboss.desktop'
         entry.write_text(entry.read_text(encoding='utf-8').replace(
             'x-scheme-handler/sftp;', ''), encoding='utf-8')
         result = self.run_smoke(prefix)
@@ -235,9 +235,9 @@ class DesktopUriSmokeTests(unittest.TestCase):
 
     def test_a_staging_path_leaked_into_exec_is_refused(self):
         prefix = self.prefix()
-        entry = prefix / 'share' / 'applications' / 'linscp.desktop'
+        entry = prefix / 'share' / 'applications' / 'sshboss.desktop'
         text = entry.read_text(encoding='utf-8')
-        leaked = text.replace(str(prefix), f'{self.root}/debian/linscp/usr')
+        leaked = text.replace(str(prefix), f'{self.root}/debian/sshboss/usr')
         entry.write_text(leaked, encoding='utf-8')
         result = self.run_smoke(prefix)
         self.assertNotEqual(result.returncode, 0)
@@ -249,7 +249,7 @@ class DesktopUriSmokeTests(unittest.TestCase):
         """One witness disagreeing does not defeat the claim; the delivery path does.
 
         At 4629b65 the annotations showed `xdg-mime query default` answering ''
-        while `$XDG_CONFIG_HOME/mimeapps.list` named linscp.desktop and `gio mime`
+        while `$XDG_CONFIG_HOME/mimeapps.list` named sshboss.desktop and `gio mime`
         resolved it - and four commits had failed this step on that query alone,
         each one skipping the rest of the Debian job. The claim now rests on the
         file the desktop reads and on the resolver `gio open` actually uses, and
@@ -259,7 +259,7 @@ class DesktopUriSmokeTests(unittest.TestCase):
         result = self.run_smoke(prefix, env={'STUB_MIME_SELECTED': 'other.desktop'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("xdg-mime query default answered 'other.desktop'", result.stdout)
-        self.assertIn('names linscp.desktop and gio resolves it', result.stdout)
+        self.assertIn('names sshboss.desktop and gio resolves it', result.stdout)
         self.assertIn('discovered and selected for x-scheme-handler/sftp', result.stdout)
         # The run went on to deliver, which is the half those four runs skipped.
         self.assertTrue((self.state / 'pid').exists())
@@ -287,14 +287,14 @@ class DesktopUriSmokeTests(unittest.TestCase):
         # And the causes reach an annotation, not only a log nobody can open.
         notices = '\n'.join(line for line in result.stdout.splitlines()
                             if line.startswith('::notice::'))
-        self.assertIn('mimeapps.list: x-scheme-handler/sftp=linscp.desktop', notices)
+        self.assertIn('mimeapps.list: x-scheme-handler/sftp=sshboss.desktop', notices)
         self.assertIn('gio mime x-scheme-handler/sftp ->', notices)
         # The query's own answer is still evidence, just not the verdict - and
         # here it is the mirror image of what CI produced: xdg-mime says
-        # linscp.desktop while the resolver says something else, so the two
+        # sshboss.desktop while the resolver says something else, so the two
         # witnesses disagree in the other direction and the report has to show
         # both rather than only the one that carried the refusal.
-        self.assertIn("xdg-mime query default x-scheme-handler/sftp -> 'linscp.desktop'",
+        self.assertIn("xdg-mime query default x-scheme-handler/sftp -> 'sshboss.desktop'",
                       notices)
         self.assertIn('mimeinfo.cache', notices)
         self.assertIn('XDG_DATA_DIRS=', notices)
@@ -337,13 +337,13 @@ class DesktopUriSmokeTests(unittest.TestCase):
         prefix = self.prefix()
         result = self.run_smoke(prefix, env={'STUB_MIME_REFUSE': '1'})
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('refused to make linscp.desktop the default', result.stderr)
+        self.assertIn('refused to make sshboss.desktop the default', result.stderr)
 
     def test_a_cache_that_omits_the_scheme_is_reported(self):
         prefix = self.prefix()
         result = self.run_smoke(prefix, env={'STUB_CACHE_SCHEME': 'x-scheme-handler/other'})
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('does not list linscp.desktop for x-scheme-handler/sftp', result.stderr)
+        self.assertIn('does not list sshboss.desktop for x-scheme-handler/sftp', result.stderr)
 
     def test_a_window_owned_by_another_executable_is_not_the_prefix_install(self):
         # The runner has a system install too; a name search would be satisfied
@@ -351,9 +351,9 @@ class DesktopUriSmokeTests(unittest.TestCase):
         prefix = self.prefix()
         elsewhere = self.root / 'elsewhere'
         elsewhere.mkdir()
-        shutil.copy('/bin/sleep', elsewhere / 'linscp-gui')
-        os.chmod(elsewhere / 'linscp-gui', 0o755)
-        result = self.run_smoke(prefix, env={'STUB_LAUNCH_EXE': str(elsewhere / 'linscp-gui')})
+        shutil.copy('/bin/sleep', elsewhere / 'sshboss-gui')
+        os.chmod(elsewhere / 'sshboss-gui', 0o755)
+        result = self.run_smoke(prefix, env={'STUB_LAUNCH_EXE': str(elsewhere / 'sshboss-gui')})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('the window belongs to', result.stderr)
         self.assertIn('not the prefix executable', result.stderr)
@@ -362,7 +362,7 @@ class DesktopUriSmokeTests(unittest.TestCase):
         prefix = self.prefix()
         result = self.run_smoke(prefix, env={'STUB_NO_WINDOW': '1'}, budget=2)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('no LinSCP window within 2 seconds', result.stderr)
+        self.assertIn('no SSHBoss window within 2 seconds', result.stderr)
         self.assertIn('no process from', result.stderr)
 
     def test_a_missing_desktop_tool_is_a_refusal_not_a_silent_pass(self):
@@ -431,7 +431,7 @@ class DesktopUriSmokeTests(unittest.TestCase):
         # state, the window list, the memory and the application's own output is
         # on a blob host that a reader of the annotations cannot open.
         for fact in ('::notice::process $app:', '::notice::windows on the display:',
-                     '::notice::viewable windows named LinSCP and their pids:',
+                     '::notice::viewable windows named SSHBoss and their pids:',
                      '::notice::memory:', '::notice::gui.log tail:'):
             self.assertIn(fact, workflow, f'{fact} never reaches an annotation')
         # A notice is one line, so the values are flattened and escaped.
@@ -445,17 +445,17 @@ class DesktopUriSmokeTests(unittest.TestCase):
         # Both prefix installs deliver through the shared smoke rather than
         # naming the entry inline, so one implementation carries the claim.
         self.assertEqual(workflow.count('tools/desktop_uri_smoke.sh "$PREFIX_DIR"'), 2)
-        self.assertNotIn('gio launch "$PREFIX_DIR/share/applications/linscp.desktop"', workflow)
+        self.assertNotIn('gio launch "$PREFIX_DIR/share/applications/sshboss.desktop"', workflow)
 
     def test_the_window_claim_asks_whose_window_it_is_and_whether_it_is_viewable(self):
         """A window list is not a verdict, and a name is not an owner.
 
-        At 4629b65 this step reported that no LinSCP window had opened while its
+        At 4629b65 this step reported that no SSHBoss window had opened while its
         own dump listed one, because the dump was taken with `search --name ""`,
         which applies neither the visibility nor the pid condition the poll
         applied, and printed names only. xdotool also combines its tests with OR
         unless `--all` is given (cmd_search.c sets require to SEARCH_ANY), so the
-        old one-shot search was satisfied by any viewable window called LinSCP
+        old one-shot search was satisfied by any viewable window called SSHBoss
         whoever owned it - and the listener check that follows audits the
         application's pid, so the window has to be that pid's.
         """
@@ -463,13 +463,13 @@ class DesktopUriSmokeTests(unittest.TestCase):
         self.assertNotIn('xdotool search --onlyvisible --pid "$app" --name', workflow,
                          'a search whose conditions xdotool ORs together is not a claim about this process')
         self.assertIn('xdotool search --all --onlyvisible --pid "$app"', workflow)
-        self.assertIn('no viewable window belonged to linscp-gui', workflow)
+        self.assertIn('no viewable window belonged to sshboss-gui', workflow)
         # The titled window is chosen out of every window this process owns, not
         # taken as whatever id the search returned first: a stage that read only
         # the first would report "never took its title" for a window that was
         # never the claim.
         self.assertIn('windows=$(xdotool search --all --onlyvisible --pid "$app"', workflow)
-        self.assertIn('LinSCP*) window=$wid; break ;;', workflow)
+        self.assertIn('SSHBoss*) window=$wid; break ;;', workflow)
         self.assertIn('if test -z "$windows"; then', workflow)
         # A window that is up but never took its title is a different failure
         # from no window, and the title is what says the page loaded.
@@ -496,7 +496,7 @@ class DesktopUriSmokeTests(unittest.TestCase):
         for cause in ('::error::headless Weston exited before opening',
                       '::error::headless Weston never opened',
                       'exited with status $status before a Wayland toplevel was configured',
-                      '::error::no configured and committed LinSCP toplevel'):
+                      '::error::no configured and committed SSHBoss toplevel'):
             self.assertTrue(cause in text, f'{cause} never reaches an annotation')
         self.assertGreaterEqual(text.count('::error::'), 4,
                                 'a refusal in this script is not an annotation')

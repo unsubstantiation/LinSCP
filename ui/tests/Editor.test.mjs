@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
-const editorBundlePath = path.resolve(testsDir, '..', 'dist', 'linscp-editor.iife.js');
+const editorBundlePath = path.resolve(testsDir, '..', 'dist', 'sshboss-editor.iife.js');
 
 function createEditorWindow() {
   const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', {
@@ -19,17 +19,17 @@ function createEditorWindow() {
     left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0,
   });
   const code = fs.readFileSync(editorBundlePath, 'utf8');
-  dom.window.eval(code + '; window.LinSCPEditor = LinSCPEditor;');
+  dom.window.eval(code + '; window.SSHBossEditor = SSHBossEditor;');
   return dom;
 }
 
-test('LinSCPEditor mounts, reports initial cursor, jumps to lines, and opens Go-to-line / Search panels', async () => {
+test('SSHBossEditor mounts, reports initial cursor, jumps to lines, and opens Go-to-line / Search panels', async () => {
   const dom = createEditorWindow();
   const host = dom.window.document.getElementById('host');
   const cursorEvents = [];
   const docChanges = [];
 
-  const editor = dom.window.LinSCPEditor.mount(host, {
+  const editor = dom.window.SSHBossEditor.mount(host, {
     value: 'alpha\nbeta\ngamma\ndelta\nepsilon',
     readOnly: false,
     languagePath: '/srv/app/config.rs',

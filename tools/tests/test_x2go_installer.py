@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SOURCE = ROOT / 'crates/linscp-proto/src/remote_desktop.rs'
+SOURCE = ROOT / 'crates/sshboss-proto/src/remote_desktop.rs'
 
 
 # These cases run a Debian installer script, so they need a POSIX platform and

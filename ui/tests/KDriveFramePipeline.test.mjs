@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KDriveFramePipeline, KDriveImageDecoder } from '../dist/linscp-core.mjs';
+import { KDriveFramePipeline, KDriveImageDecoder } from '../dist/sshboss-core.mjs';
 
 // Synthetic PNG header; a fake WebView decodes it to distinguishable pixels.
 const png = Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1]);
@@ -88,7 +88,7 @@ test('an update cannot overtake an image still being decoded', async () => {
 
 test('pipeline paints through DesktopFrameRenderer and maps pointer coordinates', async () => {
   const { JSDOM } = await import('jsdom');
-  const { DesktopFrameRenderer } = await import('../dist/linscp-core.mjs');
+  const { DesktopFrameRenderer } = await import('../dist/sshboss-core.mjs');
   const dom = new JSDOM('<div id="view"></div>');
   const painted = [];
   dom.window.HTMLCanvasElement.prototype.getContext = () => ({

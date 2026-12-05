@@ -2,7 +2,7 @@
 
 Checked 2026-12-02. Commit under remote test:
 `3ac82830fee14c5bd98f5d1b8abdbb951832f20c` (merged PR #190).
-Current development branch: `arena/e494ff0b-linscp`.
+Current development branch: `arena/e494ff0b-sshboss`.
 
 This advances chunk 2 in [the audit](incomplete-feature-audit-3ac8283.md).
 Evidence is GitHub REST run/job metadata, not an inferred result from source
@@ -12,11 +12,11 @@ fixtures. No workflow trigger, permission or signing guard was changed.
 
 | Check | Evidence | Result |
 | --- | --- | --- |
-| Linux focused recovery and offline Rust suites | [Debian 47249857105, job 144762510983](https://github.com/unsubstantiation/LinSCP/actions/runs/47249857105/job/144762510983) | Both named steps and entire Linux-check job succeeded. |
-| Packaged GTK restore/rekey and Debian package | [Same run, job 144762511276](https://github.com/unsubstantiation/LinSCP/actions/runs/47249857105/job/144762511276) | Native lifecycle step and whole package job succeeded; Debian workflow completed successfully. |
-| Windows recovery, Rust workspace and native vault checks | [Windows 47249857208, job 144762510773](https://github.com/unsubstantiation/LinSCP/actions/runs/47249857208/job/144762510773) | Named steps and entire workflow succeeded. |
-| Backup portability | [47249857075](https://github.com/unsubstantiation/LinSCP/actions/runs/47249857075) | Workflow success on the exact baseline. |
-| X2Go integration | [47249857043](https://github.com/unsubstantiation/LinSCP/actions/runs/47249857043) | Workflow success on the exact baseline. |
+| Linux focused recovery and offline Rust suites | [Debian 47249857105, job 144762510983](https://github.com/unsubstantiation/SSHBoss/actions/runs/47249857105/job/144762510983) | Both named steps and entire Linux-check job succeeded. |
+| Packaged GTK restore/rekey and Debian package | [Same run, job 144762511276](https://github.com/unsubstantiation/SSHBoss/actions/runs/47249857105/job/144762511276) | Native lifecycle step and whole package job succeeded; Debian workflow completed successfully. |
+| Windows recovery, Rust workspace and native vault checks | [Windows 47249857208, job 144762510773](https://github.com/unsubstantiation/SSHBoss/actions/runs/47249857208/job/144762510773) | Named steps and entire workflow succeeded. |
+| Backup portability | [47249857075](https://github.com/unsubstantiation/SSHBoss/actions/runs/47249857075) | Workflow success on the exact baseline. |
+| X2Go integration | [47249857043](https://github.com/unsubstantiation/SSHBoss/actions/runs/47249857043) | Workflow success on the exact baseline. |
 
 These results include the merged queue retry-help frontend, not merely the
 older ac42a98 artifact. They do not include this branch's individual retry
@@ -25,7 +25,7 @@ audit but has not been built into a remotely accepted native artifact.
 
 ## Android completed: split verdict, not workflow success
 
-[Android run 47249857568](https://github.com/unsubstantiation/LinSCP/actions/runs/47249857568)
+[Android run 47249857568](https://github.com/unsubstantiation/SSHBoss/actions/runs/47249857568)
 producer job `144762512761` failed at
 `Exercise the WebView, Rust IPC and WebDAV transfers, then the signed APK`.
 Check annotations identify the release launch check refusing a process-owned
@@ -41,7 +41,7 @@ signed APK, SHA-256 recorded in both producer and user-image annotations:
 7cb7f3f05df4e8e0f6b7a4af85a6c6e50195d2dec99e009bf6fc7e4faaf49e49
 ```
 
-Its annotations record `com.fairuniversal.linscp` as not debuggable, no matching
+Its annotations record `com.fairuniversal.sshboss` as not debuggable, no matching
 owned TCP listener rows, `ro.debuggable 0`, and fingerprint
 `google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.036/12592187:user/release-keys`.
 Thus same-artifact user-image acceptance passed on that emulator; the producer
@@ -76,8 +76,8 @@ promoted by this record.
 
 ## Current-branch dispatch blocker
 
-Pushed `arena/e494ff0b-linscp` and attempted the existing Debian workflow with
-`--ref arena/e494ff0b-linscp`. Dispatch returned HTTP 403 `Resource not accessible
+Pushed `arena/e494ff0b-sshboss` and attempted the existing Debian workflow with
+`--ref arena/e494ff0b-sshboss`. Dispatch returned HTTP 403 `Resource not accessible
 by integration`; no run was created. An authorized repository operator must
 arrange current-branch builds. This is a permissions blocker, not a successful
 build and not justification for merging or changing workflow guards.

@@ -2,7 +2,7 @@
 
 Design and acceptance criteria for future move extensions: [safe move contract](safe-move-contract.md). This does not enable currently refused combinations.
 
-**LinSCP is experimental and not ready for production transfers.** The
+**SSHBoss is experimental and not ready for production transfers.** The
 protocol/server combinations below have implementation and fixture coverage,
 not universal interoperability guarantees. Operations can fail after remote
 state changes; inspect both sides before retrying.
@@ -136,7 +136,7 @@ risk and FTP rename risk keep their separate confirmations.
   Existing destinations need separate overwrite approval. Do not use this mode
   where no-clobber guarantees are required.
 - FTP/SFTP cannot safely identify an interrupted upload for deletion by
-  pathname, so LinSCP leaves it for inspection rather than deleting a file a
+  pathname, so SSHBoss leaves it for inspection rather than deleting a file a
   different client may have replaced. The internal script engine has a
   separately acknowledged, racy SFTP staged-overwrite mode; the GUI queue does
   not offer it. No standalone CLI is shipped.
@@ -158,4 +158,4 @@ they do not certify all third-party servers. See the
 [final parity review](final-parity-review.md) for evidence and remaining gaps.
 
 Linux and Windows host regressions for changed-source detection, a stable move,
-and granted-folder move refusal passed in [CI run 46131197417](https://github.com/unsubstantiation/LinSCP/actions/runs/46131197417). They use a mock remote session and provider; they do not establish real-server or Android-device behavior.
+and granted-folder move refusal passed in [CI run 46131197417](https://github.com/unsubstantiation/SSHBoss/actions/runs/46131197417). They use a mock remote session and provider; they do not establish real-server or Android-device behavior.

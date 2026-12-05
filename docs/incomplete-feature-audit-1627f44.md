@@ -1,7 +1,7 @@
 # Incomplete features after PR #186
 
 Reviewed baseline: `1627f449f5d9889790b72e56fbb5e496b14873aa` (master).
-Date: 2026-12-02. Working branch: `arena/b161197f-linscp`.
+Date: 2026-12-02. Working branch: `arena/b161197f-sshboss`.
 
 This bounded source audit replaces the scheduling order of the
 [previous audit](incomplete-feature-audit-4caeb73.md), not its historical record.
@@ -54,11 +54,11 @@ streams, extra languages and multi-user GUI deployment remain scope decisions.
 ## CI observations and limits
 
 At inspection all five master workflows for this baseline were in progress:
-[Debian 47063164645](https://github.com/unsubstantiation/LinSCP/actions/runs/47063164645),
-[Windows 47063164623](https://github.com/unsubstantiation/LinSCP/actions/runs/47063164623),
-[Android 47063164703](https://github.com/unsubstantiation/LinSCP/actions/runs/47063164703),
-[backup 47063164620](https://github.com/unsubstantiation/LinSCP/actions/runs/47063164620),
-[X2Go 47063164644](https://github.com/unsubstantiation/LinSCP/actions/runs/47063164644).
+[Debian 47063164645](https://github.com/unsubstantiation/SSHBoss/actions/runs/47063164645),
+[Windows 47063164623](https://github.com/unsubstantiation/SSHBoss/actions/runs/47063164623),
+[Android 47063164703](https://github.com/unsubstantiation/SSHBoss/actions/runs/47063164703),
+[backup 47063164620](https://github.com/unsubstantiation/SSHBoss/actions/runs/47063164620),
+[X2Go 47063164644](https://github.com/unsubstantiation/SSHBoss/actions/runs/47063164644).
 No verdict is inferred and these runs do not validate this branch's changes.
 
 For older master `4caeb73`, Android user-image job 144052094913 in run
@@ -88,9 +88,9 @@ refusal wording. The fixture is **not compiled/executed locally**.
 Required runtime commands on a Rust-enabled runner:
 
 ```sh
-cargo test -p linscp-service upload_resume_contract -- --nocapture
-cargo test -p linscp-service resume_contract_requires_binary -- --nocapture
-cargo test -p linscp-service granted_folder_move_upload -- --nocapture
+cargo test -p sshboss-service upload_resume_contract -- --nocapture
+cargo test -p sshboss-service resume_contract_requires_binary -- --nocapture
+cargo test -p sshboss-service granted_folder_move_upload -- --nocapture
 ```
 
 This increment improves an incomplete user-facing explanation; it does not
@@ -136,10 +136,10 @@ permutation. The fixture remains uncompiled/unexecuted on this branch because
 Cargo/rustc are absent. Required Linux/Windows commands:
 
 ```sh
-cargo test -p linscp-service legacy_import_process_death -- --nocapture
-cargo test -p linscp-service legacy_ -- --nocapture
-cargo test -p linscp-engine selective_ -- --nocapture
-cargo test -p linscp-engine material_reservation -- --nocapture
+cargo test -p sshboss-service legacy_import_process_death -- --nocapture
+cargo test -p sshboss-service legacy_ -- --nocapture
+cargo test -p sshboss-engine selective_ -- --nocapture
+cargo test -p sshboss-engine material_reservation -- --nocapture
 ```
 
 ### 2b — native chooser failure localization, not speculative relaxation
@@ -188,7 +188,7 @@ generic retry error. `actions/download-artifact@v7`'s checked-in package lock
 resolves `@actions/artifact` 5.0.1; its `streamExtractExternal` pipes the downloaded
 payload into `unzip-stream.Extract`. The signed producer used `archive: false`,
 so the artifact payload was the APK itself. An APK is a ZIP too: extracting it
-is not preserving `linscp-android-release.apk` for the downstream install path.
+is not preserving `sshboss-android-release.apk` for the downstream install path.
 The generic five-retry annotation alone still cannot prove which extraction or
 transport error occurred in the historical run.
 
@@ -229,7 +229,7 @@ this branch's new Rust fixture are still unvalidated.
 Final handoff review checked `actions/download-artifact@v7`'s
 `src/download-artifact.ts`: when exactly one artifact ID matches,
 `artifacts.length === 1` selects the requested extraction path directly. Thus
-`android-artifacts/linscp-android-release.apk` is the intended envelope output;
+`android-artifacts/sshboss-android-release.apk` is the intended envelope output;
 no merge-multiple workaround or artifact-name directory guess is necessary.
 Reference: https://github.com/actions/download-artifact/blob/v7/src/download-artifact.ts
 Actual remote transfer and user-image runtime acceptance remain required.

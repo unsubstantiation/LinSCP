@@ -1,12 +1,12 @@
-# LinSCP on Debian
+# SSHBoss on Debian
 
 **The native application is experimental and not ready for production transfers.**
 See [transfer safety](transfer-safety.md).
 
-The supported desktop distribution is the portable `linscp-gui` executable.
+The supported desktop distribution is the portable `sshboss-gui` executable.
 Install its WebKitGTK and other runtime dependencies, copy it to a writable,
 trusted directory, make it executable if necessary, and open it directly. The
-vault `linscp.dat` is created next to that executable on setup. Move the vault
+vault `sshboss.dat` is created next to that executable on setup. Move the vault
 with the executable and keep a separate backup; the directory must not be
 writable by untrusted users. No installer or root privileges are required.
 See the [README](../readme.md#build-the-desktop-application).

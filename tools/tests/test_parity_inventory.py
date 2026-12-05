@@ -27,15 +27,17 @@ class InventoryTests(unittest.TestCase):
         documented = re.findall(r'^\| \[`([^`]+)`\]', triage, re.MULTILINE)
         self.assertEqual(set(documented), gap_ids)
         self.assertEqual(len(documented), len(gap_ids))
-        # Two chunk-7 retirements describe a surface of the retired CLI
-        # rather than a gap: desktop.launcher-prefix and platform.prefix-lookup,
-        # both a lookup for a separate core this distribution does not have.
+        # Three retirements describe a surface or a promise this distribution
+        # does not make, rather than a gap: desktop.launcher-prefix and
+        # platform.prefix-lookup are a lookup for a separate core that does not
+        # exist, and automation.upstream-xml-compatibility is a format promise
+        # withdrawn when the XML log took SSHBoss's own namespace.
         # Each names the rows that carry the behaviour which does exist, so
         # retiring one is a decision a reviewer can check, not a deletion. The
         # four automation interfaces and transfer.curl-progress left this set
         # once the local automation channel and the terminal's transfer strip
         # existed; they are partial now, and their gap is evidence.
-        self.assertEqual(sum(row['status'] == 'missing' for row in inventory['capabilities']), 2)
+        self.assertEqual(sum(row['status'] == 'missing' for row in inventory['capabilities']), 3)
         for row in inventory['capabilities']:
             if row['status'] == 'missing':
                 self.assertIn(f'`{row["id"]}`', triage)
@@ -108,7 +110,7 @@ class InventoryTests(unittest.TestCase):
     def ledger_errors(self, entries, platforms=None, policy="cite evidence"):
         """Run just the verification rules over a fabricated inventory.
 
-        The fabricated ledger has two platforms on purpose: LinSCP ships on
+        The fabricated ledger has two platforms on purpose: SSHBoss ships on
         Linux alone, but the rule under test is the general one - an entry
         called verified has to cite every platform the ledger names - and a
         single-platform fixture could not tell that rule apart from 'cite
@@ -215,7 +217,7 @@ class InventoryTests(unittest.TestCase):
         never names, and a named suite has to be cited somewhere."""
         base = {"id": "sftp.example", "area": "SFTP", "status": "verified",
                 "notes": "A narrowly checked behavior",
-                "source": ["crates/linscp-proto/src/sftp.rs"],
+                "source": ["crates/sshboss-proto/src/sftp.rs"],
                 "checks": {"live-sftp": ["test_open_with_a_wrong_password_is_refused"]},
                 "verified_on": {"linux": ["live-sftp"]}}
         errors = []
@@ -249,7 +251,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_capability_matrix_cannot_lose_areas_or_invent_evidence(self):
         valid = {"id": "sftp.example", "area": "SFTP", "status": "verified",
-                 "notes": "A narrowly checked behavior", "source": ["crates/linscp-proto/src/sftp.rs"],
+                 "notes": "A narrowly checked behavior", "source": ["crates/sshboss-proto/src/sftp.rs"],
                  "checks": {"live-sftp": ["test_open_with_a_wrong_password_is_refused"]},
                  "verified_on": {"linux": ["live-sftp"]}}
         inventory = {"features": [{"name": "SFTP"}],
@@ -313,7 +315,7 @@ class InventoryTests(unittest.TestCase):
         for change in review["relevant_changes"]:
             self.assertRegex(change["commit"], r"^[0-9a-f]{40}$")
             self.assertTrue(change["evidence"])
-            self.assertTrue(change["linscp"])
+            self.assertTrue(change["sshboss"])
             for item in change["evidence"]:
                 self.assertIn(item, evidence)
 
@@ -330,15 +332,15 @@ class InventoryTests(unittest.TestCase):
 
     def test_every_dispatcher_name_is_in_exactly_one_group(self):
         inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
-        dispatched = checker.command_table((ROOT / "crates/linscp-engine/src/script.rs").read_text(encoding='utf-8'))
+        dispatched = checker.command_table((ROOT / "crates/sshboss-engine/src/script.rs").read_text(encoding='utf-8'))
         errors = []
         checker.check_command_coverage(inventory, dispatched, errors)
         self.assertEqual(errors, [])
         for change, expected in [
-                (lambda j: j['linscp_additions'][0]['commands'].append('open'), 'multiple ledger groups'),
-                (lambda j: j['linscp_additions'][0]['commands'].append('imaginary'), 'no dispatcher'),
-                (lambda j: j['linscp_additions'].pop(), 'absent from inventory'),
-                (lambda j: j['linscp_additions'][0].pop('commands'), 'explicit command names')]:
+                (lambda j: j['sshboss_additions'][0]['commands'].append('open'), 'multiple ledger groups'),
+                (lambda j: j['sshboss_additions'][0]['commands'].append('imaginary'), 'no dispatcher'),
+                (lambda j: j['sshboss_additions'].pop(), 'absent from inventory'),
+                (lambda j: j['sshboss_additions'][0].pop('commands'), 'explicit command names')]:
             candidate = copy.deepcopy(inventory)
             change(candidate)
             errors = []
@@ -377,7 +379,7 @@ class InventoryTests(unittest.TestCase):
         report = matrix_report(inventory)
         for name in inventory['commands']:
             self.assertIn('| `' + name + '` |', report)
-        for addition in inventory['linscp_additions']:
+        for addition in inventory['sshboss_additions']:
             self.assertIn(addition['name'], report)
         for row in inventory['capabilities']:
             self.assertIn('| `' + row['id'] + '` |', report)
@@ -405,7 +407,7 @@ class InventoryTests(unittest.TestCase):
         inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
         platforms = inventory["verification"]["platforms"]
         entries = (list(inventory["commands"].values()) + inventory["features"] +
-                   inventory.get("linscp_additions", []) +
+                   inventory.get("sshboss_additions", []) +
                    inventory["capabilities"])
         for entry in entries:
             if entry["status"] != "verified":
@@ -461,7 +463,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(report.count("Not runnable on"), flagged)
         # The suites the audit found unrunnable are flagged on every platform.
         # The Python GUI suites and `live-desktop` are absent: they drove the
-        # retired HTTP host and its `linscp_gui` shim, so they no longer exist
+        # retired HTTP host and its `sshboss_gui` shim, so they no longer exist
         # to be runnable or not.
         for suite in ("unit", "script", "live-sftp", "live-scp", "live-s3",
                       "live-dav", "live-curl", "live-tunnel"):
@@ -474,7 +476,7 @@ class InventoryTests(unittest.TestCase):
 
         Eight registered suites are flagged not runnable on every platform the
         ledger ships on: the retired C++ and Python-CLI harnesses and the seven
-        argv-driven `live-*` suites, which all need a `linscp` binary this
+        argv-driven `live-*` suites, which all need a `sshboss` binary this
         GUI-only distribution does not build. A row may still name their cases -
         that is how the ledger records what would cover it once a suite runs
         again - but its own text has to say the case never ran, because the
@@ -491,7 +493,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(sorted(dead), ["live-curl", "live-dav", "live-s3", "live-scp",
                                         "live-sftp", "live-tunnel", "script", "unit"])
         entries = (list(inventory["commands"].values()) + inventory["features"] +
-                   inventory.get("linscp_additions", []) + inventory["capabilities"])
+                   inventory.get("sshboss_additions", []) + inventory["capabilities"])
         citing = 0
         for entry in entries:
             label = entry.get("name") or entry.get("id") or "?"
@@ -554,7 +556,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(monitor["status"], "partial")
         self.assertEqual(monitor["area"], "GUI")
         self.assertIn("ui/src/components/monitor.ts", monitor["source"])
-        self.assertIn("crates/linscp-service/src/monitor.rs", monitor["source"])
+        self.assertIn("crates/sshboss-service/src/monitor.rs", monitor["source"])
         self.assertIn("ui-server-monitor", monitor["checks"])
         self.assertIn("service", monitor["checks"])
         for platform in ("linux", "windows"):
@@ -574,13 +576,13 @@ class InventoryTests(unittest.TestCase):
         key existed for that file no row could cite any of them, so the row that
         tracks the monitor pointed at two dispatch cases in lib.rs and at the
         jsdom display instead. All three jobs run them: none carries a platform
-        gate, Android's included, whose `cargo test -p linscp-service --skip live_`
+        gate, Android's included, whose `cargo test -p sshboss-service --skip live_`
         executes them on the job's Linux host and so proves the code the APK
         carries rather than the runtime. The set is pinned complete because a
         partial citation is how a parser stops being anyone's evidence: an
         eleventh case has to be cited or deliberately left out, not overlooked.
         """
-        module = (ROOT / "crates/linscp-service/src/monitor.rs").read_text(encoding='utf-8')
+        module = (ROOT / "crates/sshboss-service/src/monitor.rs").read_text(encoding='utf-8')
         declared = re.findall(r"#\[test\]\s+fn (\w+)\(", module[module.index("#[cfg(test)]"):])
         self.assertEqual(len(declared), 10, "the module's case count changed")
         inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
@@ -617,7 +619,7 @@ class InventoryTests(unittest.TestCase):
         and a `cfg(windows)` arm of one name so each host runs its own, and the
         move-source case's symlink arm is `cfg(unix)` inside an otherwise ungated
         case, so Windows runs its two other arms. Android's run is its
-        `cargo test -p linscp-service --skip live_` on the job's Linux host, so it
+        `cargo test -p sshboss-service --skip live_` on the job's Linux host, so it
         proves the code the APK carries rather than the runtime.
 
         Four are left out on purpose and pinned here, because an uncited case is
@@ -638,7 +640,7 @@ class InventoryTests(unittest.TestCase):
         are also deliberately omitted: they check server predicate/snapshot
         consistency, not rendered GUI controls or actual runtime acceptance.
         """
-        module = (ROOT / "crates/linscp-service/src/queue.rs").read_text(encoding='utf-8')
+        module = (ROOT / "crates/sshboss-service/src/queue.rs").read_text(encoding='utf-8')
         lines = module.split('\n')
         declared = []
         for index, line in enumerate(lines):
@@ -653,7 +655,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(names), 22, "two names carry a Windows and a non-Windows arm each")
 
         inventory = json.loads((ROOT / "docs/upstream-parity.json").read_text(encoding='utf-8'))
-        entries = list(inventory["capabilities"]) + list(inventory["linscp_additions"])
+        entries = list(inventory["capabilities"]) + list(inventory["sshboss_additions"])
         cited = set()
         for entry in entries:
             cited.update((entry.get("checks") or {}).get("service-queue", []))
@@ -827,13 +829,13 @@ class InventoryTests(unittest.TestCase):
         errors = []
         capabilities = check_capabilities(inventory, errors)
         entries = (list(inventory["commands"].values()) + inventory["features"] +
-                   inventory.get("linscp_additions", []) + capabilities)
+                   inventory.get("sshboss_additions", []) + capabilities)
         check_verification(inventory, entries, errors)
         self.assertEqual(errors, [])
         self.assertGreaterEqual(len(capabilities), 80)
         self.assertEqual((ROOT / "docs/linux-feature-inventory.md").read_text(encoding='utf-8'),
                          matrix_report(inventory))
-        # LinSCP ships on Linux, Windows, and Android via Rust+Tauri: the
+        # SSHBoss ships on Linux, Windows, and Android via Rust+Tauri: the
         # ledger names exactly those platforms, so no entry can cite evidence
         # from a host this client is not built for.
         platforms = inventory["verification"]["platforms"]

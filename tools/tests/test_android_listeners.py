@@ -13,7 +13,7 @@ spec = importlib.util.spec_from_file_location('check_android_listeners', ROOT / 
 listeners = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(listeners)
 
-PACKAGE = 'com.fairuniversal.linscp'
+PACKAGE = 'com.fairuniversal.sshboss'
 UID = 10123
 ADB_UID = 0
 FIXTURE_PORT = 9000
@@ -108,7 +108,7 @@ class AndroidListenerCheckTests(unittest.TestCase):
                                       runner(listing='package:com.example.other uid:10999\n'))
 
     def test_a_similar_package_name_is_not_the_installed_app(self):
-        # `package:com.fairuniversal.linscp.debug uid:...` must not be read as
+        # `package:com.fairuniversal.sshboss.debug uid:...` must not be read as
         # this package, or the check would watch the wrong UID's sockets.
         run = runner(listing=f'package:{PACKAGE}.debug uid:10999\n',
                      tcp='\n'.join([HEADER, row(0, '00000000:13B5', '0A', 10999)]))

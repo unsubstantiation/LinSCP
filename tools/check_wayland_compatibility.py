@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check that LinSCP works on a Wayland desktop, not only under X11.
+"""Check that SSHBoss works on a Wayland desktop, not only under X11.
 
-LinSCP draws no window of its own: the console client is a terminal program
+SSHBoss draws no window of its own: the console client is a terminal program
 and the graphical client is a page a browser shows. That makes the display
 server almost invisible here - and exactly the kind of thing a client that
 never notices gets wrong. Three ways an application of this shape goes wrong
@@ -15,7 +15,7 @@ on a Wayland desktop:
     session answers, so the feature works for the reporter and never
     anywhere else.
 
-This check reads LinSCP's own sources and refuses those. It also keeps the
+This check reads SSHBoss's own sources and refuses those. It also keeps the
 two places that decide which display session this is - the console client's
 platform layer and the graphical client's launcher - in step, and holds the
 desktop entry to what a Wayland compositor can act on.
@@ -44,7 +44,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCAN_ROOTS = [
     'source/linux',
     'source/gui',
-    'crates/linscp-platform',
+    'crates/sshboss-platform',
     'automation',
     'debian',
     'docs',
@@ -64,8 +64,8 @@ FIXTURE_DIRECTORIES = ('tests', 'fixtures')
 
 TEXT_SUFFIXES = {'.c', '.h', '.cpp', '.rs', '.py', '.psm1', '.md', '.txt', '.json',
                  '.yml', '.yaml', '.mk', '.in', '.desktop', '.rules', '.1'}
-EXTRA_TEXT_FILES = {'Makefile', 'CMakeLists.txt', 'rules', 'linscp-gui',
-                    'linscp.desktop'}
+EXTRA_TEXT_FILES = {'Makefile', 'CMakeLists.txt', 'rules', 'sshboss-gui',
+                    'sshboss.desktop'}
 
 # The environment variables that say which display server a session runs. A
 # client that reads one of them has to have looked at the other, and the two
@@ -79,9 +79,9 @@ DEFAULT_WAYLAND_SOCKET = 'wayland-0'
 
 # The file the desktop entry lives in, and the two places that decide which
 # display server this session is - one per client.
-DESKTOP_ENTRY = 'debian/linscp.desktop'
-# Phase 6 pure-Rust: display-session detection moved to crates/linscp-platform
-SESSION_DETECTORS = ('crates/linscp-platform/src/linux.rs', 'crates/linscp-platform/src/terminal.rs')
+DESKTOP_ENTRY = 'debian/sshboss.desktop'
+# Phase 6 pure-Rust: display-session detection moved to crates/sshboss-platform
+SESSION_DETECTORS = ('crates/sshboss-platform/src/linux.rs', 'crates/sshboss-platform/src/terminal.rs')
 
 # --------------------------------------------------------------------------
 # The constructs this check refuses.
@@ -113,7 +113,7 @@ RULES = [
     ('wayland-only-tool', 'code',
      r'["\'](?:/usr/bin/)?(?:grim|slurp|wlr-randr|swaymsg|ydotool|wf-recorder)['
      r'\s"\']',
-     "a tool only a wlroots-based compositor answers; LinSCP runs on any "
+     "a tool only a wlroots-based compositor answers; SSHBoss runs on any "
      "desktop, so this needs a fallback or the desktop portal"),
 
     # --- a terminal started without saying what it draws on ------------
@@ -147,7 +147,7 @@ DESKTOP_EXEC = re.compile(r'^Exec\s*=\s*(.+)$', re.MULTILINE)
 
 # The variable that names the terminal to start, and the word that says the
 # documentation knows which display server a session runs on.
-TERMINAL_OPTION = 'LINSCP_TERMINAL'
+TERMINAL_OPTION = 'SSHBOSS_TERMINAL'
 WAYLAND_MENTION = re.compile(r'\b[Ww]ayland\b')
 
 
@@ -181,7 +181,7 @@ def rule_scope(scope, path, root=ROOT):
     relative = path.relative_to(root).as_posix()
     if scope == 'code':
         return (relative.startswith('source/') or
-                relative.startswith('crates/linscp-platform/') or
+                relative.startswith('crates/sshboss-platform/') or
                 relative.startswith('automation/'))
     if scope == 'packaging':
         return (relative.startswith('debian/') or relative.startswith('.github/')
@@ -222,7 +222,7 @@ def strip_comments(path, text):
     if suffix in ('.py', '.psm1'):
         text = HASH_COMMENT.sub('', text)
         return DOCSTRING.sub(blank_out, text)
-    if suffix in ('.desktop', '.sh') or path.name in ('linscp-gui', 'rules',
+    if suffix in ('.desktop', '.sh') or path.name in ('sshboss-gui', 'rules',
                                                        'Makefile',
                                                        'CMakeLists.txt'):
         return HASH_COMMENT.sub('', text)
@@ -258,7 +258,7 @@ def check_display_reads(root=ROOT):
     for path in scanned_files(root):
         relative = path.relative_to(root).as_posix()
         if not (relative.startswith('source/') or
-                relative.startswith('crates/linscp-platform/') or
+                relative.startswith('crates/sshboss-platform/') or
                 relative.startswith('automation/')):
             continue
         if is_fixture(path, root):

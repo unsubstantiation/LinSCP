@@ -25,7 +25,7 @@ class NativeChooserTests(unittest.TestCase):
 
     def test_success_enters_canonical_existing_file(self):
         with tempfile.TemporaryDirectory() as root:
-            target = pathlib.Path(root) / 'backup with spaces.lscpbak'
+            target = pathlib.Path(root) / 'backup with spaces.sshbossbak'
             target.touch()
             link = pathlib.Path(root) / 'alias'
             try:
@@ -52,7 +52,7 @@ class NativeChooserTests(unittest.TestCase):
     def test_verified_entry_observes_focus_and_value_before_acceptance(self):
         events = []
         widget = object()
-        path = '/fixture/backup with spaces.lscpbak'
+        path = '/fixture/backup with spaces.sshbossbak'
         def wait():
             events.append('wait-location')
             return widget
@@ -150,7 +150,7 @@ class NativeChooserTests(unittest.TestCase):
 
     def test_location_diagnostics_are_bounded_and_do_not_disclose_values_or_names(self):
         class Node:
-            name = '/private/backup-secret.lscpbak'
+            name = '/private/backup-secret.sshbossbak'
             def __init__(self, role):
                 self.role = role
                 self.queried = False

@@ -1,6 +1,6 @@
 # Service and frontend refactoring boundaries
 
-The service dispatch table remains in `crates/linscp-service/src/lib.rs`.
+The service dispatch table remains in `crates/sshboss-service/src/lib.rs`.
 Vault lifecycle and SSH-key management endpoints live in `vault.rs`, and
 full-backup and key/session interchange endpoints live in `backup.rs`. They
 are separate implementations on the same `CommanderService`; routing,
@@ -8,7 +8,7 @@ locking, backup formats and error handling remain part of the service contract.
 Some key/interchange helpers are still in `lib.rs` because they are shared with
 session saving, connection setup and the backup handlers.
 
-`crates/linscp-engine/src/vault_keys.rs` supplies shared vault-file identifier
+`crates/sshboss-engine/src/vault_keys.rs` supplies shared vault-file identifier
 validation, bounded discovery and no-follow leaf-file reads. Full-backup and
 key/session export retain their separate payload formats, limits, selection
 and restore policies; these primitives are not a directory snapshot and do not
@@ -25,6 +25,6 @@ use `--check` for a read-only freshness check. See `docs/localization.md`.
 For the frontend run `npm ci --prefix ui && npm test --prefix ui`; for repository
 checks run `python3 -m unittest discover -s tools/tests` and
 `python3 tools/check_upstream_parity.py`. The relevant Rust tests are
-`cargo test -p linscp-engine -p linscp-service -- --test-threads=1 --skip live_`.
+`cargo test -p sshboss-engine -p sshboss-service -- --test-threads=1 --skip live_`.
 Live protocol tests and packaged Android/Windows runs require their own
 fixtures and environments and are not implied by these checks.

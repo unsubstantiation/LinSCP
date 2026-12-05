@@ -3,8 +3,8 @@
 # The channel is only reachable while the window runs, so this launches the
 # packaged executable into a disposable configuration directory, waits for it to
 # publish `.instance-ipc`, and then speaks to it twice: once with
-# `automation/LinSCP.Automation.psm1` and once with the .NET client in
-# `automation/LinscpAutomationClient.cs`, which is compiled here because source
+# `automation/SSHBoss.Automation.psm1` and once with the .NET client in
+# `automation/SshbossAutomationClient.cs`, which is compiled here because source
 # that has never been built is not a client.
 #
 # Both clients are unmodified copies of what ships; the only thing this script
@@ -18,18 +18,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-if (-not $Module) { $Module = Join-Path $repo 'automation/LinSCP.Automation.psm1' }
-if (-not $Client) { $Client = Join-Path $repo 'automation/LinscpAutomationClient.cs' }
+if (-not $Module) { $Module = Join-Path $repo 'automation/SSHBoss.Automation.psm1' }
+if (-not $Client) { $Client = Join-Path $repo 'automation/SshbossAutomationClient.cs' }
 
-$root = Join-Path $env:RUNNER_TEMP ('linscp-automation-' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path $env:RUNNER_TEMP ('sshboss-automation-' + [guid]::NewGuid().ToString('N'))
 $appDir = Join-Path $root 'application directory'
 $configDir = Join-Path $root 'configuration'
 $workingDir = Join-Path $root 'unrelated working directory'
 New-Item -ItemType Directory -Force -Path $appDir, $configDir, $workingDir | Out-Null
 
-$exe = Join-Path $appDir 'linscp-gui.exe'
+$exe = Join-Path $appDir 'sshboss-gui.exe'
 Copy-Item -LiteralPath $Binary -Destination $exe
-$env:LINSCP_CONFIG_DIR = $configDir
+$env:SSHBOSS_CONFIG_DIR = $configDir
 $env:USERPROFILE = $workingDir
 $env:APPDATA = Join-Path $root 'appdata'
 New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
@@ -85,7 +85,7 @@ try {
     Start-Sleep -Milliseconds 500
 
     Import-Module $Module -Force
-    $reply = Invoke-WhenReady { Invoke-LinScpRequest -ConfigDir $configDir -Method 'GET' -Path '/api/status' }
+    $reply = Invoke-WhenReady { Invoke-SshBossRequest -ConfigDir $configDir -Method 'GET' -Path '/api/status' }
     if ($reply.Status -ne 200) {
         throw "The PowerShell module reached /api/status and it answered $(Format-Reply $reply)."
     }
@@ -98,7 +98,7 @@ try {
     # by this call because the window started with an empty configuration
     # directory, so the .NET client below can read the state it produced.
     $setup = Invoke-WhenReady {
-        Invoke-LinScpRequest -ConfigDir $configDir -Method 'POST' -Path '/api/vault/unlock' `
+        Invoke-SshBossRequest -ConfigDir $configDir -Method 'POST' -Path '/api/vault/unlock' `
             -Body @{ password = 'automation smoke vault password' }
     }
     if ($setup.Status -ne 200 -or -not $setup.Payload.success) {
@@ -110,7 +110,7 @@ try {
     # opened; assert the guard here so the refusal stays a property of the file.
     $refused = $false
     try {
-        Invoke-LinScpRequest -ConfigDir $configDir -Method 'GET' -Path '/etc/passwd' | Out-Null
+        Invoke-SshBossRequest -ConfigDir $configDir -Method 'GET' -Path '/etc/passwd' | Out-Null
     } catch {
         $refused = $true
     }
@@ -120,7 +120,7 @@ try {
     # copied verbatim, so a client that does not build fails here.
     $project = Join-Path $root 'dotnet client'
     New-Item -ItemType Directory -Force -Path $project | Out-Null
-    Copy-Item -LiteralPath $Client -Destination (Join-Path $project 'LinscpAutomationClient.cs')
+    Copy-Item -LiteralPath $Client -Destination (Join-Path $project 'SshbossAutomationClient.cs')
     @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -136,7 +136,7 @@ try {
     @'
 using System;
 using System.Text.Json;
-using LinScp.Automation;
+using SshBoss.Automation;
 
 public static class Program
 {

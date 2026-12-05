@@ -1,6 +1,6 @@
 # Multi-server monitor
 
-LinSCP's **Monitor** toolbar button and Commands menu open the same shared
+SSHBoss's **Monitor** toolbar button and Commands menu open the same shared
 TypeScript display in the native Tauri window and the Android app. Both
 hosts call the same Rust service routes:
 
@@ -17,7 +17,7 @@ hosts call the same Rust service routes:
 
 1. Open SSH, SFTP or SCP sessions normally, or choose **Monitor → Choose
    servers** and tick open sessions and saved sites. Saved sites connect one
-   at a time through LinSCP's normal connection flow. Unknown or changed host
+   at a time through SSHBoss's normal connection flow. Unknown or changed host
    keys still open the existing verification dialog; cancelling abandons that
    connection. Monitor never accepts a wildcard host key.
 2. Select **Monitor selected servers**. The overview shows CPU, RAM, swap,
@@ -111,7 +111,7 @@ probe does not know the device's maximum link.
 This is Linux server telemetry. Non-SSH protocols and disconnected tabs are
 reported as unsupported/disconnected. GPU coverage depends on the vendor CLI
 being installed and permitted for the logged-in user; permissions failures are
-shown as missing telemetry. The monitor reuses LinSCP's existing saved-site
+shown as missing telemetry. The monitor reuses SSHBoss's existing saved-site
 proxy/tunnel support; OpenSSH import still does not resolve `ProxyJump` chains.
 There is no background polling after the display is closed and no separate
 credential store.
@@ -122,8 +122,8 @@ The shared monitor now covers the monitoring features that prompted comparison
 with [SinaXhpm/Submarine](https://github.com/SinaXhpm/Submarine): network in/out
 sparklines, swap and load history, per-server metric selection, custom
 number/regex/text metrics, persisted monitor settings, per-server pause, and
-outage/recovery notices with optional beep cooldown. LinSCP deliberately keeps
-its own safety model: it reuses already authenticated LinSCP tabs and the normal
+outage/recovery notices with optional beep cooldown. SSHBoss deliberately keeps
+its own safety model: it reuses already authenticated SSHBoss tabs and the normal
 host-key dialog instead of opening a second known-hosts-only SSH client, and it
 polls only while the shared display is open rather than running background
 per-node pollers after the display is closed.
@@ -131,9 +131,9 @@ per-node pollers after the display is closed.
 ## Validation
 
 Frontend: `npm --prefix ui test` includes shared component tests and the real
-page's monitor/terminal lifecycle in jsdom. Rust: `cargo test -p linscp-service
+page's monitor/terminal lifecycle in jsdom. Rust: `cargo test -p sshboss-service
 monitor` covers parsers, validation and route secrecy; `cargo test -p
-linscp-proto bounded_exec` covers deadline/output-cap cleanup over the loopback
+sshboss-proto bounded_exec` covers deadline/output-cap cleanup over the loopback
 SSH fixture. Locale and architecture checks: `python3
 tools/compile_translations.py --check`, `python3
 tools/build_unified_locales.py --check`, `python3 tools/check_repo_hygiene.py`,

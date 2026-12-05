@@ -1,15 +1,15 @@
 # Current licensing and third-party component review
 
-This document records the licensing of the current LinSCP source tree. It
+This document records the licensing of the current SSHBoss source tree. It
 supersedes earlier repository reviews that described a bundled SSH engine no
 longer present in this tree.
 
 It is an engineering inventory, not legal advice. Consult the full license
 texts and obtain legal advice for distribution decisions.
 
-## LinSCP code and artwork
+## SSHBoss code and artwork
 
-LinSCP's own source code is distributed under the PolyForm Noncommercial
+SSHBoss's own source code is distributed under the PolyForm Noncommercial
 License 1.0.0. It grants noncommercial use only; it is not an open-source
 license. The required attribution and complete terms are in `LICENSE` and
 `NOTICE`.

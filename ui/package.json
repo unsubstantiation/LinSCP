@@ -1,9 +1,9 @@
 {
-  "name": "@linscp/ui",
+  "name": "@sshboss/ui",
   "version": "2026.11.15",
   "private": true,
   "type": "module",
-  "description": "Shared TypeScript frontend for the LinSCP Tauri v2 application (desktop and Android)",
+  "description": "Shared TypeScript frontend for the SSHBoss Tauri v2 application (desktop and Android)",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",

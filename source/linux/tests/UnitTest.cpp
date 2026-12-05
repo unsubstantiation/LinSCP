@@ -1,5 +1,5 @@
 /*
- * Unit tests for the platform-neutral parts of the LinSCP front end:
+ * Unit tests for the platform-neutral parts of the SSHBoss front end:
  * command line splitting, path handling, file masks, the output
  * formatting helpers, site URL parsing and local file system access.
  *
@@ -92,7 +92,7 @@ void ReportFailure(const char * file, int line, const std::string & what)
         }                                                                     \
     } while (false)
 
-using namespace linscp;
+using namespace sshboss;
 
 void SetEnvVar(const char * name, const char * value)
 {
@@ -117,7 +117,7 @@ std::string MakeTempDirectory()
     for (int attempt = 0; attempt < 100; attempt++)
     {
         std::filesystem::path candidate = base /
-            ("linscp-unittest-" + std::to_string(attempt) + "-" +
+            ("sshboss-unittest-" + std::to_string(attempt) + "-" +
              std::to_string(static_cast<unsigned long>(time(NULL))));
         if (std::filesystem::create_directory(candidate, ec))
         {
@@ -269,7 +269,7 @@ void TestMasks()
     CHECK_FALSE(MatchesMask("a?c", "abbc"));
     CHECK_TRUE(MatchesMask("*", "anything"));
     CHECK_TRUE(MatchesMask("*", ""));
-    CHECK_TRUE(MatchesMask("*.tar.gz", "linscp-1.0.tar.gz"));
+    CHECK_TRUE(MatchesMask("*.tar.gz", "sshboss-1.0.tar.gz"));
     CHECK_TRUE(MatchesMask("a*b*c", "axxbyyc"));
     CHECK_FALSE(MatchesMask("a*b*c", "axxbyy"));
     /* A mask without wildcards matches exactly one name. */
@@ -328,7 +328,7 @@ void TestPlatformServices()
 
     /* A missing program is a start failure, not a crash. */
     std::vector<std::string> missing;
-    missing.push_back("linscp-no-such-program-xyz");
+    missing.push_back("sshboss-no-such-program-xyz");
     CHECK_TRUE(RunCapture(missing, out, err) == -1 || !err.empty() || out.empty());
 
     CHECK_TRUE(!HomeDirectory().empty() || !ConfigDirectory().empty());
@@ -966,7 +966,7 @@ void TestScriptCommands()
     CHECK_TRUE(script.ExecuteLine("option transfer"));
     CHECK_TRUE(script.ExecuteLine("ascii"));
     CHECK_TRUE(script.ExecuteLine("binary"));
-    /* include/exclude are one LinSCP mask: setting one clears the other. */
+    /* include/exclude are one SSHBoss mask: setting one clears the other. */
     CHECK_TRUE(script.ExecuteLine("option include *.txt"));
     CHECK_TRUE(script.ExecuteLine("option exclude *.bak;*.tmp"));
     CHECK_TRUE(script.ExecuteLine("option failonnomatch on"));
@@ -1001,18 +1001,18 @@ void TestSessionRegistry()
     SetCurrentSession(&session);
     CHECK_TRUE(CurrentSession() == &session);
     // No network I/O: this owner has no channel, so init leaves an error.
-    CHECK_TRUE(lscp_sftp_init() != 0);
-    const std::string originalError = lscp_sftp_error();
+    CHECK_TRUE(sshboss_sftp_init() != 0);
+    const std::string originalError = sshboss_sftp_error();
     CHECK_FALSE(originalError.empty());
     {
         Session auxiliary;
         auxiliary.Close();
     }
     CHECK_TRUE(CurrentSession() == &session);
-    CHECK_EQ(lscp_sftp_error(), originalError);
+    CHECK_EQ(sshboss_sftp_error(), originalError);
     session.Close();
     CHECK_TRUE(CurrentSession() == NULL);
-    CHECK_EQ(lscp_sftp_error(), "");
+    CHECK_EQ(sshboss_sftp_error(), "");
 }
 
 /* ------------------------------------------------------------------ *
@@ -1721,10 +1721,10 @@ void TestSyncStateFile()
     {
         return;
     }
-    const char * oldConfig = getenv("LINSCP_CONFIG_DIR");
+    const char * oldConfig = getenv("SSHBOSS_CONFIG_DIR");
     const bool hadConfig = oldConfig != NULL;
     const std::string savedConfig = hadConfig ? oldConfig : "";
-    SetEnvVar("LINSCP_CONFIG_DIR", temporary.c_str());
+    SetEnvVar("SSHBOSS_CONFIG_DIR", temporary.c_str());
 
     const std::string key = SyncState::MakeKey("host", "/local", "/remote");
     CHECK_FALSE(key.empty());
@@ -1770,7 +1770,7 @@ void TestSyncStateFile()
     CHECK_TRUE(missingState.Load(path + ".does-not-exist", error));
     CHECK_TRUE(missingState.Empty());
 
-    SetEnvVar("LINSCP_CONFIG_DIR", hadConfig ? savedConfig.c_str() : NULL);
+    SetEnvVar("SSHBOSS_CONFIG_DIR", hadConfig ? savedConfig.c_str() : NULL);
     RemoveTreeQuiet(temporary);
 }
 
@@ -1788,7 +1788,7 @@ void TestSyncStateFile()
  */
 void TestS3SigV4()
 {
-    using namespace linscp::s3sig;
+    using namespace sshboss::s3sig;
 
     const std::string secret = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
     CHECK_EQ(HexEncode(SigningKey(secret, "20150830", "us-east-1", "iam")),
@@ -2167,7 +2167,7 @@ void TestSessionStore()
 
     /*
      * The stored-password format is shared with the graphical client
-     * (source/gui/linscp_crypto.py). These vectors were produced by
+     * (source/gui/sshboss_crypto.py). These vectors were produced by
      * that implementation against key 00..1f and nonce 00..0f: if the
      * construction here ever drifts, decrypting them fails.
      */
@@ -2180,12 +2180,11 @@ void TestSessionStore()
         std::string plain;
         std::string error;
         const std::string kat1 =
-            "lscp1$AAECAwQFBgcICQoLDA0OD3Wb1s8nH47WZ4wX/c56mwbuHDPKIXLzlIBI"
-            "SVg1Sd1Trz51POogBQ==";
+            "sshboss1$AAECAwQFBgcICQoLDA0ODy29Fs8UtJoRUn+stkgoFxCWL91PmvarRIMixFqp"
+            "brLWa4TP0q0lSw==";
         const std::string kat2 =
-            "lscp1$AAECAwQFBgcICQoLDA0OD26y0chiBtPlC5uzMB+K5Xl4mcJpKa7hN7n"
-            "X1ECfqzXFe61r6rb6CDTNrNqVN35FAiSoOPdDUVxNwgMXI+d71V0fqmCVb/6g"
-            "CGAd7A==";
+            "sshboss1$AAECAwQFBgcICQoLDA0ODzaUEchRrcfraTsSqxqYLUxP1WuvhKZESBUWlVCY"
+            "KBdXvpM7zBji3ReO4ZQaut9+upHn5ltci9gGnFLn5ffKgCDpXIBLMYFF+dbStA==";
         CHECK_TRUE(SessionStore::DecryptPassword(kat1, key, plain, error));
         CHECK_EQ(plain, "kitten2");
         CHECK_TRUE(SessionStore::DecryptPassword(kat2, key, plain, error));
@@ -2195,7 +2194,7 @@ void TestSessionStore()
         std::string encoded;
         CHECK_TRUE(SessionStore::EncryptPassword("hunter2!*()", key, encoded,
             error));
-        CHECK_TRUE(encoded.compare(0, 6, "lscp1$") == 0);
+        CHECK_TRUE(encoded.compare(0, 8, "sshboss1$") == 0);
         CHECK_TRUE(encoded.find("hunter2") == std::string::npos);
         std::string back;
         CHECK_TRUE(SessionStore::DecryptPassword(encoded, key, back, error));
@@ -2259,7 +2258,7 @@ void TestSessionStore()
         }
         CHECK_TRUE(content.find("correct horse battery staple") ==
             std::string::npos);
-        CHECK_TRUE(content.find("password=lscp1$") != std::string::npos);
+        CHECK_TRUE(content.find("password=sshboss1$") != std::string::npos);
 
         /* And a fresh load decrypts it back. */
         SessionStore reread(ini);
@@ -2295,7 +2294,7 @@ void TestSessionStore()
         CHECK_TRUE(held != NULL && !held->passwordRaw.empty());
         CHECK_TRUE(held != NULL && !held->passwordError.empty());
         const std::string blob = held != NULL ? held->passwordRaw : "";
-        CHECK_TRUE(blob.compare(0, 6, "lscp1$") == 0);
+        CHECK_TRUE(blob.compare(0, 8, "sshboss1$") == 0);
         CHECK_TRUE(locked.Save(error));
         SessionStore afterLockedSave(ini);
         const StoredSession * stillHeld = afterLockedSave.Find("vault");
@@ -2354,7 +2353,7 @@ void TestSessionStore()
             fclose(file);
         }
         CHECK_TRUE(content.find("hunter2-plain") == std::string::npos);
-        CHECK_TRUE(content.find("password=lscp1$") != std::string::npos);
+        CHECK_TRUE(content.find("password=sshboss1$") != std::string::npos);
 
         SessionStore upgraded(legacyPath);
         const StoredSession * again = upgraded.Find("legacy");
@@ -2406,7 +2405,7 @@ void TestSessionStore()
         CHECK_TRUE(content.find("proxy_method=SOCKS5") != std::string::npos);
         CHECK_TRUE(content.find("proxy_host=proxy.example.com") !=
             std::string::npos);
-        CHECK_TRUE(content.find("proxy_password=lscp1$") != std::string::npos);
+        CHECK_TRUE(content.find("proxy_password=sshboss1$") != std::string::npos);
         CHECK_TRUE(std::filesystem::exists(proxiedKey));
 
         SessionStore reread(proxiedIni);
@@ -2467,7 +2466,7 @@ void TestSessionStore()
         CHECK_TRUE(locked != NULL && !locked->proxyError.empty());
         const std::string blob = locked != NULL ?
             locked->proxyPasswordRaw : std::string();
-        CHECK_TRUE(blob.compare(0, 6, "lscp1$") == 0);
+        CHECK_TRUE(blob.compare(0, 8, "sshboss1$") == 0);
         CHECK_TRUE(withoutKey.Save(error));
         SessionStore afterSave(proxiedIni);
         const StoredSession * stillLocked = afterSave.Find("behind-a-proxy");
@@ -2528,7 +2527,7 @@ void TestEditorHelpers()
     std::string error;
     /* A configured editor that does not exist is an error, not a
      * surprise later on. */
-    CHECK_TRUE(ResolveEditorCommand("linscp-no-such-editor-xyz", error).empty());
+    CHECK_TRUE(ResolveEditorCommand("sshboss-no-such-editor-xyz", error).empty());
     CHECK_FALSE(error.empty());
     (void)text;
     (void)binary;
@@ -2548,17 +2547,17 @@ void TestEditorHelpers()
     }
 
     /* The environment decides when nothing is configured. */
-    const char * oldEditor = getenv("LINSCP_EDITOR");
+    const char * oldEditor = getenv("SSHBOSS_EDITOR");
     const bool hadEditor = oldEditor != NULL;
     const std::string savedEditor = hadEditor ? oldEditor : "";
-    SetEnvVar("LINSCP_EDITOR", "linscp-no-such-editor-xyz");
+    SetEnvVar("SSHBOSS_EDITOR", "sshboss-no-such-editor-xyz");
     CHECK_TRUE(ResolveEditorCommand("", error).empty());
     if (!program.empty())
     {
-        SetEnvVar("LINSCP_EDITOR", program.c_str());
+        SetEnvVar("SSHBOSS_EDITOR", program.c_str());
         CHECK_TRUE(!ResolveEditorCommand("", error).empty());
     }
-    SetEnvVar("LINSCP_EDITOR", hadEditor ? savedEditor.c_str() : NULL);
+    SetEnvVar("SSHBOSS_EDITOR", hadEditor ? savedEditor.c_str() : NULL);
 
     /* The temporary copy lives in a private directory. */
     std::string temporary;
@@ -2583,18 +2582,18 @@ public:
         : content(initial), mtime(initialMtime), uploads(0),
           mutateOnEditorRun(false) {}
 
-    virtual int Stat(const std::string & path, LscpAttrs & attrs,
+    virtual int Stat(const std::string & path, SshbossAttrs & attrs,
         std::string & error)
     {
         (void)path;
         error.clear();
         attrs = {};
-        attrs.flags = LSCP_ATTR_SIZE | LSCP_ATTR_PERMISSIONS | LSCP_ATTR_ACMODTIME;
+        attrs.flags = SSHBOSS_ATTR_SIZE | SSHBOSS_ATTR_PERMISSIONS | SSHBOSS_ATTR_ACMODTIME;
         attrs.size = content.size();
         attrs.permissions = 0100644;
         attrs.mtime = mtime;
         attrs.atime = mtime;
-        return LSCP_SFTP_STAT_EXISTS;
+        return SSHBOSS_SFTP_STAT_EXISTS;
     }
 
     virtual int Download(const std::string & remote, const std::string & local,
@@ -2749,9 +2748,9 @@ void TestS3ObjectSettings()
         options, error));
     CHECK_TRUE(options.s3.requestPayer);
     CHECK_TRUE(ApplySessionRawSetting("S3Metadata",
-        "Author=Ada,Project=linscp", options, error));
+        "Author=Ada,Project=sshboss", options, error));
     CHECK_EQ(options.s3.metadata["author"], std::string("Ada"));
-    CHECK_EQ(options.s3.metadata["project"], std::string("linscp"));
+    CHECK_EQ(options.s3.metadata["project"], std::string("sshboss"));
 
     SessionOptions nonS3 = options;
     nonS3.protocol = "sftp";
@@ -2765,10 +2764,10 @@ void TestNewScriptCommands()
     {
         return;
     }
-    const char * oldConfig = getenv("LINSCP_CONFIG_DIR");
+    const char * oldConfig = getenv("SSHBOSS_CONFIG_DIR");
     const bool hadConfig = oldConfig != NULL;
     const std::string savedConfig = hadConfig ? oldConfig : "";
-    SetEnvVar("LINSCP_CONFIG_DIR", temporary.c_str());
+    SetEnvVar("SSHBOSS_CONFIG_DIR", temporary.c_str());
     Console::Instance().SetBatchMode(false);
 
     /* The store is reachable through the script engine, and an empty one
@@ -2826,7 +2825,7 @@ void TestNewScriptCommands()
     CHECK_TRUE(script.ExecuteLine("synchronize local -unknown"));
     CHECK_TRUE(script.ErrorCount() == 11);
 
-    SetEnvVar("LINSCP_CONFIG_DIR", hadConfig ? savedConfig.c_str() : NULL);
+    SetEnvVar("SSHBOSS_CONFIG_DIR", hadConfig ? savedConfig.c_str() : NULL);
     RemoveTreeQuiet(temporary);
 }
 
@@ -3154,14 +3153,14 @@ void TestScriptParameterExpansion()
     parameters.pop_back();
 
     /* an unset variable is left alone, a set one is substituted */
-    SetEnvVar("LINSCP_TEST_VARIABLE", "a value");
-    CHECK_TRUE(ExpandScriptParameters("echo %LINSCP_TEST_VARIABLE%", parameters,
+    SetEnvVar("SSHBOSS_TEST_VARIABLE", "a value");
+    CHECK_TRUE(ExpandScriptParameters("echo %SSHBOSS_TEST_VARIABLE%", parameters,
         expanded, error));
     CHECK_EQ(expanded, std::string("echo a value"));
-    SetEnvVar("LINSCP_TEST_VARIABLE", NULL);
-    CHECK_TRUE(ExpandScriptParameters("echo %LINSCP_TEST_VARIABLE%", parameters,
+    SetEnvVar("SSHBOSS_TEST_VARIABLE", NULL);
+    CHECK_TRUE(ExpandScriptParameters("echo %SSHBOSS_TEST_VARIABLE%", parameters,
         expanded, error));
-    CHECK_EQ(expanded, std::string("echo %LINSCP_TEST_VARIABLE%"));
+    CHECK_EQ(expanded, std::string("echo %SSHBOSS_TEST_VARIABLE%"));
 
     /* %TIMESTAMP% is yyyymmddhhnnss unless the variable is set */
     CHECK_TRUE(ExpandScriptParameters("echo %TIMESTAMP%", parameters, expanded, error));
@@ -3632,11 +3631,11 @@ void TestDavLockAndPropertyXml()
     /* The request bodies carry the property in this client's namespace,
      * so a protected DAV: property is never the target. */
     CHECK_TRUE(DavPropertyPropfindBody("author").find(
-        "xmlns:lscp=\"urn:linscp:properties\"") != std::string::npos);
+        "xmlns:sshboss=\"urn:sshboss:properties\"") != std::string::npos);
     CHECK_TRUE(DavPropertyPropfindBody("author").find(
-        "<lscp:author/>") != std::string::npos);
+        "<sshboss:author/>") != std::string::npos);
     CHECK_TRUE(DavPropertyUpdateBody("author", "Ada").find(
-        "<lscp:author>Ada</lscp:author>") != std::string::npos);
+        "<sshboss:author>Ada</sshboss:author>") != std::string::npos);
     /* A value is data: markup has to be escaped, or the request would not
      * parse and the property would look refused. */
     CHECK_TRUE(DavPropertyUpdateBody("note", "a & b <c> \"d\"").find(
@@ -3648,8 +3647,8 @@ void TestDavLockAndPropertyXml()
     std::string value;
     bool found = true;
     CHECK_TRUE(DavPropertyValueFromXml(
-        "<d:multistatus xmlns:d=\"DAV:\" xmlns:lscp=\"urn:linscp:properties\">"
-        "<d:response><d:propstat><d:prop><lscp:author>Ada</lscp:author>"
+        "<d:multistatus xmlns:d=\"DAV:\" xmlns:sshboss=\"urn:sshboss:properties\">"
+        "<d:response><d:propstat><d:prop><sshboss:author>Ada</sshboss:author>"
         "</d:prop></d:propstat></d:response></d:multistatus>", "author", value,
         found));
     CHECK_TRUE(found);
@@ -3665,7 +3664,7 @@ void TestDavLockAndPropertyXml()
     /* A property set to the empty string is set: the element is there. */
     found = false;
     CHECK_TRUE(DavPropertyValueFromXml(
-        "<lscp:author xmlns:lscp=\"urn:linscp:properties\"></lscp:author>",
+        "<sshboss:author xmlns:sshboss=\"urn:sshboss:properties\"></sshboss:author>",
         "author", value, found));
     CHECK_TRUE(found);
     CHECK_EQ(value, std::string(""));
@@ -3673,10 +3672,10 @@ void TestDavLockAndPropertyXml()
 
 void TestLocalization()
 {
-    const char * oldValue = std::getenv("LINSCP_LANGUAGE");
+    const char * oldValue = std::getenv("SSHBOSS_LANGUAGE");
     const bool hadValue = oldValue != NULL;
     const std::string saved = oldValue ? oldValue : "";
-    setenv("LINSCP_LANGUAGE", "es_MX.UTF-8", 1);
+    setenv("SSHBOSS_LANGUAGE", "es_MX.UTF-8", 1);
     CHECK_EQ(Texts::DirectoryRead(0), std::string("0 entradas"));
     CHECK_EQ(Texts::DirectoryRead(1), std::string("1 entrada"));
     CHECK_EQ(Texts::DirectoryRead(2), std::string("2 entradas"));
@@ -3700,7 +3699,7 @@ void TestLocalization()
     CHECK_EQ(Texts::Translate(" [y/N]: "), std::string(" [s/N]: "));
     /* German, through a regional locale that falls back to 'de'. Switches
      * stay literal while their metavariables are translated. */
-    setenv("LINSCP_LANGUAGE", "de_AT.UTF-8", 1);
+    setenv("SSHBOSS_LANGUAGE", "de_AT.UTF-8", 1);
     CHECK_EQ(Texts::DirectoryRead(1), std::string("1 Eintrag"));
     CHECK_EQ(Texts::DirectoryRead(2), std::string("2 Einträge"));
     CHECK_TRUE(Texts::Usage().find("Befehle:") != std::string::npos);
@@ -3712,12 +3711,12 @@ void TestLocalization()
     CHECK_EQ(Texts::RemoteError("read", "{path}%n", "x"),
         std::string("Lesen von '{path}%n' nicht möglich. x"));
     CHECK_EQ(Texts::Translate(" [y/N]: "), std::string(" [j/N]: "));
-    setenv("LINSCP_LANGUAGE", "unsupported", 1);
+    setenv("SSHBOSS_LANGUAGE", "unsupported", 1);
     CHECK_EQ(Texts::ConnectionClosed(), std::string("Connection has been unexpectedly closed."));
-    setenv("LINSCP_LANGUAGE", "C", 1);
+    setenv("SSHBOSS_LANGUAGE", "C", 1);
     CHECK_EQ(Texts::DirectoryRead(2), std::string("2 entries"));
-    if (hadValue) setenv("LINSCP_LANGUAGE", saved.c_str(), 1);
-    else unsetenv("LINSCP_LANGUAGE");
+    if (hadValue) setenv("SSHBOSS_LANGUAGE", saved.c_str(), 1);
+    else unsetenv("SSHBOSS_LANGUAGE");
 }
 
 void TestNonUnixListingFormats()
@@ -4681,15 +4680,15 @@ void TestScpHeaderNamesCannotTraverse()
 
 void TestAuditRegressions()
 {
-    using namespace linscp;
+    using namespace sshboss;
 
     /* HashUtil: hashing a directory must fail rather than report an empty file. */
-    const std::string tempDir = "/tmp/linscp-audit-" +
+    const std::string tempDir = "/tmp/sshboss-audit-" +
         std::to_string(static_cast<unsigned long>(getpid()));
     std::string fsErr;
     CHECK_TRUE(CreateLocalDirectoryRecursive(tempDir, fsErr));
-    char hex[LSCP_HASH_HEX_SIZE];
-    CHECK_TRUE(lscp_hash_file("sha-256", tempDir.c_str(), hex, sizeof(hex)) != 0);
+    char hex[SSHBOSS_HASH_HEX_SIZE];
+    CHECK_TRUE(sshboss_hash_file("sha-256", tempDir.c_str(), hex, sizeof(hex)) != 0);
 
     /* TextMode: lone CR and CRLF both become LF cleanly without corruption. */
     const std::string crPath = tempDir + "/mac.txt";
@@ -4767,10 +4766,10 @@ void TestAuditRegressions()
     std::string enc;
     std::string dec = "nonempty";
     CHECK_TRUE(SessionStore::EncryptPassword("", key32, enc, fsErr));
-    CHECK_TRUE(enc.find("lscp1$") == 0);
+    CHECK_TRUE(enc.find("sshboss1$") == 0);
     CHECK_TRUE(SessionStore::DecryptPassword(enc, key32, dec, fsErr));
     CHECK_EQ(dec, std::string(""));
-    CHECK_FALSE(SessionStore::DecryptPassword("lscp1$!!!notbase64!!!", key32, dec, fsErr));
+    CHECK_FALSE(SessionStore::DecryptPassword("sshboss1$!!!notbase64!!!", key32, dec, fsErr));
 
     const std::string storePath = tempDir + "/sessions.ini";
     {
@@ -4836,8 +4835,8 @@ void TestAuditRegressions()
     std::string davVal;
     bool davFound = true;
     CHECK_FALSE(DavPropertyValueFromXml(
-        "<d:multistatus xmlns:d=\"DAV:\" xmlns:lscp=\"urn:linscp:properties\">"
-        "<d:response><d:propstat><d:prop><lscp:missing/></d:prop>"
+        "<d:multistatus xmlns:d=\"DAV:\" xmlns:sshboss=\"urn:sshboss:properties\">"
+        "<d:response><d:propstat><d:prop><sshboss:missing/></d:prop>"
         "<d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>"
         "</d:response></d:multistatus>",
         "missing", davVal, davFound));

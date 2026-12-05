@@ -162,7 +162,7 @@ def output_messages(source):
     A message that reaches the user without going through the catalog is
     the one that stays English in every language, so the check that the
     catalog is complete has to see it as well. A literal without a letter
-    is only layout, and the 'LSCP-' banners belong to the protocol the
+    is only layout, and the 'SSHBOSS-' banners belong to the protocol the
     graphical client speaks, not to the language of the client.
     """
     messages = set()
@@ -192,7 +192,7 @@ def output_messages(source):
         message = ''.join(parts)
         if not re.search('[A-Za-z]', message):
             continue
-        if message.startswith('LSCP-'):
+        if message.startswith('SSHBOSS-'):
             continue
         messages.add(message)
     return messages

@@ -1,6 +1,6 @@
 # Chunk 4: resume and safe-move foundations
 
-Baseline 3ac8283; branch arena/e494ff0b-linscp. This increment starts both
+Baseline 3ac8283; branch arena/e494ff0b-sshboss. This increment starts both
 capability tracks. It does **not** enable GUI upload resume or SAF-to-remote moves.
 Those remain deliberately refused until their full contracts are implemented.
 
@@ -57,8 +57,8 @@ capability was enabled.
 Required initial Rust commands (not run locally: Cargo/rustc absent):
 
 ```sh
-cargo test -p linscp-proto vault_checkpoint_roundtrip_and_lock_failure -- --nocapture
-cargo test -p linscp-service granted_folder_move_upload -- --nocapture
+cargo test -p sshboss-proto vault_checkpoint_roundtrip_and_lock_failure -- --nocapture
+cargo test -p sshboss-service granted_folder_move_upload -- --nocapture
 ```
 
 Validation: 349 Python tests passed (12 skipped); parity/report, hygiene,
@@ -172,7 +172,7 @@ S3-compatible servers that omit required result fields, by design.
 Completion-confirmation validation: 349 Python tests passed (12 skipped);
 parity/report, hygiene and whitespace passed. Rust source and integration
 fixture remain uncompiled/unexecuted locally. Required additionally:
-`cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture`.
+`cargo test -p sshboss-proto --test webdav_and_s3 -- --nocapture`.
 
 ## Continuation: persisted completion intent and replay refusal
 
@@ -235,8 +235,8 @@ skipped. Parity/report, hygiene, CI inventory, generated translations and
 whitespace checks passed. These do not compile or execute changed Rust code.
 
 Before accepting these source changes, execute the named desktop gate and
-`cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture`, plus
-`cargo test -p linscp-service granted_folder_move_upload -- --nocapture`.
+`cargo test -p sshboss-proto --test webdav_and_s3 -- --nocapture`, plus
+`cargo test -p sshboss-service granted_folder_move_upload -- --nocapture`.
 In particular validate child-process lease contention/release and actual
 unconfirmed-publication replay against the HTTPS fixture. No lock adoption,
 repeatable binary comparison, GUI resume enablement or production SAF provider

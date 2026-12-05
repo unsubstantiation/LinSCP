@@ -11,7 +11,7 @@ optional `paramiko`. The GSSAPI cases independently start a temporary MIT KDC
 and OpenSSH server and need `krb5-kdc`, `krb5-admin-server`, `krb5-user`,
 `sshd`, `ssh-keygen` and a GSSAPI-enabled libssh. Both groups skip loudly
 when their local dependencies
-are absent; CI sets `LSCP_REQUIRE_GSSAPI_REALM=1` so realm coverage cannot
+are absent; CI sets `SSHBOSS_REQUIRE_GSSAPI_REALM=1` so realm coverage cannot
 silently become a skip.
 
 A test that cannot run says so per test instead of taking the whole suite
@@ -99,7 +99,7 @@ class LiveSftpTests(unittest.TestCase):
             raise unittest.SkipTest(
                 "paramiko is not installed; the live SFTP tests are skipped. "
                 "Install it with 'pip install paramiko' to run them.")
-        cls.workdir = tempfile.TemporaryDirectory(prefix="linscp-live-")
+        cls.workdir = tempfile.TemporaryDirectory(prefix="sshboss-live-")
         cls.root = pathlib.Path(cls.workdir.name) / "jail"
         cls.root.mkdir()
         cls.local = pathlib.Path(cls.workdir.name) / "local"
@@ -120,10 +120,10 @@ class LiveSftpTests(unittest.TestCase):
     # -- the server ---------------------------------------------------------
     def start_server(self, copy_data=False, check_file_name=False,
                      gssapi_offer=False):
-        env = dict(os.environ, LSCP_TEST_ROOT=str(self.root), LSCP_TEST_PORT="0",
-                   LSCP_TEST_COPY_DATA="1" if copy_data else "0",
-                   LSCP_TEST_CHECK_FILE_NAME="1" if check_file_name else "0",
-                   LSCP_TEST_GSSAPI_OFFER="1" if gssapi_offer else "0")
+        env = dict(os.environ, SSHBOSS_TEST_ROOT=str(self.root), SSHBOSS_TEST_PORT="0",
+                   SSHBOSS_TEST_COPY_DATA="1" if copy_data else "0",
+                   SSHBOSS_TEST_CHECK_FILE_NAME="1" if check_file_name else "0",
+                   SSHBOSS_TEST_GSSAPI_OFFER="1" if gssapi_offer else "0")
         # Its own process group, so that tearDown can stop the server and
         # anything it left behind without touching the test runner.
         popen_args = dict(env=env, stdout=subprocess.PIPE,
@@ -172,8 +172,8 @@ class LiveSftpTests(unittest.TestCase):
         a session that went through it from one that quietly went around it:
         a successful transfer proves nothing about the path it took.
         """
-        env = dict(os.environ, LSCP_TEST_PORT="0", LSCP_TEST_PROXY_KIND=kind,
-                   LSCP_TEST_PROXY_AUTH=credentials)
+        env = dict(os.environ, SSHBOSS_TEST_PORT="0", SSHBOSS_TEST_PROXY_KIND=kind,
+                   SSHBOSS_TEST_PROXY_AUTH=credentials)
         popen_args = dict(env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True,
                           start_new_session=True)
@@ -227,7 +227,7 @@ class LiveSftpTests(unittest.TestCase):
         argv += list(extra_args)
         argv.append("-command=open sftp://%s:%s@127.0.0.1:%d/ %s ; %s" %
                     (USER, PASSWORD, self.port, " ".join(open_args), commands))
-        env = dict(os.environ, LINSCP_CONFIG_DIR=str(self.config))
+        env = dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config))
         return subprocess.run(argv, capture_output=True, text=True,
                               timeout=timeout, env=env)
 
@@ -246,7 +246,7 @@ class LiveSftpTests(unittest.TestCase):
         argv += list(extra_args)
         argv.append("-command=open sftp://%s:%s@127.0.0.1:%d/ ; %s" %
                     (USER, PASSWORD, self.port, commands))
-        env = dict(os.environ, LINSCP_CONFIG_DIR=str(self.config))
+        env = dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config))
         return subprocess.Popen(RESET_SIGINT + argv,
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=env)
@@ -393,7 +393,7 @@ class LiveSftpTests(unittest.TestCase):
         data = "Contenido UTF-8: áéíóú\n".encode("utf-8")
         (self.root / name).write_bytes(data)
         target = self.local / name
-        with mock.patch.dict(os.environ, {"LINSCP_LANGUAGE": "es"}):
+        with mock.patch.dict(os.environ, {"SSHBOSS_LANGUAGE": "es"}):
             result = self.run_script('get "%s" "%s"' % (name, target))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(target.read_bytes(), data)
@@ -411,13 +411,13 @@ class LiveSftpTests(unittest.TestCase):
                 "-command=open sftp://%s:not-the-password@127.0.0.1:%d/" %
                 (USER, self.port)]
         result = subprocess.run(argv, capture_output=True, text=True, timeout=60,
-                                env=dict(os.environ, LINSCP_CONFIG_DIR=str(self.config)))
+                                env=dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config)))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("Cannot open session", result.stderr)
         self.assertNotIn("Connected", result.stdout)
 
     def test_interactive_shell_uses_a_libssh_pty_channel(self):
-        environment = dict(os.environ, LINSCP_PASSWORD=PASSWORD)
+        environment = dict(os.environ, SSHBOSS_PASSWORD=PASSWORD)
         url = "sftp://%s@127.0.0.1:%d/" % (USER, self.port)
         result = subprocess.run(
             [BINARY, "-batch", "-hostkey=*", "-shell", url],
@@ -690,7 +690,7 @@ class LiveSftpTests(unittest.TestCase):
         return subprocess.run(argv, capture_output=True, text=True,
                               timeout=timeout,
                               env=dict(os.environ,
-                                       LINSCP_CONFIG_DIR=str(self.config)))
+                                       SSHBOSS_CONFIG_DIR=str(self.config)))
 
     def gui_crypto(self):
         """The graphical client's own reader for sessions.ini."""
@@ -698,15 +698,15 @@ class LiveSftpTests(unittest.TestCase):
         if str(gui_dir) not in sys.path:
             sys.path.insert(0, str(gui_dir))
         try:
-            import linscp_crypto
+            import sshboss_crypto
         except ModuleNotFoundError:
-            self.skipTest("linscp_crypto Python module not available in pure-Rust build (crates/linscp-crypto)")
-        return linscp_crypto
+            self.skipTest("sshboss_crypto Python module not available in pure-Rust build (crates/sshboss-crypto)")
+        return sshboss_crypto
 
     def test_password_encrypted_by_python_opens_the_core(self):
         """The whole point of the shared format: a password encrypted by
         the GUI's module must authenticate the console client."""
-        linscp_crypto = self.gui_crypto()
+        sshboss_crypto = self.gui_crypto()
         self.clean_sessions()
         try:
             key = os.urandom(32)
@@ -719,7 +719,7 @@ class LiveSftpTests(unittest.TestCase):
                 "port=%d\n"
                 "username=%s\n"
                 "password=%s\n" %
-                (self.port, USER, linscp_crypto.encrypt(PASSWORD, key)),
+                (self.port, USER, sshboss_crypto.encrypt(PASSWORD, key)),
                 encoding="utf-8")
 
             result = self.run_stored("open vault ; ls ; echo OPENED")
@@ -737,7 +737,7 @@ class LiveSftpTests(unittest.TestCase):
     def test_missing_key_file_is_reported_and_the_password_preserved(self):
         """An undecryptable password stops nobody who has a key, says so
         loudly, and survives a re-save that cannot read it."""
-        linscp_crypto = self.gui_crypto()
+        sshboss_crypto = self.gui_crypto()
         self.clean_sessions()
         try:
             key = os.urandom(32)
@@ -750,7 +750,7 @@ class LiveSftpTests(unittest.TestCase):
                 "port=%d\n"
                 "username=%s\n"
                 "password=%s\n" %
-                (self.port, USER, linscp_crypto.encrypt(PASSWORD, key)),
+                (self.port, USER, sshboss_crypto.encrypt(PASSWORD, key)),
                 encoding="utf-8")
             before = (self.config / "sessions.ini").read_text(encoding="utf-8")
             (self.config / "sessions.key").unlink()
@@ -775,7 +775,7 @@ class LiveSftpTests(unittest.TestCase):
             for line in before.splitlines():
                 if line.startswith("password="):
                     blob = line.split("=", 1)[1]
-            self.assertTrue(blob and blob.startswith("lscp1$"), before)
+            self.assertTrue(blob and blob.startswith("sshboss1$"), before)
             self.assertIn("password=" + blob, text)
 
             # Key restored: the same session opens, by decryption.
@@ -790,7 +790,7 @@ class LiveSftpTests(unittest.TestCase):
     def test_password_stored_by_the_core_decrypts_in_python(self):
         """And the other direction: what the console client encrypts has
         to come back out through the GUI's reader, password and all."""
-        linscp_crypto = self.gui_crypto()
+        sshboss_crypto = self.gui_crypto()
         gui_dir = HERE.parents[1] / "gui"
         if str(gui_dir) not in sys.path:
             sys.path.insert(0, str(gui_dir))
@@ -808,27 +808,27 @@ class LiveSftpTests(unittest.TestCase):
             for line in text.splitlines():
                 if line.startswith("password="):
                     blob = line.split("=", 1)[1]
-            self.assertTrue(blob and blob.startswith("lscp1$"), text)
+            self.assertTrue(blob and blob.startswith("sshboss1$"), text)
 
-            key = linscp_crypto.load_key(
-                linscp_crypto.key_path_for(str(self.config / "sessions.ini")))
-            self.assertEqual(linscp_crypto.decrypt(blob, key), PASSWORD)
+            key = sshboss_crypto.load_key(
+                sshboss_crypto.key_path_for(str(self.config / "sessions.ini")))
+            self.assertEqual(sshboss_crypto.decrypt(blob, key), PASSWORD)
 
             # The GUI's own session reader (the one the site list uses)
             # reports it as usable, not locked.
             try:
-                import linscp_gui
+                import sshboss_gui
             except ModuleNotFoundError:
-                self.skipTest("linscp_gui not available in pure-Rust build")
-            old = os.environ.get("LINSCP_CONFIG_DIR")
-            os.environ["LINSCP_CONFIG_DIR"] = str(self.config)
+                self.skipTest("sshboss_gui not available in pure-Rust build")
+            old = os.environ.get("SSHBOSS_CONFIG_DIR")
+            os.environ["SSHBOSS_CONFIG_DIR"] = str(self.config)
             try:
-                sessions = linscp_gui.read_stored_sessions()
+                sessions = sshboss_gui.read_stored_sessions()
             finally:
                 if old is None:
-                    os.environ.pop("LINSCP_CONFIG_DIR", None)
+                    os.environ.pop("SSHBOSS_CONFIG_DIR", None)
                 else:
-                    os.environ["LINSCP_CONFIG_DIR"] = old
+                    os.environ["SSHBOSS_CONFIG_DIR"] = old
             match = [s for s in sessions if s["name"] == "katsite"]
             self.assertEqual(len(match), 1, sessions)
             self.assertEqual(match[0]["password"], PASSWORD)
@@ -1044,7 +1044,7 @@ class LiveSftpTests(unittest.TestCase):
                            "ProxyHost=127.0.0.1 ProxyPort=%d ProxyLocalhost=1"
                  % (self.port, USER, PASSWORD, proxy_port)],
                 capture_output=True, text=True, timeout=60,
-                env=dict(os.environ, LINSCP_CONFIG_DIR=str(self.config)))
+                env=dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config)))
             self.assertEqual(save.returncode, 0, save.stdout + save.stderr)
             text = store.read_text()
             self.assertIn("proxy_method=SOCKS5", text)
@@ -1054,7 +1054,7 @@ class LiveSftpTests(unittest.TestCase):
             result = subprocess.run(
                 [BINARY, "-batch", "-command=open proxied ; pwd ; exit"],
                 capture_output=True, text=True, timeout=60,
-                env=dict(os.environ, LINSCP_CONFIG_DIR=str(self.config)))
+                env=dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config)))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(proxy_lines.contains(
                 lambda line: line == "CONNECT 127.0.0.1:%d" % self.port),
@@ -1170,7 +1170,7 @@ class LiveSftpTests(unittest.TestCase):
         self.assertIn("ssh-ed25519", auth_keys)
 
         # Connect using the encrypted key + -passphrase= (no password in URL).
-        env = dict(os.environ, LINSCP_CONFIG_DIR=str(self.config))
+        env = dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config))
         env.pop("SSH_AUTH_SOCK", None)
         good_key = subprocess.run(
             [BINARY, "-batch", "-hostkey=*",
@@ -1301,10 +1301,10 @@ class LiveSftpTests(unittest.TestCase):
         mv/cp, call with its captured output and exit code, ls with
         its file entries, stat, checksum, cwd, rm - which is what an
         upstream-compatible consumer (and the schema of
-        docs/linscp-session-1.0.xsd) reads back."""
+        docs/sshboss-session-1.0.xsd) reads back."""
         import hashlib
         import xml.etree.ElementTree as ET
-        ns = "{http://winscp.net/schema/session/1.0}"
+        ns = "{urn:sshboss:session:1.0}"
         (self.root / "config.ini").write_bytes(b"\xef\xbb\xbfkey=old\r\n")
         editor_sh = self.local / "edit-helper.sh"
         editor_sh.write_text(
@@ -1425,7 +1425,7 @@ class LiveSftpTests(unittest.TestCase):
         else:
             repo = pathlib.Path(__file__).resolve().parents[3]
             xmlschema.XMLSchema(
-                str(repo / "docs" / "linscp-session-1.0.xsd")).validate(
+                str(repo / "docs" / "sshboss-session-1.0.xsd")).validate(
                     str(xmllog))
 
     def test_s3_version_switches_are_refused_on_native_sftp(self):
@@ -1526,19 +1526,19 @@ class LiveGssapiRealmTests(unittest.TestCase):
     temporary directory. The KDC and sshd listen only on loopback; the server
     process is not given the client's credential-cache environment variable.
     These tests are optional for local builds, but CI sets
-    LSCP_REQUIRE_GSSAPI_REALM=1 so missing dependencies or a libssh without
+    SSHBOSS_REQUIRE_GSSAPI_REALM=1 so missing dependencies or a libssh without
     real GSSAPI support cannot silently turn the certification into skips.
     """
 
-    REALM = "LINSCP.TEST"
+    REALM = "SSHBOSS.TEST"
     # A second realm the service realm trusts directly: its principals reach
-    # host/localhost@LINSCP.TEST through krbtgt/LINSCP.TEST@PARTNER.TEST.
+    # host/localhost@SSHBOSS.TEST through krbtgt/SSHBOSS.TEST@PARTNER.TEST.
     PARTNER_REALM = "PARTNER.TEST"
-    CROSS_REALM_PASSWORD = "linscp-test-cross-realm-password"
-    USER_PASSWORD = "linscp-test-user-password"
-    OTHER_PASSWORD = "linscp-test-other-password"
-    MASTER_PASSWORD = "linscp-test-master-password"
-    REQUIRE = os.environ.get("LSCP_REQUIRE_GSSAPI_REALM") == "1"
+    CROSS_REALM_PASSWORD = "sshboss-test-cross-realm-password"
+    USER_PASSWORD = "sshboss-test-user-password"
+    OTHER_PASSWORD = "sshboss-test-other-password"
+    MASTER_PASSWORD = "sshboss-test-master-password"
+    REQUIRE = os.environ.get("SSHBOSS_REQUIRE_GSSAPI_REALM") == "1"
 
     @classmethod
     def setUpClass(cls):
@@ -1563,7 +1563,7 @@ class LiveGssapiRealmTests(unittest.TestCase):
                 raise RuntimeError(cls.dependency_error)
             return
 
-        cls.workdir = tempfile.TemporaryDirectory(prefix="linscp-gssapi-")
+        cls.workdir = tempfile.TemporaryDirectory(prefix="sshboss-gssapi-")
         cls.base = pathlib.Path(cls.workdir.name)
         cls.user = pwd.getpwuid(os.getuid()).pw_name
         cls.client_home = cls.base / "client-home"
@@ -1582,7 +1582,7 @@ class LiveGssapiRealmTests(unittest.TestCase):
             "  echo NO_VALID_TICKET; exit 22\n"
             "fi\n"
             "if ! klist -c \"$KRB5CCNAME\" 2>/dev/null | "
-            "grep -F 'krbtgt/LINSCP.TEST@LINSCP.TEST' >/dev/null; then\n"
+            "grep -F 'krbtgt/SSHBOSS.TEST@SSHBOSS.TEST' >/dev/null; then\n"
             "  echo NO_DELEGATED_TGT; exit 23\n"
             "fi\n"
             "echo DELEGATED_TGT\n", encoding="utf-8")
@@ -1648,7 +1648,7 @@ class LiveGssapiRealmTests(unittest.TestCase):
             "[domain_realm]",
             " localhost = " + cls.REALM,
             " 127.0.0.1 = " + cls.REALM,
-            " .linscp.test = " + cls.REALM,
+            " .sshboss.test = " + cls.REALM,
             "",
         ]), encoding="utf-8")
         cls.kdc_conf.write_text("\n".join([
@@ -1694,7 +1694,7 @@ class LiveGssapiRealmTests(unittest.TestCase):
                 cls._provision_partner_realm()
             except Exception as exc:
                 # Only the cross-realm case depends on it; it reports this
-                # as a failure under LSCP_REQUIRE_GSSAPI_REALM=1.
+                # as a failure under SSHBOSS_REQUIRE_GSSAPI_REALM=1.
                 cls.partner_error = "partner realm setup failed: " + str(exc)
             cls._start_kdc()
             cls._wait_for_kdc()
@@ -1930,7 +1930,7 @@ class LiveGssapiRealmTests(unittest.TestCase):
             "FILE:" + str(cache) if cache is not None else
             "FILE:" + str(cls.base / "missing.ccache")))
         env["HOME"] = str(cls.client_home)
-        env["LINSCP_CONFIG_DIR"] = str(cls.client_config)
+        env["SSHBOSS_CONFIG_DIR"] = str(cls.client_config)
         env.pop("SSH_AUTH_SOCK", None)
         argv = [BINARY, "-batch", "-hostkey=*", "-log=" + str(log),
                 "-command=" + script]
@@ -2079,7 +2079,7 @@ class LiveGssapiRealmTests(unittest.TestCase):
         """A principal of a directly trusted realm reaches the service realm.
 
         The client holds USER@PARTNER.TEST; sshd's host principal lives in
-        LINSCP.TEST, and the KDC keeps the krbtgt/LINSCP.TEST@PARTNER.TEST
+        SSHBOSS.TEST, and the KDC keeps the krbtgt/SSHBOSS.TEST@PARTNER.TEST
         trust key in both realms. sshd maps exactly that partner principal
         to the local account, so another principal of the same trusted realm
         is still refused, and delegation forwards the partner realm's TGT

@@ -28,7 +28,7 @@ errors. These checks are advisory; they do not replace the write precondition.
 
 ## Tests and validation status
 
-`crates/linscp-proto/tests/webdav_and_s3.rs` adds three async tests:
+`crates/sshboss-proto/tests/webdav_and_s3.rs` adds three async tests:
 
 - `s3_mkdir_marker_race_preserves_concurrent_content_and_metadata`: inserts a
   competing marker at PUT time after absent HEAD/list results, enforces the
@@ -46,7 +46,7 @@ that does not establish runtime correctness or real-provider interoperability.
 Run the regression tests in a Rust-enabled environment with:
 
 ```sh
-cargo test -p linscp-proto --test webdav_and_s3 s3_mkdir_ -- --nocapture
+cargo test -p sshboss-proto --test webdav_and_s3 s3_mkdir_ -- --nocapture
 ```
 
 The deterministic race test should fail against the former unconditional PUT

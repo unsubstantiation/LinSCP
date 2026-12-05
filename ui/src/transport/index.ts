@@ -62,7 +62,7 @@ export async function readNativeClipboardText(
   }
   try {
     const reply = await invoker.invoke<{ success?: boolean; text?: unknown }>(
-      'linscp_read_clipboard',
+      'sshboss_read_clipboard',
       {},
     );
     if (reply && reply.success === true && typeof reply.text === 'string') {
@@ -87,7 +87,7 @@ export async function writeNativeClipboardText(
   }
   try {
     const reply = await invoker.invoke<{ success?: boolean }>(
-      'linscp_write_clipboard',
+      'sshboss_write_clipboard',
       { text },
     );
     return Boolean(reply && reply.success === true);

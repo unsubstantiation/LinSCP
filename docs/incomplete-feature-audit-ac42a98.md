@@ -1,7 +1,7 @@
 # Incomplete features after PR #189
 
 Baseline: `ac42a989bd73f6bdca932927817579c5e70fd692` (master).
-Branch: `arena/f68ba7f1-linscp`. Audit date: 2026-12-02.
+Branch: `arena/f68ba7f1-sshboss`. Audit date: 2026-12-02.
 
 This bounded source audit supersedes the scheduling in the
 [7c3d800 audit](incomplete-feature-audit-7c3d800.md). It distinguishes missing

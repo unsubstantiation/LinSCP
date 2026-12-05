@@ -1,6 +1,6 @@
 # Legacy selective-import recovery (`R2`): verification, not a new fix
 
-Branch `arena/3ef3bdbe-linscp`, 2026-12-02. Scope: item 2 of
+Branch `arena/3ef3bdbe-sshboss`, 2026-12-02. Scope: item 2 of
 [incomplete-feature-audit-e8bfe7b.md](incomplete-feature-audit-e8bfe7b.md) and row
 `R2` of the [2026-12-02 review](incomplete-feature-review-2026-12-02.md).
 
@@ -29,10 +29,10 @@ At the review baseline `c01fc508` the selective-merge journal recorded
 configuration stores only:
 
 ```
-git show c01fc508:crates/linscp-engine/src/restore_journal.rs | grep -c reserve_new_material   # 0
-git show c01fc508:crates/linscp-service/src/lib.rs            | grep -c publish_import_material_with  # 0
-git show c01fc508:crates/linscp-service/src/lib.rs            | grep -c legacy_import_crash_boundary  # 0
-git show c01fc508:crates/linscp-engine/src/backup.rs          | grep -n reserve_selective_merge_material
+git show c01fc508:crates/sshboss-engine/src/restore_journal.rs | grep -c reserve_new_material   # 0
+git show c01fc508:crates/sshboss-service/src/lib.rs            | grep -c publish_import_material_with  # 0
+git show c01fc508:crates/sshboss-service/src/lib.rs            | grep -c legacy_import_crash_boundary  # 0
+git show c01fc508:crates/sshboss-engine/src/backup.rs          | grep -n reserve_selective_merge_material
 # no match: only prepare_selective_merge and commit_selective_merge existed
 ```
 
@@ -54,7 +54,7 @@ and the contract, as implemented:
 
 | Guarantee | Code |
 | --- | --- |
-| Journal covers every store the import writes (`sessions.ini`, `sshhostkeys`, `transfer-presets.ini`, `auto-reconnect.json`, …) | `crates/linscp-engine/src/restore_journal.rs:22` |
+| Journal covers every store the import writes (`sessions.ini`, `sshhostkeys`, `transfer-presets.ini`, `auto-reconnect.json`, …) | `crates/sshboss-engine/src/restore_journal.rs:22` |
 | Key/metadata names are limited to `keys/<32 hex>.{key.vault,tls.vault,label,pub}` | `restore_journal.rs:30` |
 | A journal is created before any target changes, is never replaced, refuses to publish without a durability barrier | `restore_journal.rs:154` |
 | New material ownership is appended to the live journal, paths must be absent, duplicates rejected, published atomically and synced | `restore_journal.rs:185` |
@@ -62,11 +62,11 @@ and the contract, as implemented:
 | Recovery is idempotent and removes the journal last | `restore_journal.rs:282` |
 | Commit syncs stores and keys before removing the journal | `restore_journal.rs:300` |
 | Unsafe journal state fails closed: `pending()` error is an error, never "no recovery needed" | `restore_journal.rs:311` |
-| Public API: prepare / reserve / commit with lock and vault-capability checks | `crates/linscp-engine/src/backup.rs:706`, `:723`, `:737` |
-| Legacy import refuses to run without a prepared journal | `crates/linscp-service/src/lib.rs:13553` |
-| Legacy path always acquires the configuration lock and prepares the journal first | `lib.rs:13538`, `crates/linscp-service/src/backup.rs:542` |
+| Public API: prepare / reserve / commit with lock and vault-capability checks | `crates/sshboss-engine/src/backup.rs:706`, `:723`, `:737` |
+| Legacy import refuses to run without a prepared journal | `crates/sshboss-service/src/lib.rs:13553` |
+| Legacy path always acquires the configuration lock and prepares the journal first | `lib.rs:13538`, `crates/sshboss-service/src/backup.rs:542` |
 | Staging reserves **all** paths in one batch before the first exclusive create | `lib.rs:14183` (reserve), `:14185`–`:14201` (crash hooks) |
-| Exclusive create cannot overwrite a pre-existing or shared key | `lib.rs:14187`, `linscp_platform::create_private_file` uses `create_new` |
+| Exclusive create cannot overwrite a pre-existing or shared key | `lib.rs:14187`, `sshboss_platform::create_private_file` uses `create_new` |
 | Missing metadata for an existing key is backfilled *through* the journal | `lib.rs:14229` |
 | TLS blobs and deduplicated keys use the same path | `lib.rs:14205` |
 | A collision after reservation aborts instead of retrying with an unconditional write | `lib.rs:14129` |
@@ -79,7 +79,7 @@ shared keys never deleted; desktop transaction fixtures stay green.*
 
 | Criterion | Test |
 | --- | --- |
-| Key bytes, TLS bytes, metadata and stores at every publication boundary | `linscp-service` `legacy_import_process_death_recovers_service_publication_boundaries` (`lib.rs:16299`): a child process is killed at each of 11 boundaries — `reserved`, `created`, `written`, `keys-synced`, `material-synced`, `sessions-published`, `hostkeys-published`, `presets-published`, `reconnect-published`, `before-commit`, `committed` — and for skipped counts, so every file create/write and every batch is exercised |
+| Key bytes, TLS bytes, metadata and stores at every publication boundary | `sshboss-service` `legacy_import_process_death_recovers_service_publication_boundaries` (`lib.rs:16299`): a child process is killed at each of 11 boundaries — `reserved`, `created`, `written`, `keys-synced`, `material-synced`, `sessions-published`, `hostkeys-published`, `presets-published`, `reconnect-published`, `before-commit`, `committed` — and for skipped counts, so every file create/write and every batch is exercised |
 | Fail closed before recovery | same test asserts `restore_recovery_required == (stage != "committed")` before touching the journal; `lib.rs` maps any unresolved journal to HTTP 503 and sets the recovery gate |
 | Shared keys survive | same test seeds a shared `.key.vault`/`.pub`/`.label`, asserts byte equality after recovery at every stage; `restore_journal.rs:375` covers the journal-level case |
 | Metadata-only backfill for an existing key | `lib.rs:16160` `legacy_staged_existing_key_metadata_is_tracked_for_rollback`, killed at `reserved`, first/second `created`, first/second `written`, `keys-synced`, `material-synced`, `committed` |
@@ -89,7 +89,7 @@ shared keys never deleted; desktop transaction fixtures stay green.*
 
 ## 4. Execution evidence (master, not this branch)
 
-`master` pushes run the `linscp-engine` and `linscp-service` suites inside the
+`master` pushes run the `sshboss-engine` and `sshboss-service` suites inside the
 Android and Windows workflows (`.github/workflows/android-build.yml` master job,
 step "Exercise the Rust workspace test suites"; `.github/workflows/windows-build.yml`
 step "Run the Rust workspace unit tests").
@@ -106,13 +106,13 @@ are green: Android `47154914049`, Windows `47154913587`, Debian `47154913845`,
 backup portability, X2Go.
 
 The code under test is the code in this tree: `git diff ac42a989 HEAD` on
-`crates/linscp-engine/src/restore_journal.rs` is empty, and the only diffs in
-`crates/linscp-engine/src/backup.rs` and `crates/linscp-service/src/backup.rs`
+`crates/sshboss-engine/src/restore_journal.rs` is empty, and the only diffs in
+`crates/sshboss-engine/src/backup.rs` and `crates/sshboss-service/src/backup.rs`
 are the unrelated `floor6` backup-password change. No `R2`-related function in
-`crates/linscp-service/src/lib.rs` differs since `ac42a989`:
+`crates/sshboss-service/src/lib.rs` differs since `ac42a989`:
 
 ```
-git diff -U0 ac42a989 HEAD -- crates/linscp-service/src/lib.rs \
+git diff -U0 ac42a989 HEAD -- crates/sshboss-service/src/lib.rs \
   | grep -E "publish_import_material|stage_offlineotp|legacy_import|restore_journal"   # no output
 ```
 
@@ -140,7 +140,7 @@ The **legacy session-save** path, not the import path, still creates key
 material outside any journal. With a file-based vault
 (`supports_session_material_transactions() == false`), saving a site that
 references an external key file runs `protect_stored_ssh_keys`
-(`crates/linscp-service/src/lib.rs:13935`) → `protect_one_ssh_key` (`:13965`),
+(`crates/sshboss-service/src/lib.rs:13935`) → `protect_one_ssh_key` (`:13965`),
 which writes `.key.vault`, `.label` and `.pub` with
 `write_exclusive_private_file`, and backfills `.pub`/`.label` for an *existing*
 key through `backfill_vault_key_metadata` (`:12330`). Cleanup is the in-memory
@@ -161,7 +161,7 @@ own chunk rather than being appended here.
   with the residual item in §6 above as its successor.
 * `docs/incomplete-feature-review-2026-12-02.md` is a dated snapshot and is left
   as written; its `R2` row is accurate for `c01fc508`.
-* `crates/linscp-service/src/backup.rs:540`: the doc comment said newly staged
+* `crates/sshboss-service/src/backup.rs:540`: the doc comment said newly staged
   key files "can remain orphaned" and that "the journal never deletes unknown
   key files". The second half is still true and load-bearing; the first half
   predates the reservation API and now contradicts it.

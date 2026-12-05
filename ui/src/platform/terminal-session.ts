@@ -2,7 +2,7 @@
  * One terminal window: the model's frames in, the shell's bytes out.
  *
  * A desktop terminal opens in its own OS window (see
- * `linscp_open_terminal_window`), which is what makes it alt-tabbable and lets
+ * `sshboss_open_terminal_window`), which is what makes it alt-tabbable and lets
  * it sit beside the file panes. Android has no OS windows to open, so the same
  * session runs inside the page there. The window is therefore not part of the
  * terminal: it is one of two places this session can be mounted.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
-import { DesktopFrameRenderer } from '../dist/linscp-core.mjs';
+import { DesktopFrameRenderer } from '../dist/sshboss-core.mjs';
 
 function setup() {
   const dom = new JSDOM('<!doctype html><div id="desktop"></div>');

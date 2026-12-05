@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
-import { ServerMonitor, thermalFill, pcieQuality, memoryPercent } from '../dist/linscp-core.mjs';
+import { ServerMonitor, thermalFill, pcieQuality, memoryPercent } from '../dist/sshboss-core.mjs';
 
 const dom = new JSDOM('<!doctype html><main id="monitor"></main>');
 const doc = dom.window.document;
@@ -142,7 +142,7 @@ test('closing stops future polling but preserves selection for reopening', async
 });
 
 test('network formatters and outage duration are explicit', async () => {
-  const { formatBitsPerSec, formatDuration } = await import('../dist/linscp-core.mjs');
+  const { formatBitsPerSec, formatDuration } = await import('../dist/sshboss-core.mjs');
   assert.equal(formatBitsPerSec(null), 'N/A');
   assert.equal(formatBitsPerSec(125), '1.0 Kbps');
   assert.equal(formatBitsPerSec(125000), '1.00 Mbps');

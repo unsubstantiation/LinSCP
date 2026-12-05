@@ -15,8 +15,8 @@
 #
 #   1. Give the folder something the provider will serve. On a device with a
 #      shared-storage provider, dropping files in /sdcard/Documents works:
-#         adb shell mkdir -p /sdcard/Documents/linscp-saf
-#         adb push some-file.txt /sdcard/Documents/linscp-saf/
+#         adb shell mkdir -p /sdcard/Documents/sshboss-saf
+#         adb push some-file.txt /sdcard/Documents/sshboss-saf/
 #   2. Launch the app, open the local-root switcher, pick "Add folder" and
 #      choose that folder in the system picker. tapPersistableUriPermission is
 #      called by the shell, so the grant survives restarts.

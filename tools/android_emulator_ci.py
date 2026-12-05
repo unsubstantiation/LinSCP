@@ -41,10 +41,10 @@ def main(argv=None):
         application = application_id()
         commands = [prefix + ['tools/android_emulator_smoke.sh'],
                     ['adb', 'shell', 'pm', 'clear', application],
-                    ['env', 'LINSCP_BACKUP_ONLY=1'] + prefix + ['tools/android_emulator_smoke.sh']]
+                    ['env', 'SSHBOSS_BACKUP_ONLY=1'] + prefix + ['tools/android_emulator_smoke.sh']]
         return run_with_retry('Android emulator smoke', commands, env=env)
     if mode == 'user-release':
-        env['LINSCP_REQUIRE_USER_BUILD'] = '1'
+        env['SSHBOSS_REQUIRE_USER_BUILD'] = '1'
     return run_with_retry('release launch check' + (' on a user build' if mode == 'user-release' else ''),
                           [prefix + ['tools/android_release_launch_check.sh']], env=env)
 

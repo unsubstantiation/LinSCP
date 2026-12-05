@@ -1,6 +1,6 @@
 # Incomplete-feature audit — `e8bfe7b`
 
-Branch `arena/3ef3bdbe-linscp`, on top of merged `3300b352`. This audit answers
+Branch `arena/3ef3bdbe-sshboss`, on top of merged `3300b352`. This audit answers
 one question: what is still incomplete and what development would close it. It
 inherits the row-level detail of the
 [development inventory](incomplete-features-needing-development.md), the

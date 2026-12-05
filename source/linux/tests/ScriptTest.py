@@ -35,7 +35,7 @@ def _ppk_rsa_fixture(version=2, valid_mac=True):
     # Small, deterministic RSA values keep this fixture dependency-free.
     # They are for parser regression tests only and must never be used as keys.
     algorithm = b"ssh-rsa"
-    comment = b"LinSCP PPK parser test"
+    comment = b"SSHBoss PPK parser test"
     public = _ssh_string(algorithm) + _mpint(17) + _mpint(3233)
     private = _mpint(2753) + _mpint(61) + _mpint(53) + _mpint(38)
     encryption = b"none"
@@ -62,13 +62,13 @@ class ScriptTests(unittest.TestCase):
     def setUp(self):
         # Every test gets its own configuration directory, so that a test
         # never reads or writes the sessions of the user running them.
-        self._config = tempfile.TemporaryDirectory(prefix="linscp-config-")
+        self._config = tempfile.TemporaryDirectory(prefix="sshboss-config-")
         self.config = self._config.name
         self.addCleanup(self._config.cleanup)
 
     def environment(self, extra=None):
         env = dict(os.environ)
-        env["LINSCP_CONFIG_DIR"] = self.config
+        env["SSHBOSS_CONFIG_DIR"] = self.config
         if extra:
             env.update(extra)
         return env
@@ -86,7 +86,7 @@ class ScriptTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=10, env=env)
 
     def test_ppk_v2_v3_conversion_and_mac_validation(self):
-        with tempfile.TemporaryDirectory(prefix="linscp-ppk-") as temp:
+        with tempfile.TemporaryDirectory(prefix="sshboss-ppk-") as temp:
             root = pathlib.Path(temp)
             for version in (2, 3):
                 source = root / ("fixture-v%d.ppk" % version)
@@ -167,9 +167,9 @@ class ScriptTests(unittest.TestCase):
                 self.assertEqual(check.returncode, 0, check.stderr)
 
     def test_gui_launcher_is_selected_beside_the_running_binary(self):
-        with tempfile.TemporaryDirectory(prefix="linscp-install-") as temp:
-            binary = pathlib.Path(temp) / "linscp"
-            launcher = pathlib.Path(temp) / "linscp-gui"
+        with tempfile.TemporaryDirectory(prefix="sshboss-install-") as temp:
+            binary = pathlib.Path(temp) / "sshboss"
+            launcher = pathlib.Path(temp) / "sshboss-gui"
             shutil.copyfile(BINARY, binary)  # not a symlink: /proc/self/exe is resolved
             binary.chmod(0o755)
             launcher.write_text("#!/bin/sh\necho ADJACENT_GUI\n", encoding="utf-8")
@@ -185,9 +185,9 @@ class ScriptTests(unittest.TestCase):
         # Wayland session as well as under X11) when a person ran the client
         # from a terminal; a run whose output goes to a pipe or a file is an
         # automation, and an automation never asked for a browser.
-        with tempfile.TemporaryDirectory(prefix="linscp-gui-window-") as temp:
-            binary = pathlib.Path(temp) / "linscp"
-            launcher = pathlib.Path(temp) / "linscp-gui"
+        with tempfile.TemporaryDirectory(prefix="sshboss-gui-window-") as temp:
+            binary = pathlib.Path(temp) / "sshboss"
+            launcher = pathlib.Path(temp) / "sshboss-gui"
             shutil.copyfile(BINARY, binary)  # not a symlink: /proc/self/exe is resolved
             binary.chmod(0o755)
             launcher.write_text('#!/bin/sh\necho "GUIARGS:$*"\n', encoding="utf-8")
@@ -227,16 +227,16 @@ class ScriptTests(unittest.TestCase):
                           output.decode("utf-8", "replace"))
 
     def test_gui_launcher_finds_source_tree_from_make_and_cmake_builds(self):
-        with tempfile.TemporaryDirectory(prefix="linscp-source-") as temp:
+        with tempfile.TemporaryDirectory(prefix="sshboss-source-") as temp:
             root = pathlib.Path(temp)
-            launcher = root / "source" / "gui" / "linscp-gui"
+            launcher = root / "source" / "gui" / "sshboss-gui"
             launcher.parent.mkdir(parents=True)
             launcher.write_text("#!/bin/sh\necho SOURCE_TREE_GUI\n", encoding="utf-8")
             launcher.chmod(0o755)
             for directory in (root / "source" / "linux" / "build",
                               root / "build"):
                 directory.mkdir(parents=True)
-                binary = directory / "linscp"
+                binary = directory / "sshboss"
                 shutil.copyfile(BINARY, binary)
                 binary.chmod(0o755)
                 with self.subTest(directory=directory):
@@ -248,21 +248,21 @@ class ScriptTests(unittest.TestCase):
 
     def test_translation_locale_selection_and_literal_placeholders(self):
         for locale in ("es", "es_MX.UTF-8", "es_ES@formal"):
-            result = self.run_commands("{reason}", env={"LINSCP_LANGUAGE": locale})
+            result = self.run_commands("{reason}", env={"SSHBOSS_LANGUAGE": locale})
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Orden desconocida '{reason}'", result.stdout + result.stderr)
         for locale in ("en", "C", "POSIX", "zz_ZZ.UTF-8", "../../es"):
-            result = self.run_commands("nosuchcommand", env={"LINSCP_LANGUAGE": locale})
+            result = self.run_commands("nosuchcommand", env={"SSHBOSS_LANGUAGE": locale})
             self.assertIn("Unknown command", result.stdout + result.stderr)
 
     def test_translation_locale_environment_precedence(self):
-        env = {"LINSCP_LANGUAGE": "", "LC_ALL": "C", "LC_MESSAGES": "es", "LANG": "es"}
+        env = {"SSHBOSS_LANGUAGE": "", "LC_ALL": "C", "LC_MESSAGES": "es", "LANG": "es"}
         result = self.run_commands("nosuchcommand", env=env)
         self.assertIn("Unknown command", result.stdout + result.stderr)
         env["LC_ALL"] = ""
         result = self.run_commands("nosuchcommand", env=env)
         self.assertIn("Orden desconocida", result.stdout + result.stderr)
-        env["LINSCP_LANGUAGE"] = "en"
+        env["SSHBOSS_LANGUAGE"] = "en"
         result = self.run_commands("nosuchcommand", env=env)
         self.assertIn("Unknown command", result.stdout + result.stderr)
 
@@ -272,15 +272,15 @@ class ScriptTests(unittest.TestCase):
                                     (["-unknown"], "Opción desconocida")]:
             result = subprocess.run([BINARY] + arguments,
                                     capture_output=True, text=True, timeout=10,
-                                    env=self.environment({"LINSCP_LANGUAGE": "es"}))
+                                    env=self.environment({"SSHBOSS_LANGUAGE": "es"}))
             self.assertIn(expected, result.stdout + result.stderr)
             self.assertEqual(result.returncode, 0 if arguments == ["-help"] else 1)
-        result = self.run_commands("echo Delete %1%", env={"LINSCP_LANGUAGE": "es"})
+        result = self.run_commands("echo Delete %1%", env={"SSHBOSS_LANGUAGE": "es"})
         self.assertIn("Delete", result.stdout)
 
     def test_translated_command_help_lists_every_command(self):
         english = self.run_commands("help")
-        spanish = self.run_commands("help", env={"LINSCP_LANGUAGE": "es"})
+        spanish = self.run_commands("help", env={"SSHBOSS_LANGUAGE": "es"})
         self.assertEqual(english.returncode, 0)
         self.assertEqual(spanish.returncode, 0)
         # The names of the commands are data and stay literal; only the
@@ -293,14 +293,14 @@ class ScriptTests(unittest.TestCase):
                 self.assertIn(name, spanish.stdout)
         self.assertIn("Descarga archivos.", spanish.stdout)
         self.assertNotIn("Downloads files.", spanish.stdout)
-        detail = self.run_commands("help get", env={"LINSCP_LANGUAGE": "es"})
+        detail = self.run_commands("help get", env={"SSHBOSS_LANGUAGE": "es"})
         self.assertIn("get [ <switches> ] <file> [ <file>... ] [ <target> ]",
                       detail.stdout)
         self.assertIn("Descarga archivos.", detail.stdout)
         self.assertIn("-versionid=<ID>", detail.stdout)
         self.assertIn("usa un archivo temporal distinto por versión", detail.stdout)
         version_help = self.run_commands("help versions",
-                                         env={"LINSCP_LANGUAGE": "es"})
+                                         env={"SSHBOSS_LANGUAGE": "es"})
         self.assertEqual(version_help.returncode, 0, version_help.stderr)
         self.assertIn("Lista las versiones de objetos S3", version_help.stdout)
         usage = subprocess.run([BINARY, "-help"], capture_output=True,
@@ -309,7 +309,7 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("-versionid=ID", usage.stdout)
 
     def test_translated_engine_workflows_keep_the_data_literal(self):
-        spanish = {"LINSCP_LANGUAGE": "es"}
+        spanish = {"SSHBOSS_LANGUAGE": "es"}
         result = self.run_commands("option batch; option transfer", env=spanish)
         self.assertEqual(result.returncode, 0)
         self.assertIn("batch = ", result.stdout)
@@ -336,7 +336,7 @@ class ScriptTests(unittest.TestCase):
                       result.stdout + result.stderr)
 
     def test_translated_synchronization_session_and_transfer_workflows(self):
-        spanish = {"LINSCP_LANGUAGE": "es"}
+        spanish = {"SSHBOSS_LANGUAGE": "es"}
         # The synchronization refuses a criteria it cannot use, and says so
         # in the language of the user.
         result = self.run_commands("synchronize both -criteria=checksum /a /b",
@@ -456,7 +456,7 @@ class ScriptTests(unittest.TestCase):
     def test_script_parameters(self):
         # %1% .. %9%, environment variables and %TIMESTAMP% are expanded
         # before the command is parsed, as the upstream console does.
-        env = {"LSCP_TEST_PARAM": "from-env"}
+        env = {"SSHBOSS_TEST_PARAM": "from-env"}
         with tempfile.TemporaryDirectory() as tmp:
             script = pathlib.Path(tmp) / "s.txt"
             script.write_text("echo %1%-%2%-end\n", encoding="utf-8")
@@ -467,7 +467,7 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("one-two-end", result.stdout)
         result = subprocess.run(
-            [BINARY, "-command=echo [%LSCP_TEST_PARAM%]", "-parameter", "x"],
+            [BINARY, "-command=echo [%SSHBOSS_TEST_PARAM%]", "-parameter", "x"],
             capture_output=True, text=True, timeout=10, env=self.environment(env))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("[from-env]", result.stdout)
@@ -488,14 +488,14 @@ class ScriptTests(unittest.TestCase):
         # The task queue uses -command rather than the persistent -server.
         # Neither a timestamp nor an environment variable in a file name
         # must be expanded on the way to the transfer process.
-        env = self.environment({"LSCP_TEST_DROP": "expanded"})
+        env = self.environment({"SSHBOSS_TEST_DROP": "expanded"})
         result = subprocess.run(
-            [BINARY, "-literal", "-command=echo %TIMESTAMP% %LSCP_TEST_DROP%"],
+            [BINARY, "-literal", "-command=echo %TIMESTAMP% %SSHBOSS_TEST_DROP%"],
             capture_output=True, text=True, timeout=10, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("%TIMESTAMP% %LSCP_TEST_DROP%", result.stdout)
+        self.assertIn("%TIMESTAMP% %SSHBOSS_TEST_DROP%", result.stdout)
         result = subprocess.run(
-            [BINARY, "-command=echo %LSCP_TEST_DROP%"],
+            [BINARY, "-command=echo %SSHBOSS_TEST_DROP%"],
             capture_output=True, text=True, timeout=10, env=env)
         self.assertIn("expanded", result.stdout)
         result = subprocess.run([BINARY, "-literal", "-script=-"], input="echo bad\n",
@@ -509,7 +509,7 @@ class ScriptTests(unittest.TestCase):
         result = subprocess.run([BINARY, "-server"], input="echo %1%\n",
                                 capture_output=True, text=True, timeout=10,
                                 env=self.environment())
-        self.assertIn("LSCP-RESULT 0", result.stdout)
+        self.assertIn("SSHBOSS-RESULT 0", result.stdout)
         self.assertIn("%1%", result.stdout)
 
     def test_transfer_modes_are_real_options(self):
@@ -663,7 +663,7 @@ class ScriptTests(unittest.TestCase):
         # A log at the limit is rotated to '<path>.1' before the next run
         # writes it, and a later generation overwrites the oldest one
         # instead of growing without bound.
-        with tempfile.TemporaryDirectory(prefix="linscp-log-") as temp:
+        with tempfile.TemporaryDirectory(prefix="sshboss-log-") as temp:
             log = pathlib.Path(temp) / "session.log"
             for _ in range(2):
                 result = subprocess.run(
@@ -862,7 +862,7 @@ class ScriptTests(unittest.TestCase):
         keyfile = pathlib.Path(self.config) / "sessions.key"
         text = stored.read_text(encoding="utf-8")
         self.assertNotIn("hunter2-plain", text)
-        self.assertIn("password=lscp1$", text)
+        self.assertIn("password=sshboss1$", text)
         self.assertTrue(keyfile.is_file())
         key = base64.b64decode(keyfile.read_text().strip())
         self.assertEqual(len(key), 32)
@@ -884,15 +884,15 @@ class ScriptTests(unittest.TestCase):
     def test_savesession_stores_the_password_from_the_environment(self):
         """'savesession <name> -password' stores the password the run knows
         without stating it: the graphical client passes its password in
-        LINSCP_PASSWORD so that it never appears on a command line, and
+        SSHBOSS_PASSWORD so that it never appears on a command line, and
         this is how it asks for that value to be stored."""
         result = self.run_commands(
             "savesession envstored -host=env.example.com -password",
-            env={"LINSCP_PASSWORD": "from-the-environment"})
+            env={"SSHBOSS_PASSWORD": "from-the-environment"})
         self.assertEqual(result.returncode, 0, result.stderr)
         stored = pathlib.Path(self.config) / "sessions.ini"
         text = stored.read_text(encoding="utf-8")
-        self.assertIn("password=lscp1$", text)
+        self.assertIn("password=sshboss1$", text)
         self.assertNotIn("from-the-environment", text)
 
     def test_savesession_keeps_a_password_it_cannot_decrypt(self):
@@ -912,7 +912,7 @@ class ScriptTests(unittest.TestCase):
             if line.startswith("password="):
                 blob = line.split("=", 1)[1]
         self.assertIsNotNone(blob)
-        self.assertTrue(blob.startswith("lscp1$"))
+        self.assertTrue(blob.startswith("sshboss1$"))
         self.assertNotIn("keepme", text)
         saved_key = keyfile.read_bytes()
         keyfile.unlink()
@@ -1155,10 +1155,10 @@ class ScriptTests(unittest.TestCase):
                                         capture_output=True, text=True, timeout=20,
                                         env=self.environment())
         self.assertEqual(result.returncode, 1)  # 'bogus-command' failed
-        self.assertIn("LSCP-SERVER 1 ready", result.stdout)
-        self.assertEqual(result.stdout.count("LSCP-RESULT"), 4)
-        self.assertIn("LSCP-RESULT 0", result.stdout)
-        self.assertIn("LSCP-RESULT 1", result.stdout)
+        self.assertIn("SSHBOSS-SERVER 1 ready", result.stdout)
+        self.assertEqual(result.stdout.count("SSHBOSS-RESULT"), 4)
+        self.assertIn("SSHBOSS-RESULT 0", result.stdout)
+        self.assertIn("SSHBOSS-RESULT 1", result.stdout)
         self.assertIn("Unknown command 'bogus-command'", result.stderr)
 
     def test_server_rejects_command_options(self):
@@ -1169,7 +1169,7 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("-server", result.stderr)
 
     def test_local_listing(self):
-        with tempfile.TemporaryDirectory(prefix="linscp script ") as tmp:
+        with tempfile.TemporaryDirectory(prefix="sshboss script ") as tmp:
             root = pathlib.Path(tmp)
             (root / "hello world.txt").write_text("data")
             (root / "other.bin").write_bytes(b"data")
@@ -1232,7 +1232,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_lcd_prints_where_it_went(self):
         """lcd reports the directory it changed into, like cd does."""
-        with tempfile.TemporaryDirectory(prefix="linscp lcd ") as tmp:
+        with tempfile.TemporaryDirectory(prefix="sshboss lcd ") as tmp:
             result = self.run_commands(f'lpwd; lcd "{tmp}"; lpwd; echo MARK')
             self.assertEqual(result.returncode, 0, result.stderr)
             lines = result.stdout.splitlines()
@@ -1287,13 +1287,13 @@ class ScriptTests(unittest.TestCase):
 
 
     def test_xml_action_log(self):
-        """'-xmllog=' writes the upstream XML log: one '<session>' root
-        in the http://winscp.net/schema/session/1.0 namespace, one
+        """'-xmllog=' writes the XML action log: one '<session>' root
+        in the urn:sshboss:session:1.0 namespace, one
         '<group>' per command named by its masked line, and a
         '<failure>' with the command's errors when it failed. Console
         output is not part of the format."""
         import xml.etree.ElementTree as ET
-        ns = "{http://winscp.net/schema/session/1.0}"
+        ns = "{urn:sshboss:session:1.0}"
         with tempfile.TemporaryDirectory() as tmp:
             log = pathlib.Path(tmp) / "actions.xml"
             # 'batch continue' keeps the run going past the two failures, so
@@ -1341,7 +1341,7 @@ class ScriptTests(unittest.TestCase):
         """The log ends in one complete document, not in a half element,
         even when no command ever opened a session."""
         import xml.etree.ElementTree as ET
-        ns = "{http://winscp.net/schema/session/1.0}"
+        ns = "{urn:sshboss:session:1.0}"
         with tempfile.TemporaryDirectory() as tmp:
             log = pathlib.Path(tmp) / "closed.xml"
             subprocess.run([BINARY, "-xmllog=" + str(log), "-batch",
@@ -1355,22 +1355,22 @@ class ScriptTests(unittest.TestCase):
             text = log.read_text(encoding="utf-8")
             self.assertTrue(text.rstrip().endswith("</session>"), text)
 
-    def test_xml_log_matches_the_upstream_schema(self):
+    def test_xml_log_matches_the_session_schema(self):
         """The committed fixtures and a log this run produces both
-        validate against the pinned upstream schema
-        (docs/linscp-session-1.0.xsd), secret masking included, and an
-        upstream-style consumer (namespace-aware, 'value'-attribute
-        parameters, 'result success') reads the operations back."""
+        validate against this project's schema (docs/sshboss-session-1.0.xsd),
+        secret masking included, and a namespace-aware consumer
+        ('value'-attribute parameters, 'result success') reads the
+        operations back."""
         import xml.etree.ElementTree as ET
         try:
             import xmlschema
         except ImportError:
             self.skipTest("xmlschema is not installed; the XML log "
                           "schema check needs it (pip install xmlschema)")
-        ns = "{http://winscp.net/schema/session/1.0}"
+        ns = "{urn:sshboss:session:1.0}"
         repo = pathlib.Path(__file__).resolve().parent.parent.parent.parent
         schema = xmlschema.XMLSchema(
-            str(repo / "docs" / "linscp-session-1.0.xsd"))
+            str(repo / "docs" / "sshboss-session-1.0.xsd"))
         fixtures = [repo / "fixtures" / "xml" / "action-log-success.xml",
                     repo / "fixtures" / "xml" / "action-log-error.xml"]
         for fixture in fixtures:
@@ -1596,7 +1596,7 @@ class ScriptTests(unittest.TestCase):
         else's curl was linked against - and a fake curl that records every
         call is the witness that it is never asked.
         """
-        with tempfile.TemporaryDirectory(prefix="linscp-curl-") as temp:
+        with tempfile.TemporaryDirectory(prefix="sshboss-curl-") as temp:
             calls = pathlib.Path(temp) / "calls.log"
             fake = pathlib.Path(temp) / "curl"
             fake.write_text(
@@ -1713,7 +1713,7 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("proxy_host=proxy.example.com", text)
         self.assertIn("proxy_port=1080", text)
         self.assertIn("proxy_username=proxyuser", text)
-        self.assertIn("proxy_password=lscp1$", text)
+        self.assertIn("proxy_password=sshboss1$", text)
         self.assertNotIn("proxy-secret", text)
 
         # A re-save that says nothing about the proxy keeps it, and keeps a
@@ -1723,7 +1723,7 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = stored.read_text(encoding="utf-8")
         self.assertIn("proxy_method=SOCKS5", text)
-        self.assertIn("proxy_password=lscp1$", text)
+        self.assertIn("proxy_password=sshboss1$", text)
 
         # The settings of a stored site are refused by name just the same.
         result = self.run_commands(
@@ -1868,26 +1868,26 @@ class ScriptTests(unittest.TestCase):
                  "DESTDIR=" + str(destdir), "PREFIX=/usr"],
                 capture_output=True, text=True, timeout=30)
             self.assertEqual(install.returncode, 0, install.stderr)
-            self.assertTrue((destdir / "usr/bin/linscp").is_file())
-            self.assertTrue((destdir / "usr/bin/linscp-gui").is_file())
+            self.assertTrue((destdir / "usr/bin/sshboss").is_file())
+            self.assertTrue((destdir / "usr/bin/sshboss-gui").is_file())
             self.assertTrue(
-                (destdir / "usr/share/applications/linscp.desktop").is_file())
+                (destdir / "usr/share/applications/sshboss.desktop").is_file())
             # One app: there is no browser host binary and no second launcher.
-            self.assertFalse((destdir / "usr/bin/linscp-web").exists())
+            self.assertFalse((destdir / "usr/bin/sshboss-web").exists())
             self.assertFalse(
-                (destdir / "usr/share/applications/linscp-web.desktop").exists())
+                (destdir / "usr/share/applications/sshboss-web.desktop").exists())
 
             # Verify CMakeLists.txt and Debian packaging metadata remain aligned.
             cmake_text = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
             self.assertTrue(
-                "add_executable(linscp" in cmake_text or "add_custom_target(linscp" in cmake_text or "cargo" in cmake_text.lower(),
-                "CMakeLists.txt must define linscp build (add_executable or cargo wrapper)")
+                "add_executable(sshboss" in cmake_text or "add_custom_target(sshboss" in cmake_text or "cargo" in cmake_text.lower(),
+                "CMakeLists.txt must define sshboss build (add_executable or cargo wrapper)")
             self.assertTrue(
-                "add_executable(linscp-unittest" in cmake_text or "cargo test" in cmake_text or "unit-tests" in cmake_text,
-                "CMakeLists.txt must define unit tests (add_executable linscp-unittest or cargo test)")
-            self.assertIn("linscp-gui", cmake_text)
+                "add_executable(sshboss-unittest" in cmake_text or "cargo test" in cmake_text or "unit-tests" in cmake_text,
+                "CMakeLists.txt must define unit tests (add_executable sshboss-unittest or cargo test)")
+            self.assertIn("sshboss-gui", cmake_text)
             control_text = (repo_root / "debian/control").read_text(encoding="utf-8")
-            self.assertIn("Package: linscp", control_text)
+            self.assertIn("Package: sshboss", control_text)
             rules_text = (repo_root / "debian/rules").read_text(encoding="utf-8")
             self.assertTrue(
                 "source/linux" in rules_text or "cargo" in rules_text.lower(),
@@ -1950,8 +1950,8 @@ class ScriptTests(unittest.TestCase):
             self.assertNotIn(secret, log.read_text())
         self.assertIn("TunnelPassword=***", result.stdout)
         self.assertIn("TunnelPassphrase=***", result.stdout)
-        self.assertIn("tunnel_password=lscp1$", contents)
-        self.assertIn("tunnel_passphrase=lscp1$", contents)
+        self.assertIn("tunnel_password=sshboss1$", contents)
+        self.assertIn("tunnel_passphrase=sshboss1$", contents)
         self.assertEqual(ini.stat().st_mode & 0o777, 0o600)
         self.assertEqual(key.stat().st_mode & 0o777, 0o600)
         saved_key = key.read_bytes()
@@ -1984,8 +1984,8 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("TunnelPassphrasePlain=***", result.stdout)
         ini = pathlib.Path(self.config) / "sessions.ini"
         first = ini.read_text()
-        self.assertIn("tunnel_password=lscp1$", first)
-        self.assertIn("tunnel_passphrase=lscp1$", first)
+        self.assertIn("tunnel_password=sshboss1$", first)
+        self.assertIn("tunnel_passphrase=sshboss1$", first)
         for secret in ("alias password", "alias phrase"):
             self.assertNotIn(secret, first + result.stdout + result.stderr)
         # The aliases must also replace, not preserve, opaque old ciphertext.
@@ -1994,7 +1994,7 @@ class ScriptTests(unittest.TestCase):
                                   'TunnelPasswordPlain="new password" TunnelPassphrasePlain="new phrase"')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         current = ini.read_text()
-        self.assertIn("tunnel_password=lscp1$", current)
+        self.assertIn("tunnel_password=sshboss1$", current)
         for line in first.splitlines():
             if line.startswith(("tunnel_password=", "tunnel_passphrase=")):
                 self.assertNotIn(line, current)

@@ -69,7 +69,7 @@ class TranslationTests(unittest.TestCase):
         allow = {
             # Values, not words: paths, host patterns, ports and the commands
             # the user types must keep their exact spelling in every locale.
-            "*.local, 192.168.*", "/etc/ssl/certs/ca.crt", "/tmp/linscp-backup.json",
+            "*.local, 192.168.*", "/etc/ssl/certs/ca.crt", "/tmp/sshboss-backup.json",
             "nc %host %port", "xfce4-session", "proxy.example.test", "sha256/...",
             "us-east-1", "session-actions.xml",
             "STANDARD_IA", "ONEZONE_IA", "INTELLIGENT_TIERING",
@@ -85,11 +85,11 @@ class TranslationTests(unittest.TestCase):
             "VNC (TigerVNC :5900)", "VNC — TigerVNC :5900",
             "X11 — waypipe / ssh -X", "X2Go / NX (SSH)",
             "RDP — xrdp :3389 (xfreerdp / mstsc)",
-            "LinSCP", "SFTP", "SCP", "FTP", "FTPS", "WebDAV", "Amazon S3",
+            "SSHBoss", "SFTP", "SCP", "FTP", "FTPS", "WebDAV", "Amazon S3",
             "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10",
             "Ctrl+A", "Ctrl+L", "Ctrl+N", "Ctrl+R", "KiB", "ASCII", "Binary",
-            "0", "lscp>", "path/to/key", "Servers/web1", "English", "Español",
-            "{mode} {path}", "LinSCP Commander", "Kerberos (GSSAPI)",
+            "0", "sshboss>", "path/to/key", "Servers/web1", "English", "Español",
+            "{mode} {path}", "SSHBoss Commander", "Kerberos (GSSAPI)",
             "SFTP (SSH)", "WebDAV (HTTPS)", " [{size} bytes]", "[{size} bytes]",
         }
         leftover = []
@@ -151,7 +151,7 @@ class TranslationTests(unittest.TestCase):
         catalog entry would show English in every other language, which no
         longer fails loudly anywhere else.
         """
-        source = (ROOT / "crates/linscp-service/src/lib.rs").read_text(encoding="utf-8")
+        source = (ROOT / "crates/sshboss-service/src/lib.rs").read_text(encoding="utf-8")
         start = source.index("fn sync_reason_for_page")
         block = source[start:source.index("\n}\n", start)]
         pairs = re.findall(r'"([^"]+)"\s*=>\s*(?:\{\s*)?"([^"]+)"', block)
@@ -171,13 +171,13 @@ class TranslationTests(unittest.TestCase):
         """Switches, values, commands and protocol words stay verbatim.
 
         A translated '-filemask' or 'on|off' would tell the user to type
-        something the client rejects, and 'LSCP-RESULT' or 'SizeBytes' are
+        something the client rejects, and 'SSHBOSS-RESULT' or 'SizeBytes' are
         read by programs. Metavariables such as <file> and FILE may be
         translated, including inside a quoted command such as 'lock <file>'.
         """
         switch = re.compile(r"(?<![A-Za-z0-9<_])-[a-z][a-z0-9]*(?![A-Za-z])")
         values = re.compile(r"(?<![A-Za-z])[a-z0-9]+(?:\|[a-z0-9]+)+(?![A-Za-z])")
-        protocol = re.compile(r"\b(?:LSCP-RESULT|SizeBytes|ModifiedEpoch|AccessedEpoch)\b")
+        protocol = re.compile(r"\b(?:SSHBOSS-RESULT|SizeBytes|ModifiedEpoch|AccessedEpoch)\b")
         quoted = re.compile(r"'([^'\n]+)'")
         commands = {"option", "savepreset", "rmspreset", "help", "lock", "etag",
                     "open", "savesession", "sessions", "both", "local", "remote",
@@ -206,7 +206,7 @@ class TranslationTests(unittest.TestCase):
             return [re.match(r"[-a-z/]+", line[2:]).group(0)
                     for line in text.split("\n") if re.match(r"  [-a-z]", line)]
         catalogs = load_catalogs(ROOT / "source/linux/locales")
-        key = next(k for k in catalogs["en"] if k.startswith("LinSCP {version} - "))
+        key = next(k for k in catalogs["en"] if k.startswith("SSHBoss {version} - "))
         self.assertIn("-shell", entries(key))
         for locale, catalog in sorted(catalogs.items()):
             with self.subTest(locale=locale):

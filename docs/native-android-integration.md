@@ -40,7 +40,7 @@ crash during manifest claim/queueing can leave a claim or lose an unqueued
 item. An acknowledgement failure combined with another consumer removing the
 manifest can permit a duplicate on retry. Cache eviction, clearing app data,
 provider revocation and device storage failures remain external limitations.
-The explicit `linscp_handle_share_intent` command reports manifest failure but
+The explicit `sshboss_handle_share_intent` command reports manifest failure but
 may leave its staged cache files for age-based cleanup; its caller must retry
 with the source URIs. Automatic share uploads use `/api/shell/consume`, not the
 native-drop conflict dialog: per-item queue refusals are reported, and a
@@ -54,8 +54,8 @@ app, nor does it exercise SEND_MULTIPLE or an upload conflict.
 
 ## Evidence
 
-- [Android and desktop integration run](https://github.com/unsubstantiation/LinSCP/actions/runs/46112542095): unsigned APK build, external-storage provider and explicit SEND emulator scenarios; Linux and Windows native-shell builds and targeted claim/drop tests. The SEND is explicitly addressed to the app, not selected by the Android share sheet.
+- [Android and desktop integration run](https://github.com/unsubstantiation/SSHBoss/actions/runs/46112542095): unsigned APK build, external-storage provider and explicit SEND emulator scenarios; Linux and Windows native-shell builds and targeted claim/drop tests. The SEND is explicitly addressed to the app, not selected by the Android share sheet.
 - The local UI suite exercises the callback-ID and scaled hit-test stubs. Local GIO tests launch an isolated-default custom-prefix entry into a stub executable. These are not physical desktop drag or default-selection tests.
-- [Final desktop drop regression run](https://github.com/unsubstantiation/LinSCP/actions/runs/46113595393): Linux and Windows bounded staging, native path handling and concurrent manifest claim tests, including a single native upload and over-limit refusal.
+- [Final desktop drop regression run](https://github.com/unsubstantiation/SSHBoss/actions/runs/46113595393): Linux and Windows bounded staging, native path handling and concurrent manifest claim tests, including a single native upload and over-limit refusal.
 
-- [Final Android review](https://github.com/unsubstantiation/LinSCP/actions/runs/46124619130): unsigned debug APKs for both ABIs and the API 35 x86_64 emulator smoke passed on the later code. The scope remains the specific emulator scenarios above, not physical devices, arbitrary providers or share-sheet selection.
+- [Final Android review](https://github.com/unsubstantiation/SSHBoss/actions/runs/46124619130): unsigned debug APKs for both ABIs and the API 35 x86_64 emulator smoke passed on the later code. The scope remains the specific emulator scenarios above, not physical devices, arbitrary providers or share-sheet selection.

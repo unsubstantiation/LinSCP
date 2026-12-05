@@ -1,12 +1,12 @@
-# LinSCP ↔ OfflineOTP key/session interchange
+# SSHBoss ↔ OfflineOTP key/session interchange
 
-This document specifies LinSCP's portable key/session backup format for future
+This document specifies SSHBoss's portable key/session backup format for future
 exchange with OfflineOTP. The Rust codec is in
-`crates/linscp-engine/src/offlineotp_vault.rs`. It uses a LinSCP-specific,
+`crates/sshboss-engine/src/offlineotp_vault.rs`. It uses a SSHBoss-specific,
 versioned Argon2id/AES-GCM envelope; OfflineOTP's current PBKDF2-HMAC-SHA1
 backup reader is not compatible with this envelope. The inner SSH key and login
 payload conventions remain intentionally close to OfflineOTP's models so its
-planned importer can support the new envelope and reconstruct LinSCP sessions.
+planned importer can support the new envelope and reconstruct SSHBoss sessions.
 
 The UI exposes the exchange as two separate dialogs under the Options menu:
 
@@ -19,7 +19,7 @@ The UI exposes the exchange as two separate dialogs under the Options menu:
 Both dialogs show a tick-list of sessions: the export lists the currently
 saved sessions; the import lists the sessions found inside the chosen backup
 file. Sessions the user does not tick are not exported or imported. A backup
-made this way contains everything LinSCP knows about a session that is useful
+made this way contains everything SSHBoss knows about a session that is useful
 elsewhere: protocol, host, port, username, server password, key password,
 host-key and directory settings, proxy and jump-host configuration and their
 credentials, and the SSH key material the session references.
@@ -28,7 +28,7 @@ Imports merge by default and skip already-saved session names. Ticking
 "Replace saved sessions with the same name" overwrites the saved sessions
 whose names appear in the selected import set; sessions that are not selected
 (or not in the backup) are left untouched either way. Key material is written
-to fresh owner-only files beneath LinSCP's config directory, and a path stored
+to fresh owner-only files beneath SSHBoss's config directory, and a path stored
 in a backup is never trusted. A failure anywhere in the import (including a
 key staged to disk) rolls the whole operation back.
 
@@ -38,20 +38,20 @@ The file is named `key_session_YYYY-MM-DD_HH-mm-ss.json.aes` (UTC, ASCII
 numbers). Its bytes are:
 
 ```
-[8-byte ASCII version marker: "LSCPVLT2"]
+[8-byte ASCII version marker: "SSHBVLT2"]
 [16-byte random Argon2id salt]
 [12-byte random AES-GCM nonce]
 [ciphertext || 16-byte GCM authentication tag]
 ```
 
 The password derives a 256-bit AES key using Argon2id v=19 with 64 MiB memory,
-three iterations and one lane. These parameters are fixed by the `LSCPVLT2`
+three iterations and one lane. These parameters are fixed by the `SSHBVLT2`
 version marker. AES-256-GCM authenticates the version marker as associated
 data. The decrypted document is UTF-8 JSON: a compact array of credential
 entry objects using the `SSH_KEY` and `PASSWORD` payload conventions described
-below. The password is never saved in LinSCP configuration. The versioned
+below. The password is never saved in SSHBoss configuration. The versioned
 header is intentionally distinct from OfflineOTP's current PBKDF2 framing;
-OfflineOTP must add support for this KDF and envelope to import LinSCP exports.
+OfflineOTP must add support for this KDF and envelope to import SSHBoss exports.
 
 ## Plain-text file (opt-in, off by default)
 
@@ -65,7 +65,7 @@ the password fields and the export always names the `.json` file so a plain
 backup can never masquerade as an encrypted one.
 
 Key/Session Import detects the two formats by the presence or absence of the
-`LSCPVLT2` magic marker, never by the file extension: encrypted backups require
+`SSHBVLT2` magic marker, never by the file extension: encrypted backups require
 the password they were made with; plain-text backups require none. The import
 of a plain-text backup is otherwise identical — the same entry validation,
 selection semantics and rollback apply. There is deliberately no plain-text
@@ -87,7 +87,7 @@ Base32 of the following binary payload (UTF-8 byte counts, big-endian):
 Either key may be empty, but not both; each is bounded to 32 KiB. Optional
 connection fields use OfflineOTP's `ssh_host`, `ssh_port`, `ssh_username`, and
 `ssh_password` properties. `ssh_password` means the server login password, not
-the private-key passphrase. LinSCP never invents or exports a private-key
+the private-key passphrase. SSHBoss never invents or exports a private-key
 passphrase as a login password.
 
 ### Login records
@@ -101,11 +101,11 @@ repeat field count times:
     [u32 UTF-8 name length][name][u32 UTF-8 value length][value]
 ```
 
-The first fields are `url`, `username`, and `password`. LinSCP-specific fields
-use the `linscp_` prefix so OfflineOTP's existing password-entry model can
+The first fields are `url`, `username`, and `password`. SSHBoss-specific fields
+use the `sshboss_` prefix so OfflineOTP's existing password-entry model can
 preserve them as ordinary additional columns:
 
-- `linscp_session_json` is the complete portable saved-session record (including
+- `sshboss_session_json` is the complete portable saved-session record (including
   folder, protocol, remote and local directories, `other_local_dir` for
   dual-local sessions, proxy/jump-host configuration and credentials, the saved
   key password, `sudo_password_auto`, alternate host/port/fallback,
@@ -116,25 +116,25 @@ preserve them as ordinary additional columns:
   file-based `pinned_public_key` is normalized to inline `sha256//<base64>`
   SPKI pins. The sensitive session data is protected by the enclosing encrypted
   backup (or, for a plain-text backup, nothing — see the previous section).
-  Export refuses settings containing credentials LinSCP cannot safely restore.
-- `linscp_ssh_key_label` and `linscp_tunnel_key_label`, when present, identify
+  Export refuses settings containing credentials SSHBoss cannot safely restore.
+- `sshboss_ssh_key_label` and `sshboss_tunnel_key_label`, when present, identify
   the separate `SSH_KEY` entries carrying the main and jump-host key material
   (including public-only `vaultpub://` or `.pub` keys).
-- `linscp_ca_cert_b64`, `linscp_tls_cert_b64`, and `linscp_tls_key_b64`, when
+- `sshboss_ca_cert_b64`, `sshboss_tls_cert_b64`, and `sshboss_tls_key_b64`, when
   present, carry Base64-encoded CA bundle (`ca_certificate_file` +
   `ca_certificate_dir`), TLS client certificate (`tls_certificate_file` /
   `certificate`), and TLS client private key (`tls_certificate_key_file`) bytes
   (up to 384 KiB raw bytes each).
-- `linscp_cached_hostkeys_b64`, when present, carries Base64-encoded
+- `sshboss_cached_hostkeys_b64`, when present, carries Base64-encoded
   `sshhostkeys` entries scoped strictly to the session's own SSH primary,
   alternate, and jump-host endpoints.
-- `linscp_transfer_preset_b64`, when present, carries the Base64-encoded
+- `sshboss_transfer_preset_b64`, when present, carries the Base64-encoded
   `transfer-presets.ini` section for a custom transfer preset named by the
   session.
 
 This lets OfflineOTP retain connection context and a later importer
-reconstruct LinSCP sessions without requiring OfflineOTP to interpret LinSCP's
-settings today. On import, LinSCP writes private SSH key material (`keys/<id>.key.vault`,
+reconstruct SSHBoss sessions without requiring OfflineOTP to interpret SSHBoss's
+settings today. On import, SSHBoss writes private SSH key material (`keys/<id>.key.vault`,
 `vaultkey://<id>`), public-only SSH keys (`keys/<id>.pub`, `vaultpub://<id>`),
 and TLS CA/certificate/key blobs (`keys/<id>.tls.vault`, `vaulttls://<id>`) to
 fresh owner-only files inside its config directory and never trusts a file path
@@ -143,7 +143,7 @@ and 512 KiB per field are accepted, with a 4 MiB encoded payload limit per entry
 
 The generic OfflineOTP `SSH_KEY` and `PASSWORD` entries remain useful on their
 own: users can inspect/copy stored keys and credentials in OfflineOTP even
-before its LinSCP-specific importer is implemented. OTP-only clients may keep
+before its SSHBoss-specific importer is implemented. OTP-only clients may keep
 the encrypted file as a backup but will not make SSH credentials usable until
 they implement this importer.
 
@@ -152,7 +152,7 @@ limits. A bad password, tag, or malformed credential entry rejects the import;
 there is no partial import. Ordinary OTP, note, email, and password-archive
 entries in a broader OfflineOTP backup are ignored by the credential importer.
 Password rows with an unsupported non-empty URL are counted as ignored; rows
-without a URL import as incomplete SFTP sessions that can be edited in LinSCP.
+without a URL import as incomplete SFTP sessions that can be edited in SSHBoss.
 
 ## HTTP endpoints
 
@@ -175,7 +175,7 @@ without a URL import as incomplete SFTP sessions that can be edited in LinSCP.
   "replace": bool, "sessions": [string] }`. `sessions` selects which backup
   sessions are imported (non-empty when present; omitting it restores
   everything, kept for API compatibility). The format is auto-detected by the
-  `LSCPVLT2` marker: encrypted backups need their password; plain-text
+  `SSHBVLT2` marker: encrypted backups need their password; plain-text
   backups need none. `replace` overwrites same-named saved sessions but never
   touches sessions outside the selection.
 
@@ -185,12 +185,12 @@ This is a portable backup, not a live synchronizing vault. Treat the file as
 sensitive — a plain-text export is readable by any software on the device —,
 transfer it securely, use a unique high-entropy passphrase, and verify a test
 import before deleting the source data. A weak passphrase is vulnerable to
-offline guessing. The passphrase does not protect credentials while LinSCP or
-OfflineOTP is unlocked. The existing LinSCP full-configuration backup is a
+offline guessing. The passphrase does not protect credentials while SSHBoss or
+OfflineOTP is unlocked. The existing SSHBoss full-configuration backup is a
 separate format and is not this interchange format.
 
 The inner entry encoding follows OfflineOTP's `VaultJson`, `EntryJson`,
 `SshKeyMaterial`, and `PasswordMaterial` conventions. The outer encrypted
-format is LinSCP-specific and requires an OfflineOTP-side Argon2id reader
-before these files can be exchanged. OfflineOTP also needs its LinSCP-specific
+format is SSHBoss-specific and requires an OfflineOTP-side Argon2id reader
+before these files can be exchanged. OfflineOTP also needs its SSHBoss-specific
 import-and-session reconstruction UI and end-to-end tests.

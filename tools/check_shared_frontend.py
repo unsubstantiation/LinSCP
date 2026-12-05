@@ -2,7 +2,7 @@
 """Every endpoint the shared page calls has to be served by the service.
 
 The browser page, the native Tauri window and the Android app all run
-`source/gui/web/index.html` against `linscp-service`. An endpoint the page
+`source/gui/web/index.html` against `sshboss-service`. An endpoint the page
 calls but the service does not answer is the one parity break a user sees
 immediately: a button that fails on every host.
 
@@ -16,7 +16,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PAGE = ROOT / 'source/gui/web/index.html'
 PAGE_SCRIPTS = [ROOT / 'source/gui/web/key-session.js']
-SERVICE = ROOT / 'crates/linscp-service/src/lib.rs'
+SERVICE = ROOT / 'crates/sshboss-service/src/lib.rs'
 
 PAGE_ENDPOINT = re.compile(r"""['"`](/api/[a-zA-Z0-9/_.-]+)""")
 ROUTE = re.compile(r'\("(GET|POST)",\s*"(/api/[^"]+)"\)')

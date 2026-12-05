@@ -11,7 +11,7 @@
  * the toolchain, so the desktop window, the Android app and a browser all
  * run the same code.
  *
- * The global is `LinSCPEditor`, the same shape as `LinSCPCore`: one entry
+ * The global is `SSHBossEditor`, the same shape as `SSHBossCore`: one entry
  * point, `mount(host, options)`, returning a small handle. Nothing here
  * reads the DOM at import time, so jsdom can boot the page without a
  * layout engine; CodeMirror degrades to zero-sized measures there and the

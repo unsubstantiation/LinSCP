@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the Android application ID, read from the one place that defines it.
 
-The identifier in `crates/linscp-tauri/tauri.conf.json` is the Android
+The identifier in `crates/sshboss-tauri/tauri.conf.json` is the Android
 `applicationId` (and the desktop bundle identifier): Tauri derives the
 generated Gradle project, the Java package of `MainActivity` and the app's
 private data directory from it. Anything that addresses the installed app -
@@ -19,7 +19,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CONFIG = ROOT / 'crates/linscp-tauri/tauri.conf.json'
+CONFIG = ROOT / 'crates/sshboss-tauri/tauri.conf.json'
 
 # Java package rules: dot-separated segments, each starting with a letter.
 PACKAGE = re.compile(r'^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$')

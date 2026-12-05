@@ -8,8 +8,8 @@ import type { LocalRootEntry } from '../types/api.js';
  *
  * The WebView cannot open Android's document picker by itself: a `content://`
  * tree URI is only obtainable from platform code. The native shell therefore
- * exposes two `invoke` commands (`linscp_pick_saf_tree` to open the picker and
- * `linscp_request_saf_tree` to register a tree the caller already holds), and
+ * exposes two `invoke` commands (`sshboss_pick_saf_tree` to open the picker and
+ * `sshboss_request_saf_tree` to register a tree the caller already holds), and
  * this module is the one place that calls them.
  *
  * The same bundle runs in the browser and on the desktop, where there is no
@@ -76,7 +76,7 @@ export async function openExternalUri(
     // fragment that could contain credentials or alter its launch behavior.
     if (['rdp:', 'vnc:', 'spice:'].includes(parsed.protocol) &&
         ((parsed.pathname !== '' && parsed.pathname !== '/') || uri.includes('?') || uri.includes('#'))) return false;
-    const reply = await invoker.invoke<{ opened?: boolean }>('linscp_open_external_uri', { uri });
+    const reply = await invoker.invoke<{ opened?: boolean }>('sshboss_open_external_uri', { uri });
     return reply?.opened === true;
   } catch {
     return false;
@@ -89,7 +89,7 @@ export async function openExternalUri(
  * cancelled, or when the native side refused the URI.
  *
  * `registerTree` is used when the URI is already known (a share intent, a saved
- * root, or the shell's own `linscp_pick_saf_tree` that only returns a URI).
+ * root, or the shell's own `sshboss_pick_saf_tree` that only returns a URI).
  */
 export async function requestSafTree(options: {
   invoker?: NativeInvoker | null;
@@ -100,7 +100,7 @@ export async function requestSafTree(options: {
     if (!invoker) {
       return null;
     }
-    const reply = await invoker.invoke<SafTreeReply>('linscp_request_saf_tree', { uri });
+    const reply = await invoker.invoke<SafTreeReply>('sshboss_request_saf_tree', { uri });
     if (!reply || reply.success === false || !reply.root) {
       return null;
     }
@@ -115,7 +115,7 @@ export async function requestSafTree(options: {
   let uri: string | null = null;
   if (invoker) {
     const picked = await invoker
-      .invoke<{ uri?: string; cancelled?: boolean }>('linscp_pick_saf_tree')
+      .invoke<{ uri?: string; cancelled?: boolean }>('sshboss_pick_saf_tree')
       .catch(() => null);
     if (picked && typeof picked.uri === 'string' && picked.uri.startsWith('content://')) {
       uri = picked.uri;
@@ -145,7 +145,7 @@ export async function listSafRoots(transport: TransportClient): Promise<LocalRoo
 }
 
 /**
- * Delivers files another Android application shared with LinSCP.
+ * Delivers files another Android application shared with SSHBoss.
  *
  * The shell stages each URI into app-private storage and records the same
  * pending-upload manifest that the desktop `--shell-upload` hand-off uses, so
@@ -161,7 +161,7 @@ export async function handleShareIntent(
   }
   const reply = await invoker
     .invoke<{ success?: boolean; staged?: string[]; manifest?: Record<string, unknown> }>(
-      'linscp_handle_share_intent',
+      'sshboss_handle_share_intent',
       { uris },
     )
     .catch(() => null);
@@ -178,7 +178,7 @@ export async function shareFiles(
 ): Promise<void> {
   const invoker = options.invoker ?? nativeInvoker();
   if (!invoker) throw new Error('Android sharing is not available.');
-  await invoker.invoke('linscp_share_files', source);
+  await invoker.invoke('sshboss_share_files', source);
 }
 
 /** Starts or stops the Android foreground service that keeps transfers alive. */
@@ -208,7 +208,7 @@ export class ForegroundTransferBridge {
       ? Math.max(0, Math.floor(ongoing))
       : 1;
     try {
-      await this.invoker.invoke('linscp_foreground_start', { title: safeTitle, ongoing: safeOngoing });
+      await this.invoker.invoke('sshboss_foreground_start', { title: safeTitle, ongoing: safeOngoing });
       this.running = true;
       this.lastProgress = -1;
       return true;
@@ -231,7 +231,7 @@ export class ForegroundTransferBridge {
     }
     this.lastProgress = percent;
     try {
-      await this.invoker.invoke('linscp_foreground_update', { done, total });
+      await this.invoker.invoke('sshboss_foreground_update', { done, total });
       return true;
     } catch {
       return false;
@@ -243,7 +243,7 @@ export class ForegroundTransferBridge {
       return false;
     }
     try {
-      await this.invoker.invoke('linscp_foreground_stop');
+      await this.invoker.invoke('sshboss_foreground_stop');
       return true;
     } catch {
       return false;

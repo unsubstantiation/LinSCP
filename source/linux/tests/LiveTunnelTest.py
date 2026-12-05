@@ -194,7 +194,7 @@ class LiveTunnelTests(unittest.TestCase):
         logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="linscp-tunnel-")
+        self.temp = tempfile.TemporaryDirectory(prefix="sshboss-tunnel-")
         self.addCleanup(self.temp.cleanup)
         self.root = pathlib.Path(self.temp.name)
         self.remote = self.root / "remote"
@@ -205,7 +205,7 @@ class LiveTunnelTests(unittest.TestCase):
         self.local.mkdir()
         self.server = subprocess.Popen(
             [sys.executable, str(HERE / "TestSftpServer.py")],
-            env=dict(os.environ, LSCP_TEST_PORT="0", LSCP_TEST_ROOT=str(self.remote)),
+            env=dict(os.environ, SSHBOSS_TEST_PORT="0", SSHBOSS_TEST_ROOT=str(self.remote)),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.addCleanup(self.stop_server)
         timer = threading.Timer(20, self.server.kill)
@@ -235,7 +235,7 @@ class LiveTunnelTests(unittest.TestCase):
         self.server.stdout.close()
 
     def env(self):
-        return dict(os.environ, LINSCP_CONFIG_DIR=str(self.config), SSH_AUTH_SOCK="")
+        return dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config), SSH_AUTH_SOCK="")
 
     def settings(self, overrides=None):
         values = dict(Tunnel="1", TunnelHostName="127.0.0.1",
@@ -435,10 +435,10 @@ class LiveTunnelTests(unittest.TestCase):
             while True:
                 line = lines.get(timeout=20)
                 self.assertIsNotNone(line, "core exited before answering")
-                if line.startswith("LSCP-RESULT "):
+                if line.startswith("SSHBOSS-RESULT "):
                     return int(line.split()[1])
         try:
-            self.assertTrue(lines.get(timeout=10).startswith("LSCP-SERVER "))
+            self.assertTrue(lines.get(timeout=10).startswith("SSHBOSS-SERVER "))
             descriptors = lambda: len(list(pathlib.Path("/proc/%d/fd" % process.pid).iterdir()))
             threads = lambda: len(list(pathlib.Path("/proc/%d/task" % process.pid).iterdir()))
             base_fds, base_threads = descriptors(), threads()
@@ -468,7 +468,7 @@ class LiveTunnelTests(unittest.TestCase):
         result = self.run_script(command)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ini = (self.config / "sessions.ini").read_text()
-        self.assertIn("tunnel_password=lscp1$", ini)
+        self.assertIn("tunnel_password=sshboss1$", ini)
         self.assertNotIn(self.jump.password, ini)
         result = self.run_script("open jump-site\npwd")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -498,11 +498,11 @@ class LiveTunnelTests(unittest.TestCase):
         finally:
             proxy.close()
 
-    # The three GUI cases that used to live here drove `linscp_gui`, the HTTP
-    # handler of the retired Python GUI server, and needed a `linscp` binary
+    # The three GUI cases that used to live here drove `sshboss_gui`, the HTTP
+    # handler of the retired Python GUI server, and needed a `sshboss` binary
     # this repository does not build. The shell, the tunnel defaults it
     # inherits and its exit status are covered by the Rust tests in
-    # `crates/linscp-service`; the tunnel behaviour itself is covered above and
+    # `crates/sshboss-service`; the tunnel behaviour itself is covered above and
     # below against a real jump host.
 
     def test_webdav_transfer_uses_the_jump_and_keeps_the_hostname(self):
@@ -566,7 +566,7 @@ class LiveTunnelTests(unittest.TestCase):
              "TunnelUserName=jump-user TunnelPassword=%s TunnelHostKey=%s ; ls / ; exit" %
              (dav_port, jump.port, quote(jump.password), fingerprint(jump.key))],
             cwd=self.local, capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, LINSCP_CONFIG_DIR=str(self.config)))
+            env=dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config)))
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertRegex(result.stdout + result.stderr,
                          r"Could not connect|Connection failed|tunnel|SOCKS|refused",
@@ -592,7 +592,7 @@ class LiveTunnelTests(unittest.TestCase):
              (dav_port, jump.port, quote(jump.password), fingerprint(jump.key),
               occupied)],
             cwd=self.local, capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, LINSCP_CONFIG_DIR=str(self.config)))
+            env=dict(os.environ, SSHBOSS_CONFIG_DIR=str(self.config)))
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("Cannot listen on the tunnel local port", result.stdout + result.stderr)
 

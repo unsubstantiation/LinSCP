@@ -1,6 +1,6 @@
 # SSH jump hosts
 
-LinSCP supports one SSH jump host for SSH, SFTP and SCP sessions, and for
+SSHBoss supports one SSH jump host for SSH, SFTP and SCP sessions, and for
 FTP/FTPS, WebDAV and S3 through a loopback SOCKS relay. Configure **Use SSH
 tunnel** and the jump host's connection details in the Site Manager. Verify
 both jump and destination host keys through an independent trusted source;
@@ -44,6 +44,6 @@ Linux and Windows Rust tests cover mock SSH jump routing, host-key checks,
 authenticated SOCKS relay and proxy failure behavior. The Linux KDC fixture is
 run by `bash tools/live_kerberos_ci.sh` in an isolated CI environment with its
 required MIT Kerberos, OpenSSH and sudo dependencies. The older
-`source/linux/tests/LiveTunnelTest.py` targets the retired `linscp` executable
+`source/linux/tests/LiveTunnelTest.py` targets the retired `sshboss` executable
 and is not evidence for the current GUI. See the
 [final parity review](final-parity-review.md) for run links and limitations.

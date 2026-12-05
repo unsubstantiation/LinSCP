@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 
-import { TerminalInput, cursorCellRect } from '../dist/linscp-core.mjs';
+import { TerminalInput, cursorCellRect } from '../dist/sshboss-core.mjs';
 
 /**
  * A real textarea in a real document.

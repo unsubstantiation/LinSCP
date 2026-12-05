@@ -1,6 +1,6 @@
 """Regressions of the Wayland compatibility check.
 
-The check is the guard that keeps LinSCP usable on a Wayland desktop as well as
+The check is the guard that keeps SSHBoss usable on a Wayland desktop as well as
 under X11, so it has to be shown to fail on the things it claims to catch and to
 stay quiet about the ones it does not.
 """
@@ -13,15 +13,15 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import check_wayland_compatibility as check
 
-TERMINAL_TABLE = 'crates/linscp-platform/src/terminal.rs'
-GUI_LAUNCHER = 'crates/linscp-platform/src/linux.rs'
+TERMINAL_TABLE = 'crates/sshboss-platform/src/terminal.rs'
+GUI_LAUNCHER = 'crates/sshboss-platform/src/linux.rs'
 
 
 class WaylandCheckTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.tmp.name)
-        for directory in ('source/linux', 'source/gui', 'crates/linscp-platform/src', 'automation', 'debian',
+        for directory in ('source/linux', 'source/gui', 'crates/sshboss-platform/src', 'automation', 'debian',
                           'docs', 'tools', '.github'):
             (self.root / directory).mkdir(parents=True)
         self.addCleanup(self.tmp.cleanup)
@@ -54,9 +54,9 @@ class WaylandCheckTests(unittest.TestCase):
     def test_the_real_desktop_entry_is_one_a_launcher_can_use(self):
         text = (check.ROOT / check.DESKTOP_ENTRY).read_text(encoding='utf-8')
         self.assertIn('StartupNotify=false', text)
-        self.assertIn('TryExec=linscp-gui', text)
+        self.assertIn('TryExec=sshboss-gui', text)
         # The desktop entry runs the native GUI directly, not a browser server.
-        self.assertIn('Exec=linscp-gui\n', text)
+        self.assertIn('Exec=sshboss-gui\n', text)
         self.assertNotIn('--open-browser', text)
 
     def test_the_real_detection_reads_both_display_servers(self):
@@ -113,7 +113,7 @@ class WaylandCheckTests(unittest.TestCase):
         self.assertTrue(len(far) > check.DISPLAY_WINDOW)
         findings = self.display_findings_in(
             'static const char * kNames[] = {"WAYLAND_DISPLAY",\n'
-            '    "XDG_RUNTIME_DIR", "LINSCP_TERMINAL"};\n' + far +
+            '    "XDG_RUNTIME_DIR", "SSHBOSS_TERMINAL"};\n' + far +
             'void choose() {\n'
             '    if (getenv("DISPLAY") == NULL) { return no_session(); }\n'
             '}\n')
@@ -169,14 +169,14 @@ class WaylandCheckTests(unittest.TestCase):
 
     def test_startup_notification_nobody_can_complete_is_found(self):
         self.write(check.DESKTOP_ENTRY,
-                   '[Desktop Entry]\nType=Application\nExec=linscp-gui %u\n'
+                   '[Desktop Entry]\nType=Application\nExec=sshboss-gui %u\n'
                    'StartupNotify=true\n')
         self.assertIn('desktop-entry', self.names(check.check_desktop_entry(self.root)))
 
     def test_startup_notification_with_a_window_class_is_not_a_finding(self):
         self.write(check.DESKTOP_ENTRY,
-                   '[Desktop Entry]\nType=Application\nExec=linscp %u\n'
-                   'StartupNotify=true\nStartupWMClass=linscp\n')
+                   '[Desktop Entry]\nType=Application\nExec=sshboss %u\n'
+                   'StartupNotify=true\nStartupWMClass=sshboss\n')
         self.assertEqual(check.check_desktop_entry(self.root), [])
 
     def test_an_entry_that_maps_no_window_says_so(self):
@@ -185,13 +185,13 @@ class WaylandCheckTests(unittest.TestCase):
         # arrives. This is the shape of the entry the package ships.
         self.write(check.DESKTOP_ENTRY,
                    '[Desktop Entry]\nType=Application\n'
-                   'Exec=linscp-gui --open-browser %u\nTryExec=linscp-gui\n'
+                   'Exec=sshboss-gui --open-browser %u\nTryExec=sshboss-gui\n'
                    'StartupNotify=false\n')
         self.assertEqual(check.check_desktop_entry(self.root), [])
 
     def test_a_comment_about_the_entry_is_not_its_setting(self):
         self.write(check.DESKTOP_ENTRY,
-                   '[Desktop Entry]\nType=Application\nExec=linscp-gui %u\n'
+                   '[Desktop Entry]\nType=Application\nExec=sshboss-gui %u\n'
                    '# StartupNotify=true would be wrong here\n')
         self.assertEqual(check.check_desktop_entry(self.root), [])
 
@@ -235,14 +235,14 @@ class WaylandCheckTests(unittest.TestCase):
 
     def test_documentation_of_the_terminal_without_the_display_server(self):
         self.write('docs/debian.md',
-                   'The program is taken from LINSCP_TERMINAL or the first\n'
+                   'The program is taken from SSHBOSS_TERMINAL or the first\n'
                    'installed terminal.\n')
         self.assertIn('docs-display-server',
                       self.names(check.check_terminal_docs(self.root)))
 
     def test_documentation_that_names_the_session_is_clean(self):
         self.write('docs/debian.md',
-                   'The program is taken from LINSCP_TERMINAL, or from the\n'
+                   'The program is taken from SSHBOSS_TERMINAL, or from the\n'
                    'installed one that draws on Wayland or on X11.\n')
         self.assertEqual(check.check_terminal_docs(self.root), [])
 

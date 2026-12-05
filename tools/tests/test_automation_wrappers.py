@@ -1,6 +1,6 @@
 """The two automation clients are only worth their source if something runs them.
 
-`automation/LinSCP.Automation.psm1` and `automation/LinscpAutomationClient.cs`
+`automation/SSHBoss.Automation.psm1` and `automation/SshbossAutomationClient.cs`
 had no harness at all: no file cited them, no workflow built them, and the suite
 keys that once promised one pointed at files that never existed. The Windows
 workflow now launches the packaged window and speaks to it through both.
@@ -18,8 +18,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "windows-build.yml"
 SMOKE = ROOT / "tools" / "windows_automation_smoke.ps1"
-MODULE = ROOT / "automation" / "LinSCP.Automation.psm1"
-CLIENT = ROOT / "automation" / "LinscpAutomationClient.cs"
+MODULE = ROOT / "automation" / "SSHBoss.Automation.psm1"
+CLIENT = ROOT / "automation" / "SshbossAutomationClient.cs"
 
 
 class AutomationWrapperHarnessTest(unittest.TestCase):
@@ -27,13 +27,13 @@ class AutomationWrapperHarnessTest(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("windows_automation_smoke.ps1", workflow,
                       "the Windows workflow no longer runs the automation clients")
-        self.assertIn("target/release/linscp-gui.exe", workflow,
+        self.assertIn("target/release/sshboss-gui.exe", workflow,
                       "the step no longer names the packaged window it talks to")
 
         smoke = SMOKE.read_text(encoding="utf-8")
-        self.assertIn("automation/LinSCP.Automation.psm1", smoke,
+        self.assertIn("automation/SSHBoss.Automation.psm1", smoke,
                       "the harness no longer loads the shipped PowerShell module")
-        self.assertIn("automation/LinscpAutomationClient.cs", smoke,
+        self.assertIn("automation/SshbossAutomationClient.cs", smoke,
                       "the harness no longer compiles the shipped .NET client")
         self.assertRegex(smoke, r"param\(\s*\n\s*\[Parameter\(Mandatory = \$true\)\]",
                          "the harness must be told which binary to launch")

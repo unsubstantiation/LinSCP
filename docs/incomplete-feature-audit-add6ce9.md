@@ -82,7 +82,7 @@ written and is not true now.
 `automation.xml-action-log` and `automation.upstream-xml-compatibility` say the
 report "now exists in code but has not run in CI". The row's own `service` check
 is `a_queue_record_that_cannot_be_written_reaches_the_same_user_log`
-(`crates/linscp-service/src/lib.rs:26454`), which drives a record that cannot be
+(`crates/sshboss-service/src/lib.rs:26454`), which drives a record that cannot be
 written, asserts nothing is reported until the page asks, asserts it is reported
 exactly once with the reason, and asserts a second poll does not repeat it. That
 case runs in every job that runs the service suite - Linux, Windows and Android -
@@ -92,7 +92,7 @@ so the reporting has run, repeatedly.
 
 ### 2.1 A surface the ledger describes and the product does not have
 
-`crates/linscp-platform/src/terminal.rs` carries three public functions with no
+`crates/sshboss-platform/src/terminal.rs` carries three public functions with no
 caller anywhere in the tree - not in Rust, not in the packaging, not in a test:
 `run_local_shell_command` (spawns `/bin/sh -c` with inherited stdio and returns an
 exit code), `stderr_is_terminal`, and `launch_gui_application`.

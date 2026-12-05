@@ -6,7 +6,7 @@ time. For subsequent fixes and scoped CI evidence, see the
 
 **Baseline:** `4987880ca4adea91a8d3a8e056217620d39859ed` (includes PR #125). This is a focused static audit of the current native GUI, service routes, known limitations and CI, not an exhaustive security review or a claim that unmentioned features are complete. Prior reports and the generated parity ledger include historical CLI and removed-host material; their counts are not a count of broken GUI features.
 
-> **Follow-up status on `arena/7562cb1f-linscp` (after PR #128):** portable
+> **Follow-up status on `arena/7562cb1f-sshboss` (after PR #128):** portable
 > encrypted full application backup and crash-safe transactional restore (with
 > vault SSH key rewrapping, encrypted undo journal `.full-restore-journal`,
 > startup recovery gate, advisory `ConfigDirectoryLock`, and Linux/Android/
@@ -24,13 +24,13 @@ time. For subsequent fixes and scoped CI evidence, see the
 
 ### 1. CI is red: the new PPK fixture test is not registered (broken)
 
-`tools/tests/test_workflow_triggers.py::test_every_tools_test_is_named_by_some_workflow` fails because `test_ppk_fixture_format.py` is not named in a workflow. This was reproduced locally. In PR #125, Linux checks failed at “Check GUI distribution, workflow triggers, and X2Go”; the Rust test steps did not run. At the time of this audit the other PR jobs were cancelled during build/test steps, not independently demonstrated to fail. See [PR checks](https://github.com/unsubstantiation/LinSCP/pull/125/checks). Logs were inaccessible from this environment, but the job step status and the same local failure are available.
+`tools/tests/test_workflow_triggers.py::test_every_tools_test_is_named_by_some_workflow` fails because `test_ppk_fixture_format.py` is not named in a workflow. This was reproduced locally. In PR #125, Linux checks failed at “Check GUI distribution, workflow triggers, and X2Go”; the Rust test steps did not run. At the time of this audit the other PR jobs were cancelled during build/test steps, not independently demonstrated to fail. See [PR checks](https://github.com/unsubstantiation/SSHBoss/pull/125/checks). Logs were inaccessible from this environment, but the job step status and the same local failure are available.
 
 **Next:** register the test in CI, rerun Linux/Windows/Android and packaging, inspect all results, and address any newly exposed compilation or integration failures. Do not infer a passing Rust build from the frontend suite.
 
 ### 2. Saving a site can discard other sites if the store cannot be read (source-confirmed risk)
 
-`handle_save_session` in `crates/linscp-service/src/lib.rs` uses `SessionStore::load_from_dir(...).unwrap_or_default()` immediately before `upsert` and `save_to_dir`. `load_from_dir` in `crates/linscp-engine/src/session_store.rs` returns errors for read failures; the fallback treats such a failure as an empty store. If the subsequent write succeeds, it can replace the existing store with only the submitted session. It also uses a default when looking up secrets to preserve. No failure-injection test was run here.
+`handle_save_session` in `crates/sshboss-service/src/lib.rs` uses `SessionStore::load_from_dir(...).unwrap_or_default()` immediately before `upsert` and `save_to_dir`. `load_from_dir` in `crates/sshboss-engine/src/session_store.rs` returns errors for read failures; the fallback treats such a failure as an empty store. If the subsequent write succeeds, it can replace the existing store with only the submitted session. It also uses a default when looking up secrets to preserve. No failure-injection test was run here.
 
 **Next:** fail closed on load errors before making persistent changes; test read and parse/write failures and verify original bytes and secrets remain intact. Review other store read-modify-write paths for the same pattern.
 
@@ -44,7 +44,7 @@ time. For subsequent fixes and scoped CI evidence, see the
 
 ### 4. Import stored sessions UI is not connected to a working import flow (broken)
 
-The import dialog calls `GET /api/sessions/import` and then `POST /api/sessions/import` (`source/gui/web/index.html`, `scanImportSource` and `runSessionImport`). The GET handler in `crates/linscp-service/src/lib.rs` always returns an empty `sources` array, and the dispatch table has no POST handler for that path. Separate OpenSSH and FileZilla parser routes exist, but they only parse submitted text and are not the dialog's scan-and-save flow. The key/session backup import is a separate feature and is not the same path.
+The import dialog calls `GET /api/sessions/import` and then `POST /api/sessions/import` (`source/gui/web/index.html`, `scanImportSource` and `runSessionImport`). The GET handler in `crates/sshboss-service/src/lib.rs` always returns an empty `sources` array, and the dispatch table has no POST handler for that path. Separate OpenSSH and FileZilla parser routes exist, but they only parse submitted text and are not the dialog's scan-and-save flow. The key/session backup import is a separate feature and is not the same path.
 
 **Next:** implement scan, selectable import, collision policy, persistence and platform-specific path access, or disable the dialog with a clear explanation. Add tests through the actual frontend-to-service boundary for OpenSSH/FileZilla, invalid files and overwrite behavior.
 
@@ -56,7 +56,7 @@ The import dialog calls `GET /api/sessions/import` and then `POST /api/sessions/
 
 ### 6. SSH terminal automatic sudo password is inherently spoofable (limited/security)
 
-The opt-in responder in `crates/linscp-service/src/terminal_bridge.rs` matches terminal output after a submitted line; a remote process can print the same prompt and receive the password. The GUI warns about this, and only the standard English prompt is recognized (`source/gui/web/index.html`, `siteSudoPassword`). This cannot satisfy a strict guarantee that only sudo, and never another remote program, receives the secret through an untrusted remote PTY.
+The opt-in responder in `crates/sshboss-service/src/terminal_bridge.rs` matches terminal output after a submitted line; a remote process can print the same prompt and receive the password. The GUI warns about this, and only the standard English prompt is recognized (`source/gui/web/index.html`, `siteSudoPassword`). This cannot satisfy a strict guarantee that only sudo, and never another remote program, receives the secret through an untrusted remote PTY.
 
 **Next:** keep explicit opt-in and warning; investigate a separately authenticated privileged-operation design or manual entry rather than claiming prompt matching provides process isolation. Test rejected/repeated prompts, chunking, disconnect and secret redaction; document localization limitations.
 
@@ -64,13 +64,13 @@ The opt-in responder in `crates/linscp-service/src/terminal_bridge.rs` matches t
 
 ### 7. Built-in X2Go/KDrive viewer (experimental, unverified)
 
-The GUI and service have an experimental KDrive path, but `docs/x2go-rendering.md` explicitly records no live X2Go-server interoperability test or complete Rust build in the environment where it was developed. Clipboard, sound, file sharing, resizing and session resume are not implemented; NX3 is not supported. Keyboard/IME, AltGr, synchronization barriers, image decoding and cleanup have known limitations. Older descriptions in `docs/native-feature-audit.md`, `crates/linscp-types/src/lib.rs` and `crates/linscp-platform/src/desktop.rs` still say the viewer is not implemented, so documentation and code paths conflict.
+The GUI and service have an experimental KDrive path, but `docs/x2go-rendering.md` explicitly records no live X2Go-server interoperability test or complete Rust build in the environment where it was developed. Clipboard, sound, file sharing, resizing and session resume are not implemented; NX3 is not supported. Keyboard/IME, AltGr, synchronization barriers, image decoding and cleanup have known limitations. Older descriptions in `docs/native-feature-audit.md`, `crates/sshboss-types/src/lib.rs` and `crates/sshboss-platform/src/desktop.rs` still say the viewer is not implemented, so documentation and code paths conflict.
 
 **Next:** first establish full builds and a live KDrive-backed X2Go test on supported platforms, including input, latency, teardown and server failure; correct stale descriptions. Then prioritize missing session and desktop features. A KDrive implementation does not imply compatibility with ordinary NX3 servers.
 
 ### 8. Transfers and synchronization (implemented subsets, restricted)
 
-`readme.md` and `crates/linscp-service/src/lib.rs` document or enforce restrictions: no cross-server directory moves or S3-source moves; limited cross-protocol directory copies; safe approved overwrites unavailable for some transfers; S3 directory creation is refused where exclusivity cannot be guaranteed; symlink creation is SFTP-only. Cancellation and remote tree operations may leave partial files or trees; FTP/SFTP cleanup and FTP publication have race constraints. These refusals are safety boundaries, not permission to silently use an unsafe fallback.
+`readme.md` and `crates/sshboss-service/src/lib.rs` document or enforce restrictions: no cross-server directory moves or S3-source moves; limited cross-protocol directory copies; safe approved overwrites unavailable for some transfers; S3 directory creation is refused where exclusivity cannot be guaranteed; symlink creation is SFTP-only. Cancellation and remote tree operations may leave partial files or trees; FTP/SFTP cleanup and FTP publication have race constraints. These refusals are safety boundaries, not permission to silently use an unsafe fallback.
 
 **Next:** build a protocol/operation/platform matrix and add live acceptance tests for each claimed combination, interruption, conflicts and recovery. Where a safe guarantee is impossible, keep refusal and explain the limitation rather than pretending support.
 

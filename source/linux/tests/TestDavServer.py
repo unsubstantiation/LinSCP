@@ -8,7 +8,7 @@ challenge round-trip is exercised, and it speaks only what a filesystem
 client needs:
 
   PROPFIND Depth 0/1 with a 207 multi-status (resourcetype,
-  getcontentlength, getlastmodified - the properties LinSCP's parser
+  getcontentlength, getlastmodified - the properties SSHBoss's parser
   reads), MKCOL, GET/HEAD with ranges, PUT, DELETE (409 on a
   non-empty collection, the conflict rmdir depends on), MOVE, and COPY
   with absolute-URI Destination and Overwrite semantics.
@@ -17,7 +17,7 @@ Storage is in memory, one fresh process per test. The XML is written
 by this file and parsed independently by the client; neither shares
 code, so a parser bug has to survive meeting the other's output.
 
-    LSCP_TEST_PORT=0 python3 TestDavServer.py
+    SSHBOSS_TEST_PORT=0 python3 TestDavServer.py
 prints "READY <port>" once listening.
 """
 
@@ -77,7 +77,7 @@ class Store:
         self.reject_next_stage_delete = False
         self.next_stage_lock_mode = ""
         self.unlock_redirect_target_count = 0
-        self.drop_next_get = os.environ.get("LSCP_TEST_DROP_ONCE", "")
+        self.drop_next_get = os.environ.get("SSHBOSS_TEST_DROP_ONCE", "")
         # path -> token, and path -> {name: value} for the dead properties.
         # Both are what a LOCK/UNLOCK/PROPPATCH implementation has to keep,
         # and the If header is checked against the first of them.
@@ -256,7 +256,7 @@ class Store:
         if path in self.locks:
             return "locked", None
         self.lock_count += 1
-        token = "opaquelocktoken:%08x-0000-0000-0000-lscpdavlock" % self.lock_count
+        token = "opaquelocktoken:%08x-0000-0000-0000-sshbossdavlock" % self.lock_count
         self.locks[path] = {"token": token, "timeout": timeout, "owner": owner}
         return "created", token
 
@@ -326,7 +326,7 @@ class DavHandler(BaseHTTPRequestHandler):
             return True
         self.send_response(401)
         self.send_header("WWW-Authenticate",
-                         'Basic realm="linscp-dav-test"')
+                         'Basic realm="sshboss-dav-test"')
         self.send_header("Content-Length", "0")
         self.end_headers()
         return False
@@ -349,7 +349,7 @@ class DavHandler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 self.connection.shutdown(2)
                 return
-            delay = float(os.environ.get("LSCP_TEST_GET_DELAY", "0"))
+            delay = float(os.environ.get("SSHBOSS_TEST_GET_DELAY", "0"))
             if self.command == "GET" and delay:
                 for offset in range(0, len(body), 32768):
                     self.wfile.write(body[offset:offset + 32768])
@@ -523,7 +523,7 @@ class DavHandler(BaseHTTPRequestHandler):
             # The dead properties this store holds, in the namespace the
             # client wrote them in, next to the live ones.
             dead = "".join(
-                "<lscp:%s xmlns:lscp=\"urn:linscp:properties\">%s</lscp:%s>"
+                "<sshboss:%s xmlns:sshboss=\"urn:sshboss:properties\">%s</sshboss:%s>"
                 % (name, xml_escape(value), name)
                 for name, value in sorted(
                     SERVER_STORE.get_properties(target).items()))
@@ -550,7 +550,7 @@ class DavHandler(BaseHTTPRequestHandler):
             return
         path = self.local_path()
         stage_created = False
-        if os.environ.get("LSCP_TEST_LOCK_STAGING") == "1" and self.headers.get("If-None-Match") == "*" and "/.linscp-lock-" in path:
+        if os.environ.get("SSHBOSS_TEST_LOCK_STAGING") == "1" and self.headers.get("If-None-Match") == "*" and "/.sshboss-lock-" in path:
             with SERVER_STORE.write_lock:
                 parent = SERVER_STORE.get(SERVER_STORE.parent_of(SERVER_STORE.normalize(path)))
                 if SERVER_STORE.get(path) is not None:
@@ -567,7 +567,7 @@ class DavHandler(BaseHTTPRequestHandler):
             timeout = int(header.split("-", 1)[1] or "0")
         owner = re.search(r"<owner>.*?<href>(.*?)</href>", body, re.S)
         status, token = SERVER_STORE.lock(
-            path, timeout, owner.group(1) if owner else "linscp")
+            path, timeout, owner.group(1) if owner else "sshboss")
         if status == "missing":
             self.send_error_text(404, "Not Found.")
             return
@@ -656,14 +656,14 @@ class DavHandler(BaseHTTPRequestHandler):
             return
         href = urllib.parse.quote(SERVER_STORE.normalize(path), safe="/")
         propstats = "".join(
-            "<d:propstat><d:prop><lscp:%s/></d:prop>"
+            "<d:propstat><d:prop><sshboss:%s/></d:prop>"
             "<d:status>HTTP/1.1 200 OK</d:status></d:propstat>" % name
             for name in stored)
         self.send_body(
             207,
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
             "<d:multistatus xmlns:d=\"DAV:\" "
-            "xmlns:lscp=\"urn:linscp:properties\">"
+            "xmlns:sshboss=\"urn:sshboss:properties\">"
             "<d:response><d:href>%s</d:href>%s</d:response></d:multistatus>"
             % (xml_escape(href), propstats),
             "application/xml; charset=utf-8")
@@ -712,7 +712,7 @@ class DavHandler(BaseHTTPRequestHandler):
                 return
             tag = SERVER_STORE.etag_of(path) or ""
             expected = self.headers.get("If-Match", "").strip()
-            ignore_match = path == "/resume-ignore.txt" and os.environ.get("LSCP_TEST_IGNORE_IF_MATCH") == "1"
+            ignore_match = path == "/resume-ignore.txt" and os.environ.get("SSHBOSS_TEST_IGNORE_IF_MATCH") == "1"
             if expected and expected != tag and not ignore_match:
                 self.send_precondition_failed()
                 return
@@ -739,7 +739,7 @@ class DavHandler(BaseHTTPRequestHandler):
                 end = min(end, len(data) - 1)
                 body = data[start:end + 1]
                 content_range = "bytes %d-%d/%d" % (start, end, len(data))
-                if path == "/resume-wrong-range.txt" and os.environ.get("LSCP_TEST_BAD_RANGE") == "1":
+                if path == "/resume-wrong-range.txt" and os.environ.get("SSHBOSS_TEST_BAD_RANGE") == "1":
                     content_range = "bytes %d-%d/%d" % (start + 1, end, len(data))
                 extra = extra + (("Content-Range", content_range),)
                 self.send_body(206, body,
@@ -759,7 +759,7 @@ class DavHandler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         path = self.local_path()
-        if path == "/cross-accepted.txt" and os.environ.get("LSCP_TEST_ACCEPTED_PUT") == "1":
+        if path == "/cross-accepted.txt" and os.environ.get("SSHBOSS_TEST_ACCEPTED_PUT") == "1":
             self.send_response(202)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -796,7 +796,7 @@ class DavHandler(BaseHTTPRequestHandler):
         path = self.local_path()
         # Deliberately break the TCP connection on a selected delete, while
         # keeping the server alive so a test can inspect the surviving tree.
-        if path == os.environ.get("LSCP_TEST_DROP_DELETE", ""):
+        if path == os.environ.get("SSHBOSS_TEST_DROP_DELETE", ""):
             self.close_connection = True
             try:
                 self.connection.shutdown(socket.SHUT_RDWR)
@@ -804,11 +804,11 @@ class DavHandler(BaseHTTPRequestHandler):
                 pass
             self.connection.close()
             return
-        if "/.linscp-lock-" in path and SERVER_STORE.reject_next_stage_delete:
+        if "/.sshboss-lock-" in path and SERVER_STORE.reject_next_stage_delete:
             SERVER_STORE.reject_next_stage_delete = False
             self.send_error_text(503, "Injected temporary cleanup failure.")
             return
-        if "/.linscp-lock-" in path and os.environ.get("LSCP_TEST_LOCK_REPLACEMENT") == "1":
+        if "/.sshboss-lock-" in path and os.environ.get("SSHBOSS_TEST_LOCK_REPLACEMENT") == "1":
             with SERVER_STORE.write_lock:
                 SERVER_STORE.locks.pop(SERVER_STORE.normalize(path), None)
                 SERVER_STORE.add_file(path, b"replacement by another actor")
@@ -826,7 +826,7 @@ class DavHandler(BaseHTTPRequestHandler):
             return
         with SERVER_STORE.write_lock:
             expected = self.headers.get("If-Match", "").strip()
-            if expected and path == "/move-delete-race.txt" and os.environ.get("LSCP_TEST_DELETE_RACE") == "1":
+            if expected and path == "/move-delete-race.txt" and os.environ.get("SSHBOSS_TEST_DELETE_RACE") == "1":
                 time.sleep(0.5)
                 SERVER_STORE.add_file(path, b"changed before conditional delete")
             if expected and expected != SERVER_STORE.etag_of(path):
@@ -847,7 +847,7 @@ class DavHandler(BaseHTTPRequestHandler):
     def do_MKCOL(self):
         if not self.authorized():
             return
-        if os.environ.get("LSCP_TEST_MKCOL_RESPONSES") == "1":
+        if os.environ.get("SSHBOSS_TEST_MKCOL_RESPONSES") == "1":
             path = self.local_path().rstrip("/")
             if path == "/mkcol-redirect":
                 self.send_response(307)
@@ -875,7 +875,7 @@ class DavHandler(BaseHTTPRequestHandler):
     def do_MOVE(self):
         if not self.authorized():
             return
-        if "/.linscp-lock-" in self.local_path() and os.environ.get("LSCP_TEST_LOCK_STAGING") == "1":
+        if "/.sshboss-lock-" in self.local_path() and os.environ.get("SSHBOSS_TEST_LOCK_STAGING") == "1":
             dest = urllib.parse.urlsplit(self.headers.get("Destination", "")).path
             if dest == "/lock-redirect.bin":
                 self.send_response(307)
@@ -921,8 +921,8 @@ class DavHandler(BaseHTTPRequestHandler):
             # Tagged If conditions on MOVE must both be evaluated under the
             # same lock as publication: source lock token AND target ETag.
             tagged = self.headers.get("If", "").strip()
-            if tagged.startswith("<") and "/.linscp-lock-" in self.local_path():
-                if dest == "/lock-overwrite-race.bin" and os.environ.get("LSCP_TEST_LOCK_STAGING") == "1":
+            if tagged.startswith("<") and "/.sshboss-lock-" in self.local_path():
+                if dest == "/lock-overwrite-race.bin" and os.environ.get("SSHBOSS_TEST_LOCK_STAGING") == "1":
                     SERVER_STORE.add_file(dest, b"changed before MOVE")
                 groups = re.findall(r"<([^>]*)>\s*\(([^)]*)\)", tagged)
                 if len(groups) != 2:
@@ -1003,7 +1003,7 @@ SERVER_STORE = Store()
 
 def main():
     import os
-    port = int(os.environ.get("LSCP_TEST_PORT", "0"))
+    port = int(os.environ.get("SSHBOSS_TEST_PORT", "0"))
     httpd = ThreadingHTTPServer(("127.0.0.1", port), DavHandler)
     print("READY %d" % httpd.server_address[1], flush=True)
     try:

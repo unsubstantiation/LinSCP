@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A throwaway SFTP + exec server for exercising linscp live.
+"""A throwaway SFTP + exec server for exercising sshboss live.
 
 Runs one SSH server on 127.0.0.1:12765, user 'testuser', password 'testpass'.
 The SFTP "home" is ROOT (the server process chdir()s there, so relative paths
@@ -50,23 +50,23 @@ def _surrogateescape_asbytes(self):
     return str(self).encode("utf-8", "surrogateescape")
 
 
-if not getattr(Message, "_linscp_surrogateescape", False):
+if not getattr(Message, "_sshboss_surrogateescape", False):
     Message.get_text = _surrogateescape_get_text
     Message.add_string = _surrogateescape_add_string
     SFTPAttributes.asbytes = _surrogateescape_asbytes
-    Message._linscp_surrogateescape = True
+    Message._sshboss_surrogateescape = True
 
 HOST = "127.0.0.1"
 # A test runner that does not want to collide with another one, or that
 # wants its own jail, sets these; port 0 asks the kernel for a free one.
-PORT = int(os.environ.get("LSCP_TEST_PORT", "12765"))
+PORT = int(os.environ.get("SSHBOSS_TEST_PORT", "12765"))
 USER, PASSWORD = "testuser", "testpass"
-ROOT = os.environ.get("LSCP_TEST_ROOT", "/tmp/lscp-sftp-root")
-COPY_DATA = os.environ.get("LSCP_TEST_COPY_DATA") == "1"
+ROOT = os.environ.get("SSHBOSS_TEST_ROOT", "/tmp/sshboss-sftp-root")
+COPY_DATA = os.environ.get("SSHBOSS_TEST_COPY_DATA") == "1"
 # Advertise gssapi-with-mic (without being able to complete it), so a
 # client can be seen attempting Kerberos and falling back in order.
-GSSAPI_OFFER = os.environ.get("LSCP_TEST_GSSAPI_OFFER") == "1"
-CHECK_FILE_NAME = os.environ.get("LSCP_TEST_CHECK_FILE_NAME") == "1"
+GSSAPI_OFFER = os.environ.get("SSHBOSS_TEST_GSSAPI_OFFER") == "1"
+CHECK_FILE_NAME = os.environ.get("SSHBOSS_TEST_CHECK_FILE_NAME") == "1"
 
 HOST_KEY = paramiko.RSAKey.generate(2048)
 
@@ -78,13 +78,13 @@ def _err(exc_info=None):
 
 class DelayedSFTPHandle(SFTPHandle):
     def read(self, offset, length):
-        delay = float(os.environ.get("LSCP_TEST_READ_DELAY", "0"))
+        delay = float(os.environ.get("SSHBOSS_TEST_READ_DELAY", "0"))
         if delay:
             time.sleep(delay)
         return super().read(offset, length)
 
     def write(self, offset, data):
-        delay = float(os.environ.get("LSCP_TEST_WRITE_DELAY", "0"))
+        delay = float(os.environ.get("SSHBOSS_TEST_WRITE_DELAY", "0"))
         if delay:
             time.sleep(delay)
         return super().write(offset, data)
@@ -482,7 +482,7 @@ def main():
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind((HOST, PORT))
     sock.listen(16)
-    # The port, because 'LSCP_TEST_PORT=0' means the kernel picked it, and a
+    # The port, because 'SSHBOSS_TEST_PORT=0' means the kernel picked it, and a
     # runner has to learn which one it was.
     print("READY %d" % sock.getsockname()[1], flush=True)
     while True:

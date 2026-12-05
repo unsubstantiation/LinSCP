@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check cross-platform repository hygiene and architectural boundaries.
 
-During and after the Rust + Tauri v2 + TypeScript migration, LinSCP targets
+During and after the Rust + Tauri v2 + TypeScript migration, SSHBoss targets
 Linux, Windows, and Android from one shared codebase while preserving strict
 isolation of OS-specific code and a single UI transport boundary:
 
@@ -9,7 +9,7 @@ isolation of OS-specific code and a single UI transport boundary:
   2. Obsolete historical artefacts stay absent.
   3. OS-specific Rust cfg gates and platform crates (windows-sys, jni, nix,
      libc, #[cfg(windows)], #[cfg(target_os = ...)], etc.) are allowed ONLY
-     in crates/linscp-platform/ and crates/linscp-tauri/.
+     in crates/sshboss-platform/ and crates/sshboss-tauri/.
   4. Direct IPC primitives (__TAURI_INTERNALS__) in ui/src/ are allowed ONLY
      inside ui/src/transport/, so every UI component reaches the backend
      through the one native bridge.
@@ -28,8 +28,8 @@ import check_platform_conversion as legacy_check
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 PLATFORM_ALLOWED_CRATES = {
-    'linscp-platform',
-    'linscp-tauri',
+    'sshboss-platform',
+    'sshboss-tauri',
 }
 
 LINE_COMMENT = re.compile(r'//[^\n]*')
@@ -60,7 +60,7 @@ REFUSAL_WORDING = re.compile(
     r'not supported|unsupported|cannot|not applicable|is not available|not allowed|refus',
     re.I)
 REFUSAL_COMPARISON = re.compile(r'assert|\.contains\(|\.starts_with\(|\.ends_with\(|==')
-SERVICE_REFUSAL_SOURCES = pathlib.Path('crates') / 'linscp-service' / 'src'
+SERVICE_REFUSAL_SOURCES = pathlib.Path('crates') / 'sshboss-service' / 'src'
 
 UI_RAW_TRANSPORT = re.compile(
     r'(?:\bwindow\s*\.\s*fetch\s*\(|\bglobalThis\s*\.\s*fetch\s*\('
@@ -190,7 +190,7 @@ def check_crate_boundaries(root=ROOT):
                     manifest,
                     line,
                     'crate-os-dependency',
-                    f'OS-specific dependency in {crate_name}; move OS bindings to linscp-platform',
+                    f'OS-specific dependency in {crate_name}; move OS bindings to sshboss-platform',
                     match.group(0).strip(),
                 ))
 
@@ -205,9 +205,9 @@ def check_crate_boundaries(root=ROOT):
             test_ranges = _test_module_line_ranges(original)
             for rule_name, regex, desc in (
                 ('crate-os-cfg', RUST_OS_CFG,
-                 f'OS-specific #[cfg] in {crate_name}; isolate OS branches in linscp-platform'),
+                 f'OS-specific #[cfg] in {crate_name}; isolate OS branches in sshboss-platform'),
                 ('crate-os-import', RUST_OS_USE,
-                 f'OS-specific crate import in {crate_name}; isolate OS bindings in linscp-platform'),
+                 f'OS-specific crate import in {crate_name}; isolate OS bindings in sshboss-platform'),
             ):
                 for match in regex.finditer(cleaned):
                     line = cleaned.count('\n', 0, match.start()) + 1
@@ -341,6 +341,7 @@ def check_refusal_wording(root=ROOT):
 def collect(root=ROOT):
     findings = []
     findings.extend(legacy_check.check_brand_references(root))
+    findings.extend(legacy_check.check_former_name_absent(root))
     findings.extend(legacy_check.check_removed_artefacts(root))
     findings.extend(check_crate_boundaries(root))
     findings.extend(check_ui_transport_boundary(root))

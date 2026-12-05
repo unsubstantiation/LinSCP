@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { transferStatusLine } from '../dist/linscp-core.mjs';
+import { transferStatusLine } from '../dist/sshboss-core.mjs';
 
 /**
  * The terminal's transfer line is arithmetic over what the queue already

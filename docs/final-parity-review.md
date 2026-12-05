@@ -16,15 +16,15 @@ certify security or complete upstream parity.
   XML-schema dependency was absent; schema validation ran separately in Linux
   CI. Translation drift, shared frontend route checks, repository hygiene,
   CI test wiring, parity inventory validation and `git diff --check` passed.
-- [Linux final review](https://github.com/unsubstantiation/LinSCP/actions/runs/46124619208): full Linux test job and fresh Debian package job passed. These
+- [Linux final review](https://github.com/unsubstantiation/SSHBoss/actions/runs/46124619208): full Linux test job and fresh Debian package job passed. These
   include Rust host suites, isolated MIT KDC/OpenSSH authentication and
   delegation, loopback SFTP/WebDAV/FTP/FTPS/S3 fixtures, XML schema checks,
   Xvfb and headless Weston native window smokes, custom-prefix Make/CMake
   GIO launches, file-manager action smoke, and synthetic same-payload Debian
   upgrade/removal/purge. They are specific fixtures and environments, not all
   real servers or desktop environments.
-- [Windows final review](https://github.com/unsubstantiation/LinSCP/actions/runs/46124619141): passed the UI and Rust workspace tests, release native build, window launch, isolated Explorer action and per-user URL registration/removal smokes. These do not demonstrate real OS drag-and-drop or default-handler selection.
-- [Android final review](https://github.com/unsubstantiation/LinSCP/actions/runs/46124619130): passed the UI and Linux-host Rust suites, unsigned debug builds for arm64 and x86_64, APK verification, and API 35 x86_64 emulator WebView/IPC scenarios. Those scenarios include external-storage SAF, WebDAV and SFTP resume, backup/restore, and selected share and viewer-URI refusals. The APKs are debug builds; the signed release workflow and physical devices were not tested.
+- [Windows final review](https://github.com/unsubstantiation/SSHBoss/actions/runs/46124619141): passed the UI and Rust workspace tests, release native build, window launch, isolated Explorer action and per-user URL registration/removal smokes. These do not demonstrate real OS drag-and-drop or default-handler selection.
+- [Android final review](https://github.com/unsubstantiation/SSHBoss/actions/runs/46124619130): passed the UI and Linux-host Rust suites, unsigned debug builds for arm64 and x86_64, APK verification, and API 35 x86_64 emulator WebView/IPC scenarios. Those scenarios include external-storage SAF, WebDAV and SFTP resume, backup/restore, and selected share and viewer-URI refusals. The APKs are debug builds; the signed release workflow and physical devices were not tested.
 
 The Linux test job removed the branch-only temporary workflow files from its
 checkout before checking the repository workflow-trigger policy; local policy

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<session xmlns="http://winscp.net/schema/session/1.0" name="testuser@example.com" start="2026-10-19T10:15:00.000Z">
+<session xmlns="urn:sshboss:session:1.0" name="testuser@example.com" start="2026-10-19T10:15:00.000Z">
   <group name="get /data/missing.txt" start="2026-10-19T10:15:01.000Z">
     <download>
       <filename value="/data/missing.txt" />

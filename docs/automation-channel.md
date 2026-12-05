@@ -1,6 +1,6 @@
 # Local automation channel
 
-LinSCP ships as one native application: there is no CLI, and `crates/linscp-cli`
+SSHBoss ships as one native application: there is no CLI, and `crates/sshboss-cli`
 is not a workspace member — `tools/tests/test_gui_distribution.py` asserts that.
 Automation therefore attaches to the **running window**, not to a second
 executable.
@@ -70,17 +70,17 @@ and cannot tell whether it is there.
 
 ## Using it
 
-- `automation/LinSCP.Automation.psm1` — `Invoke-LinScpRequest -ConfigDir … -Method GET -Path /api/status`
-- `automation/LinscpAutomationClient.cs` — `AutomationClient.Send(configDir, "GET", "/api/status")`
+- `automation/SSHBoss.Automation.psm1` — `Invoke-SshBossRequest -ConfigDir … -Method GET -Path /api/status`
+- `automation/SshbossAutomationClient.cs` — `AutomationClient.Send(configDir, "GET", "/api/status")`
 
 Both are wrappers over the three steps above; neither needs a build of this
 repository. Both are **unexecuted**: this workspace has neither `pwsh` nor
-`dotnet`. The transport is covered by cases in `crates/linscp-platform`
+`dotnet`. The transport is covered by cases in `crates/sshboss-platform`
 (`automation_requests_round_trip_and_refuse_a_wrong_token`,
 `a_server_without_a_handler_reports_unsupported_instead_of_dropping`,
 `an_unreadable_envelope_never_reaches_the_handler`) and the reachability rules by
 `automation_envelopes_reach_the_local_api_and_nothing_else` in
-`crates/linscp-service`.
+`crates/sshboss-service`.
 
 ## How it is exercised
 
@@ -88,9 +88,9 @@ repository. Both are **unexecuted**: this workspace has neither `pwsh` nor
 packaged executable is built. It launches that executable into a disposable
 configuration directory, waits for `.instance-ipc`, and then:
 
-- calls `/api/status` through `automation/LinSCP.Automation.psm1`, and asserts
+- calls `/api/status` through `automation/SSHBoss.Automation.psm1`, and asserts
   that the module refuses a path outside `/api/` before opening a socket;
-- copies `automation/LinscpAutomationClient.cs` into a throwaway `net8.0`
+- copies `automation/SshbossAutomationClient.cs` into a throwaway `net8.0`
   console project, builds it with warnings as errors, and runs it against the
   same route.
 

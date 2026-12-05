@@ -1,4 +1,4 @@
-linscp (2026.11.15.1950) unstable; urgency=medium
+sshboss (2026.11.15.1950) unstable; urgency=medium
 
   * Replace the version numbering with the date of the build. The version
     shown in the app is now VYYYY-MM-DD-HH-MM in Alaska Standard Time
@@ -9,16 +9,16 @@ linscp (2026.11.15.1950) unstable; urgency=medium
     versions are the build-date semver (2026.11.15); this package's version
     is the same stamp with the dots kept and the hyphens skipped.
 
- -- LinSCP maintainers <linscp@example.invalid>  Mon, 16 Nov 2026 04:50:10 +0000
+ -- SSHBoss maintainers <sshboss@example.invalid>  Mon, 16 Nov 2026 04:50:10 +0000
 
-linscp (1.0-7) unstable; urgency=medium
+sshboss (1.0-7) unstable; urgency=medium
 
   * One application, no web build. The Windows and Debian builds no longer
-    produce a second app: `crates/linscp-http` (`linscp-web`), the browser
+    produce a second app: `crates/sshboss-http` (`sshboss-web`), the browser
     server that served the same page over HTTP, is removed along with its
     binary, its desktop entry, its CI steps and its packaging rules.
   * The page has a single transport again. `ui/src/transport/http.ts`, the
-    `X-LSCP-Token`/`X-LSCP-CSRF` headers, the `LSCP_TOKEN` bootstrap and the
+    `X-SSHBOSS-Token`/`X-SSHBOSS-CSRF` headers, the `SSHBOSS_TOKEN` bootstrap and the
     `HttpTransport` fallback are gone; `createTransport()` returns the native
     Tauri bridge or nothing. A page outside the shell says so instead of
     issuing a network request.
@@ -26,24 +26,24 @@ linscp (1.0-7) unstable; urgency=medium
     `/api/logout` and `/api/accounts` routes, the page's sign-in dialog and the
     `accounts` capability are removed. Sessions are the app's own vault.
   * The Python GUI harnesses that drove that HTTP handler (and the retired
-    `linscp_gui` shim they imported) are removed; the parity ledger records the
+    `sshboss_gui` shim they imported) are removed; the parity ledger records the
     gap they leave instead of citing suites that cannot run.
 
- -- LinSCP maintainers <linscp@example.invalid>  Sun, 08 Nov 2026 12:00:00 +0000
+ -- SSHBoss maintainers <sshboss@example.invalid>  Sun, 08 Nov 2026 12:00:00 +0000
 
-linscp (1.0-6) unstable; urgency=medium
+sshboss (1.0-6) unstable; urgency=medium
 
   * Pure-Rust + Tauri v2 + TypeScript migration (crates/* + ui/): the
     workspace builds with cargo (1.89+) on Linux, Windows (x86_64-pc-windows-msvc)
     and Android (aarch64-linux-android via cargo ndk) with zero C/C++ cross-
     compilation in the default build. `debian/rules`, `CMakeLists.txt` and
     `source/linux/Makefile` are now thin cargo wrappers; `ui/dist` is built
-    with `npm --prefix ui run build` and embedded in `linscp-http` via
-    `include_str!`, so no `/usr/share/linscp/gui/` Python tree is shipped.
+    with `npm --prefix ui run build` and embedded in `sshboss-http` via
+    `include_str!`, so no `/usr/share/sshboss/gui/` Python tree is shipped.
   * Protocols now pure-Rust: SSH/SFTP/SCP via `russh` + `russh-sftp` (SFTP v3
     copy-data / check-file-name, SCP rcp), FTP/FTPS via `suppaftp` (async-rustls)
     with native LIST/MLSD, WebDAV/S3 via `reqwest` + `rustls` (SPKI pin,
-    Min/MaxTlsVersion). PPK v2/v3 and `lscp1$` handled by `linscp-crypto`
+    Min/MaxTlsVersion). PPK v2/v3 and `sshboss1$` handled by `sshboss-crypto`
     (`argon2`, `ssh-key`, `hmac-sha2`, `pbkdf2`, `zeroize`); no external
     `libssh`/`libssl`/`libargon2` required at run time.
   * Commander UI polish: site protocol selector lists `rdp://` (3389, xfreerdp/mstsc),
@@ -66,14 +66,14 @@ linscp (1.0-6) unstable; urgency=medium
     + GUI Backup modal) writes distribution-agnostic LF JSON with LF-normalized
     `sessions.ini` and unwrapped base64 `sessions.key` (Debian ↔ Windows ↔ Android
     round-trips).
-  * Docs: `docs/debian.md` rewritten for cargo/Node/Python 3, `docs/linscp.1`
+  * Docs: `docs/debian.md` rewritten for cargo/Node/Python 3, `docs/sshboss.1`
     updated from libssh/curl to russh/suppaftp/reqwest/rustls, verification now
     `tools/check_repo_hygiene.py` (cross-platform) + `check_wayland_compatibility.py`.
     `readme.md` already reflects pure-Rust.
 
  -- nuipona <nuipona@users.noreply.github.com>  Thu, 29 Oct 2026 18:30:00 +0000
 
-linscp (1.0-5) unstable; urgency=medium
+sshboss (1.0-5) unstable; urgency=medium
 
   * The client now reads a Wayland session as the desktop it is, instead of
     asking X11 alone. The window "terminal" opens was already refused when
@@ -87,11 +87,11 @@ linscp (1.0-5) unstable; urgency=medium
     a session started by a launcher or a user service is still found, and the
     inferred WAYLAND_DISPLAY is exported to the child), and a window that only
     XWayland can show is announced rather than chosen quietly.
-  * The graphical client can ask the desktop for its window: linscp-gui
+  * The graphical client can ask the desktop for its window: sshboss-gui
     --open-browser opens the served address through $BROWSER, xdg-open or
     gio - the URI launcher that works on both display servers - instead of
     leaving the user to copy the printed address, and it says so when there is
-    no session to open a window in. linscp.desktop starts it that way, drops
+    no session to open a window in. sshboss.desktop starts it that way, drops
     the startup notification it could never complete (the launcher maps no
     window) and gained TryExec; the package recommends xdg-utils, which is
     where xdg-open comes from, and prints the address instead when the user
@@ -108,7 +108,7 @@ linscp (1.0-5) unstable; urgency=medium
 
  -- nuipona <nuipona@users.noreply.github.com>  Mon, 19 Oct 2026 00:00:00 +0000
 
-linscp (1.0-4) unstable; urgency=medium
+sshboss (1.0-4) unstable; urgency=medium
 
   * The Windows-to-Linux conversion is complete, and the build now checks
     it. The script command splitter read a backslash as the start of an
@@ -123,7 +123,7 @@ linscp (1.0-4) unstable; urgency=medium
     said "Local change of directory to of '...' failed.". The phrases fit
     the template now, in English and in Spanish.
   * The public C ABI header of the Windows automation API
-    (source/linux/liblinscp.h) is gone: it declared a library that no
+    (source/linux/libsshboss.h) is gone: it declared a library that no
     build produced, and the Makefile installed it. The automation object
     model stays a tracked gap.
   * The half-translated Nautilus file-manager extension is gone: it ran no
@@ -142,7 +142,7 @@ linscp (1.0-4) unstable; urgency=medium
 
  -- nuipona <nuipona@users.noreply.github.com>  Sun, 18 Oct 2026 00:00:00 +0000
 
-linscp (1.0-3) unstable; urgency=medium
+sshboss (1.0-3) unstable; urgency=medium
 
   * Test dependencies: the browser test suites use jsdom 29, the newest
     release that runs on the Node 20.19 in Debian 13, and CI checks out
@@ -154,7 +154,7 @@ linscp (1.0-3) unstable; urgency=medium
 
  -- nuipona <nuipona@users.noreply.github.com>  Fri, 16 Oct 2026 00:00:00 +0000
 
-linscp (1.0-2) unstable; urgency=medium
+sshboss (1.0-2) unstable; urgency=medium
 
   * Linux only: the Windows port is gone. The console client, the GUI and
     the test suites no longer carry a second platform's code paths, and the
@@ -162,19 +162,19 @@ linscp (1.0-2) unstable; urgency=medium
   * SFTP always uses the bundled PuTTY core; there is no curl fallback for
     it, and the curl-backed protocols say so when the installed curl lacks
     the protocol rather than naming a platform.
-  * Install the graphical client properly: /usr/bin/linscp-gui is now a
-    launcher, and the Python modules (linscp_gui.py, linscp_crypto.py) and
-    the web client are installed under /usr/share/linscp/gui. The previous
+  * Install the graphical client properly: /usr/bin/sshboss-gui is now a
+    launcher, and the Python modules (sshboss_gui.py, sshboss_crypto.py) and
+    the web client are installed under /usr/share/sshboss/gui. The previous
     package copied the server script alone into /usr/bin, where it could not
     import its own crypto module, so the packaged GUI did not start.
   * Recommend curl, which every protocol except SFTP needs at run time.
 
  -- nuipona <nuipona@users.noreply.github.com>  Thu, 15 Oct 2026 13:40:00 -0800
 
-linscp (1.0-1) unstable; urgency=medium
+sshboss (1.0-1) unstable; urgency=medium
 
-  * Native POSIX port of the LinSCP command-line client.
-  * Builds linscp(1) from the shared PuTTY core, the vendored upstream
+  * Native POSIX port of the SSHBoss command-line client.
+  * Builds sshboss(1) from the shared PuTTY core, the vendored upstream
     PuTTY 0.85 POSIX platform layer and the front end in source/linux.
   * SFTP sessions: connect, host key checking, ssh-agent, public key and
     password authentication, and the open/cd/pwd/ls/lcd/lpwd/get/put/rm/

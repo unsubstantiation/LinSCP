@@ -11,8 +11,8 @@ and patches the signing configuration into the generated Gradle module.
 The files it writes live in the generated Android project, which Git ignores,
 so neither the keystore nor its passwords can be committed by accident:
 
-    crates/linscp-tauri/gen/android/linscp-release.jks         (mode 0600)
-    crates/linscp-tauri/gen/android/app/keystore.properties    (mode 0600)
+    crates/sshboss-tauri/gen/android/sshboss-release.jks         (mode 0600)
+    crates/sshboss-tauri/gen/android/app/keystore.properties    (mode 0600)
 
 The same module answers "which certificate should this APK carry?" for
 `tools/verify_android_apk.py`, which asks the keystore rather than trusting a
@@ -43,10 +43,10 @@ import sys
 from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-GENERATED = ROOT / 'crates/linscp-tauri/gen/android'
+GENERATED = ROOT / 'crates/sshboss-tauri/gen/android'
 APP_DIR = GENERATED / 'app'
 GRADLE = APP_DIR / 'build.gradle.kts'
-KEYSTORE = GENERATED / 'linscp-release.jks'
+KEYSTORE = GENERATED / 'sshboss-release.jks'
 PROPERTIES = APP_DIR / 'keystore.properties'
 
 # Both container formats start with a known header. Checking it turns "the
@@ -55,7 +55,7 @@ PROPERTIES = APP_DIR / 'keystore.properties'
 JKS_MAGIC = b'\xfe\xed\xfe\xed'
 PKCS12_MAGIC = (b'\x30\x82', b'\x30\x81')
 
-MARKER = '// LinSCP release signing, added by tools/android_release_signing.py.'
+MARKER = '// SSHBoss release signing, added by tools/android_release_signing.py.'
 SIGNING_CONFIGS = f'''    {MARKER}
     // The keystore is CI's; it is decoded into this generated, ignored project.
     signingConfigs {{
@@ -142,7 +142,7 @@ def keytool(arguments, password):
         raise SystemExit(
             'keytool is not on PATH; Android release signing needs a JDK '
             '(CI installs Java 17 with setup-java)')
-    environment = dict(os.environ, LINSCP_KEYSTORE_PASSWORD=password)
+    environment = dict(os.environ, SSHBOSS_KEYSTORE_PASSWORD=password)
     return subprocess.run(
         [executable, '-J-Duser.language=en', *arguments],
         capture_output=True, text=True, env=environment, check=False)
@@ -166,7 +166,7 @@ def keytool_failure(result):
 def keystore_entries(keystore, password):
     """Map each alias in the keystore to its entry type, as keytool reports it."""
     result = keytool(['-list', '-v', '-keystore', str(keystore),
-                      '-storepass:env', 'LINSCP_KEYSTORE_PASSWORD'], password)
+                      '-storepass:env', 'SSHBOSS_KEYSTORE_PASSWORD'], password)
     if result.returncode != 0:
         raise SystemExit(
             f'keytool could not open {keystore}: {keytool_failure(result)} '
@@ -216,7 +216,7 @@ def certificate_digest(keystore, password, alias):
     compared without either side trusting the other's opinion of the file.
     """
     result = keytool(['-list', '-v', '-alias', alias, '-keystore', str(keystore),
-                      '-storepass:env', 'LINSCP_KEYSTORE_PASSWORD'], password)
+                      '-storepass:env', 'SSHBOSS_KEYSTORE_PASSWORD'], password)
     if result.returncode != 0:
         raise SystemExit(
             f'keytool could not read the certificate of alias {alias!r}: '
@@ -305,7 +305,7 @@ def configure(generated=GENERATED, environment=None):
     signing = credentials(environment)
     data = decode_keystore(signing.encoded_keystore)
     gradle = generated / 'app/build.gradle.kts'
-    keystore = generated / 'linscp-release.jks'
+    keystore = generated / 'sshboss-release.jks'
     properties = generated / 'app/keystore.properties'
     if not gradle.is_file():
         raise SystemExit(

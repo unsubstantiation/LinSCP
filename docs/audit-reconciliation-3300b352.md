@@ -1,6 +1,6 @@
 # Reconciling the `e8bfe7b` audit with the master audits
 
-Branch `arena/3ef3bdbe-linscp`, base `3300b352` (`master`, after PR #193).
+Branch `arena/3ef3bdbe-sshboss`, base `3300b352` (`master`, after PR #193).
 Written 2026-12-02, after two of the thirteen rows in
 [incomplete-feature-audit-e8bfe7b.md](incomplete-feature-audit-e8bfe7b.md) were
 found to be wrong against the tree.
@@ -17,7 +17,7 @@ the document `master` itself treats as current. Two consequences were found:
 * `R1` and `R2` were fixed on `master` after the review was written. The audit
   repeated the review's "missing" wording for both.
 * One of the confirming greps was case-sensitive. `rg -n "If-None-Match"
-  crates/linscp-proto/src/s3.rs` returns nothing because the code writes the
+  crates/sshboss-proto/src/s3.rs` returns nothing because the code writes the
   lowercase header name `if-none-match` (`s3.rs:2104`). That miss is what let
   `R1` survive into the audit as a source race.
 

@@ -14,58 +14,58 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 class GuiDistributionTests(unittest.TestCase):
     def test_workspace_contains_no_cli_binary(self):
         workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']
-        self.assertNotIn('crates/linscp-cli', workspace['members'])
-        self.assertFalse((ROOT / 'crates/linscp-cli/Cargo.toml').exists())
+        self.assertNotIn('crates/sshboss-cli', workspace['members'])
+        self.assertFalse((ROOT / 'crates/sshboss-cli/Cargo.toml').exists())
 
     def test_native_shell_has_a_binary_and_embedded_frontend(self):
-        manifest = tomllib.loads((ROOT / 'crates/linscp-tauri/Cargo.toml').read_text(encoding='utf-8'))
-        binary = next(b for b in manifest['bin'] if b['name'] == 'linscp-gui')
+        manifest = tomllib.loads((ROOT / 'crates/sshboss-tauri/Cargo.toml').read_text(encoding='utf-8'))
+        binary = next(b for b in manifest['bin'] if b['name'] == 'sshboss-gui')
         self.assertIn('native-shell', binary['required-features'])
         self.assertIn('tauri/custom-protocol', manifest['features']['native-shell'])
-        main = (ROOT / 'crates/linscp-tauri/src/main.rs').read_text(encoding='utf-8')
+        main = (ROOT / 'crates/sshboss-tauri/src/main.rs').read_text(encoding='utf-8')
         self.assertIn('run_native_app(tauri::generate_context!())', main)
-        config = json.loads((ROOT / 'crates/linscp-tauri/tauri.conf.json').read_text(encoding='utf-8'))
+        config = json.loads((ROOT / 'crates/sshboss-tauri/tauri.conf.json').read_text(encoding='utf-8'))
         csp = config['app']['security']['csp']
         # Commander controls currently use HTML click handlers. Keep their
         # policy explicit: WebViews can distinguish script elements from
         # event-handler attributes, so `script-src` alone is not enough.
         self.assertIn("script-src-attr 'unsafe-inline'", csp)
-        frontend = ROOT / 'crates/linscp-tauri' / config['build']['frontendDist']
+        frontend = ROOT / 'crates/sshboss-tauri' / config['build']['frontendDist']
         self.assertEqual(frontend.resolve(), (ROOT / 'ui/dist').resolve())
         for icon in config['bundle']['icon']:
-            self.assertTrue((ROOT / 'crates/linscp-tauri' / icon).is_file(), icon)
+            self.assertTrue((ROOT / 'crates/sshboss-tauri' / icon).is_file(), icon)
 
     def test_the_product_is_one_native_application_with_no_web_host(self):
         # The Windows build used to produce two apps from this workspace: the
-        # native window and `linscp-web`, a browser server that served the same
+        # native window and `sshboss-web`, a browser server that served the same
         # page over HTTP. There is no web app in this product, so the crate, its
         # binary and its launcher are gone and nothing may build them again.
         workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']
-        self.assertNotIn('crates/linscp-http', workspace['members'])
-        self.assertNotIn('linscp-http', workspace['dependencies'])
-        self.assertFalse((ROOT / 'crates/linscp-http').exists())
-        self.assertFalse((ROOT / 'debian/linscp-web.desktop').exists())
+        self.assertNotIn('crates/sshboss-http', workspace['members'])
+        self.assertNotIn('sshboss-http', workspace['dependencies'])
+        self.assertFalse((ROOT / 'crates/sshboss-http').exists())
+        self.assertFalse((ROOT / 'debian/sshboss-web.desktop').exists())
         for name in ['CMakeLists.txt', 'source/linux/Makefile', 'debian/rules',
                      '.github/workflows/windows-build.yml',
                      '.github/workflows/debian-build.yml']:
             text = (ROOT / name).read_text(encoding='utf-8')
-            for token in ['linscp-http', 'linscp-web']:
+            for token in ['sshboss-http', 'sshboss-web']:
                 self.assertNotIn(token, text, name + ' still names ' + token)
 
     def test_the_native_application_is_the_only_thing_built_and_installed(self):
         for name in ['CMakeLists.txt', 'source/linux/Makefile', 'debian/rules']:
             text = (ROOT / name).read_text(encoding='utf-8')
-            self.assertIn('linscp-tauri', text, name)
-            self.assertIn('target/release/linscp-gui', text, name)
-        desktop = (ROOT / 'debian/linscp.desktop').read_text(encoding='utf-8')
+            self.assertIn('sshboss-tauri', text, name)
+            self.assertIn('target/release/sshboss-gui', text, name)
+        desktop = (ROOT / 'debian/sshboss.desktop').read_text(encoding='utf-8')
         self.assertEqual(desktop.count('[Desktop Entry]'), 1)
-        self.assertIn('\nExec=linscp-gui %u\n', desktop)
+        self.assertIn('\nExec=sshboss-gui %u\n', desktop)
         handlers = next(line for line in desktop.splitlines() if line.startswith('MimeType='))
         for scheme in ['sftp', 'scp', 'ftp', 'ftps', 'ftpes', 'dav', 'davs', 'webdav', 'webdavs', 's3']:
             self.assertIn('x-scheme-handler/' + scheme + ';', handlers)
         self.assertNotIn('x-scheme-handler/https;', handlers)
         windows = (ROOT / '.github/workflows/windows-build.yml').read_text(encoding='utf-8')
-        self.assertIn('target/release/linscp-gui.exe', windows)
+        self.assertIn('target/release/sshboss-gui.exe', windows)
         # Publish the portable executable itself, without a ZIP envelope.
         upload = windows[windows.index('Upload the portable application'):]
         self.assertEqual(upload.count('.exe'), 1, 'the artifact must be one app')
@@ -88,31 +88,31 @@ class GuiDistributionTests(unittest.TestCase):
             shutil.copy(ROOT / 'source/linux/Makefile', root / 'source/linux/Makefile')
             (root / 'tools').mkdir()
             shutil.copy(ROOT / 'tools/install_desktop_entry.py', root / 'tools/install_desktop_entry.py')
-            (root / 'target/release/linscp-gui').write_text('stub executable', encoding='utf-8')
-            for asset in ['linscp.desktop', 'linscp.png', 'linscp.svg']:
+            (root / 'target/release/sshboss-gui').write_text('stub executable', encoding='utf-8')
+            for asset in ['sshboss.desktop', 'sshboss.png', 'sshboss.svg']:
                 shutil.copy(ROOT / 'debian' / asset, root / 'debian' / asset)
             stage = pathlib.Path(tmp) / 'stage with spaces'
             subprocess.run(['make', '-C', str(root / 'source/linux'), '-o', 'all', 'install',
-                            'PREFIX=/opt/linscp custom', 'DESTDIR=' + str(stage)], check=True, capture_output=True, text=True)
-            prefix = stage / 'opt/linscp custom'
-            binary = prefix / 'bin/linscp-gui'
+                            'PREFIX=/opt/sshboss custom', 'DESTDIR=' + str(stage)], check=True, capture_output=True, text=True)
+            prefix = stage / 'opt/sshboss custom'
+            binary = prefix / 'bin/sshboss-gui'
             self.assertEqual(binary.read_text(encoding='utf-8'), 'stub executable')
             self.assertEqual(binary.stat().st_mode & 0o777, 0o755)
-            for path in ['share/applications/linscp.desktop', 'share/pixmaps/linscp.png',
-                         'share/icons/hicolor/scalable/apps/linscp.svg']:
+            for path in ['share/applications/sshboss.desktop', 'share/pixmaps/sshboss.png',
+                         'share/icons/hicolor/scalable/apps/sshboss.svg']:
                 self.assertTrue((prefix / path).is_file(), path)
-            desktop = (prefix / 'share/applications/linscp.desktop').read_text(encoding='utf-8')
-            self.assertIn('\nExec="/opt/linscp custom/bin/linscp-gui" %u\n', desktop)
-            self.assertIn('\nTryExec=/opt/linscp custom/bin/linscp-gui\n', desktop)
+            desktop = (prefix / 'share/applications/sshboss.desktop').read_text(encoding='utf-8')
+            self.assertIn('\nExec="/opt/sshboss custom/bin/sshboss-gui" %u\n', desktop)
+            self.assertIn('\nTryExec=/opt/sshboss custom/bin/sshboss-gui\n', desktop)
             self.assertNotIn(str(stage), desktop)
             self.assertFalse((stage / 'usr').exists())
             default_stage = pathlib.Path(tmp) / 'default stage'
             subprocess.run(['make', '-C', str(root / 'source/linux'), '-o', 'all', 'install',
                             'DESTDIR=' + str(default_stage)], check=True, capture_output=True, text=True)
-            self.assertTrue((default_stage / os.environ['HOME'].lstrip('/') / '.local/bin/linscp-gui').is_file())
+            self.assertTrue((default_stage / os.environ['HOME'].lstrip('/') / '.local/bin/sshboss-gui').is_file())
 
     # The same subject as the make case above, and the same reason it cannot run
-    # everywhere: this installs the Debian layout (bin/linscp-gui, a .desktop
+    # everywhere: this installs the Debian layout (bin/sshboss-gui, a .desktop
     # entry, pixmaps) and asserts the 0o755 mode bit a Windows file does not
     # have. cmake exists on a Windows runner, so "is the tool there" is not the
     # question - the artifact is.
@@ -127,34 +127,34 @@ class GuiDistributionTests(unittest.TestCase):
             shutil.copy(ROOT / 'CMakeLists.txt', root / 'CMakeLists.txt')
             (root / 'tools').mkdir()
             shutil.copy(ROOT / 'tools/install_desktop_entry.py', root / 'tools/install_desktop_entry.py')
-            (root / 'target/release/linscp-gui').write_text('stub executable', encoding='utf-8')
-            for asset in ['linscp.desktop', 'linscp.png', 'linscp.svg']:
+            (root / 'target/release/sshboss-gui').write_text('stub executable', encoding='utf-8')
+            for asset in ['sshboss.desktop', 'sshboss.png', 'sshboss.svg']:
                 shutil.copy(ROOT / 'debian' / asset, root / 'debian' / asset)
             build = pathlib.Path(tmp) / 'build'
             stage = pathlib.Path(tmp) / 'stage with spaces'
             subprocess.run(['cmake', '-S', str(root), '-B', str(build),
                             '-DCARGO=' + shutil.which('true'), '-DNPM=' + shutil.which('true'),
-                            '-DCMAKE_INSTALL_PREFIX=/opt/linscp custom'], check=True, capture_output=True, text=True)
+                            '-DCMAKE_INSTALL_PREFIX=/opt/sshboss custom'], check=True, capture_output=True, text=True)
             import os
             subprocess.run(['cmake', '--install', str(build)], env={**os.environ, 'DESTDIR': str(stage)},
                            check=True, capture_output=True, text=True)
-            prefix = stage / 'opt/linscp custom'
-            binary = prefix / 'bin/linscp-gui'
+            prefix = stage / 'opt/sshboss custom'
+            binary = prefix / 'bin/sshboss-gui'
             self.assertEqual(binary.read_text(encoding='utf-8'), 'stub executable')
             self.assertEqual(binary.stat().st_mode & 0o777, 0o755)
-            for path in ['share/applications/linscp.desktop', 'share/pixmaps/linscp.png',
-                         'share/icons/hicolor/scalable/apps/linscp.svg']:
+            for path in ['share/applications/sshboss.desktop', 'share/pixmaps/sshboss.png',
+                         'share/icons/hicolor/scalable/apps/sshboss.svg']:
                 self.assertTrue((prefix / path).is_file(), path)
-            desktop = (prefix / 'share/applications/linscp.desktop').read_text(encoding='utf-8')
-            self.assertIn('\nExec="/opt/linscp custom/bin/linscp-gui" %u\n', desktop)
-            self.assertIn('\nTryExec=/opt/linscp custom/bin/linscp-gui\n', desktop)
+            desktop = (prefix / 'share/applications/sshboss.desktop').read_text(encoding='utf-8')
+            self.assertIn('\nExec="/opt/sshboss custom/bin/sshboss-gui" %u\n', desktop)
+            self.assertIn('\nTryExec=/opt/sshboss custom/bin/sshboss-gui\n', desktop)
             self.assertNotIn(str(stage), desktop)
             self.assertFalse((stage / 'usr').exists())
             override = '/opt/override prefix'
             subprocess.run(['cmake', '--install', str(build), '--prefix', override],
                            env={**os.environ, 'DESTDIR': str(stage)}, check=True, capture_output=True, text=True)
-            desktop = (stage / 'opt/override prefix/share/applications/linscp.desktop').read_text(encoding='utf-8')
-            self.assertIn('\nExec="/opt/override prefix/bin/linscp-gui" %u\n', desktop)
+            desktop = (stage / 'opt/override prefix/share/applications/sshboss.desktop').read_text(encoding='utf-8')
+            self.assertIn('\nExec="/opt/override prefix/bin/sshboss-gui" %u\n', desktop)
             self.assertNotIn(str(stage), desktop)
 
     @unittest.skipUnless(__import__('ctypes.util', fromlist=['find_library']).find_library('gio-2.0'), 'GIO required')
@@ -164,20 +164,20 @@ class GuiDistributionTests(unittest.TestCase):
         import time
         with tempfile.TemporaryDirectory() as tmp:
             prefix = pathlib.Path(tmp) / 'prefix % space "quote" $dollar \\backslash'
-            binary = prefix / 'bin/linscp-gui'
+            binary = prefix / 'bin/sshboss-gui'
             binary.parent.mkdir(parents=True)
-            binary.write_text('#!/bin/sh\nprintf "%s" "$1" > "$LINSCP_TEST_CAPTURE"\n', encoding='utf-8')
+            binary.write_text('#!/bin/sh\nprintf "%s" "$1" > "$SSHBOSS_TEST_CAPTURE"\n', encoding='utf-8')
             binary.chmod(0o755)
             subprocess.run([sys.executable, str(ROOT / 'tools/install_desktop_entry.py'),
-                            '--prefix', str(prefix), '--template', str(ROOT / 'debian/linscp.desktop')], check=True)
-            desktop = prefix / 'share/applications/linscp.desktop'
+                            '--prefix', str(prefix), '--template', str(ROOT / 'debian/sshboss.desktop')], check=True)
+            desktop = prefix / 'share/applications/sshboss.desktop'
             capture = pathlib.Path(tmp) / 'argument'
             uri = 'sftp://example.invalid/path%20with%20spaces'
             config = pathlib.Path(tmp) / 'xdg-config'
             data_home = pathlib.Path(tmp) / 'xdg-data'
             config.mkdir()
             data_home.mkdir()
-            (config / 'mimeapps.list').write_text('[Default Applications]\nx-scheme-handler/sftp=linscp.desktop;\n', encoding='utf-8')
+            (config / 'mimeapps.list').write_text('[Default Applications]\nx-scheme-handler/sftp=sshboss.desktop;\n', encoding='utf-8')
             # GIO parses and launches the actual desktop entry, not a shell
             # approximation of Exec. The prefix bin is deliberately off PATH.
             # A second invocation discovers it through isolated XDG defaults.
@@ -197,7 +197,7 @@ if sys.argv[3] == 'default':
     gio.g_app_info_get_id.argtypes = [ctypes.c_void_p]
     gio.g_app_info_get_id.restype = ctypes.c_char_p
     app = gio.g_app_info_get_default_for_uri_scheme(b'sftp')
-    if not app or gio.g_app_info_get_id(app) != b'linscp.desktop':
+    if not app or gio.g_app_info_get_id(app) != b'sshboss.desktop':
         raise RuntimeError('GIO did not discover the configured SFTP handler')
 else:
     app = gio.g_desktop_app_info_new_from_filename(sys.argv[1].encode())
@@ -208,7 +208,7 @@ error = ctypes.c_void_p()
 if not gio.g_app_info_launch_uris(app, uris, None, ctypes.byref(error)):
     raise RuntimeError("GIO desktop launch failed")
 '''
-            env = {**os.environ, 'PATH': '/usr/bin:/bin', 'LINSCP_TEST_CAPTURE': str(capture),
+            env = {**os.environ, 'PATH': '/usr/bin:/bin', 'SSHBOSS_TEST_CAPTURE': str(capture),
                    'XDG_CONFIG_HOME': str(config), 'XDG_DATA_HOME': str(data_home),
                    'XDG_CONFIG_DIRS': str(config), 'XDG_DATA_DIRS': str(prefix / 'share')}
             for mode in ('explicit', 'default'):
@@ -227,10 +227,10 @@ if not gio.g_app_info_launch_uris(app, uris, None, ctypes.byref(error)):
         # serve it. The browser host is gone, so HTTP transport, the token and
         # the server-account sign-in went with it.
         page = (ROOT / 'source/gui/web/index.html').read_text(encoding='utf-8')
-        for token in ['LSCP_TOKEN', 'X-LSCP-Token', 'X-LSCP-CSRF', 'csrfToken',
+        for token in ['SSHBOSS_TOKEN', 'X-SSHBOSS-Token', 'X-SSHBOSS-CSRF', 'csrfToken',
                       'loginModal', 'accountsEnabled', '/api/login']:
             self.assertNotIn(token, page, 'the page still carries ' + token)
-        self.assertIn('window.LinSCPTransport.request', page)
+        self.assertIn('window.SSHBossTransport.request', page)
         self.assertFalse((ROOT / 'ui/src/transport/http.ts').exists())
         transport = (ROOT / 'ui/src/transport/index.ts').read_text(encoding='utf-8')
         self.assertNotIn('HttpTransport', transport)
@@ -244,7 +244,7 @@ if not gio.g_app_info_launch_uris(app, uris, None, ctypes.byref(error)):
         # and no shipped entry point looked at argv, so none of it could ever run.
         # The gate is that the binary parses its arguments before it starts the
         # window, and that both desktop workflows drive the real binary.
-        main = (ROOT / 'crates/linscp-tauri/src/main.rs').read_text(encoding='utf-8')
+        main = (ROOT / 'crates/sshboss-tauri/src/main.rs').read_text(encoding='utf-8')
         self.assertIn('cli_args::parse(&std::env::args()', main)
         self.assertLess(
             main.index('cli_args::parse'),
@@ -256,12 +256,12 @@ if not gio.g_app_info_launch_uris(app, uris, None, ctypes.byref(error)):
             self.assertIn('Action::' + action, main, action)
         # The parser is pure Rust in the platform crate, so the same code decides
         # on every target; it must carry its own tests.
-        parser = (ROOT / 'crates/linscp-platform/src/cli_args.rs').read_text(encoding='utf-8')
+        parser = (ROOT / 'crates/sshboss-platform/src/cli_args.rs').read_text(encoding='utf-8')
         self.assertIn('#[cfg(test)]', parser)
         self.assertIn('"--shell-upload"', parser)
-        self.assertIn('pub mod cli_args;', (ROOT / 'crates/linscp-platform/src/lib.rs').read_text(encoding='utf-8'))
+        self.assertIn('pub mod cli_args;', (ROOT / 'crates/sshboss-platform/src/lib.rs').read_text(encoding='utf-8'))
         self.assertIn('pub mod cli_actions;',
-                      (ROOT / 'crates/linscp-service/src/lib.rs').read_text(encoding='utf-8'))
+                      (ROOT / 'crates/sshboss-service/src/lib.rs').read_text(encoding='utf-8'))
 
     def test_ci_exercises_the_file_manager_actions_on_both_desktops(self):
         debian = (ROOT / '.github/workflows/debian-build.yml').read_text(encoding='utf-8')
@@ -274,7 +274,7 @@ if not gio.g_app_info_launch_uris(app, uris, None, ctypes.byref(error)):
         self.assertIn('NAUTILUS_SCRIPT_SELECTED_FILE_PATHS', debian)
         windows = (ROOT / '.github/workflows/windows-build.yml').read_text(encoding='utf-8')
         self.assertIn('Smoke test the Explorer action', windows)
-        self.assertIn('Upload with LinSCP.cmd', windows)
+        self.assertIn('Upload with SSHBoss.cmd', windows)
         self.assertIn('--shell-upload', windows)
 
     def test_shell_integration_is_not_offered_where_there_is_no_file_manager(self):
@@ -282,7 +282,7 @@ if not gio.g_app_info_launch_uris(app, uris, None, ctypes.byref(error)):
         # compiled the "not Windows" arm and created that directory inside the app
         # sandbox, so the arms are narrowed to Linux/Windows and everything else
         # refuses by name.
-        gui_os = (ROOT / 'crates/linscp-platform/src/gui_os.rs').read_text(encoding='utf-8')
+        gui_os = (ROOT / 'crates/sshboss-platform/src/gui_os.rs').read_text(encoding='utf-8')
         start = gui_os.index('pub fn install_shell_integration')
         end = gui_os.index('pub fn rename_no_replace')
         section = gui_os[start:end]
@@ -301,10 +301,10 @@ if not gio.g_app_info_launch_uris(app, uris, None, ctypes.byref(error)):
                      '.github/workflows/android-build.yml',
                      'CMakeLists.txt', 'source/linux/Makefile', 'debian/rules']:
             text = (ROOT / name).read_text(encoding='utf-8')
-            self.assertNotIn('linscp-cli', text, name)
-            self.assertNotIn('target/release/linscp.exe', text, name)
-        desktop = (ROOT / 'debian/linscp.desktop').read_text(encoding='utf-8')
-        self.assertIn('\nExec=linscp-gui %u\n', desktop)
+            self.assertNotIn('sshboss-cli', text, name)
+            self.assertNotIn('target/release/sshboss.exe', text, name)
+        desktop = (ROOT / 'debian/sshboss.desktop').read_text(encoding='utf-8')
+        self.assertIn('\nExec=sshboss-gui %u\n', desktop)
         self.assertNotIn('--open-browser', desktop)
 
     def test_the_shared_page_declares_no_name_twice(self):

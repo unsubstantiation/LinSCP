@@ -1,7 +1,7 @@
 # Incomplete features after PR #191
 
 Baseline: `5e574c103b4226d457174cfd4bbab13d634f8819`.
-Branch: `arena/cdd76a5f-linscp`. Date: 2026-12-02.
+Branch: `arena/cdd76a5f-sshboss`. Date: 2026-12-02.
 
 This bounded audit supersedes scheduling in the
 [3ac8283 audit](incomplete-feature-audit-3ac8283.md). It separates actual defects,
@@ -45,12 +45,12 @@ Conditional S3 marker publication is not a prefix-wide transaction.
 
 All following runs target exactly 5e574c1, not this branch:
 
-- [Windows 47275172550](https://github.com/unsubstantiation/LinSCP/actions/runs/47275172550),
+- [Windows 47275172550](https://github.com/unsubstantiation/SSHBoss/actions/runs/47275172550),
   job `144847064843`: focused recovery step failed.
-- [Debian 47275172476](https://github.com/unsubstantiation/LinSCP/actions/runs/47275172476),
+- [Debian 47275172476](https://github.com/unsubstantiation/SSHBoss/actions/runs/47275172476),
   Linux job `144847064452`: focused recovery step failed. Package job
   `144847064777` was still running at inspection; no verdict inferred.
-- [Android 47275172488](https://github.com/unsubstantiation/LinSCP/actions/runs/47275172488),
+- [Android 47275172488](https://github.com/unsubstantiation/SSHBoss/actions/runs/47275172488),
   producer `144847064965`: host Rust suites failed. Unsigned job and user-image
   job were skipped, not device failures or successes.
 
@@ -87,8 +87,8 @@ No ownership/replay/intent barrier is removed and no unsupported operation enabl
 Required runtime acceptance:
 
 ```sh
-cargo test -p linscp-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
-cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture
+cargo test -p sshboss-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
+cargo test -p sshboss-proto --test webdav_and_s3 -- --nocapture
 ```
 
 ## Validation

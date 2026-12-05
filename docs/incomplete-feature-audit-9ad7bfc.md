@@ -21,8 +21,8 @@ are not, and between them they never produced an artifact:
 
 | Run | Job | Result | What it ran |
 |-----|-----|--------|-------------|
-| `47387899187` | X2Go KDrive integration | success | `cargo test -p linscp-proto --test live_x2go` against a real KDrive fixture: the proto **library**, not its `cfg(test)` module |
-| `47387898950` | Cross-OS backup portability | success on all four legs | `cargo test -p linscp-engine --lib` and `-p linscp-service --lib` on Linux and Windows, so both lib test targets type-check on both |
+| `47387899187` | X2Go KDrive integration | success | `cargo test -p sshboss-proto --test live_x2go` against a real KDrive fixture: the proto **library**, not its `cfg(test)` module |
+| `47387898950` | Cross-OS backup portability | success on all four legs | `cargo test -p sshboss-engine --lib` and `-p sshboss-service --lib` on Linux and Windows, so both lib test targets type-check on both |
 | `47387898894` | Windows (MSVC) | **failure** | step 11 fails; steps 12–19 are skipped |
 | `47387899011` | Linux checks & unit tests | **failure** | step 12 fails; steps 13–17 are skipped |
 | `47387899011` | Debian package (.deb) | **failure** | step 8 (`dpkg-buildpackage` → `debian/rules` → `cargo test --workspace --all-targets`) fails; steps 9–16 and 19–21 are skipped |
@@ -37,11 +37,11 @@ the only evidence a Windows runner and a device can give those rows.
 ### 0.1 The five failures, and what each one is
 
 Only the packaging job runs the whole workspace suite; it reports `288 passed; 5
-failed` in the `linscp-service` lib target. The five, by cause:
+failed` in the `sshboss-service` lib target. The five, by cause:
 
 | Case | Assertion | Cause |
 |------|-----------|-------|
-| `retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown` | 400 where 200 is expected (`lib.rs:26874`) | `upload_recovery_async` requires a connected S3 tab whose `captured_upload_scope()` is `Some`; `MockSession` implemented only the trait's required methods, so it took the trait default `None` (`crates/linscp-proto/src/lib.rs:338`) and the handler correctly refused |
+| `retained_upload_routes_filter_scope_require_confirmation_and_preserve_unknown` | 400 where 200 is expected (`lib.rs:26874`) | `upload_recovery_async` requires a connected S3 tab whose `captured_upload_scope()` is `Some`; `MockSession` implemented only the trait's required methods, so it took the trait default `None` (`crates/sshboss-proto/src/lib.rs:338`) and the handler correctly refused |
 | `retained_upload_retirement_keeps_tombstone_but_frees_capture_and_index` | 400 where 200 is expected | the same missing scope |
 | `captured_upload_queue_reports_publication_and_refuses_unknown_retry` | `retryable` true where false is expected | no route is involved, but publication checks the live scope too, so the operation stayed `Prepared` and the row was honestly retryable — the same missing scope seen from the queue |
 | `queue_priority_reorders_queued_tasks_and_refuses_the_rest` | 0 queued where 3 are expected | the case was wrong: `QueuedTransferTask::as_json` renders statuses capitalised (`queue.rs:658`) and the case filtered on `"queued"` |
@@ -82,11 +82,11 @@ missing, where it lives, and what it would take.
 | 2 | **Upload resume for SFTP/FTP** (`transfer.filepart-resume`) | Downloads stage to `.filepart` and resume; WebDAV/S3 resume conditionally; SFTP/FTP resume is best-effort with explicit per-transfer approval. GUI upload resume is refused outright (`lib.rs:12538`) | Guarded SFTP/FTP **upload** resume: a staged publication requires a fresh copy, because size/mtime cannot pin an atomic source snapshot | Large — the contract in `docs/resume-capability-contract.md` requires an owned stage/checkpoint, immutable source/part identity, concurrent ownership and conditional publication before any protocol is enabled |
 | 3 | **Snapshot-safe resume for granted folders** (`platform.android-saf-*`) | Verified resume refuses granted folders (`VERIFIED_RESUME_UNSUPPORTED_FOR_GRANTED_FOLDERS`); append too | Any resume over SAF, and any move into or out of a granted folder (`GRANTED_FOLDER_MOVE_UNSUPPORTED`, `lib.rs:12562`) — the provider has no atomic rename to build on | Large — provider-safe move needs a documented capability contract, not a retry loop; `docs/safe-move-contract.md` is the gate |
 | 4 | **Editing an existing remote file outside WebDAV/S3** | The editor opens any text file and saves new names anywhere; over an existing file it saves only on WebDAV/S3, where a strong ETag is enforced | On SFTP/SCP/FTP a save over an existing file is refused with 409 `UNSAFE_REMOTE_REPLACE_UNSUPPORTED` (`lib.rs:5037`), so the only route is Save As | Large if attempted: needs a staged temp + conditional rename and a conflict rule that is honest about SFTP's weaker guarantee. The ledger records the refusal as the design (`editing.remote-editor` is *verified*), so this is a decision first (§2.4) |
-| 5 | **Incoming share: no delivery report** (`platform.android-share`) | A real `ACTION_SEND` stages its URIs, and the next `/api/shell/pending` publishes them into the pending-shell manifest and acknowledges them (`crates/linscp-tauri/src/lib.rs:109`) | Nothing tells the user a share arrived, and an abandoned `ACTION_SEND_MULTIPLE` is indistinguishable from a completed one: a share is a grant, not a delivery. Multi-document shares and the share-sheet resolver cannot be built from a shell at all | Medium — an acknowledgment/intake report the page renders, plus an emulator-visible multi-file path |
+| 5 | **Incoming share: no delivery report** (`platform.android-share`) | A real `ACTION_SEND` stages its URIs, and the next `/api/shell/pending` publishes them into the pending-shell manifest and acknowledges them (`crates/sshboss-tauri/src/lib.rs:109`) | Nothing tells the user a share arrived, and an abandoned `ACTION_SEND_MULTIPLE` is indistinguishable from a completed one: a share is a grant, not a delivery. Multi-document shares and the share-sheet resolver cannot be built from a shell at all | Medium — an acknowledgment/intake report the page renders, plus an emulator-visible multi-file path |
 | 6 | **Failed drop recovery** (`gui.native-path-drop`) | A drop that cannot be handed to the page now warns instead of vanishing | Whether a failed drop should be recoverable — through the pending-shell manifest (which loses the pane the user aimed at) or by a retry — is undecided, and the hand-off is neither transactional nor exactly-once | Medium after the decision; the decision is §2.2 |
-| 7 | **GSSAPI key exchange and jump-host GSSAPI** (`security.gssapi-and-tunnels`) | `gssapi-with-mic` user authentication behind a feature flag, with an isolated KDC fixture | KEX is hardcoded unavailable: `is_gssapi_kex_supported()` returns `false` (`crates/linscp-proto/src/gssapi.rs:21`), and jump-host GSSAPI has no path. Delegation has no independent security review | Large — RFC 4462 KEX in the transport plus a review; the current answer is a clean refusal, not a bug |
+| 7 | **GSSAPI key exchange and jump-host GSSAPI** (`security.gssapi-and-tunnels`) | `gssapi-with-mic` user authentication behind a feature flag, with an isolated KDC fixture | KEX is hardcoded unavailable: `is_gssapi_kex_supported()` returns `false` (`crates/sshboss-proto/src/gssapi.rs:21`), and jump-host GSSAPI has no path. Delegation has no independent security review | Large — RFC 4462 KEX in the transport plus a review; the current answer is a clean refusal, not a bug |
 | 8 | **More locales** (`locale.translations`) | Four catalogs (`de`, `en`, `es`, `fr`) with a two-form API (`public tn(singular, plural, count)`, `ui/src/i18n/catalog.ts:71`) | No other language, and the two-form API cannot express CLDR's `few`/`many` categories. Note: for the four shipped languages the shape is *correct* — the limit only bites when a Polish, Russian or Arabic catalog is added | Small per one/other language, medium for a plural-category locale |
-| 9 | **Real PTY end to end** (`platform.terminal-and-console`) | The screen model, the key path and the polling are each covered; a real shell has never driven the rendered screen | One PTY's own output arriving in the rendered screen. Mosh adds a standing limitation: it refuses jump tunnels and TCP proxies (`crates/linscp-engine/src/url_and_raw.rs:1493`) | Small test-shaped, except that a PTY case needs a host that can allocate one |
+| 9 | **Real PTY end to end** (`platform.terminal-and-console`) | The screen model, the key path and the polling are each covered; a real shell has never driven the rendered screen | One PTY's own output arriving in the rendered screen. Mosh adds a standing limitation: it refuses jump tunnels and TCP proxies (`crates/sshboss-engine/src/url_and_raw.rs:1493`) | Small test-shaped, except that a PTY case needs a host that can allocate one |
 | 10 | **Windows symlink creation** (`gui.local-symlink`) | Creation is proven on Unix; validation and the granted-folder refusal run everywhere | A Windows run that either creates the link or produces the privilege explanation. The suite cannot grant itself the privilege, so this needs a developer-mode runner | Small, but needs a runner the project does not have |
 
 ## 2. Decisions that block work
@@ -157,7 +157,7 @@ Two capabilities are `missing`, and each is a decision already made:
 | Row | Why it is out of scope |
 |-----|------------------------|
 | `desktop.launcher-prefix` | The GUI embeds its engine, so there is no separate core to locate beside the running binary |
-| `platform.prefix-lookup` | The same reason: no `PREFIX/bin/linscp` core to find |
+| `platform.prefix-lookup` | The same reason: no `PREFIX/bin/sshboss` core to find |
 
 `transfer.curl-progress` has left this list too. The line upstream drew in a
 terminal now lives in the one terminal this product has: `transferStatusLine`
@@ -179,7 +179,7 @@ code: no wrapper has been executed, because this workspace has neither `pwsh` no
 
 Eight suites can never produce evidence: `live-curl`, `live-dav`, `live-s3`,
 `live-scp`, `live-sftp`, `live-tunnel`, `script` and `unit` are flagged not
-runnable on all three platforms (they need a `linscp` binary this repository does
+runnable on all three platforms (they need a `sshboss` binary this repository does
 not build, or have no build target). Eight partial rows still name one of them —
 correctly, as a pointer to the case that *would* cover the row if the suite
 returned. Those rows need replacement cases, not patience.
@@ -225,7 +225,7 @@ Wrong statements, not missing features, with what happened to each:
 - **Fixed — the mosh limitation was in the page and the code but not in the
   ledger.** `platform.terminal-and-console` now records that mosh needs direct UDP
   reachability and refuses SSH jump tunnels and TCP proxies
-  (`crates/linscp-engine/src/url_and_raw.rs`; the page states it at
+  (`crates/sshboss-engine/src/url_and_raw.rs`; the page states it at
   `source/gui/web/index.html:1430`).
 - **Fixed — `incomplete-features-needing-development.md`** headed itself "after PR
   #192". Two merges landed since; it now opens on this audit and keeps that
@@ -236,8 +236,8 @@ Wrong statements, not missing features, with what happened to each:
 - **Fixed — three documents said the repository publishes no releases.**
   `platform.debian-package`'s row, `feature-development-chunks.md` and
   `feature-development-triage.md` all rested on that; the repository published
-  `v2026-12-3` ("First Release") on 2026-12-02, carrying an APK, `linscp-gui` and
-  `linscp-gui.exe`, and no `.deb`. The row's gap survives - there is still no
+  `v2026-12-3` ("First Release") on 2026-12-02, carrying an APK, `sshboss-gui` and
+  `sshboss-gui.exe`, and no `.deb`. The row's gap survives - there is still no
   older package - but its reason is now the one that holds.
 - **Closed — two suite keys named files that did not exist.** `CASE_SOURCES`
   mapped `powershell` and `dotnet` to `automation/test_psmodule.py` and
