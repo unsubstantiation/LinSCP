@@ -143,6 +143,19 @@ change; deciding it now is cheaper than discovering it while adding a language.
 Cannot prove: translation quality for a language nobody here speaks, so no
 catalog is added by this chunk.
 
+## What the first merge settled
+
+PR #204 (merge `d190f9f`) carried the two build fixes and chunks 1 and 2. Master's
+runs at that commit:
+
+| Workflow | Verdict |
+| --- | --- |
+| Windows build | **success** - first green Windows run since `5aadf51`, so the envelope is read where the payload is and the harness's vault write passes |
+| Android build | **success** - first green Android run since `acfb38c`, so the emulator's pending-conflict case and the clean reinstall both hold |
+| X2Go KDrive | success |
+| Cross-OS backup portability | success |
+| Debian build | the `Linux checks & unit tests` job passed; the `Debian package (.deb)` job died with "the hosted runner lost communication with the server", which names no step and was an infrastructure loss rather than a failing check. The previous commit's package built, and this merge changed no packaging input. |
+
 ## Where the chunks stand
 
 | Chunk | State | Commit |
