@@ -216,6 +216,10 @@ and that the Windows automation failure's cause is unreadable.
   opens on a two-merge-old audit - it opens on `add6ce9`, the eleven older audits
   are a list, and §1 leads with the two current reds instead of `c2b47ce`.
 
+- **10** (this commit): the "six unresolved key-session inline handlers" this pass
+  had left open are none of them unresolved - they were read against `ui/src`
+  instead of the two sources the page loads - and a case now pins all 235.
+
 ## 5. What would move this the most
 
 The Android verdict, by a wide margin: it is the only red in the retained
@@ -232,6 +236,16 @@ history, the fix is already merged, and the rows that describe the emulator
   branch's own summary, so it opened on an audit from two merges back. Fixed on
   this branch (chunk 9): it opens on `add6ce9`, the eleven older audits are one
   list, and §1 says which reds are current instead of leading with `c2b47ce`.
+
+## 6a. One finding of the previous pass does not hold
+
+The scan that reported "six unresolved key-session inline handlers" in
+`source/gui/web/index.html` compared them against `ui/src` alone. The page loads
+two sources and no third: its own inline script and `key-session.js`. Against
+those, all 235 inline handler names resolve, and
+`tools/tests/test_gui_inline_handlers.py` now holds that - including a case for
+the page gaining a `<script src>` the check does not read, which is the only way
+the question could come back.
 
 ## Summary
 
