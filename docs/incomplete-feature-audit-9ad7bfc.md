@@ -164,8 +164,9 @@ terminal now lives in the one terminal this product has: `transferStatusLine`
 reads the rows the transfer queue already renders, and `TerminalWindow` shows it
 in a strip beside the canvas — a sibling element, not painted cells, because text
 injected into the emulated grid would overwrite what the remote shell owns. Six
-node cases cover the reading and were run in this workspace; what is missing is
-the page's poll calling it, and one rendered line on a host.
+node cases cover the reading and were run in this workspace. The page's poll was
+added afterwards (PR #196) with three page cases; what is still missing is a run
+on Windows and Android and one rendered line on a host.
 
 The four automation interfaces have left this list and are now `partial`:
 `docs/automation-channel.md` describes an authenticated loopback channel the
@@ -185,14 +186,13 @@ returned. Those rows need replacement cases, not patience.
 
 Two more suite keys were dead in a quieter way: `CASE_SOURCES` mapped `powershell`
 and `dotnet` to `automation/test_psmodule.py` and `automation/test_dotnet.py`, and
-neither file has ever been in this tree. Both keys are now gone and
-`tools/tests/test_parity_inventory.py` fails if a key ever names a file that is
-not there, so the registry can no longer promise a harness the tree does not
-have. No platform lists them as unrunnable, so the
-registry implies they could run. They cannot be flagged the way the eight suites
-above are — the checker refuses to let a platform flag a suite it does not list —
-so the repair is a registry decision (add the keys with descriptions, or drop
-them), recorded in §6 rather than made here.
+neither file has ever been in this tree. No platform listed them as unrunnable,
+so the registry implied both could run, and because no row cited either key
+nothing failed. Both keys are dropped and
+`tools/tests/test_parity_inventory.py` now fails if a key ever names a file that is
+not in the tree, so the registry can no longer promise a harness the tree does not
+have. The wrappers themselves are unchanged: nothing in this tree compiles or runs
+them, and the four automation rows say so in their gaps.
 
 ## 5. What would move this the most
 
@@ -244,8 +244,9 @@ Wrong statements, not missing features, with what happened to each:
   `automation/test_dotnet.py`; neither was in this tree, and because no row cited
   them nothing failed. Both keys are dropped, and a case in
   `tools/tests/test_parity_inventory.py` now fails when a key names a file that
-  is not in the tree. The wrappers themselves still have no harness: they are
-  run by hand, if at all.
+  is not in the tree. The wrappers now have a harness -
+  `tools/windows_automation_smoke.ps1` runs both in the Windows job - which has
+  not run yet.
 - **Open — `transfer.presets`** cites `live-dav`, which is not runnable on any
   platform. Allowed for a partial row, but it should say so in place rather than
   leave a reader to check the registry.

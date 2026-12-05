@@ -134,8 +134,9 @@ written: it is the record of what red CI said at `7c603a7`, `c2b47ce`,
 to today's tree. §2 is not that kind of record — it is the work list — so each of
 its items now carries a status (**landed**, **open** or **unverified**) and its
 numbers are re-derived from this tree rather than carried over from the base
-commit: 740 Rust test attributes in 88 files with 221 of them uncitable by a
-ledger row, 20 refusal literals for 17 distinct sentences whose four duplicate
+commit: 811 Rust test cases in 91 files with 253 of them uncitable by a ledger
+row (812 attributes; one in `cli_actions.rs` is mentioned in a comment, not
+declared), 20 refusal literals for 17 distinct sentences whose four duplicate
 groups are now five constants, and the ledger's own
 47 non-verified capability rows. Every gate passes here — `check_upstream_parity`,
 `check_ci_test_execution` ("All 9 crates with tests have a Debian step of their
@@ -1334,23 +1335,25 @@ product: either push is worth wiring (and then both channels need a receiver, an
 `RecvError::Lagged` has to be handled and said, which the same comment names), or
 both senders and their documentation should go.
 
-### P3 — the ledger cannot cite 221 of this repository's Rust cases **(tooling)**
+### P3 — the ledger cannot cite 253 of this repository's Rust cases **(tooling)**
 
-740 Rust test attributes live in 88 files — the count
-`tools/check_ci_test_execution.py:46`'s own regex produces. 519 of them are in
-the 38 files a ledger row can cite, because `CASE_SOURCES` in
-`tools/check_upstream_parity.py` maps 72 suite keys to specific paths; **221
-cases in 50 files have no key at all**, the largest being
-`crates/linscp-proto/src/x2go_control.rs` (13), `crates/linscp-service/src/x2go_bridge.rs`,
-`crates/linscp-platform/src/desktop.rs`, `crates/linscp-platform/src/container_file.rs`
-and `crates/linscp-engine/src/container_credentials.rs` (11 each), with
-`crates/linscp-proto/src/s3.rs` (7), `crates/linscp-platform/src/terminal.rs` (5)
-and `crates/linscp-engine/src/vault_material.rs` (4) beside them. By crate the
-uncitable cases are: proto 73, engine 70, platform 35, crypto 14, service 13,
-tauri 7, i18n 6, types 3. Those cases run in CI and cannot appear in a row's
-`checks`, so they are recorded in `notes` prose instead — which means the ledger
-understates real coverage, and a reader cannot tell a row with no cited case from
-a row with an uncitable one.
+811 Rust test attributes live in `crates/`. 558 of them are in files a ledger row
+can cite, because `CASE_SOURCES` in `tools/check_upstream_parity.py` maps suite
+keys to specific paths; **253 cases in 53 files have no key at all**, so they run
+in every job and can never appear in a row's `checks`. The largest are
+`crates/linscp-engine/src/restore_journal.rs` (14), `crates/linscp-proto/src/x2go_control.rs`
+(13), and six files with 11 each - `container_credentials.rs`, `upload_operation.rs`,
+`container_file.rs`, `desktop.rs`, `x2go_bridge.rs` and the KDrive/tunnel group.
+By crate the uncitable cases are: engine 101, proto 74, platform 35, crypto 14,
+service 13, tauri 7, i18n 6, types 3. Those cases run in CI and cannot be cited,
+so the ledger understates real coverage, and a reader cannot tell a row with no
+case from a row whose case is uncitable.
+
+`python3 tools/uncitable_rust_cases.py` reproduces these numbers from the tree
+(`--all` lists every file), and `tools/tests/test_uncitable_cases.py` keeps the
+count honest: it fails if a suite key names a file with no test in it, and if the
+survey loses or double-counts a case. This replaces the older 740/519/221 figures,
+which had gone stale as cases were added.
 
 **Partly closed on this branch.** `queue.rs` was the file this plan's own chunks
 kept adding cases to, and it now has a key: `service-queue` maps to
@@ -1363,9 +1366,10 @@ not runnable nowhere. Four rows rest a claim on it — `transfer.ascii-automatic
 `tools/tests/test_parity_inventory.py` pins the set complete: the other four are
 named in that test with the reason each is left out, so a twentieth case has to
 be cited or added to the list rather than overlooked. That took the uncitable
-count from 241 to 221 and `service`'s share from 34 to 13.
+count from 241 to 221 and `service`'s share from 34 to 13 at that commit; the
+survey today reads 253 uncitable cases in 53 files, `service` 13.
 
-The remaining 221 are still prose-only, and one class of them has no row to be
+The remaining 253 are still prose-only, and one class of them has no row to be
 cited by at all: the 47 cases in `tools/tests/test_android_release_signing.py`,
 which run in the Android job's check and build steps
 (`android-build.yml:100`, `:247`) and in the Windows job's `test_*.py` discovery

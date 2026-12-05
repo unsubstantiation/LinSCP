@@ -36,7 +36,7 @@ Replies:
 
 | Reply | Meaning |
 |---|---|
-| `OK <status> <base64(utf8 payload)>\n` | dispatched; `<status>` is the HTTP-shaped status the route returned |
+| `OK <status> <base64(utf8 payload)>\n` | dispatched; `<status>` is the HTTP-shaped status the route returned. Status and payload share this one line - there is no second line, and a client that reads one hangs until timeout |
 | `ERR bad-envelope\n` | the token was right and the envelope could not be decoded |
 | `ERR unsupported\n` | this build has no automation handler |
 | *(no reply, connection closed)* | the token was wrong — deliberately indistinguishable from an absent channel, so a process that cannot read the endpoint file learns nothing |
@@ -81,3 +81,22 @@ repository. Both are **unexecuted**: this workspace has neither `pwsh` nor
 `an_unreadable_envelope_never_reaches_the_handler`) and the reachability rules by
 `automation_envelopes_reach_the_local_api_and_nothing_else` in
 `crates/linscp-service`.
+
+## How it is exercised
+
+`tools/windows_automation_smoke.ps1` runs in the Windows workflow after the
+packaged executable is built. It launches that executable into a disposable
+configuration directory, waits for `.instance-ipc`, and then:
+
+- calls `/api/status` through `automation/LinSCP.Automation.psm1`, and asserts
+  that the module refuses a path outside `/api/` before opening a socket;
+- copies `automation/LinscpAutomationClient.cs` into a throwaway `net8.0`
+  console project, builds it with warnings as errors, and runs it against the
+  same route.
+
+Both files are copied unmodified; the harness adds only the caller. A failing
+step fails the Windows job, so the run is the evidence the ledger rows cite.
+`tools/tests/test_automation_wrappers.py` holds the wiring in place: it fails if
+the workflow stops calling the harness, if the harness stops naming either
+client, or if the clients lose the guards (API-only paths, GET/POST, loopback,
+1 MiB cap) this document describes.

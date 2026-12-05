@@ -104,13 +104,18 @@ function Invoke-LinScpRequest {
             }
             if ($statusLine -eq 'ERR unsupported') { throw 'This build has no automation channel.' }
             if ($statusLine -eq 'ERR bad-envelope') { throw 'The instance refused the envelope as unreadable.' }
-            if (-not $statusLine.StartsWith('OK ')) { throw "Unexpected reply: $statusLine" }
-
-            $payloadLine = $reader.ReadLine()
-            if ($null -eq $payloadLine) { throw 'The instance answered without a payload.' }
-            $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payloadLine))
+            # The reply is one line: `OK <status> <base64 payload>`. Base64 never
+            # contains a space, so the first two fields are the answer and the
+            # third is the whole payload.
+            $parts = $statusLine.Split(' ')
+            if ($parts.Count -lt 3 -or $parts[0] -ne 'OK') { throw "Unexpected reply: $statusLine" }
+            $status = 0
+            if (-not [int]::TryParse($parts[1], [ref] $status)) {
+                throw "The instance answered with a status this client cannot read: $statusLine"
+            }
+            $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[2]))
             [pscustomobject]@{
-                Status  = [int] $statusLine.Substring(3)
+                Status  = $status
                 Payload = ($json | ConvertFrom-Json)
             }
         } finally {

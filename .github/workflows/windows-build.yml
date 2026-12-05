@@ -123,6 +123,10 @@ jobs:
         shell: pwsh
         run: ./tools/windows_container_gui_smoke.ps1 -Binary "$PWD/target/release/linscp-gui.exe"
 
+      - name: Run both automation clients against the running window
+        shell: pwsh
+        run: ./tools/windows_automation_smoke.ps1 -Binary "$PWD/target/release/linscp-gui.exe"
+
       - name: Smoke test the Explorer action
         shell: pwsh
         run: |

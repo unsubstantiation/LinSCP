@@ -1600,17 +1600,19 @@ pub fn automation_request(config_dir: &Path, envelope: &str) -> Result<(u16, Str
             "The instance refused the envelope as unreadable.".to_string(),
         ));
     }
-    let Some(status) = trimmed.strip_prefix("OK ") else {
+    let Some(rest) = trimmed.strip_prefix("OK ") else {
         return Err(PlatformError::Unsupported(
             "The instance did not answer the automation request.".to_string(),
         ));
     };
-    let status = status.parse::<u16>().map_err(|_| {
+    // The status and the payload share one line: `OK <status> <base64>`. Reading
+    // a second line here would wait for a reply the server never sends, so the
+    // split is the protocol, not a convenience.
+    let (status_text, encoded) = rest.split_once(' ').unwrap_or((rest, ""));
+    let status = status_text.parse::<u16>().map_err(|_| {
         PlatformError::Unsupported("The instance answered with a status this client cannot read.".to_string())
     })?;
-    let mut payload_line = String::new();
-    reader.read_line(&mut payload_line)?;
-    let bytes = BASE64.decode(payload_line.trim_end_matches(&['\r', '\n'][..])).map_err(|_| {
+    let bytes = BASE64.decode(encoded).map_err(|_| {
         PlatformError::Unsupported("The instance answered with a payload this client cannot read.".to_string())
     })?;
     let payload = String::from_utf8(bytes).map_err(|_| {
