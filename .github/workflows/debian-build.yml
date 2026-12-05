@@ -477,10 +477,11 @@ jobs:
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           tools/desktop_uri_smoke.sh "$PREFIX_DIR" make
 
-      # Separate steps mean this one is skipped whenever the Make prefix above it
-      # fails, and it has never executed in any run: the cmake prefix claim is
-      # untested, not supported. Run it unconditionally so each of the two
-      # prefixes gets its own verdict from the same commit.
+      # Separate steps mean this one would be skipped whenever the Make prefix
+      # above it fails, so it runs unconditionally: each prefix gets its own
+      # verdict from the same commit. It first executed at the merge of PR #194
+      # and has passed since - run 47466723284, step 18, is one such run - which
+      # is what replaced the older note here that said it had never run.
       - name: Build and smoke test a custom-prefix CMake install
         if: ${{ always() }}
         run: |

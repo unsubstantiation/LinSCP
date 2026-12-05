@@ -4529,7 +4529,7 @@
           "test_a_missing_desktop_tool_is_a_refusal_not_a_silent_pass"
         ]
       },
-      "gap": "The Debian entry declares transfer URI handlers and the native launcher offers URLs for review. Selection and delivery through the desktop's own database are now asserted headlessly on a custom prefix - the mime cache lists the entry, the database makes it the scheme's default, and both a named launch and an unnamed `gio open` end in a window that /proc attributes to the prefix's executable - but the step that runs it has not executed in a workflow yet, and a runner is not a desktop session with the user's own defaults. Android deep links and comprehensive untrusted-URL security validation remain unverified; Windows registration is opt-in rather than a default change.",
+      "gap": "The Debian entry declares transfer URI handlers and the native launcher offers URLs for review. Selection and delivery through the desktop's own database are asserted headlessly on a custom prefix - the mime cache lists the entry, the database makes it the scheme's default, and both a named launch and an unnamed `gio open` end in a window that /proc attributes to the prefix's executable - and that step has run: run 47466723284, steps 17 and 18, green against both the Make and the CMake prefix installs. What remains is the desktop session's own defaults, because a runner is not a desktop with the user's choices. Android deep links and comprehensive untrusted-URL security validation remain unverified; Windows registration is opt-in rather than a default change.",
       "acceptance": [
         "Validate end-to-end URI delivery and default selection on real desktops, including untrusted URLs, credential handling, confirmation and host-key validation; implement registration on other intended platforms.",
         "Test launching a registered URI through the actual desktop or device."
@@ -4799,7 +4799,7 @@
           "desktop-uri-smoke"
         ]
       },
-      "gap": "The supported Linux GUI build and staged launch are exercised. Menu discovery and scheme-handler selection from a custom prefix are now asserted twice over - by tools/desktop_uri_smoke.sh, which the Debian job runs against the prefix it just installed, and by regressions that drive that smoke against stand-in desktop tools - but neither has run in a workflow yet, and a headless runner is not a desktop session: no compositor, file manager or user preference takes part in the selection. The former console client is not shipped. This row is Linux-only by nature, so the ledger's rule that a verified row cites every platform it ships on cannot be met here and it stays partial for that reason alone.",
+      "gap": "The supported Linux GUI build and staged launch are exercised. Menu discovery and scheme-handler selection from a custom prefix are asserted twice over - by tools/desktop_uri_smoke.sh, which the Debian job runs against the prefix it just installed, and by regressions that drive that smoke against stand-in desktop tools - and the first of those now runs in CI: run 47466723284, step 17, installs the custom prefix and runs the smoke against it, green. What a headless runner still cannot show is a desktop session - no compositor, file manager or user preference takes part in that selection. The former console client is not shipped. This row is Linux-only by nature, so the ledger's rule that a verified row cites every platform it ships on cannot be met here and it stays partial for that reason alone.",
       "acceptance": [
         "Validate desktop menu discovery and scheme-handler selection from a custom-prefix install.",
         "Do not claim the retired console client is installed."
@@ -4835,7 +4835,7 @@
           "desktop-uri-smoke"
         ]
       },
-      "gap": "The native Linux build and staged GUI launch are covered. A Debian step now configures the CMake build and runs both registered CTest entries (rust-tests, ui-tests), and the custom-prefix install is discovered, selected and delivered through the desktop's own database by tools/desktop_uri_smoke.sh; neither step has executed on master yet, and no real desktop session has done the selecting. The upstream console client is not shipped. This row is Linux-only by nature, so the ledger's rule that a verified row cites every platform it ships on cannot be met here and it stays partial for that reason alone.",
+      "gap": "The native Linux build and staged GUI launch are covered. A Debian step configures the CMake build and runs both registered CTest entries (rust-tests, ui-tests), and the custom-prefix install is discovered, selected and delivered through the desktop's own database by tools/desktop_uri_smoke.sh; both have run - run 47466723284, step 16 for the CTest entries and step 18 for the CMake prefix, green - and what has not happened is a real desktop session doing the selecting. The upstream console client is not shipped. This row is Linux-only by nature, so the ledger's rule that a verified row cites every platform it ships on cannot be met here and it stays partial for that reason alone.",
       "acceptance": [
         "Exercise desktop menu discovery and scheme-handler selection for a custom-prefix install and run the registered CTest entries.",
         "Do not claim the retired CLI is installed."
