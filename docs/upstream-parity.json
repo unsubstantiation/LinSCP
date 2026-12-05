@@ -6406,12 +6406,14 @@
       ],
       "checks": {
         "gui": [
-          "Android share sends the selected local file and directory",
+          "Android remote share opens progress modal and displays staged byte status",
           "Android share asks for consent before staging",
           "Android share keeps the selected remote tab and directory",
-          "Android share reports provider errors",
           "Android share rejects directories before invoking the host",
-          "Android remote share opens progress modal and displays staged byte status",
+          "Android share reports provider errors",
+          "Android share says the chooser opened rather than that files were sent",
+          "Android share sends the selected local file and directory",
+          "a refused share does not claim a chooser opened",
           "cancelling Android share posts /api/android/share/cancel",
           "pending share publication errors reach the user log"
         ],
@@ -6461,10 +6463,10 @@
           "android-emulator"
         ]
       },
-      "gap": "Nothing reports that a share was received. open_export returns when the chooser opened and the receiver reads the batch's content URIs afterwards at its own pace, so a share is a grant rather than a delivery: an ACTION_SEND_MULTIPLE a receiver abandons after two files cannot be told from one it completed, and the batch a chooser succeeded with is deliberately retained for that receiver to read. No fixture models the FileProvider itself: ExportBatch is tested against a bridge that records what was asked of it, so what is pinned is when a batch is discarded and when it is left for the receiver, not what a real provider does with the grants it was handed. Intake of one shared document, and of a manifest whose publication was blocked, is now citable: the smoke's two share phases are named cases, verifyAndroidFailedShareRetained and verifyAndroidIncomingShareIntent, following a real ACTION_SEND that 'am start' delivered with a real provider URI. A multiple-document share and the share-sheet resolver are still never exercised, because 'am start' has no URI-array extra and no way to attach ClipData, so the parcelable ArrayList a real ACTION_SEND_MULTIPLE carries cannot be built from a shell. An incoming staging failure is invisible to Rust by design - the adapter logs and toasts, and its own batches are rolled back - so a share that never lands is never reported anywhere; what the three-day sweep removes is a batch that was staged and never acknowledged because the process died first.",
+      "gap": "Nothing reports that a share was received, because nothing can: open_export returns when the chooser opened and the receiver reads the batch's content URIs afterwards at its own pace, so a share is a grant rather than a delivery. The page now says exactly that - the chooser is open, the app you pick reads the copies it was granted and may keep them - and a refusal before any chooser stays silent about one, both pinned by name. What is left is what no host test can show: an ACTION_SEND_MULTIPLE a receiver abandons after two files leaves the rest in the export directory until the opportunistic cleanup, and no fixture models the FileProvider itself, so what a real provider does with the grants it was handed is untested. A multiple-document share and the share-sheet resolver are still never exercised, because 'am start' has no URI-array extra and no way to attach ClipData. An incoming staging failure is invisible to Rust by design - the adapter logs and toasts, and its own batches are rolled back - so a share that never lands is reported only on the Android log.",
       "acceptance": [
-        "Drive one ACTION_SEND_MULTIPLE share through a named verify case. The single-document half is cited now; the multiple-document half needs an intent no shell can build, and one route to it needs no second APK: tools/prepare_android_project.py writes both SEND and SEND_MULTIPLE filters with */* into the generated manifest, and the application's own outgoing share already builds exactly that intent - clipData plus a parcelable ArrayList, read-granted on the chooser - so a fixture can share two staged files and select LinSCP in the resolver the way tools/android_select_saf_folder.py drives DocumentsUI. That route has not been run, and it would still leave a third-party receiver unexercised.",
-        "Show on a device that a receiver which reads only part of an ACTION_SEND_MULTIPLE batch leaves the rest in the export directory until the opportunistic cleanup, and that the page says the chooser opened rather than implying the files arrived."
+        "Drive one ACTION_SEND_MULTIPLE share through a named verify case; a fixture could share two staged files and select LinSCP in the resolver the way tools/android_select_saf_folder.py drives DocumentsUI.",
+        "Show on a device that a receiver which reads only part of an ACTION_SEND_MULTIPLE batch leaves the rest in the export directory until the opportunistic cleanup."
       ]
     }
   ],

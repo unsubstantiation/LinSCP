@@ -1310,6 +1310,13 @@ parcelable `ArrayList` extra nor ClipData, so it needs the app's own chooser or 
 sender APK), outgoing-share receiver/permission/lifecycle coverage, exact-once
 delivery across crashes, and a device.
 
+The half that needed no device is done: the host answers when the chooser opened,
+not when anything arrived, and the page used to go quiet at that point while the
+notice it had already shown said the files were being prepared. It now says the
+chooser is open, that the app you pick reads the copies it was granted and may
+keep them, and a refusal before any chooser says nothing about one. Both are
+named cases in the `gui` suite, which every platform's job runs.
+
 ### P3 — two broadcast channels with no subscriber **(decision)**
 
 There are two channels and neither has a receiver, which is why wiring one does
