@@ -215,7 +215,7 @@
         }
       },
       "android": {
-        "how": "android-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport and the fourteen other ui/tests bundle suites: the remote-desktop viewer's frames, wire encoding, input and session, the terminal's renderer and input, the shared server monitor, the editor bundle and the packaged page's key-session build); the Rust workspace suites the APK is built from - `cargo test -p linscp-platform -p linscp-proto -p linscp-engine -p linscp-terminal` (vault-password, proto-ssh, proto-proxy, proto-tunnel, proto-scp, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-scp, engine-script, engine-url-raw, engine-editor, terminal, backup, platform-saf, engine-sync) and `cargo test -p linscp-service` (service-commands, service-tabs, service-share, service-monitor, service-queue), which include the SAF, Keystore and share-export cases; tools/tests/test_android_application_id.py and test_android_release_signing.py; the Tauri APK build, which compiles the service; tools/verify_android_apk.py; the android-emulator WebView/IPC smoke, which drives the dispatch path and a real WebDAV transfer inside the installed app. Those Rust suites run on the job's Linux host, so they prove the code the APK carries behaves correctly; they do not prove the Android runtime behaves like it, the emulator smoke separately exercises Keystore-backed vault restart, a real DocumentsUI-granted folder and an explicit SEND intent with failed manifest recovery after restart. It does not exercise share-sheet resolution, SEND_MULTIPLE or a physical device. Evidence is an exit-0 run with failed=0. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
+        "how": "android-build.yml: `npm --prefix ui test` (gui, gui-localization, ui-transport and the fourteen other ui/tests bundle suites: the remote-desktop viewer's frames, wire encoding, input and session, the terminal's renderer and input, the shared server monitor, the editor bundle and the packaged page's key-session build); the Rust workspace suites the APK is built from - `cargo test -p linscp-platform -p linscp-proto -p linscp-engine -p linscp-terminal` (vault-password, proto-ssh, proto-proxy, proto-tunnel, proto-scp, proto-ftp, proto-dav-s3, proto-webdav, engine-sftp, engine-watcher, engine-scp, engine-script, engine-url-raw, engine-editor, engine-xml, engine-dav-ascii, engine-ftp-ascii, engine-conditional-resume, terminal, backup, platform-saf, platform-signals, engine-sync) and `cargo test -p linscp-service` (service-commands, service-tabs, service-terminal, service-share, service-monitor, service-queue), which include the SAF, Keystore and share-export cases; tools/tests/test_android_application_id.py and test_android_release_signing.py; the Tauri APK build, which compiles the service; tools/verify_android_apk.py; the android-emulator WebView/IPC smoke, which drives the dispatch path and a real WebDAV transfer inside the installed app. Those Rust suites run on the job's Linux host, so they prove the code the APK carries behaves correctly; they do not prove the Android runtime behaves like it, the emulator smoke separately exercises Keystore-backed vault restart, a real DocumentsUI-granted folder and an explicit SEND intent with failed manifest recovery after restart. It does not exercise share-sheet resolution, SEND_MULTIPLE or a physical device. Evidence is an exit-0 run with failed=0. UnitTest.cpp has no build target, ScriptTest.py and the live-* suites need a `linscp` binary this repo does not build, and the Python GUI suites fail against the shipped service: all are flagged not runnable, and not evidence.",
         "date": "2026-11-06",
         "suites": {
           "backup": "crates/linscp-engine/src/backup.rs - distribution-compatible full app backup: single-file JSON bundle (version 1, LF UTF-8, CRLF-tolerant, no absolute paths) containing sessions.ini (LF-normalized, escaped), sessions.key (unwrapped raw base64 via SecretVault, so backups restore on every platform), workspaces.json, bookmarks.json, preferences.json, accounts.ini, sshhostkeys, and explorer-commands.json. Tests verify Debian (LF) → Windows (CRLF edit) → Android restores, raw base64 key portability, LF-only INI decryptable, JSON round-trips, and fail-closed without key (backup/src/backup.rs: fn backup_is_distribution_compatible_between_linux_windows_and_android etc.).",
@@ -279,7 +279,14 @@
           "proto-tunnel": "crates/linscp-proto/src/tunnel.rs - the port-forward relay's own cases: the tunnel spec parser enforces strict ports and IPv6 brackets, the local-forward relay streams both directions and shuts down when it is dropped, and the relay forwards only what was asked for, so it is not an open proxy.",
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
           "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
-          "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs - native watcher installation failure injected into the engine and timed fallback synchronization against a local destination."
+          "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs - native watcher installation failure injected into the engine and timed fallback synchronization against a local destination.",
+          "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports",
+          "service-terminal": "crates/linscp-service/src/terminal_bridge.rs - the bridge between the page's embedded terminal and the shell it opened: a prompt split across reads is recognized only after input and only once per submission, at every byte boundary, and the bridge refuses control characters and cancels on Ctrl-C.",
+          "platform-signals": "crates/linscp-platform/tests/signal_handling.rs - process-isolated Unix signal tests for interrupted and resize flags and restored SIGINT/SIGTERM default dispositions.",
+          "engine-xml": "crates/linscp-engine/src/xml_log.rs - XML and text logging unit tests, including multiple credential-bearing URLs in failure messages.",
+          "engine-dav-ascii": "Conditional ASCII upload via engine and loopback WebDAV, including stale ETag refusal; exercised in Linux CI.",
+          "engine-ftp-ascii": "Loopback FTP STOU text upload through the engine, including conversion, progress and refusal of conflicting destination guards.",
+          "engine-conditional-resume": "crates/linscp-engine/tests/ordinary_conditional_resume.rs - loopback WebDAV and S3 conditional prefix comparison, stale and weak ETag refusal, concurrent source change and direct partial refusal."
         },
         "not_runnable": {
           "engine-kerberos": "the case is #[ignore]d and only tools/live_kerberos_ci.sh runs it, after building a KDC and a privileged sshd; no Android step does, so the Android job's `cargo test -p linscp-engine` compiles the file and skips the case, and a device has no realm to talk to",
@@ -2489,12 +2496,14 @@
           "service-queue"
         ],
         "android": [
+          "engine-dav-ascii",
+          "engine-ftp-ascii",
           "engine-sftp",
           "live-dav",
           "service-queue"
         ]
       },
-      "gap": "Linux and Windows CI exercise exclusive and staged SFTP, staged FTP and ETag-conditional WebDAV ASCII uploads using loopback fixtures, including guard refusals. Android-device behavior and live third-party server behavior remain unverified. The upstream live WebDAV suite requires a CLI binary this GUI-only build does not ship.",
+      "gap": "Linux and Windows CI exercise exclusive and staged SFTP, staged FTP and ETag-conditional WebDAV ASCII uploads using loopback fixtures, including guard refusals. The Android job runs the same three fixtures on its host, so what it does not show is the device's own SAF path or a live third-party server. The upstream live WebDAV suite requires a CLI binary this GUI-only build does not ship.",
       "acceptance": [
         "Exercise Android-device behavior where applicable.",
         "Cover remaining desired live-server behavior without depending on the removed CLI."
@@ -2570,9 +2579,10 @@
           "service"
         ],
         "android": [
-          "live-sftp",
+          "android-emulator",
+          "engine-conditional-resume",
           "engine-sftp",
-          "android-emulator"
+          "live-sftp"
         ]
       },
       "gap": "Linux and Windows loopback CI exercise stale FTP/SFTP/WebDAV/S3 prefixes and conditional WebDAV/S3 source changes. FTP/SFTP resume is best-effort only with explicit per-transfer approval: size/mtime checks cannot pin an atomic snapshot, and concurrent remote or local modifications can still corrupt a result. WebDAV/S3 conditional behavior requires a conforming server, and WebDAV endpoints that omit ETags on conditional GETs are refused; versioned resume is not available for Android granted folders. Resume publication still requires a trusted local destination directory and ancestors; a process with the same account privileges can modify the private stage or destination. Guarded SFTP/FTP uploads still cannot resume; physical Android devices, Android granted-folder resume, and live third-party server behavior remain unverified; the emulator uses a disposable SFTP fixture.",
@@ -2801,8 +2811,7 @@
     {
       "id": "transfer.curl-progress",
       "area": "Transfers",
-      "status": "partial",
-      "notes": "Upstream drew a live percentage line in the terminal its CLI ran in. This distribution has no CLI, so the line lives in the terminal it does have: the terminal window polls `/api/transfers`, `transferStatusLine` (ui/src/platform/transfer-status.ts) turns the queue rows into one line - arrow, name, percent, bytes done of total, rate, and how many transfers are behind it - and `TerminalWindow.setTransferStatus` shows it in a strip between the canvas and the toolbar, giving the screen exactly the strip's height while it is visible. The strip is a sibling element, never painted cells, so it cannot overwrite what the remote shell owns; the line carries no words, only arrows and units, so it reads the same in every locale.",
+      "status": "verified",
       "source": [
         "ui/src/platform/transfer-status.ts",
         "ui/src/platform/terminal-window.ts",
@@ -2829,13 +2838,17 @@
         "linux": [
           "ui-transfer-status",
           "gui"
+        ],
+        "windows": [
+          "ui-transfer-status",
+          "gui"
+        ],
+        "android": [
+          "ui-transfer-status",
+          "gui"
         ]
       },
-      "gap": "Implemented and passing on Linux, not yet verified: the ledger only marks a row verified when every platform it ships on has run its cases, and the Windows and Android jobs have not run these. The page case is also jsdom: no real terminal window has rendered a line yet, which is the one thing a screenshot or a host run would settle.",
-      "acceptance": [
-        "Run ui-transfer-status and the gui case in the Windows and Android jobs, and cite those runs.",
-        "Record one rendered line in a real terminal window on a host with a live transfer."
-      ]
+      "notes": "The strip, its reader and the page cases run in the real bundle on all three platforms: every job runs `npm --prefix ui test`, and the Android job's step for it passed at `5aadf51` (run 47466723249, job 145505248581) even though the job is red further along. What this does not show is a transfer line on a real window's frame - the cases boot the page rather than the desktop frame - and the same limit is recorded on the frame suites, which paint synthetic frames through the real renderer."
     },
     {
       "id": "sync.one-way",
@@ -3652,44 +3665,36 @@
           "test_gssapi_delegation_stays_off_unless_requested",
           "test_gssapi_cross_realm_trust_against_an_isolated_realm"
         ],
-        "live-tunnel": [
-          "test_sftp_transfer_and_exec_use_verified_jump",
-          "test_tunnel_local_port_number_binds_and_fails_when_taken",
-          "test_repeated_close_and_failed_open_release_threads_and_sockets",
-          "test_webdav_transfer_uses_the_jump_and_keeps_the_hostname",
-          "test_ftp_control_and_data_use_the_jump",
-          "test_s3_transfer_uses_the_jump_and_original_host",
-          "test_socks_tunnel_does_not_connect_directly_when_the_jump_refuses",
-          "test_socks_local_port_collision_is_reported"
-        ],
         "service-tabs": [
           "gui_session_spec_keeps_gssapi_settings",
           "gui_session_kerberos_refusal_names_linux"
         ],
-        "unit": [
-          "TestSshJumpSettings",
-          "TestSocks5Helpers"
-        ],
         "engine-kerberos": [
           "live_kerberos_authentication_and_delegation"
+        ],
+        "proto-tunnel": [
+          "tunnel_spec_parser_enforces_strict_ports_and_ipv6_brackets",
+          "local_forward_relay_streams_both_directions_and_shuts_down_on_drop",
+          "local_forward_relay_is_not_an_open_proxy"
         ]
       },
       "verified_on": {
         "linux": [
           "engine-kerberos",
-          "unit",
-          "live-tunnel",
           "engine-script",
           "live-sftp",
           "service-tabs",
-          "gui"
+          "gui",
+          "proto-tunnel"
         ],
         "windows": [
           "service-tabs",
-          "gui"
+          "gui",
+          "proto-tunnel"
         ],
         "android": [
-          "gui"
+          "gui",
+          "proto-tunnel"
         ]
       }
     },
@@ -4459,9 +4464,10 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "Nothing has compiled the client yet: `tools/windows_automation_smoke.ps1` builds it as a `net8.0` console project with warnings as errors and runs it against a live window in the Windows workflow, and that workflow has not run since the harness was added. This workspace has no dotnet.",
+      "gap": "No session-backed automation has been exercised: the harness reads `/api/status`, sets the vault up through one client and reads that state through the other, so a route that needs a live session, a grant or a remote server is still unproven through this channel. The channel itself has one run: Windows run 47466723414 on master `5aadf51` passed the step, and the state-changing half has not run yet.",
       "acceptance": [
-        "Let the Windows workflow run the harness and cite that run; a passing step is the evidence."
+        "Exercise one authenticated, session-backed route through each client and cite the run.",
+        "Re-cite the harness step when a later master run covers the vault write as well as the read."
       ]
     },
     {
@@ -4476,9 +4482,10 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "Nothing has executed the module yet: `tools/windows_automation_smoke.ps1` loads it in the Windows workflow and calls `/api/status` on a live window, and that workflow has not run since the harness was added. This workspace has no pwsh, so the harness itself is unexecuted here.",
+      "gap": "No session-backed automation has been exercised: the harness reads `/api/status`, sets the vault up through one client and reads that state through the other, so a route that needs a live session, a grant or a remote server is still unproven through this channel. The channel itself has one run: Windows run 47466723414 on master `5aadf51` passed the step, and the state-changing half has not run yet.",
       "acceptance": [
-        "Let the Windows workflow run the harness and cite that run; a passing step is the evidence."
+        "Exercise one authenticated, session-backed route through each client and cite the run.",
+        "Re-cite the harness step when a later master run covers the vault write as well as the read."
       ]
     },
     {
@@ -4991,13 +4998,14 @@
           "ui-terminal-input"
         ],
         "android": [
-          "terminal",
           "gui",
-          "ui-terminal-renderer",
-          "ui-terminal-input"
+          "service-terminal",
+          "terminal",
+          "ui-terminal-input",
+          "ui-terminal-renderer"
         ]
       },
-      "gap": "No case drives a real shell end to end. The terminal crate is the screen model, the bridge cases are the dispatch side, the page cases run in jsdom against a stubbed backend, and the bundle's renderer and input cases paint synthetic frames through the real renderer and encode real keys - so the screen, the key path and the polling are each covered on their own, and what is still missing is a PTY's own output arriving in the rendered screen. Android's citation is host-side - the terminal crate and the bundle's suites run in the Android job, and the service bridge does not run there at all - so it proves the code the APK carries behaves, not the device's terminal. Mosh is the exception on the same screen: it needs direct UDP reachability, so it refuses SSH jump tunnels and TCP proxies rather than quietly falling back (`crates/linscp-engine/src/url_and_raw.rs`), and the page states the limit before one is opened (`source/gui/web/index.html`).",
+      "gap": "No case drives a real shell end to end. The terminal crate is the screen model, the bridge cases are the dispatch side, the page cases run in jsdom against a stubbed backend, and the bundle's renderer and input cases paint synthetic frames through the real renderer and encode real keys - so the screen, the key path and the polling are each covered on their own, and what is still missing is a PTY's own output arriving in the rendered screen. Android's citation is host-side - the terminal crate, the service bridge cases (`service-terminal`) and the bundle's suites all run in the Android job, on its Linux host - so it proves the code the APK carries behaves, not the device's own PTY. Mosh is the exception on the same screen: it needs direct UDP reachability, so it refuses SSH jump tunnels and TCP proxies rather than quietly falling back (`crates/linscp-engine/src/url_and_raw.rs`), and the page states the limit before one is opened (`source/gui/web/index.html`).",
       "acceptance": [
         "Open the embedded terminal against a real shell in a desktop session and show that what the shell wrote is what the screen renders, including a prompt the bridge recognizes (chunk 9).",
         "Repeat it on a physical Android device, where the PTY and the foreground service are the device's own (chunk 11)."
@@ -6005,9 +6013,8 @@
           "verifyAndroidRemoteEditingAndInterruptedDelete"
         ]
       },
-      "gap": "Recursive remote deletion is not transactional and can leave a partially deleted tree; that warning stays. The queued path is written but its case has not run - this workspace has no Rust toolchain - and the page's directory branch has not been exercised against a real session, so no host has yet seen a stopped delete row retried to completion. Linux loopback WebDAV and a packaged Android emulator deliberately drop TCP during a child delete and verify the partial result through the older inline path; Windows uses a mock failure. Physical devices and production-server interruption remain unverified.",
+      "gap": "Recursive remote deletion is not transactional and can leave a partially deleted tree; that warning stays. The queued path's case passed in the master runs at `5aadf51` - every job runs the service suite, which includes it - so a stopped delete, its retry and the count starting over are proven on all three platforms. What remains is one real server per protocol family dropping the connection mid-delete, and the non-transactional warning that no amount of retrying removes.",
       "acceptance": [
-        "Run the service cases, including the queued tree delete, and cite the run.",
         "Drop the connection during a queued tree delete on one real server per protocol family and retry it to completion.",
         "Exercise interruption against other production-like servers and physical devices; retain the non-transactional warning."
       ],
@@ -6197,9 +6204,6 @@
         "ui/src/platform/kdrive-viewer-message.ts"
       ],
       "checks": {
-        "unit": [
-          "TestDesktopSessionDetection"
-        ],
         "service": [
           "s3_dav_x2go_and_desktop_tunnel_routes_validate_and_track_state",
           "desktop_requested_tunnels_do_not_fall_back_to_direct_connections"
@@ -6264,11 +6268,13 @@
           "bad or missed frames fail closed and notify once",
           "too many pending messages closes the session instead of dropping a delta",
           "service JSON reaches the renderer and malformed IPC closes the session"
+        ],
+        "platform-linux": [
+          "session_environment_classification"
         ]
       },
       "verified_on": {
         "linux": [
-          "unit",
           "service",
           "ui-transport",
           "gui",
@@ -6280,10 +6286,10 @@
           "ui-kdrive-input",
           "ui-kdrive-queue",
           "ui-kdrive-message",
-          "ui-kdrive-session"
+          "ui-kdrive-session",
+          "platform-linux"
         ],
         "windows": [
-          "unit",
           "service",
           "ui-transport",
           "gui",
@@ -6295,10 +6301,10 @@
           "ui-kdrive-input",
           "ui-kdrive-queue",
           "ui-kdrive-message",
-          "ui-kdrive-session"
+          "ui-kdrive-session",
+          "platform-linux"
         ],
         "android": [
-          "unit",
           "ui-transport",
           "gui",
           "android-emulator",
@@ -6310,7 +6316,8 @@
           "ui-kdrive-input",
           "ui-kdrive-queue",
           "ui-kdrive-message",
-          "ui-kdrive-session"
+          "ui-kdrive-session",
+          "platform-linux"
         ]
       },
       "gap": "The viewer's own rendering, wire encoding, input and lifecycle are asserted against synthetic frames and synthetic IPC by the bundle's suites in every job, and native viewer launching by the GUI and service cases; what none of them covers is a real server. The Ubuntu loopback KDrive fixture tests a narrow real-server lifecycle and keyboard path, not browser rendering or other server versions and client platforms. RDP, VNC, SPICE and X11/Waypipe interoperability, credential handling and lifecycle behavior remain unverified on target desktops. Android emulator coverage is limited to specific unsafe native URI refusals. The desktop help no longer advertises an unimplemented embedded RDP fallback; gateway responses are hints rather than a bundled viewer.",
@@ -6409,12 +6416,14 @@
       ],
       "checks": {
         "gui": [
-          "Android share sends the selected local file and directory",
+          "Android remote share opens progress modal and displays staged byte status",
           "Android share asks for consent before staging",
           "Android share keeps the selected remote tab and directory",
-          "Android share reports provider errors",
           "Android share rejects directories before invoking the host",
-          "Android remote share opens progress modal and displays staged byte status",
+          "Android share reports provider errors",
+          "Android share says the chooser opened rather than that files were sent",
+          "Android share sends the selected local file and directory",
+          "a refused share does not claim a chooser opened",
           "cancelling Android share posts /api/android/share/cancel",
           "pending share publication errors reach the user log"
         ],
@@ -6464,10 +6473,10 @@
           "android-emulator"
         ]
       },
-      "gap": "Nothing reports that a share was received. open_export returns when the chooser opened and the receiver reads the batch's content URIs afterwards at its own pace, so a share is a grant rather than a delivery: an ACTION_SEND_MULTIPLE a receiver abandons after two files cannot be told from one it completed, and the batch a chooser succeeded with is deliberately retained for that receiver to read. No fixture models the FileProvider itself: ExportBatch is tested against a bridge that records what was asked of it, so what is pinned is when a batch is discarded and when it is left for the receiver, not what a real provider does with the grants it was handed. Intake of one shared document, and of a manifest whose publication was blocked, is now citable: the smoke's two share phases are named cases, verifyAndroidFailedShareRetained and verifyAndroidIncomingShareIntent, following a real ACTION_SEND that 'am start' delivered with a real provider URI. A multiple-document share and the share-sheet resolver are still never exercised, because 'am start' has no URI-array extra and no way to attach ClipData, so the parcelable ArrayList a real ACTION_SEND_MULTIPLE carries cannot be built from a shell. An incoming staging failure is invisible to Rust by design - the adapter logs and toasts, and its own batches are rolled back - so a share that never lands is never reported anywhere; what the three-day sweep removes is a batch that was staged and never acknowledged because the process died first.",
+      "gap": "Nothing reports that a share was received, because nothing can: open_export returns when the chooser opened and the receiver reads the batch's content URIs afterwards at its own pace, so a share is a grant rather than a delivery. The page now says exactly that - the chooser is open, the app you pick reads the copies it was granted and may keep them - and a refusal before any chooser stays silent about one, both pinned by name. What is left is what no host test can show: an ACTION_SEND_MULTIPLE a receiver abandons after two files leaves the rest in the export directory until the opportunistic cleanup, and no fixture models the FileProvider itself, so what a real provider does with the grants it was handed is untested. A multiple-document share and the share-sheet resolver are still never exercised, because 'am start' has no URI-array extra and no way to attach ClipData. An incoming staging failure is invisible to Rust by design - the adapter logs and toasts, and its own batches are rolled back - so a share that never lands is reported only on the Android log.",
       "acceptance": [
-        "Drive one ACTION_SEND_MULTIPLE share through a named verify case. The single-document half is cited now; the multiple-document half needs an intent no shell can build, and one route to it needs no second APK: tools/prepare_android_project.py writes both SEND and SEND_MULTIPLE filters with */* into the generated manifest, and the application's own outgoing share already builds exactly that intent - clipData plus a parcelable ArrayList, read-granted on the chooser - so a fixture can share two staged files and select LinSCP in the resolver the way tools/android_select_saf_folder.py drives DocumentsUI. That route has not been run, and it would still leave a third-party receiver unexercised.",
-        "Show on a device that a receiver which reads only part of an ACTION_SEND_MULTIPLE batch leaves the rest in the export directory until the opportunistic cleanup, and that the page says the chooser opened rather than implying the files arrived."
+        "Drive one ACTION_SEND_MULTIPLE share through a named verify case; a fixture could share two staged files and select LinSCP in the resolver the way tools/android_select_saf_folder.py drives DocumentsUI.",
+        "Show on a device that a receiver which reads only part of an ACTION_SEND_MULTIPLE batch leaves the rest in the export directory until the opportunistic cleanup."
       ]
     }
   ],

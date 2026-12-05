@@ -786,6 +786,14 @@ function options(id) {
     doc.getElementById('localFileList').children[0].click();
     await window.shareSelectedFiles();
     check('Android share sends the selected local file and directory', shares.length === 1 && shares[0].side === 'local' && shares[0].directory === '/tmp/slowlocal' && shares[0].names[0] === 'a.txt');
+    // The host answers when the chooser opened. A share is a grant, and a page
+    // that says "shared" promises a delivery nothing has confirmed.
+    const shareToast = doc.getElementById('toast');
+    check('Android share says the chooser opened rather than that files were sent',
+      shareToast.className.indexOf('show') >= 0 &&
+      shareToast.textContent.indexOf('chooser is open') >= 0 &&
+      !/\b(shared|sent|uploaded|delivered)\b/.test(shareToast.textContent),
+      shareToast.textContent);
     confirmResult = false;
     await window.shareSelectedFiles();
     confirmResult = true;
@@ -796,8 +804,14 @@ function options(id) {
     await window.shareSelectedFiles();
     check('Android share keeps the selected remote tab and directory', shares.length === 2 && shares[1].side === 'remote' && shares[1].tab === 1 && shares[1].directory === '/tmp/slowremote' && shares[1].names[0] === 'keep.txt');
     failShare = true;
+    shareToast.className = '';
+    shareToast.textContent = '';
     await window.shareSelectedFiles();
     check('Android share reports provider errors', shares.length === 3 && lastLogLine().includes('provider refused'));
+    // The staging notice may stay up, but nothing may say a chooser opened when
+    // the host refused before there was one.
+    check('a refused share does not claim a chooser opened',
+      shareToast.textContent.indexOf('chooser is open') < 0, shareToast.textContent);
     failShare = false;
     window.clearFocusedSelection();
     doc.getElementById('remoteFileList').children[1].click();

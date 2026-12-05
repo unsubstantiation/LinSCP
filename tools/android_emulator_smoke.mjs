@@ -923,10 +923,23 @@ const expression = `
   await waitTransfer(1);
   const list = await invoke('GET', '/api/local/list?path=' + encodeURIComponent(root + '/smoke-download'));
   if (!list.entries?.some(entry => entry.name === 'smoke-upload.txt')) throw new Error('Downloaded file not listed');
-  let conflict = false;
-  try { await invoke('POST', '/api/transfer/download', {tab, local_dir: root + '/smoke-download', remote_dir: '/', names: ['smoke-upload.txt']}); }
-  catch (error) { conflict = error.status === 409; }
-  if (!conflict) throw new Error('Existing download was not protected from overwrite');
+  // A second download into the same directory is not refused any more: the
+  // queue retains the prepared job as a pending decision (202) and asks, so the
+  // answer is an operation id rather than a 409. The conflict has to name the
+  // file, the decision has to be cancellable, and cancelling has to leave the
+  // destination that was there untouched.
+  const blocked = await invoke('POST', '/api/transfer/download', {tab, local_dir: root + '/smoke-download', remote_dir: '/', names: ['smoke-upload.txt']});
+  if (!blocked.pending_conflict_operation || !(blocked.conflicts || []).includes('smoke-upload.txt')) {
+    throw new Error('Existing download was not protected from overwrite: ' + JSON.stringify(blocked));
+  }
+  const cancelled = await invoke('POST', '/api/transfer/conflict-decision', {operation_id: blocked.pending_conflict_operation, decision: 'cancel'});
+  if (!cancelled.success || !cancelled.cancelled) {
+    throw new Error('Pending download conflict was not cancellable: ' + JSON.stringify(cancelled));
+  }
+  const survived = await invoke('GET', '/api/local/list?path=' + encodeURIComponent(root + '/smoke-download'));
+  if (!survived.entries?.some(entry => entry.name === 'smoke-upload.txt')) {
+    throw new Error('Cancelling the download conflict removed the destination');
+  }
   await invoke('GET', '/api/local/list?path=' + encodeURIComponent(root));
   const resumeMkdir = await invoke('POST', '/api/local/mkdir', {tab, name: 'smoke-resume'});
   if (!resumeMkdir.success) throw new Error('Resume mkdir failed: ' + JSON.stringify(resumeMkdir));

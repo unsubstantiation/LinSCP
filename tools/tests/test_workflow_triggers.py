@@ -2,14 +2,25 @@
 
 Every build workflow triggers automatically only when commits land on `master`
 (not when creating or updating pull requests or pushing feature branches), while
-retaining `workflow_dispatch` for manual runs. Every tools test must also be
-wired into a workflow. The parser uses only the standard library, as in CI.
+retaining `workflow_dispatch` for manual runs. That pin stays because those
+workflows carry signing keys, artifact publication and protected environments.
+
+One workflow is exempt, and only one: `pull-request-checks.yml`, which compiles
+and tests a branch before it merges. It is exempt because it carries nothing a
+fork could take - no secrets, a read-only token, no environment, no artifact and
+no release step - and the exemption is itself pinned below, so the file cannot
+grow any of those quietly. Every tools test must also be wired into a workflow.
+The parser uses only the standard library, as in CI.
 """
 import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / '.github/workflows'
+
+# The one workflow allowed to run on a pull request. Everything this pin gives up
+# is bought back by test_the_pull_request_workflow_carries_nothing_a_fork_could_take.
+PULL_REQUEST_WORKFLOW = 'pull-request-checks.yml'
 
 
 def trigger_names(text):
@@ -135,6 +146,8 @@ class WorkflowTriggerTests(unittest.TestCase):
 
     def test_every_workflow_runs_only_on_master_commits_not_pull_requests(self):
         for path in workflow_files():
+            if path.name == PULL_REQUEST_WORKFLOW:
+                continue
             with self.subTest(workflow=path.name):
                 text = path.read_text(encoding='utf-8')
                 triggers = trigger_names(text)
@@ -148,6 +161,8 @@ class WorkflowTriggerTests(unittest.TestCase):
 
     def test_each_workflow_has_a_job_that_runs_on_master_commits(self):
         for path in workflow_files():
+            if path.name == PULL_REQUEST_WORKFLOW:
+                continue  # it runs on the pull request, which is the point
             with self.subTest(workflow=path.name):
                 jobs = job_blocks(path.read_text(encoding='utf-8'))
                 self.assertTrue(
@@ -220,6 +235,37 @@ class WorkflowTriggerTests(unittest.TestCase):
                     any(test_file.stem in body for body in bodies),
                     f'{test_file.name} runs in no CI job; wire it into a '
                     f'workflow step')
+
+    def test_the_pull_request_workflow_carries_nothing_a_fork_could_take(self):
+        # The exemption above is only safe while this stays true. Each absence is
+        # a thing a pull request from a fork must not be able to reach, and each
+        # is asserted rather than described in a comment.
+        path = WORKFLOWS / PULL_REQUEST_WORKFLOW
+        self.assertTrue(path.is_file(), 'the pull-request workflow is missing')
+        text = path.read_text(encoding='utf-8')
+        self.assertEqual(set(trigger_names(text)), {'pull_request', 'workflow_dispatch'},
+                         'the pull-request workflow must run on pull requests and by hand only')
+        self.assertNotIn('pull_request_target', text)
+        self.assertNotIn('secrets.', text,
+                         'a workflow that runs a fork\'s code must not read a secret')
+        self.assertNotRegex(text, r'(?m)^\s*permissions:\s*\n(?:\s+[a-z-]+:\s*write)',
+                            'the pull-request workflow must not ask for a write permission')
+        self.assertIn('contents: read', text,
+                      'the pull-request workflow must declare a read-only token')
+        self.assertNotIn('upload-artifact', text,
+                         'a pull request must not publish an artifact')
+        self.assertNotIn('environment:', text,
+                         'a pull request must not reach a protected environment')
+        self.assertNotIn('sign', text.lower().replace('signing', ''),
+                         'a pull request must not reach a signing step')
+        self.assertIn('pull_request:\n    branches: [master]', text,
+                      'a pull request to another branch need not be checked')
+
+    def test_only_one_workflow_runs_on_pull_requests(self):
+        allowed = sorted(path.name for path in workflow_files()
+                         if 'pull_request' in trigger_names(path.read_text(encoding='utf-8')))
+        self.assertEqual(allowed, [PULL_REQUEST_WORKFLOW],
+                         'a second workflow started running on pull requests')
 
     def test_pull_request_triggers_are_detected_even_with_filters(self):
         self.assertEqual(

@@ -139,6 +139,7 @@
   "Backup and restore": "Backup and restore",
   "Backup file (restore):": "Backup file (restore):",
   "Backup password (leave empty for plain-text files):": "Backup password (leave empty for plain-text files):",
+  "Backup password must be 6 to 3072 bytes.": "Backup password must be 6 to 3072 bytes.",
   "Backup password:": "Backup password:",
   "Backup restored — reload the site list.": "Backup restored — reload the site list.",
   "Backup restored. Restart the app before making further changes.": "Backup restored. Restart the app before making further changes.",
@@ -566,6 +567,7 @@
   "Explicit (FTPS)": "Explicit (FTPS)",
   "Export": "Export",
   "Export Encrypted Backup": "Export Encrypted Backup",
+  "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 6 bytes.": "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 6 bytes.",
   "Export encrypted backup": "Export encrypted backup",
   "Export failed": "Export failed",
   "Export without a password (plain text)": "Export without a password (plain text)",
@@ -1457,6 +1459,7 @@
   "Text encoding:": "Text encoding:",
   "TextLogs": "TextLogs",
   "That item is no longer listed.": "That item is no longer listed.",
+  "The Android chooser is open. The app you pick reads the copies it was granted, and may keep them.": "The Android chooser is open. The app you pick reads the copies it was granted, and may keep them.",
   "The LinSCP command console runs commands in the live session of the current tab.": "The LinSCP command console runs commands in the live session of the current tab.",
   "The URL opens this site in this client. A URL with a password is a secret, never written to the logs.": "The URL opens this site in this client. A URL with a password is a secret, never written to the logs.",
   "The URL opens this site in this client. The password is left out unless you ask for it.": "The URL opens this site in this client. The password is left out unless you ask for it.",
@@ -1818,7 +1821,5 @@
   "{size} ({files} files, {dirs} folders)": "{size} ({files} files, {dirs} folders)",
   "{size} bytes, modified {date}{readonly}": "{size} bytes, modified {date}{readonly}",
   "{upload} to upload, {download} to download, {local} local and {remote} remote deletions, {conflicts} conflict(s), {unchanged} unchanged.": "{upload} to upload, {download} to download, {local} local and {remote} remote deletions, {conflicts} conflict(s), {unchanged} unchanged.",
-  "🖥️ Remote desktop": "🖥️ Remote desktop",
-  "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 6 bytes.": "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 6 bytes.",
-  "Backup password must be 6 to 3072 bytes.": "Backup password must be 6 to 3072 bytes."
+  "🖥️ Remote desktop": "🖥️ Remote desktop"
 }

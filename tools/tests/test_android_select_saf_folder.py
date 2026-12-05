@@ -97,7 +97,34 @@ class AndroidSafPickerTests(unittest.TestCase):
         # dump used to imply by repeating itself.
         self.assertIn('already been seen', report)
         self.assertIn('the last screen showed', report)
-        self.assertIn('45 screens', report)
+        # Answering a dialog is not a picker screen: the dialog got its own
+        # budget, so the picker never spent one.
+        self.assertIn('0 picker screens (', report)
+        self.assertIn("still showing 'Pixel Launcher isn't responding' after 90 answers", report)
+
+    def test_a_launcher_anr_that_outlasts_the_picker_budget_does_not_spend_it(self):
+        # The Android job's red: a launcher ANR that kept reappearing answered
+        # itself out of the picker's 45 polls, so DocumentsUI was never reached
+        # and the run failed with a dialog it had answered every time. The
+        # dialogs are bounded separately now, which is what makes this pass.
+        screens = [anr('Pixel Launcher')] * 60 + [
+            screen('Documents'), screen('LinSCP-Ungranted-Smoke'),
+            screen('USE THIS FOLDER'), screen('ALLOW')]
+        selected = []
+        with patch.object(picker, 'dump', side_effect=screens), \
+             patch.object(picker.time, 'sleep'), \
+             patch.object(picker, 'click', side_effect=lambda node: selected.append(node.get('text'))):
+            picker.main()
+        self.assertEqual(selected.count('Wait'), 60)
+        self.assertEqual(selected[-4:], ['Documents', 'LinSCP-Ungranted-Smoke', 'USE THIS FOLDER', 'ALLOW'])
+
+    def test_answering_dialogs_forever_is_still_bounded(self):
+        # The budget that replaced the shared one is still a budget: an emulator
+        # that never recovers ends the run instead of polling until the step's
+        # timeout kills it with no report.
+        report, selected = self.give_up(anr('Pixel Launcher'))
+        self.assertEqual(len(selected), picker.ANR_ANSWERS)
+        self.assertIn('it was the emulator that ended the run, not the picker', report)
 
     def test_a_dialog_with_no_wait_button_is_named_as_what_ended_the_run(self):
         report, selected = self.give_up(anr('Pixel Launcher', buttons=('Close app',)))

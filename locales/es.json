@@ -1921,6 +1921,7 @@
     "Text encoding:": "Codificación de texto:",
     "TextLogs": "TextLogs",
     "That item is no longer listed.": "Ese elemento ya no aparece en la lista.",
+    "The Android chooser is open. The app you pick reads the copies it was granted, and may keep them.": "El selector de Android está abierto. La aplicación que elija lee las copias que se le entregaron y puede conservarlas.",
     "The LinSCP command console runs commands in the live session of the current tab.": "La consola de LinSCP ejecuta órdenes en la sesión activa de la pestaña actual.",
     "The URL opens this site in this client. A URL with a password is a secret, never written to the logs.": "La URL abre este sitio en este cliente. Una URL con contraseña es un secreto y nunca se guarda en los registros.",
     "The URL opens this site in this client. The password is left out unless you ask for it.": "La URL abre este sitio en este cliente. La contraseña se omite a menos que la pida.",

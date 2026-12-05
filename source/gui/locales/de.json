@@ -139,6 +139,7 @@
   "Backup and restore": "Sichern und wiederherstellen",
   "Backup file (restore):": "Sicherungsdatei (Wiederherstellung):",
   "Backup password (leave empty for plain-text files):": "Backup-Passwort (bei Klartext-Dateien leer lassen):",
+  "Backup password must be 6 to 3072 bytes.": "Das Sicherungspasswort muss 6 bis 3072 Byte lang sein.",
   "Backup password:": "Sicherungspasswort:",
   "Backup restored — reload the site list.": "Sicherung wiederhergestellt — Verbindungsliste neu laden.",
   "Backup restored. Restart the app before making further changes.": "Sicherung wiederhergestellt. Starten Sie die App vor weiteren Änderungen neu.",
@@ -566,6 +567,7 @@
   "Explicit (FTPS)": "Explizit (FTPS)",
   "Export": "Exportieren",
   "Export Encrypted Backup": "Verschlüsselte Sicherung exportieren",
+  "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 6 bytes.": "Exportieren Sie eine verschlüsselte Sicherung der gespeicherten Sitzungen, aller SSH-Tresorschlüssel, Arbeitsbereiche, Hostschlüssel, Lesezeichen und Einstellungen. Entsperren Sie zuerst den Tresor. Verwenden Sie ein separates Passwort mit mindestens 6 Byte.",
   "Export encrypted backup": "Verschlüsselte Sicherung exportieren",
   "Export failed": "Exportieren fehlgeschlagen",
   "Export without a password (plain text)": "Ohne Passwort exportieren (Klartext)",
@@ -1457,6 +1459,7 @@
   "Text encoding:": "Textkodierung:",
   "TextLogs": "TextLogs",
   "That item is no longer listed.": "Dieser Eintrag ist nicht mehr aufgeführt.",
+  "The Android chooser is open. The app you pick reads the copies it was granted, and may keep them.": "Die Android-Auswahl ist geöffnet. Die gewählte App liest die Kopien, die ihr übergeben wurden, und kann sie behalten.",
   "The LinSCP command console runs commands in the live session of the current tab.": "Die LinSCP-Befehlskonsole führt Befehle in der Live-Sitzung des aktuellen Tabs aus.",
   "The URL opens this site in this client. A URL with a password is a secret, never written to the logs.": "Die URL öffnet diese Verbindung in diesem Client. Eine URL mit Passwort ist geheim und wird nie protokolliert.",
   "The URL opens this site in this client. The password is left out unless you ask for it.": "Die URL öffnet diese Verbindung in diesem Client. Das Passwort wird weggelassen, sofern Sie es nicht ausdrücklich anfordern.",
@@ -1818,7 +1821,5 @@
   "{size} ({files} files, {dirs} folders)": "{size} ({files} Dateien, {dirs} Ordner)",
   "{size} bytes, modified {date}{readonly}": "{size} Bytes, geändert {date}{readonly}",
   "{upload} to upload, {download} to download, {local} local and {remote} remote deletions, {conflicts} conflict(s), {unchanged} unchanged.": "{upload} zum Hochladen, {download} zum Herunterladen, {local} lokale und {remote} entfernte Löschungen, {conflicts} Konflikt(e), {unchanged} unverändert.",
-  "🖥️ Remote desktop": "🖥️ Entfernter Desktop",
-  "Export an encrypted backup of saved sessions, all vault SSH keys, workspaces, host keys, bookmarks and preferences. Unlock the vault first. Use a separate password of at least 6 bytes.": "Exportieren Sie eine verschlüsselte Sicherung der gespeicherten Sitzungen, aller SSH-Tresorschlüssel, Arbeitsbereiche, Hostschlüssel, Lesezeichen und Einstellungen. Entsperren Sie zuerst den Tresor. Verwenden Sie ein separates Passwort mit mindestens 6 Byte.",
-  "Backup password must be 6 to 3072 bytes.": "Das Sicherungspasswort muss 6 bis 3072 Byte lang sein."
+  "🖥️ Remote desktop": "🖥️ Entfernter Desktop"
 }
