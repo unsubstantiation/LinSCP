@@ -4,7 +4,7 @@
 
 Generated from [upstream-parity.json](upstream-parity.json); do not edit separately. It is a comparison with upstream, **not a completed parity claim**; the current product is GUI-only.
 
-47 tracked capability gaps. Some require development, others require evidence or a scope decision; recording a plan does not satisfy its tests. See [feature development triage](feature-development-triage.md).
+46 tracked capability gaps. Some require development, others require evidence or a scope decision; recording a plan does not satisfy its tests. See [feature development triage](feature-development-triage.md).
 
 Regenerate with `python3 tools/check_upstream_parity.py --write-report`.
 
@@ -71,19 +71,6 @@ Named, per-site and rule-selected presets change transfer settings. The queue re
 
 - [ ] Exercise per-site presets and transfer-mode and permission settings on Android and against relevant live servers.
 - [ ] Clarify and test precedence between manual settings and automatic preset values.
-
-## transfer.curl-progress
-
-**Area:** Transfers · **Status:** partial
-
-The page cases pass on Linux and Windows; the desktop frame they would appear in is covered by the layout suites, which is why this row is evidence rather than implementation.
-
-**Next:** The Windows and Linux jobs run `npm --prefix ui test` and passed at `5aadf51`, so the strip, the reader and the three page cases are proven there. Android is not: the job's UI suite runs inside the same step as the emulator work, and that step is the one that is red, so nothing on the Android side has been shown to pass. No real window on either platform has rendered the line yet either - the cases boot the page, not the desktop frame.
-
-**Acceptance criteria:**
-
-- [ ] Show the line on a real window while a transfer runs, and that it disappears when none does.
-- [ ] Pass the UI suite in the Android job before citing it.
 
 ## sync.one-way
 

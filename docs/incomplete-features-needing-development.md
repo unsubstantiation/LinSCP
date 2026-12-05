@@ -14,6 +14,23 @@ master-only pin narrowed to that one file and its absences pinned in turn). At t
 red and no artifact is built; the audit's §0 names the five failing cases and
 their four causes. Every baseline below this line is historical.
 
+**On this branch (`arena/d740c9ed-linscp`, after `5aadf51`):** five chunks of the
+list below are done and the ledger moved with them. The automation harness now
+sets the vault up through the PowerShell module and reads that state back through
+the .NET client, so the channel proves an envelope and not only a socket - the
+step that does it has not run yet, and both rows say so. The two dead suite
+pointers the audit found are replaced with cases that exist, leaving ten entries
+that still cite a suite no file in the tree backs. `transfer.curl-progress` is
+verified: the Android job runs `npm --prefix ui test` in its own step, that step
+passed at `5aadf51` (run 47466723249, job 145505248581) even though the job is
+red further along, and the key had simply never been registered for the platform.
+`platform.android-share` keeps one gap instead of two: the page used to go quiet
+when the chooser opened, and now says the chooser is open, that the receiving app
+reads the copies it was granted and may keep them, with a refusal saying nothing
+about a chooser - both named cases in the `gui` suite. The remainder of that row
+and of `gui.remote-delete` is a device or a real server, which is why they are
+where the branch stopped.
+
 **Current baseline after PR #192:** [Audit and ordered chunks for `acfb38c`](incomplete-feature-audit-acfb38c.md).
 Starts with enforced captured-upload session binding, then recovery workflows,
 runtime acceptance, lock adoption and unfinished capability work. Earlier

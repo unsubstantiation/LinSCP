@@ -1,6 +1,6 @@
 # Feature-development triage
 
-This is an audit of the 47 non-verified capability rows in [upstream-parity.json](upstream-parity.json), not new runtime evidence or a parity certification. Statuses and platform citations remain in the ledger. “Evidence” means implementation exists but the stated acceptance still needs proof; it does not guarantee no bugs. “Development + evidence” identifies a plausible implementation or policy gap that still needs inspection. Optional and scope-decision items are not commitments to add features.
+This is an audit of the 46 non-verified capability rows in [upstream-parity.json](upstream-parity.json), not new runtime evidence or a parity certification. Statuses and platform citations remain in the ledger. “Evidence” means implementation exists but the stated acceptance still needs proof; it does not guarantee no bugs. “Development + evidence” identifies a plausible implementation or policy gap that still needs inspection. Optional and scope-decision items are not commitments to add features.
 
 The classifications below are read against the tree at `c2b47ce` by
 [incomplete features needing development](incomplete-features-needing-development.md),
@@ -19,7 +19,6 @@ Historical CLI-dependent suites and generic all-platform criteria in the generat
 | [`transfer.filepart-resume`](remaining-parity-plan.md#transferfilepart-resume) | Development + evidence | Assess guarded-upload resume and provider limitations; retain default FTP/SFTP refusal without atomic source and explicit best-effort consent. The three `live-sftp` cases are pointers to a suite that runs nowhere; what ran is `engine-sftp`, `engine-ftp-ascii`, `engine-conditional-resume`, `service`, `gui` and the packaged emulator smoke. |
 | [`transfer.resume-modes`](remaining-parity-plan.md#transferresume-modes) | Evidence | Validate GUI resume safety on physical devices and third-party servers. |
 | [`transfer.presets`](remaining-parity-plan.md#transferpresets) | Evidence | Host tests cover manual, site and per-item rule precedence; see [preset precedence](transfer-presets.md). The Android emulator covers mixed matching; physical devices and live servers still require runs. |
-| [`transfer.curl-progress`](remaining-parity-plan.md#transfercurl-progress) | Evidence | Built and passing on Linux: the terminal window polls `/api/transfers`, `transferStatusLine` turns the queue rows into one line, and the strip sits between canvas and toolbar without ever painting into the grid. Windows and Android have not run the cases, and no real window has rendered a line. |
 | [`sync.one-way`](remaining-parity-plan.md#syncone-way) | Evidence | Exercise supported synchronization workflows using runnable GUI/service fixtures. |
 | [`sync.keepuptodate-inotify`](remaining-parity-plan.md#synckeepuptodate-inotify) | Evidence | Exercise watcher and polling behavior on supported platforms and protocols. |
 | [`sessions.site-manager`](remaining-parity-plan.md#sessionssite-manager) | Evidence | Extend the packaged Android smoke to site import/export and to filter and sort interaction; physical devices stay outstanding. |

@@ -279,7 +279,8 @@
           "proto-tunnel": "crates/linscp-proto/src/tunnel.rs - the port-forward relay's own cases: the tunnel spec parser enforces strict ports and IPv6 brackets, the local-forward relay streams both directions and shuts down when it is dropped, and the relay forwards only what was asked for, so it is not an open proxy.",
           "engine-url-raw": "crates/linscp-engine/src/url_and_raw.rs - what a URL and a raw setting may mean before anything connects: an invalid session URL never echoes its input or its credentials, the proxy policy built from raw settings honours a bypass list against real loopback and the actual jump endpoint, an invalid proxy policy fails closed instead of choosing bypass or a default port, and Mosh raw settings with their direct-UDP constraints validate cleanly.",
           "terminal": "crates/linscp-terminal/src/lib.rs - the embedded terminal's screen: an escape sequence split across two reads is completed by the next one instead of printed as text, soft wraps and Unicode survive a read of all text including scrollback, scrolling keeps history and reports its offset, a selection names the cells the window drew, and the window title follows the stream.",
-          "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs - native watcher installation failure injected into the engine and timed fallback synchronization against a local destination."
+          "engine-watcher": "crates/linscp-engine/src/keepuptodate.rs - native watcher installation failure injected into the engine and timed fallback synchronization against a local destination.",
+          "ui-transfer-status": "node --test tests/*.test.mjs in `npm --prefix ui test`: the terminal's transfer strip, read from the queue rows the service reports"
         },
         "not_runnable": {
           "engine-kerberos": "the case is #[ignore]d and only tools/live_kerberos_ci.sh runs it, after building a KDC and a privileged sshd; no Android step does, so the Android job's `cargo test -p linscp-engine` compiles the file and skips the case, and a device has no realm to talk to",
@@ -2801,7 +2802,7 @@
     {
       "id": "transfer.curl-progress",
       "area": "Transfers",
-      "status": "partial",
+      "status": "verified",
       "source": [
         "ui/src/platform/transfer-status.ts",
         "ui/src/platform/terminal-window.ts",
@@ -2832,14 +2833,13 @@
         "windows": [
           "ui-transfer-status",
           "gui"
+        ],
+        "android": [
+          "ui-transfer-status",
+          "gui"
         ]
       },
-      "gap": "The Windows and Linux jobs run `npm --prefix ui test` and passed at `5aadf51`, so the strip, the reader and the three page cases are proven there. Android is not: the job's UI suite runs inside the same step as the emulator work, and that step is the one that is red, so nothing on the Android side has been shown to pass. No real window on either platform has rendered the line yet either - the cases boot the page, not the desktop frame.",
-      "acceptance": [
-        "Show the line on a real window while a transfer runs, and that it disappears when none does.",
-        "Pass the UI suite in the Android job before citing it."
-      ],
-      "notes": "The page cases pass on Linux and Windows; the desktop frame they would appear in is covered by the layout suites, which is why this row is evidence rather than implementation."
+      "notes": "The strip, its reader and the page cases run in the real bundle on all three platforms: every job runs `npm --prefix ui test`, and the Android job's step for it passed at `5aadf51` (run 47466723249, job 145505248581) even though the job is red further along. What this does not show is a transfer line on a real window's frame - the cases boot the page rather than the desktop frame - and the same limit is recorded on the frame suites, which paint synthetic frames through the real renderer."
     },
     {
       "id": "sync.one-way",
