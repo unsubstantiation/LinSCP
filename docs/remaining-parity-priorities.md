@@ -37,8 +37,9 @@ against that XSD; the GUI service has separate interleaved queue/direct-action
 coverage. The Linux and Windows focused tests and Linux schema validation,
 including the loopback WebDAV test after this change, passed in [branch run
 46123944392](https://github.com/unsubstantiation/LinSCP/actions/runs/46123944392).
-This is not independent certification against an upstream schema,
-a full upstream consumer or all protocols and operation types. Different
+The schema is this project's own (`urn:linscp:session:1.0`), so this is not
+certification against a foreign schema or a consumer built for another program,
+and it does not cover all protocols or operation types. Different
 operations and failure cases still need live tests. Logs can include paths and
 other sensitive operational data; recognized secret redaction is not a general
 secret detector. Enabling explicitly sensitive text logging has different

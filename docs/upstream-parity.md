@@ -7,8 +7,10 @@ Similar interfaces or passing tests do not establish behavioral equivalence.
 ## Baseline and scope
 
 The inventory is pinned to the upstream development snapshot
-[`246bbd42342c4443bd9ff806e91dc0bca9f83869`](https://github.com/winscp/winscp/tree/246bbd42342c4443bd9ff806e91dc0bca9f83869),
-not necessarily the latest release. The 2026-10-26 reconciliation reviewed
+`246bbd42342c4443bd9ff806e91dc0bca9f83869`, not necessarily the latest release.
+The repository that snapshot belongs to, and the attribution that goes with
+descending from it, are recorded in [NOTICE](../NOTICE) - the one place where the
+upstream project is named. The 2026-10-26 reconciliation reviewed
 changes since the previous pin; the weekly upstream workflow checks command
 registrations and warns when the baseline needs review.
 
