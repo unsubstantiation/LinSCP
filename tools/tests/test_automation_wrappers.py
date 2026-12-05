@@ -76,6 +76,33 @@ class AutomationWrapperHarnessTest(unittest.TestCase):
         self.assertIn('"::1"', client,
                       "the .NET client no longer checks for a loopback address")
 
+    def test_the_harness_says_why_it_failed_and_retries_only_the_service_invitation(self):
+        # Run 47480044437 failed this harness and the annotation carried one line,
+        # "Process completed with exit code 1": the step log holding the reason is
+        # on a blob host a reader of the annotations cannot open. Every refusal the
+        # harness raises now carries the service's own answer, and the one answer
+        # that means "not yet" is retried against a deadline instead of being fatal.
+        smoke = SMOKE.read_text(encoding="utf-8")
+        self.assertIn("function Format-Reply", smoke,
+                      "the harness no longer formats the service's own answer")
+        self.assertIn('return "status $($Reply.Status): $text"', smoke,
+                      "Format-Reply must carry both the status and the payload")
+        self.assertIn("function Invoke-WhenReady", smoke,
+                      "the harness no longer retries a busy answer")
+        self.assertIn("'(?i)busy|try again'", smoke,
+                      "the retry must be limited to the service's own invitation")
+        # A bounded retry, not an endless one: the deadline is computed once and a
+        # busy answer past it is returned to be reported.
+        self.assertIn("$deadline = [DateTime]::UtcNow.AddSeconds($Seconds)", smoke)
+        self.assertIn("if ([DateTime]::UtcNow -gt $deadline) { return $reply }", smoke,
+                      "a busy answer must not be retried past the deadline")
+        self.assertEqual(smoke.count("= Invoke-WhenReady {"), 2,
+                         "both the read and the write must go through the retry")
+        self.assertIn("$(Format-Reply $setup)", smoke,
+                      "the vault-setup refusal must carry the reason the service gave")
+        self.assertIn("$(Format-Reply $reply)", smoke,
+                      "the status refusal must carry the reason the service gave")
+
     def test_the_harness_is_not_hidden_behind_a_pull_request(self):
         # No workflow may run on a pull request until that policy changes on
         # purpose: the change is pinned separately in test_workflow_triggers.py.

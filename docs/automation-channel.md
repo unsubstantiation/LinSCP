@@ -104,9 +104,23 @@ compiled with warnings as errors.
 The harness now also proves the envelope rather than only the connection: it sets
 the vault up through the module with a `POST` (`/api/vault/unlock`, which is why
 the window is started with an empty configuration directory) and the .NET client
-reads `/api/vault/status` and has to see `unlocked`. That revision has not run
-yet. Either way it is one platform and no session, so the ledger rows stay
-partial until a session-backed route has gone through both clients.
+reads `/api/vault/status` and has to see `unlocked`.
+
+That revision ran once and failed. Windows run `47480044437` at `add6ce9` got as
+far as the module's `/api/status` read - the step's only notice - and then exited
+1; the annotation says nothing more, because the step log that would name the
+failing assertion is on a blob host a reader of the annotations cannot open. The
+two candidate causes are the ones the harness can distinguish only by reporting
+better: the vault POST was answered with an error (a fresh directory refusing
+setup), or it was answered `503 Configuration is busy; try again.` while the
+window was still loading its configuration - the service's answer to a caller
+that came early, not a verdict. The harness now formats every refusal as the
+service's own status and payload, retries only a `busy`/`try again` answer against
+a deadline, and says which line of the .NET program to read when it exits
+non-zero, so the next red run names its cause.
+
+Either way it is one platform and no session, so the ledger rows stay partial
+until a session-backed route has gone through both clients.
 
 The contract that revision depends on was read rather than run, because there is
 no PowerShell here: `handle_vault_unlock` takes `password`, zeroizes it, and

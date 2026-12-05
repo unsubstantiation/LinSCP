@@ -115,7 +115,8 @@
           "engine-vault-staging": "crates/linscp-engine/src/vault_staging.rs - a staged private key whose public half cannot be read is recorded with its reason and drained, and TLS material is committed atomically with the session that will use it.",
           "engine-vault-material": "crates/linscp-engine/src/vault_material.rs - decrypted material that cannot be removed is kept for the service to report, recovery removes only abandoned stages, a stage dropped without a coordinator still removes its own material, and recovery leaves a live other process alone.",
           "native-listeners": "tools/tests/test_native_listeners.py - the idle GUI's activation record and process tree: one private loopback listener, unauthenticated HTTP and activation refused, and every descendant held to loopback-only listeners; the cases build a synthetic /proc tree, and the check itself runs against the packaged window.",
-          "automation-actions": "tools/tests/test_automation_actions.py - every action the channel document names must match a (method, path) arm the service dispatches, so a renamed route fails instead of leaving the document describing an API that no longer exists."
+          "automation-actions": "tools/tests/test_automation_actions.py - every action the channel document names must match a (method, path) arm the service dispatches, so a renamed route fails instead of leaving the document describing an API that no longer exists.",
+          "automation-wrappers": "tools/tests/test_automation_wrappers.py - the Windows step that launches the packaged window and speaks to it through both shipped clients stays wired, the clients keep their guards (API-only path, GET/POST, loopback, 1 MiB cap), the harness retries only the service's own 'busy' answer and reports the reason the service gave. Repo state: it reads the harness, not a Windows run."
         },
         "not_runnable": {
           "live-curl": "argv-driven: needs a `linscp` binary, but crates/linscp-cli does not exist and test_gui_distribution.py forbids it",
@@ -4371,7 +4372,7 @@
         "automation/LinSCP.Automation.psm1",
         "automation/LinscpAutomationClient.cs"
       ],
-      "gap": "The channel carries the envelopes the window sends and nothing above them: no interpreter, no discovery beyond the endpoint file, and no vocabulary a script can be written in. The sixteen named actions in `docs/automation-channel.md` are a documented mapping, pinned by `tools/tests/test_automation_actions.py`, and not an interpreter - nothing parses a name, expands an argument or runs a sequence. One wrapper execution on a host with its runtime is still missing; the harness that reached `/api/status` and set the vault up ran on Windows (run 47466723414), which is not this row's acceptance.",
+      "gap": "The channel carries the envelopes the window sends and nothing above them: no interpreter, no discovery beyond the endpoint file, and no vocabulary a script can be written in. The sixteen named actions in `docs/automation-channel.md` are a documented mapping, pinned by `tools/tests/test_automation_actions.py`, and not an interpreter - nothing parses a name, expands an argument or runs a sequence. One wrapper execution on a host with its runtime is still missing; the harness that reached `/api/status` and set the vault up ran on Windows (run 47466723414), which is not this row's acceptance. The wiring that is meant to produce that execution is pinned instead: five cases hold the Windows step, both clients' guards and the harness's reporting in place. Its first run on master (47466723414, `5aadf51`) reached `/api/status` through the module; its second (47480044437, `add6ce9`) failed at the vault-setup POST and the annotation carried only the exit code, because the step's log is on a blob host. The harness now reports the service's own answer and retries the one answer that means 'not yet' - configuration busy - against a deadline, so the next red run says what happened.",
       "acceptance": [
         "Decide whether a named command vocabulary is wanted at all; the table covers the reading, not the running.",
         "One wrapper execution on a host that has its runtime, recorded against a run."
@@ -4382,11 +4383,19 @@
           "test_a_route_that_was_withdrawn_fails_the_check",
           "test_a_table_that_stopped_parsing_is_a_failure_not_an_empty_pass",
           "test_a_duplicate_or_descriptionless_row_is_refused"
+        ],
+        "automation-wrappers": [
+          "test_the_windows_workflow_launches_the_window_and_both_clients",
+          "test_the_harness_stays_inside_the_api",
+          "test_the_clients_keep_the_guards_the_ledger_claims",
+          "test_the_harness_says_why_it_failed_and_retries_only_the_service_invitation",
+          "test_the_harness_is_not_hidden_behind_a_pull_request"
         ]
       },
       "verified_on": {
         "linux": [
-          "automation-actions"
+          "automation-actions",
+          "automation-wrappers"
         ],
         "windows": [
           "automation-actions"

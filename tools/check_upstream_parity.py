@@ -74,6 +74,10 @@ CASE_SOURCES = {
     # withdrawn route fails instead of leaving the document describing an API that
     # is gone. Python, so the Linux and Windows harness runs it; Android does not.
     "automation-actions": "tools/tests/test_automation_actions.py",
+    # The wiring that is supposed to run the two shipped clients: the Windows step
+    # that launches the window, both clients, and the guards they are supposed to
+    # keep. Repo state only - the harness itself needs a Windows desktop.
+    "automation-wrappers": "tools/tests/test_automation_wrappers.py",
     "backup": "crates/linscp-engine/src/backup.rs",
     # The shared TypeScript bundle every host embeds: the touch shell, the dual
     # transport, the path-drop request and the capability matrix live here, so

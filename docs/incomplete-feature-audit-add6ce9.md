@@ -175,6 +175,15 @@ waiting on the merge's own runs - the Android verdict above all.
   `WATCHER_STALE`, and the cases that drove it with 0.1 s timers drive it by lookup
   count. The suite went from 257 s and a red to 17 s and green.
 
+- **8** (this commit): the Windows automation harness's first run of its
+  vault-setup half failed (`47480044437` at `add6ce9`) and the annotation carried
+  only the exit code, because the step log is on a blob host. The harness now
+  formats every refusal as the service's own status and payload, retries only
+  `503 Configuration is busy; try again.` against a deadline, and points the next
+  reader at the `status=`/`vault=` lines; five cases pin that, and the point they
+  make - that a red run has to name its cause - is the one thing this branch could
+  not do for that run.
+
 ## 5. What would move this the most
 
 The Android verdict, by a wide margin: it is the only red in the retained
