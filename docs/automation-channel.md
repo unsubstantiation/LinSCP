@@ -170,8 +170,9 @@ the page's own requests go through:
 ]}
 ```
 
-A `GET` action turns its arguments into the query string, so `path=/a b` arrives
-as `path=%2Fa%20b`; a `POST` action turns them into the JSON body. `true`,
+A `GET` action turns its arguments into the query string, so `path='/a b'` arrives
+as `path=%2Fa%20b` (quote a value with spaces in it - unquoted, the tokenizer
+splits it and the second half is refused as not being `key=value`); a `POST` action turns them into the JSON body. `true`,
 `false` and `null` are those values, an integer is a number, a value that starts
 with `{` or `[` is passed through as JSON (single-quote it so its own quotes
 survive), and anything else is a string - so `path=007` is a path, not a number.

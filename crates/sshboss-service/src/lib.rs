@@ -18570,9 +18570,12 @@ mod tests {
         assert_eq!(invocation.envelope.body["session"]["host"], "127.0.0.1");
 
         // A GET carries its arguments in the query string, encoded; a quoted
-        // value keeps its spaces.
-        let invocation = parse_line("list-remote tab=7 path=/a b").unwrap();
+        // value keeps the spaces the tokenizer would otherwise split on.
+        let invocation = parse_line("list-remote tab=7 path='/a b'").unwrap();
         assert_eq!(invocation.envelope.path, "/api/remote/list?tab=7&path=%2Fa%20b");
+        // Unquoted, the same line is two tokens, and the second is not an
+        // assignment - which is a refusal, not a silently shortened path.
+        assert!(matches!(parse_line("list-remote tab=7 path=/a b"), Err(ScriptError::NotAnAssignment(_))));
         let invocation = parse_line("vault-unlock password='a passphrase with spaces'").unwrap();
         assert_eq!(invocation.envelope.body["password"], "a passphrase with spaces");
 
