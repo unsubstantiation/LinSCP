@@ -132,6 +132,14 @@ def assert_no_reply(port, request):
             response = connection.recv(1024)
         except ConnectionResetError:
             response = b''
+        except socket.timeout:
+            # Silence is the contract, and a caller that keeps the connection open
+            # without answering is still silent. Without this, an application that
+            # held the request instead of closing it crashed the check with a
+            # TimeoutError rather than passing it - which is what a fake window
+            # that accepts and says nothing did the first time this was run
+            # against a real socket.
+            response = b''
         if response:
             raise AssertionError('unexpected response to unauthenticated request')
 

@@ -220,6 +220,13 @@ and that the Windows automation failure's cause is unreadable.
   had left open are none of them unresolved - they were read against `ui/src`
   instead of the two sources the page loads - and a case now pins all 235.
 
+- **11** (this commit): the listener audit is now exercised against real sockets
+  as well as a synthetic `/proc` - a real child on `0.0.0.0` fails the run, one on
+  loopback is reported, a window with a second listener of its own is refused - and
+  the first run of those cases found a defect: a peer that held the connection
+  open without answering crashed `assert_no_reply` on a timeout instead of
+  counting silence as silence. Three cases and the fix are in.
+
 ## 5. What would move this the most
 
 The Android verdict, by a wide margin: it is the only red in the retained
