@@ -244,8 +244,9 @@ Wrong statements, not missing features, with what happened to each:
   `automation/test_dotnet.py`; neither was in this tree, and because no row cited
   them nothing failed. Both keys are dropped, and a case in
   `tools/tests/test_parity_inventory.py` now fails when a key names a file that
-  is not in the tree. The wrappers themselves still have no harness: they are
-  run by hand, if at all.
+  is not in the tree. The wrappers now have a harness -
+  `tools/windows_automation_smoke.ps1` runs both in the Windows job - which has
+  not run yet.
 - **Open — `transfer.presets`** cites `live-dav`, which is not runnable on any
   platform. Allowed for a partial row, but it should say so in place rather than
   leave a reader to check the registry.
