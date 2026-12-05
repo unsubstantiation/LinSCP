@@ -15,10 +15,10 @@ a desktop session or a live third-party server owes.
 
 ## What the branch merged as `add6ce9` changed
 
-These paragraphs are the state that branch (`arena/d740c9ed-linscp`, master
+These paragraphs are the state that branch (`arena/d740c9ed-sshboss`, master
 `5aadf51`) left behind; the audit above reads its results.
 
-**On this branch (`arena/d740c9ed-linscp`, after `5aadf51`):** five chunks of the
+**On this branch (`arena/d740c9ed-sshboss`, after `5aadf51`):** five chunks of the
 list below are done and the ledger moved with them. The automation harness now
 sets the vault up through the PowerShell module and reads that state back through
 the .NET client, so the channel proves an envelope and not only a socket - the
@@ -103,7 +103,7 @@ source with a file and line. `python3 tools/check_upstream_parity.py`,
 at this commit; they are consistency and hygiene gates, not feature tests.
 
 **Status since this audit was written.** The two P0 items in §1.1 are fixed on
-branch `arena/faa925e8-linscp`, in test code only, and neither fix has been
+branch `arena/faa925e8-sshboss`, in test code only, and neither fix has been
 compiled: there is still no Rust toolchain here, so CI is what will judge them.
 The sealed-store case now asserts that the file *is* sealed, that neither secret
 nor the reference appears in its bytes, and that the reference survives in the
@@ -119,8 +119,8 @@ message says what to do if that is wrong. The attribute count in §2 is the base
 commit's; the split adds one, so this branch has 731.
 
 **Status since those fixes merged.** They merged as `656179b` (PR #171), and the
-first P1 item in §2 is implemented on branch `arena/8c708cc9-linscp`, in
-`crates/linscp-service/src/queue.rs` alone and also uncompiled. Three of
+first P1 item in §2 is implemented on branch `arena/8c708cc9-sshboss`, in
+`crates/sshboss-service/src/queue.rs` alone and also uncompiled. Three of
 `newer_only`'s four sites now refuse an item whose timestamps could not be
 compared, naming the file, the side that failed and the operating system's
 reason; the granted-folder download at `queue.rs:1288` keeps reading a refused
@@ -276,7 +276,7 @@ push exercised the suite again. That is §1.7.
 
 ### 1.1 Two cases PR #170 added: one fails on all four platforms, one only on Windows
 
-`cargo test -p linscp-service --lib` reported **238 passed, 2 failed** on Windows
+`cargo test -p sshboss-service --lib` reported **238 passed, 2 failed** on Windows
 (job 143162766174), **244 passed, 1 failed** on Linux (job 143162768290) and on
 Android (job 143162766541, 14 filtered out on both), and **258 passed, 1
 failed** inside the Debian package build (job 143162768238). Both failures are
@@ -286,7 +286,7 @@ ran — so this is not a build break. One of the two is platform-independent and
 is the reason four workflows are red; the other is Windows-only.
 
 **(a) `tests::a_stored_session_can_be_pointed_at_a_vault_key_without_losing_its_secrets`
-panicked at `crates/linscp-service/src/lib.rs:20305`,** which is
+panicked at `crates/sshboss-service/src/lib.rs:20305`,** which is
 
 ```rust
 assert!(raw.contains(reference.as_str()), "{raw}");
@@ -296,8 +296,8 @@ The assertion demands that the `vaultkey://…` reference appear in the bytes of
 `sessions.ini`. It cannot: when the vault is unlocked the whole file is sealed,
 and two neighbouring cases already assert exactly that —
 `lib.rs:20421` and `lib.rs:20830` both require the file to start with
-`LSCP-SESSION-VAULT-1$` (`VAULT_STORE_PREFIX`,
-`crates/linscp-engine/src/session_store.rs:10`). The panic message in the
+`SSHBOSS-SESSION-VAULT-1$` (`VAULT_STORE_PREFIX`,
+`crates/sshboss-engine/src/session_store.rs:10`). The panic message in the
 annotation is that sealed blob, which is why a CI annotation now carries a
 fixture's ciphertext.
 
@@ -312,7 +312,7 @@ passphrase")`) pass for the wrong reason — nothing plaintext is in a sealed fi
 made at `lib.rs:20295`), and drop the raw-bytes containment check.
 
 **(b) `queue::transfer_safety_tests::local_copy_refuses_a_destination_it_cannot_check`
-panicked at `crates/linscp-service/src/queue.rs:2925`** with
+panicked at `crates/sshboss-service/src/queue.rs:2925`** with
 
 ```
 Ask: Filesystem error: Cannot create a file when that file already exists. (os error 183)
@@ -360,7 +360,7 @@ assertion failed: response.payload["error"].as_str().unwrap().contains("cancelle
 ```
 
 The case parks an FTP dial at the login gate
-(`LSCP_TEST_FTP_LOGIN_GATE`), closes the tab, releases the gate and requires the
+(`SSHBOSS_TEST_FTP_LOGIN_GATE`), closes the tab, releases the gate and requires the
 reconnect to answer 400 `Connection was cancelled.` PR #169 added that
 assertion and argued it could not fail: `connect_tab` re-reads
 `pending_connections` under the state lock after the dial returns
@@ -373,7 +373,7 @@ so this is the reconnect's own reply, not a dispatch error.
 The leading candidate is visible in the close path: `handle_tabs_close` takes
 `session_key_lock` and the `state` mutex (`lib.rs:7305-7306`), then performs
 vault-backed file I/O — `auto_reconnect::load`/`save`, which call
-`vault.read_protected_file` (`crates/linscp-service/src/auto_reconnect.rs:61-65`)
+`vault.read_protected_file` (`crates/sshboss-service/src/auto_reconnect.rs:61-65`)
 — and only **afterwards** removes the tab and the reservation
 (`lib.rs:7322-7324`). If anything the parked dial holds is needed by that vault
 call, the close waits for the dial's timeout, and the guarantee the case asserts
@@ -392,14 +392,14 @@ rather than the cancellation the user performed.
 ### 1.3 Debian packaging at `7c603a7`: the scheme handler is not selected
 
 ```
-[make] the desktop selected '' for x-scheme-handler/sftp, not linscp.desktop
+[make] the desktop selected '' for x-scheme-handler/sftp, not sshboss.desktop
 ```
 
 The failure is at `tools/desktop_uri_smoke.sh:99`, in the step at
 `.github/workflows/debian-build.yml:328`. What makes it specific: every
 assertion before it passed. `update-desktop-database` wrote a `mimeinfo.cache`
-that lists `linscp.desktop` for the scheme (`:88-94`), and
-`xdg-mime default linscp.desktop x-scheme-handler/sftp` exited 0 (`:95`) — it is
+that lists `sshboss.desktop` for the scheme (`:88-94`), and
+`xdg-mime default sshboss.desktop x-scheme-handler/sftp` exited 0 (`:95`) — it is
 the **query** half that came back empty (`:97`). So the entry is installed and
 discoverable, the default was accepted, and the desktop's own answer to "who
 handles this scheme" is nothing. That points at the query path's environment
@@ -444,17 +444,17 @@ prefix's smoke printed the whole chain before it failed (run 46826014708, step 1
 and the paths below are elided where the runner's own `mktemp` named them:
 
 ```
-[cmake] /tmp/tmp.wLSE4T0b1s/mimeapps.list: x-scheme-handler/sftp=linscp.desktop
-[cmake] /tmp/tmp.M7dBhnAuWe/custom prefix/share/applications/mimeinfo.cache: x-scheme-handler/sftp=linscp.desktop;
-[cmake] gio mime x-scheme-handler/sftp -> Default application for “x-scheme-handler/sftp”: linscp.desktop
+[cmake] /tmp/tmp.wLSE4T0b1s/mimeapps.list: x-scheme-handler/sftp=sshboss.desktop
+[cmake] /tmp/tmp.M7dBhnAuWe/custom prefix/share/applications/mimeinfo.cache: x-scheme-handler/sftp=sshboss.desktop;
+[cmake] gio mime x-scheme-handler/sftp -> Default application for “x-scheme-handler/sftp”: sshboss.desktop
 [cmake] xdg-mime query default x-scheme-handler/sftp -> ''
 [cmake] XDG_DATA_DIRS=/tmp/tmp.M7dBhnAuWe/custom prefix/share
 [cmake] /usr/share/applications/mimeapps.list: absent
 ```
 
-(The `gio mime` notice also listed `Registered applications: linscp.desktop`, and
+(The `gio mime` notice also listed `Registered applications: sshboss.desktop`, and
 the two absent rows are `$XDG_DATA_HOME/applications/mimeapps.list` and the
-system one.) So the registration the desktop reads names `linscp.desktop`, the
+system one.) So the registration the desktop reads names `sshboss.desktop`, the
 prefix's cache row is there, and `gio mime` — the resolver both deliveries go
 through, since `gio open` asks the database rather than naming an entry — resolves
 it. Exactly one witness disagreed, and the `XDG_DATA_DIRS` row says why that is
@@ -498,7 +498,7 @@ all four of them ran.
 ### 1.4 Android at `7c603a7`: the release check convicts the wrong build
 
 ```
-com.fairuniversal.linscp exposes a WebView DevTools socket in its release build
+com.fairuniversal.sshboss exposes a WebView DevTools socket in its release build
 ```
 
 `tools/android_release_launch_check.sh:74` failed, at the check on `:73`, which
@@ -509,7 +509,7 @@ package is not debuggable.
 Nothing in this tree can enable that socket in a release build:
 `tools/prepare_android_project.py:189-190` injects
 `if (BuildConfig.DEBUG) android.webkit.WebView.setWebContentsDebuggingEnabled(true)`,
-`crates/linscp-tauri/Cargo.toml` enables no `devtools` feature for tauri or wry,
+`crates/sshboss-tauri/Cargo.toml` enables no `devtools` feature for tauri or wry,
 and no other `setWebContentsDebuggingEnabled` call exists in any `.kt`, `.java`
 or `.rs` file. What the step's own ordering supplies instead is a confounder:
 the same step runs `tools/android_emulator_smoke.sh` **twice** immediately
@@ -573,7 +573,7 @@ tree.
 ran for the first time and answered (run 46826014754, step 23):
 
 ```
-the row went when com.fairuniversal.linscp (pid 11773) was force-stopped, so the
+the row went when com.fairuniversal.sshboss (pid 11773) was force-stopped, so the
 release process itself opened it: this is the app, not a leftover from the smoke
 ```
 
@@ -598,7 +598,7 @@ What the dependency graph says about how, read against the upstream sources:
   with `devtools = []` opt-in (`wry/Cargo.toml:27-29`), and `devtools` is not in
   tauri's `default` list (`crates/tauri/Cargo.toml:185-217`);
 * this repository enables no `devtools` feature anywhere
-  (`crates/linscp-tauri/Cargo.toml:31` is `features = ["image-png"]`), sets no
+  (`crates/sshboss-tauri/Cargo.toml:31` is `features = ["image-png"]`), sets no
   `[profile.*]` override in the workspace, and has no `.cargo/config.toml`;
 * and tauri's CLI packs the library from the profile directory it built, which is
   `release` for a build without `--debug`
@@ -616,8 +616,8 @@ time, and tauri-v2.1.0 pinned wry `0.47` while the newest tauri 2.x pins wry
 
 Both are now reported by the build step instead of being argued about.
 `.github/workflows/android-build.yml:269-293` prints a sha256 prefix and a size
-for every library the build packaged into `jniLibs`, every `liblinscp_tauri.so`
-inside every APK it produced, and every `liblinscp_tauri.so` under `target/`, so
+for every library the build packaged into `jniLibs`, every `libsshboss_tauri.so`
+inside every APK it produced, and every `libsshboss_tauri.so` under `target/`, so
 "the APK's library is the release one" becomes a digest comparison rather than an
 inference from a directory name; and it prints the resolved `tauri`,
 `tauri-runtime-wry` and `wry` versions out of the `Cargo.lock` that build
@@ -635,12 +635,12 @@ value in all three places — so the release APK ships the release-profile libra
 the stale-debug-library candidate is dead:
 
 ```
-packaged gen/android/app/src/main/jniLibs/x86_64/liblinscp_tauri.so: ee76d4e0542e6f63 44755240 bytes
-app-universal-release.apk packs lib/x86_64/liblinscp_tauri.so:      ee76d4e0542e6f63 44755240 bytes
-built ../../target/x86_64-linux-android/release/liblinscp_tauri.so: ee76d4e0542e6f63 44755240 bytes
-packaged gen/android/app/src/main/jniLibs/arm64-v8a/liblinscp_tauri.so: 47a6dab9b69a7cbc 44059168 bytes
-app-universal-release.apk packs lib/arm64-v8a/liblinscp_tauri.so:       47a6dab9b69a7cbc 44059168 bytes
-built ../../target/aarch64-linux-android/release/liblinscp_tauri.so:    47a6dab9b69a7cbc 44059168 bytes
+packaged gen/android/app/src/main/jniLibs/x86_64/libsshboss_tauri.so: ee76d4e0542e6f63 44755240 bytes
+app-universal-release.apk packs lib/x86_64/libsshboss_tauri.so:      ee76d4e0542e6f63 44755240 bytes
+built ../../target/x86_64-linux-android/release/libsshboss_tauri.so: ee76d4e0542e6f63 44755240 bytes
+packaged gen/android/app/src/main/jniLibs/arm64-v8a/libsshboss_tauri.so: 47a6dab9b69a7cbc 44059168 bytes
+app-universal-release.apk packs lib/arm64-v8a/libsshboss_tauri.so:       47a6dab9b69a7cbc 44059168 bytes
+built ../../target/aarch64-linux-android/release/libsshboss_tauri.so:    47a6dab9b69a7cbc 44059168 bytes
 resolved tauri 2.13.0
 resolved tauri-runtime-wry 2.13.0
 ```
@@ -661,7 +661,7 @@ ro.debuggable: 1
 /data/local/tmp/chrome-command-line: absent
 pid 1526 (com.google.android.googlequicksearchbox:search) is alive: … 20897 @webview_devtools_remote_1526
 0000000000000000: 00000002 00000000 00010000 0001 01 81646 @webview_devtools_remote_12121
-the row went when com.fairuniversal.linscp (pid 12121) was force-stopped, so the release
+the row went when com.fairuniversal.sshboss (pid 12121) was force-stopped, so the release
 process itself opened it: this is the app, not a leftover from the smoke
 ```
 
@@ -707,7 +707,7 @@ differ between them — `ee76d4e0542e6f63` at `7254497` and `e3becdc7db4717d3` a
 **identical sizes**, and no Rust source changed between the two commits. The reason
 is in this repository: `ui/scripts/build.mjs:15-24` stamps the frontend with a
 minute-precision AKST build version and `:151` writes it into the bundle as
-`window.LinSCPBuildVersion`, and Tauri embeds that bundle in the library. The stamp
+`window.SSHBossBuildVersion`, and Tauri embeds that bundle in the library. The stamp
 honours `SOURCE_DATE_EPOCH`, which neither build workflow sets. So a digest is an
 identity **within** one run — which is exactly how the three-way comparison above
 uses it, and why it retired the stale-debug-library candidate — and never across
@@ -736,34 +736,34 @@ annotations.
 Cross-OS backup portability passed at `c2b47ce` (run 46793820772). That
 workflow runs three targeted cases
 (`.github/workflows/backup-portability.yml:29`, `:32`, `:71`), which build
-`linscp-engine --lib` and `linscp-service --lib` **as test targets**. So the
+`sshboss-engine --lib` and `sshboss-service --lib` **as test targets**. So the
 code PR #170 merged does compile, including `queue.rs`'s 14 cases and
 `vault_material.rs`'s four, and the non-test bodies of `terminal.rs`'s
 `LostRecord` channel and `s3.rs`'s sidecar mirroring compiled as dependencies.
 
 The Windows job answered the question PR #170 could not. Its single `cargo test`
-invocation built and ran every target in order — `linscp-crypto`, `linscp-engine`
-and its six integration tests, `linscp-i18n`, **`linscp-platform`'s lib tests and
-`signal_handling.rs`**, **`linscp-proto`'s lib tests and its five integration
+invocation built and ran every target in order — `sshboss-crypto`, `sshboss-engine`
+and its six integration tests, `sshboss-i18n`, **`sshboss-platform`'s lib tests and
+`signal_handling.rs`**, **`sshboss-proto`'s lib tests and its five integration
 tests including `webdav_and_s3.rs`** — and the only binary that failed was the
-last one, `linscp-service --lib`. Cargo stops at the first failing test binary,
+last one, `sshboss-service --lib`. Cargo stops at the first failing test binary,
 so everything before it passed: PR #170's new platform and proto cases compile
 and pass on Windows, including `lost_record_tests`
-(`crates/linscp-platform/src/terminal.rs:1610`), the S3 sidecar case
-(`crates/linscp-proto/src/s3.rs:2645`) and the `#[derive(Debug)]` the same PR had
+(`crates/sshboss-platform/src/terminal.rs:1610`), the S3 sidecar case
+(`crates/sshboss-proto/src/s3.rs:2645`) and the `#[derive(Debug)]` the same PR had
 to add to `UnappliedAttribute`. None of the three carries a `cfg` gate, so this
 is a run, not a compile-out.
 
 The same holds on the other two platforms, by the shape of their steps rather
 than by a quoted result. Linux runs the eight crates as one command and the
 service crate as the next under `set -euo pipefail`
-(`.github/workflows/debian-build.yml:86-88`); Android runs `linscp-platform`,
+(`.github/workflows/debian-build.yml:86-88`); Android runs `sshboss-platform`,
 `-proto`, `-engine`, `-terminal` and then `-service` as five separate commands
 (`android-build.yml:203-207`), and GitHub's default `bash -e` stops a step at the
-first one that fails. Every reported failure on both is `-p linscp-service
+first one that fails. Every reported failure on both is `-p sshboss-service
 --lib`, so the platform and proto runs before them passed there too.
 
-What no finished run has shown: `linscp-service`'s **live** cases, which the
+What no finished run has shown: `sshboss-service`'s **live** cases, which the
 offline steps skip and the Debian live step never reached (§1.2); and whatever
 `cargo test --workspace --all-targets` inside the package build
 (`debian/rules:14`) would have run after the case that stopped it.
@@ -783,19 +783,19 @@ fixed. Fixing the one assertion in §1.1(a) is what makes them visible again, an
 until it is fixed this repository has no signal on any of them.
 
 One structural risk in that step is worth recording now: line 87 runs eight
-crates (`linscp-platform`, `-types`, `-i18n`, `-crypto`, `-proto`, `-engine`,
+crates (`sshboss-platform`, `-types`, `-i18n`, `-crypto`, `-proto`, `-engine`,
 `-terminal`, `-tauri`) with cargo's **default parallelism**, while line 88 runs
-`linscp-service` with `--test-threads=1`. The reporting channels PR #170 and its
+`sshboss-service` with `--test-threads=1`. The reporting channels PR #170 and its
 predecessors added are process-global slots (`LOST_RECORDS` and
-`UNAPPLIED_ATTRIBUTES` in `crates/linscp-platform/src/terminal.rs`,
-`UNWIPED_MATERIAL` in `crates/linscp-engine/src/vault_material.rs`). Today each
+`UNAPPLIED_ATTRIBUTES` in `crates/sshboss-platform/src/terminal.rs`,
+`UNWIPED_MATERIAL` in `crates/sshboss-engine/src/vault_material.rs`). Today each
 slot has exactly one case, so parallelism is survivable; a second case per slot
 in any of those eight crates will be a race that only CI can show.
 
 ### 1.6 Debian at `4629b65`: the native window smoke timed out and said nothing
 
 ```
-[failure] the LinSCP window did not open within 120 seconds
+[failure] the SSHBoss window did not open within 120 seconds
 ```
 
 `.github/workflows/debian-build.yml:192` failed at `4629b65` (run 46826014708)
@@ -839,16 +839,16 @@ in these workflows already uses, which carries whatever the step printed out as 
 annotation and preserves its exit code.
 
 *And the `4629b65` sentence was not supported by its own dump.* Read beside the new
-annotations, that run reported `the LinSCP window did not open within 120 seconds`
-and then listed a window named `LinSCP` — with the application alive at 176 MB RSS
-after the full poll, and a second window named `linscp-gui`, which is GTK's default
+annotations, that run reported `the SSHBoss window did not open within 120 seconds`
+and then listed a window named `SSHBoss` — with the application alive at 176 MB RSS
+after the full poll, and a second window named `sshboss-gui`, which is GTK's default
 title, the program name. The dump cannot contradict the verdict and cannot support it
 either, because it was taken with `xdotool search --name ''`: no visibility
 condition, no pid condition, and names only. It was a strictly wider set than the poll
 considered, and a name is neither an owner nor a map state. The poll was worse than
-uninformative — it was `xdotool search --onlyvisible --pid "$app" --name "^LinSCP"`,
+uninformative — it was `xdotool search --onlyvisible --pid "$app" --name "^SSHBoss"`,
 and xdotool combines its tests with OR unless `--all` is given (`cmd_search.c` sets
-`require` to `SEARCH_ANY`), so any viewable window called LinSCP satisfied it whoever
+`require` to `SEARCH_ANY`), so any viewable window called SSHBoss satisfied it whoever
 owned it, while the listener check that follows audits the application's pid. xdotool
 also documents `--pid` as not supported by all X11 applications, which that search
 absorbed silently.
@@ -858,7 +858,7 @@ window's title — a viewable window of this process that never took the title f
 `tauri.conf.json` opened and did not load its page, which is a different failure from
 no window and gets its own sentence. Every window in the dump carries its id, its pid
 or `no _NET_WM_PID`, its `Map State` from `xwininfo` and its name, and a refusal also
-reports the viewable windows named LinSCP with their pids, which is the case the old
+reports the viewable windows named SSHBoss with their pids, which is the case the old
 search accepted (`:246-330`).
 
 *At `6872e35` the same step passed.* Three commits, three different outcomes for a
@@ -1124,7 +1124,7 @@ verdict ever) and at `6872e35` on **both** prefix paths — step 17 (Make) and s
 18 (CMake) — and the `.deb` job that contains them was fully green there, with
 every one of its four historically-silent steps executing. At `4629b65` the
 notices had shown the entry, the prefix's cache row and `gio mime`'s resolution
-all naming `linscp.desktop`, with only `xdg-mime query default` answering nothing
+all naming `sshboss.desktop`, with only `xdg-mime query default` answering nothing
 in a search path the smoke itself had emptied; the claim therefore moved to the
 registration row and `gio`'s answer (§1.3), and that is what now passes.
 
@@ -1220,7 +1220,7 @@ in this workspace, so what the two runs supplied is the measurement, not the fix
 
 ### P2 — three parallel implementations of features that ship elsewhere
 
-`crates/linscp-service/src/ops.rs` is inside a crate-level
+`crates/sshboss-service/src/ops.rs` is inside a crate-level
 `#![allow(unused_variables, unused_imports, dead_code, clippy::all)]` (`ops.rs:1`;
 the same line exists in `lib.rs`, `queue.rs` and `tabs.rs`), so the compiler
 cannot report any of this. Nine public functions in those four modules have no
@@ -1230,7 +1230,7 @@ other mention anywhere in `crates/`, `ui/` or `source/gui/web/index.html`:
 | --- | --- |
 | `ops.rs:495` `read_remote_text_file` | `lib.rs:4688` `remote_edit_read_async` |
 | `ops.rs:1218` `compute_remote_checksum` | `lib.rs:2974` `checksum_remote_async` → `session.checksum` |
-| `ops.rs:1254` `run_ssh_copyid` | `crates/linscp-engine/src/script.rs` `cmd_copyid`, which the vault-key install route uses |
+| `ops.rs:1254` `run_ssh_copyid` | `crates/sshboss-engine/src/script.rs` `cmd_copyid`, which the vault-key install route uses |
 | `ops.rs:349` `read_local_text_file_via_fs` | the `_encoded` twin at `ops.rs:357` (`lib.rs:6134`, `lib.rs:6207`) |
 | `ops.rs:440` `write_local_text_file_via_fs` | the `_encoded` twin at `ops.rs:449` (`lib.rs:8207`) |
 | `ops.rs:609` `search_remote_bounded` | `_with_encoding` at `ops.rs:662` (`lib.rs:3141`) |
@@ -1257,7 +1257,7 @@ table are pre-deletion.
 *Development:* delete the seven that are superseded, keep or wire
 `check_local_conflicts_and_overlap` per the item above, and narrow the four
 crate-level `allow` attributes so dead code becomes visible again — the allows
-are why this accumulated without a warning. (`crates/linscp-platform/src/gui_os.rs:232`
+are why this accumulated without a warning. (`crates/sshboss-platform/src/gui_os.rs:232`
 shows the drift: its `#[allow(dead_code)]` sits on `find_program_on_path`, which
 has three live callers at `:293`, `:313` and `:342`.)
 
@@ -1268,7 +1268,7 @@ upload resume, ASCII resume and verified resume to granted folders are refused;
 FTP/SFTP download resume needs explicit best-effort consent because neither pins
 an atomic source snapshot. PR #170 added one thing here worth naming: when an S3
 multipart resume record cannot be kept, the transfer now succeeds and the loss is
-reported (`crates/linscp-proto/src/s3.rs` sidecar mirroring, `terminal.rs`'s
+reported (`crates/sshboss-proto/src/s3.rs` sidecar mirroring, `terminal.rs`'s
 `LostRecord` channel, `lib.rs:647` `report_lost_records`) — so an interrupted
 upload of the same object starts over, and an upload already under way can no
 longer be resumed or aborted from here. *Development:* decide whether
@@ -1367,7 +1367,7 @@ both senders and their documentation should go.
 can cite, because `CASE_SOURCES` in `tools/check_upstream_parity.py` maps suite
 keys to specific paths; **253 cases in 53 files have no key at all**, so they run
 in every job and can never appear in a row's `checks`. The largest are
-`crates/linscp-engine/src/restore_journal.rs` (14), `crates/linscp-proto/src/x2go_control.rs`
+`crates/sshboss-engine/src/restore_journal.rs` (14), `crates/sshboss-proto/src/x2go_control.rs`
 (13), and six files with 11 each - `container_credentials.rs`, `upload_operation.rs`,
 `container_file.rs`, `desktop.rs`, `x2go_bridge.rs` and the KDrive/tunnel group.
 By crate the uncitable cases are: engine 101, proto 74, platform 35, crypto 14,
@@ -1383,9 +1383,9 @@ which had gone stale as cases were added.
 
 **Partly closed on this branch.** `queue.rs` was the file this plan's own chunks
 kept adding cases to, and it now has a key: `service-queue` maps to
-`crates/linscp-service/src/queue.rs`, is described in all three platforms'
+`crates/sshboss-service/src/queue.rs`, is described in all three platforms'
 `suites` and named in all three `how` fields beside the same
-`cargo test -p linscp-service` step that runs `service-monitor`, and is flagged
+`cargo test -p sshboss-service` step that runs `service-monitor`, and is flagged
 not runnable nowhere. Four rows rest a claim on it — `transfer.ascii-automatic`,
 `gui.local-to-local`, `platform.android-saf-session-transfers` and
 `automation.xml-action-log` — citing fifteen of its nineteen case names, and
@@ -1409,8 +1409,8 @@ many uncited cases each crate has.
 Fourteen citations point at suites the ledger itself flags as not runnable on
 **all three** platforms: `live-sftp` (4), `unit` (4), `live-dav` (3),
 `live-tunnel` (1), `live-s3` (1) and `script` (1). The recorded reasons are two:
-the `live-*` and `script` suites are argv-driven and need a `linscp` binary, but
-`crates/linscp-cli` does not exist and `test_gui_distribution.py` forbids it, and
+the `live-*` and `script` suites are argv-driven and need a `sshboss` binary, but
+`crates/sshboss-cli` does not exist and `test_gui_distribution.py` forbids it, and
 `unit` has no build target at all because `CMakeLists.txt` declares
 `LANGUAGES NONE` with neither libssh nor PathUtil headers vendored. No
 *capability* row relies on those suites alone. Two entries used to —
@@ -1438,7 +1438,7 @@ runs them in the Windows job.
 
 ### P3 — refusal wording is duplicated and inconsistent
 
-`crates/linscp-service` carries **20 refusal literals** for unsupported
+`crates/sshboss-service` carries **20 refusal literals** for unsupported
 operations — 17 in `lib.rs`, 2 in `queue.rs`, 1 in `tabs.rs` — of which 18 are
 byte-distinct and **17 are distinct sentences** once case and a trailing period
 are ignored. The count excludes three literals that are not refusals: two test
@@ -1487,7 +1487,7 @@ two strings whose text changed, which is why the settlement was safe and also wh
 nothing yet pins it.
 
 **The invariant is now a gate.** `check_repo_hygiene.py`'s
-`check_refusal_wording` walks every module of `crates/linscp-service/src` token by
+`check_refusal_wording` walks every module of `crates/sshboss-service/src` token by
 token — so a `//` inside a literal stays part of the literal and a quotation
 inside a comment stays part of the comment — skips `#[cfg(test)]` blocks,
 assertions and comparisons (`monitor.rs` parses a *server's* `not supported`,
@@ -1510,7 +1510,7 @@ across `lib.rs`, `ops.rs`, `queue.rs`, `vault.rs` and `backup.rs`. Each is now o
 `pub(crate)` constant beside the five above — 21 in all — and every site names it,
 from its own module or through `crate::`. The re-measured census is **61
 refusal-worded literals for 61 distinct sentences**, so no refusal in
-`crates/linscp-service` is written twice or spelled two ways, and the gate fails
+`crates/sshboss-service` is written twice or spelled two ways, and the gate fails
 either shape if one appears again.
 
 An earlier reading of this row reported twelve sentences at 32 sites and 91
@@ -1622,7 +1622,7 @@ treat them as unfinished.
 ## 5. What the product refuses today
 
 These are the answers a user actually gets, from
-`crates/linscp-service/src/lib.rs`. They are recorded here because "refused with
+`crates/sshboss-service/src/lib.rs`. They are recorded here because "refused with
 an explanation" and "broken" look the same from a bug report, and because three
 of them read as bugs:
 

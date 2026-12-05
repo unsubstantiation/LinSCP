@@ -1,6 +1,6 @@
 # Local credential vault
 
-LinSCP's Commander UI now requires a separate local-vault password at each
+SSHBoss's Commander UI now requires a separate local-vault password at each
 launch. The password is not saved. A random 256-bit data-encryption key remains
 in process memory only after setup/unlock; `sessions.key` stores that key
 wrapped with AES-256-GCM. The wrapping key is derived from the password with
@@ -8,7 +8,7 @@ Argon2id (64 MiB, three iterations, one lane) and a random salt. Existing
 legacy `sessions.key` files are upgraded in place on first setup without
 changing the key used to decrypt existing saved-session passwords.
 
-Saved session passwords continue to use LinSCP's encrypted `sessions.ini`
+Saved session passwords continue to use SSHBoss's encrypted `sessions.ini`
 format with the random data key. The Site Manager has two separate entries,
 both stored encrypted under that key when the "store the passwords" option is
 ticked: `User Password`, the login password for the server (terminal and
@@ -21,17 +21,17 @@ the box on save removes them. SSH private-key files selected with
 the browse button are imported into the vault and encrypted with AES-256-GCM
 under that same in-memory key. Their session values are opaque `vaultkey://`
 references; existing vault keys can be selected with the key-picker button.
-LinSCP does not modify the source key file. For an SSH connection it creates a
+SSHBoss does not modify the source key file. For an SSH connection it creates a
 private, short-lived temporary key file and removes it when the connection
 attempt returns. Explicitly locking the
 vault disconnects sessions and drops the in-memory key. Process exit also drops
 the key.
 
 This does not encrypt original key files selected from elsewhere on the
-computer; LinSCP does not overwrite or delete user-owned source files. It
-protects LinSCP's own saved copy. Public keys are not secret and may remain
+computer; SSHBoss does not overwrite or delete user-owned source files. It
+protects SSHBoss's own saved copy. Public keys are not secret and may remain
 plaintext. The separate OfflineOTP `.json.aes` interchange remains encrypted
-with its own export/import passphrase and is not the LinSCP application backup.
+with its own export/import passphrase and is not the SSHBoss application backup.
 The application backup uses an independent password and an authenticated
 Argon2id/AES-256-GCM envelope. It is distinct from the encrypted Key/Session
 Export. The GUI offers **Options → Full application backup…**: unlock the
@@ -52,7 +52,7 @@ selective merge feature; it is not a full application restore.
 Key/Session Export & Import (**Session → Key/Session Export…** and **Session →
 Key/Session Import…**) selectively exports and merges chosen saved sessions
 (including attached destination and jump-host SSH keys) in an encrypted
-`LSCPVLT2` (OfflineOTP-compatible) archive. Scanning a backup returns a SHA-256
+`SSHBOSSVLT2` (OfflineOTP-compatible) archive. Scanning a backup returns a SHA-256
 `fingerprint` verified on import so changing the file after scanning requires
 re-reading before importing. Paired `SSH_KEY` records attach to their matching
 sessions, and unpaired `SSH_KEY` records merge into SFTP sessions with their
@@ -83,11 +83,11 @@ to save one naming the key - built from the same redacted session, so a password
 typed into a quick-connect bar for one connection does not become a stored secret.
 
 Console `backup export <file>` and `backup import <file>` require
-`LINSCP_BACKUP_PASSWORD` in the application process environment (6 to 3072
+`SSHBOSS_BACKUP_PASSWORD` in the application process environment (6 to 3072
 UTF-8 bytes, the same range as the GUI); do not put it in command arguments or shell history. Environment
 variables may be visible to privileged processes or inherited by child
 processes. Save the backup password separately: without it the backup cannot be
-opened. Only encrypted `LSCPBAK1` application backups are accepted.
+opened. Only encrypted `SSHBOSSBAK1` application backups are accepted.
 
 Full application backups include saved sessions, all vault SSH keys (including
 unreferenced keys and their label/public-key metadata), workspaces, bookmarks,
@@ -111,7 +111,7 @@ authenticated encrypted undo journal (`.full-restore-journal`) under the
 destination vault key, publishes newly imported vault keys and syncs `keys/`
 and `config_dir` before updating `sessions.ini` and the remaining stores, and
 removes the journal only after the restored directory state is flushed. If a
-crash or forced termination interrupts restore before commit, restarting LinSCP
+crash or forced termination interrupts restore before commit, restarting SSHBoss
 blocks configuration access until the vault is unlocked and rolls back all
 managed stores before removing newly published vault keys. Keep an independent
 recovery copy before restoring, and do not modify the configuration directory
@@ -120,7 +120,7 @@ with external editors or older clients that do not honor `config.lock`.
 Choose a strong, unique vault password and keep a separate encrypted
 OfflineOTP credential export as a recovery copy. There is no password-reset
 mechanism: losing the password means the wrapped master key cannot be opened;
-recovery requires a separate usable backup (for example, the sensitive LinSCP
+recovery requires a separate usable backup (for example, the sensitive SSHBoss
 application backup or an OfflineOTP export). Malware running as the
 same user (or an administrator/root process) can read credentials from process
 memory or intercept them while the vault is unlocked; this design protects data
@@ -134,7 +134,7 @@ its lifetime, preventing a second participating service instance or standalone
 Vault-key deletion also checks stored sessions, including tunnel keys, under an
 in-process lock and refuses keys currently referenced by them. Advisory locking
 cannot stop external editors or older binaries that do not acquire
-`config.lock`; do not edit configuration files externally while LinSCP is
+`config.lock`; do not edit configuration files externally while SSHBoss is
 running. Original key files and backups are not deleted by the vault picker.
 
 ### Saved-session metadata and migration

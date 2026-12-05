@@ -1,8 +1,8 @@
-<p align="center"><img src="logo/linscp-mark.png" alt="LinSCP logo" width="160" /></p>
+<p align="center"><img src="logo/sshboss-mark.png" alt="SSHBoss logo" width="160" /></p>
 
-# LinSCP
+# SSHBoss
 
-LinSCP is an experimental, noncommercial graphical file-transfer client for
+SSHBoss is an experimental, noncommercial graphical file-transfer client for
 Linux, Windows and Android. Its Tauri application uses an in-process Rust
 service; there is no standalone browser/server build or separate CLI. The
 **native GUI is not ready for production transfers**.
@@ -12,6 +12,16 @@ synchronization, editing and an SSH terminal. A multi-server monitor provides
 Linux telemetry over SSH ([monitor limitations](docs/server-monitor.md)).
 External RDP/VNC/SPICE launch and the built-in X2Go viewer are experimental;
 real-server interoperability remains unverified.
+
+## Settings directory
+
+Configuration lives in `~/.config/sshboss` on Linux, `%APPDATA%\SSHBoss` on
+Windows and the app's private storage on Android, and `SSHBOSS_CONFIG_DIR`
+overrides it. A build released under this program's earlier name looked for a
+differently named directory and nothing reads that one: recreate your sites, or
+move the directory to the new location. Copied-in files keep their site
+definitions, but passwords stored by an earlier build carry the old token format
+and cannot be decrypted, so those are asked for again.
 
 ## Transfer safety
 
@@ -47,14 +57,14 @@ MSVC build tools and the WebView2 runtime. From the repository root:
 ```sh
 npm --prefix ui ci
 npm --prefix ui run build
-cargo build --release -p linscp-tauri --features native-shell
+cargo build --release -p sshboss-tauri --features native-shell
 ```
 
-Run `target/release/linscp-gui` (Linux) or `linscp-gui.exe` (Windows) from a
+Run `target/release/sshboss-gui` (Linux) or `sshboss-gui.exe` (Windows) from a
 **writable, trusted directory** — no installation; `chmod +x` on Linux if
 needed. The frontend is embedded; WebKitGTK or WebView2 is still required. A
-fresh launch creates the vault `linscp.dat` and its sidecar lock
-`linscp.dat.lock` beside the executable, plus sometimes temporary encrypted
+fresh launch creates the vault `sshboss.dat` and its sidecar lock
+`sshboss.dat.lock` beside the executable, plus sometimes temporary encrypted
 files; keep the vault with the executable, and back it up separately. The
 application never changes that directory's permissions: do not use one writable
 by untrusted users or run as administrator to bypass a permissions error. Other
@@ -64,13 +74,13 @@ Linux and Windows CI provide the same portable executable as an artifact.
 The binary's whole command line, as `--help` prints it:
 
 ```sh
-linscp-gui                                  # open the window (the default)
-linscp-gui --install-shell-integration      # add "Upload with LinSCP" for this user
-linscp-gui --uninstall-shell-integration    # remove exactly what install wrote
-linscp-gui --install-url-handlers           # Windows only: offer as a URL handler
-linscp-gui --uninstall-url-handlers         # Windows only: remove that registration
-linscp-gui --shell-upload FILE...           # what the action runs; stages, then exits
-linscp-gui URL                              # review a session URL before connecting
+sshboss-gui                                  # open the window (the default)
+sshboss-gui --install-shell-integration      # add "Upload with SSHBoss" for this user
+sshboss-gui --uninstall-shell-integration    # remove exactly what install wrote
+sshboss-gui --install-url-handlers           # Windows only: offer as a URL handler
+sshboss-gui --uninstall-url-handlers         # Windows only: remove that registration
+sshboss-gui --shell-upload FILE...           # what the action runs; stages, then exits
+sshboss-gui URL                              # review a session URL before connecting
 ```
 
 On Linux the install writes a Dolphin service menu, a GNOME Files script and a

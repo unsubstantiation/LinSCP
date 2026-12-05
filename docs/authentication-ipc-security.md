@@ -54,7 +54,7 @@
 **Packaged desktop IPC.** `tools/check_native_listeners.py` (Linux, run against
 the installed GUI under X11 and again under headless Weston) and
 `tools/check_windows_native_listeners.ps1` (Windows, run against the packaged
-`linscp-gui.exe` from `tools/windows_container_gui_smoke.ps1`) assert one
+`sshboss-gui.exe` from `tools/windows_container_gui_smoke.ps1`) assert one
 contract on both platforms: the activation record is owner-only, the GUI process
 listens on exactly that loopback port, no process in its tree - WebView helpers
 included - binds a routable address, and unauthenticated HTTP plus wrong-token
@@ -70,12 +70,12 @@ including a grandchild, a cycle and a child that exits mid-walk. The Windows smo
 a forcibly exited instance leaves no usable endpoint, that a restart publishes a
 fresh token, and that a second launch hands off to the primary and exits instead
 of opening another listener
-([run 46349575233](https://github.com/unsubstantiation/LinSCP/actions/runs/46349575233)).
+([run 46349575233](https://github.com/unsubstantiation/SSHBoss/actions/runs/46349575233)).
 That Windows harness reads back every field it types through UI Automation before
 it asserts on the result, so a focus race reports the field it did fill instead of
 turning into a timeout on a later vault assertion - which is what an unmodified
 run of this same smoke reported once
-([run 46357101089](https://github.com/unsubstantiation/LinSCP/actions/runs/46357101089)).
+([run 46357101089](https://github.com/unsubstantiation/SSHBoss/actions/runs/46357101089)).
 These are entry-point smoke checks: they do not isolate the IPC from another
 process running as the same user, and they do not place hostile content in the
 WebView.
@@ -84,7 +84,7 @@ WebView.
 is the in-process bridge - so `tools/check_android_listeners.py` requires the
 installed package to own no TCP listener at all while it is idle: once straight
 after launch, and again after the emulator smoke's transfers, tabs and vault
-work ([run 46363650298](https://github.com/unsubstantiation/LinSCP/actions/runs/46363650298)).
+work ([run 46363650298](https://github.com/unsubstantiation/SSHBoss/actions/runs/46363650298)).
 Listeners are attributed through the UID column of `/proc/net/tcp` and
 `/proc/net/tcp6`, because `/proc/<pid>/fd` cannot be read across UIDs on a
 device; the WebView's sandboxed renderers run under isolated UIDs that Android
@@ -124,8 +124,8 @@ arguments this build did not construct. A hostile listing (name, symlink target,
 date, permissions) renders as inert text in the built page
 (`source/gui/tests/ClientTest.js`) and in the packaged Android WebView.
 
-**Packaged WebView navigation.** A LinSCP window may show exactly one document:
-the application's own. `crates/linscp-tauri/src/navigation.rs` decides that from
+**Packaged WebView navigation.** A SSHBoss window may show exactly one document:
+the application's own. `crates/sshboss-tauri/src/navigation.rs` decides that from
 a parsed URL rather than from a prefix - the bundled origin (`tauri://localhost`
 on Linux and macOS, `https://tauri.localhost` on Windows and Android), a `blob:`
 URL whose embedded origin is that same origin, which is how the page hands an
@@ -144,7 +144,7 @@ Three layers back the guard, because no single one of them reaches an engine
 callback: the predicate's unit tests need no WebView toolkit installed;
 `tools/tests/test_native_ipc_policy.py` asserts that the guard is a plugin, that
 no configured window enables `onNewWindow` (Tauri denies new windows by default,
-and an allowance would put remote content in a LinSCP-labelled window that
+and an allowance would put remote content in a SSHBoss-labelled window that
 capability globs such as `main*` already cover), and that the shipped pages hold
 no `window.open`, `location.href =`, `location.assign(` or `location.replace(`
 sink; and `source/gui/tests/ClientTest.js` drives a launch answer carrying both
@@ -153,20 +153,20 @@ document. The packaged Android smoke then drives a real `location.href`
 assignment and a real `window.open` through the installed APK's WebView and
 requires the document, its Tauri transport and the single page target to be
 unchanged afterwards
-([run 46357101089](https://github.com/unsubstantiation/LinSCP/actions/runs/46357101089)),
+([run 46357101089](https://github.com/unsubstantiation/SSHBoss/actions/runs/46357101089)),
 and the packaged Linux and Windows smokes ran the same build again with the guard
 registered
-([run 46358255208](https://github.com/unsubstantiation/LinSCP/actions/runs/46358255208)).
+([run 46358255208](https://github.com/unsubstantiation/SSHBoss/actions/runs/46358255208)).
 
 **Proxy policy.** Malformed explicit localhost policy and malformed, zero or
 out-of-range proxy ports are rejected rather than silently becoming "bypass
 localhost" or port 1080, and a failing proxy is tested not to fall back to a
 direct connection for either the ordinary or the guarded WebDAV client
-([run 46345170515](https://github.com/unsubstantiation/LinSCP/actions/runs/46345170515)).
+([run 46345170515](https://github.com/unsubstantiation/SSHBoss/actions/runs/46345170515)).
 Local-command proxy templates still execute a shell by design; the destination
 substituted into them rejects shell metacharacters.
 
-**Reproducing it.** Every packaged surface described above ran together at one commit in [run 46373659761](https://github.com/unsubstantiation/LinSCP/actions/runs/46373659761): the portable Linux GUI with its listener check under X11 and the packaged-GUI smoke on a disposable directory, the packaged Windows GUI with its listener, DACL, activation-record and handoff checks, the Android emulator's full smoke plus two backup-only smokes - which is where the zero-listener contract, the navigation guard and both restore interruptions are exercised - and the navigation predicate, workspace and static IPC policy suites on Ubuntu and Windows. On `master` the same checks run from `.github/workflows/debian-build.yml` (the Linux GUI under X11 and under headless Weston, the installed package, and the tools' own tests), `windows-build.yml` (the packaged Windows smoke) and `android-build.yml` (both emulator smokes and the signed-release launch check).
+**Reproducing it.** Every packaged surface described above ran together at one commit in [run 46373659761](https://github.com/unsubstantiation/SSHBoss/actions/runs/46373659761): the portable Linux GUI with its listener check under X11 and the packaged-GUI smoke on a disposable directory, the packaged Windows GUI with its listener, DACL, activation-record and handoff checks, the Android emulator's full smoke plus two backup-only smokes - which is where the zero-listener contract, the navigation guard and both restore interruptions are exercised - and the navigation predicate, workspace and static IPC policy suites on Ubuntu and Windows. On `master` the same checks run from `.github/workflows/debian-build.yml` (the Linux GUI under X11 and under headless Weston, the installed package, and the tools' own tests), `windows-build.yml` (the packaged Windows smoke) and `android-build.yml` (both emulator smokes and the signed-release launch check).
 
 **Limits.** No production KDC or identity provider, no Windows Active Directory
 join, no physical Android device, and no independent review of delegated
@@ -176,7 +176,7 @@ build, and both were probed rather than assumed: WebKitGTK published no
 inspectable page for `WEBKIT_INSPECTOR_SERVER`, and WebView2 never opened
 `--remote-debugging-port`, because wry passes its own browser arguments and those
 override `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`
-([probe run 46356111870](https://github.com/unsubstantiation/LinSCP/actions/runs/46356111870)).
+([probe run 46356111870](https://github.com/unsubstantiation/SSHBoss/actions/runs/46356111870)).
 Opening either channel would mean shipping an inspectable, devtools-enabled
 WebView - trading the product's own boundary for a test - so on Linux and Windows
 the guard rests on the layers above, plus packaged smokes showing that the bundled

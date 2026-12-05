@@ -5,8 +5,8 @@ and the GUI-hosted console (`backup import <file>`). The internal script
 interpreter supports the same command, but no standalone CLI is shipped. Full
 restore paths execute the same
 preflight-first, undo-journaled transaction in
-`crates/linscp-engine/src/backup.rs` backed by
-`crates/linscp-engine/src/restore_journal.rs`. Legacy non-transactional restore
+`crates/sshboss-engine/src/backup.rs` backed by
+`crates/sshboss-engine/src/restore_journal.rs`. Legacy non-transactional restore
 and in-memory-only rollback paths have been removed.
 
 ## Transaction lifecycle

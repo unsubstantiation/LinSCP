@@ -1,7 +1,7 @@
 # Incomplete features after PR #188
 
 Baseline: `7c3d800ea0ddafa3c92edafd8b00def7d65d92c6` (master).
-Date: 2026-12-02. Branch: `arena/c59ca0b8-linscp`.
+Date: 2026-12-02. Branch: `arena/c59ca0b8-sshboss`.
 
 ## Current chunk-2 handoff
 
@@ -76,11 +76,11 @@ GUI deployment are scope decisions, not newly approved work.
 ## CI attribution
 
 Initial inspection found the five **7c3d800** workflows unfinished:
-[Windows 47080942264](https://github.com/unsubstantiation/LinSCP/actions/runs/47080942264),
-[Debian 47080942156](https://github.com/unsubstantiation/LinSCP/actions/runs/47080942156),
-[Android 47080942176](https://github.com/unsubstantiation/LinSCP/actions/runs/47080942176),
-[backup 47080942155](https://github.com/unsubstantiation/LinSCP/actions/runs/47080942155),
-[X2Go 47080942269](https://github.com/unsubstantiation/LinSCP/actions/runs/47080942269).
+[Windows 47080942264](https://github.com/unsubstantiation/SSHBoss/actions/runs/47080942264),
+[Debian 47080942156](https://github.com/unsubstantiation/SSHBoss/actions/runs/47080942156),
+[Android 47080942176](https://github.com/unsubstantiation/SSHBoss/actions/runs/47080942176),
+[backup 47080942155](https://github.com/unsubstantiation/SSHBoss/actions/runs/47080942155),
+[X2Go 47080942269](https://github.com/unsubstantiation/SSHBoss/actions/runs/47080942269).
 Debian was pending; the others were in progress. No verdict or branch validation
 is inferred. Historical failures retain their previous baseline identity.
 
@@ -114,9 +114,9 @@ limitations; no symlink or remote-provider guarantee is added.
 Required runtime commands on Linux/Windows:
 
 ```sh
-cargo test -p linscp-service retry_eligibility_tests -- --nocapture
-cargo test -p linscp-service queue_failed_upload_keeps_staging -- --nocapture
-cargo test -p linscp-service queue_ -- --nocapture
+cargo test -p sshboss-service retry_eligibility_tests -- --nocapture
+cargo test -p sshboss-service queue_failed_upload_keeps_staging -- --nocapture
+cargo test -p sshboss-service queue_ -- --nocapture
 ```
 
 No Cargo/rustc is available locally: implementation and Rust assertions remain
@@ -157,10 +157,10 @@ This does not cover every file permutation, metadata backfill or power loss.
 Required Linux/Windows runtime gate:
 
 ```sh
-cargo test -p linscp-service legacy_import_process_death -- --nocapture
-cargo test -p linscp-service legacy_ -- --nocapture
-cargo test -p linscp-engine selective_ -- --nocapture
-cargo test -p linscp-engine material_reservation -- --nocapture
+cargo test -p sshboss-service legacy_import_process_death -- --nocapture
+cargo test -p sshboss-service legacy_ -- --nocapture
+cargo test -p sshboss-engine selective_ -- --nocapture
+cargo test -p sshboss-engine material_reservation -- --nocapture
 ```
 
 Cargo/rustc and native GUI/emulator tools remain unavailable locally. The new
@@ -226,8 +226,8 @@ proof or every recovery record permutation.
 Required execution on Linux and Windows:
 
 ```sh
-cargo test -p linscp-engine selective_material_process_death -- --nocapture
-cargo test -p linscp-engine interrupted_restore_and_interrupted_recovery -- --nocapture
+cargo test -p sshboss-engine selective_material_process_death -- --nocapture
+cargo test -p sshboss-engine interrupted_restore_and_interrupted_recovery -- --nocapture
 ```
 
 The new Rust path remains uncompiled/unexecuted locally because Cargo/rustc are
@@ -254,8 +254,8 @@ continues to cover refusal before backfill.
 Run on Linux/Windows:
 
 ```sh
-cargo test -p linscp-service legacy_staged_existing_key_metadata -- --nocapture
-cargo test -p linscp-service legacy_shared_private_key -- --nocapture
+cargo test -p sshboss-service legacy_staged_existing_key_metadata -- --nocapture
+cargo test -p sshboss-service legacy_shared_private_key -- --nocapture
 ```
 
 These source assertions remain uncompiled/unexecuted locally (no Cargo/rustc).
@@ -302,7 +302,7 @@ remain unchanged at every intermediate stop. The four stops are process-death
 coverage, not simulation of power failure or every possible journal boundary.
 
 Rust execution gate remains:
-`cargo test -p linscp-engine selective_material_process_death -- --nocapture`.
+`cargo test -p sshboss-engine selective_material_process_death -- --nocapture`.
 Cargo/rustc remain unavailable locally; this new stop is uncompiled/unexecuted.
 
 Checkpoint validation: parity/report, 767-attribute CI inventory, hygiene,
@@ -368,7 +368,7 @@ Unix symlink cases are explicitly cfg-scoped, not claimed as Windows evidence.
 Both named recovery CI steps now also invoke this unsafe-target fixture with
 exactly-one-test enforcement. No production recovery behavior was relaxed.
 Execution gate:
-`cargo test -p linscp-engine selective_material_recovery_refuses_unsafe_target -- --nocapture`.
+`cargo test -p sshboss-engine selective_material_recovery_refuses_unsafe_target -- --nocapture`.
 As before, no local Cargo/rustc is available, so Rust assertions remain
 uncompiled/unexecuted. No power-loss or native chooser acceptance is inferred.
 
@@ -379,7 +379,7 @@ parity/report, 767-attribute CI inventory, hygiene and whitespace checks passed.
 
 Although the redirected raw Actions log remains inaccessible, the GitHub REST
 check-annotations endpoint is available:
-`repos/unsubstantiation/LinSCP/check-runs/144166213716/annotations`.
+`repos/unsubstantiation/SSHBoss/check-runs/144166213716/annotations`.
 It records both native attempts failing at the focused-location wait, with
 `role=text, label=unnamed, focused=True, editable=yes`. Thus the new baseline
 provides a concrete selector mismatch, not only a timeout. This supersedes the

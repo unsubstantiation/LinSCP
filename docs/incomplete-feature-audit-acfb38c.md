@@ -1,7 +1,7 @@
 # Incomplete-feature audit after PR #192
 
 Baseline: `acfb38cb24223a89fa5289f13f738d0315136242`.
-Branch: `arena/2d5de61e-linscp`. Audit date: 2026-12-02.
+Branch: `arena/2d5de61e-sshboss`. Audit date: 2026-12-02.
 
 This source-led refresh supersedes the ordering in the
 [5e574c1 audit](incomplete-feature-audit-5e574c1.md). It distinguishes missing
@@ -61,7 +61,7 @@ These runs execute acfb38c, not this branch. They establish that the baseline
 compiles and its suites pass, so a later failure on this branch is attributable
 to the changes here; they are not evidence that this branch's new Rust compiles,
 and they include no device, provider or durability-fault execution of the new
-code. A dispatch of `debian-build.yml` against `arena/2d5de61e-linscp` was tried
+code. A dispatch of `debian-build.yml` against `arena/2d5de61e-sshboss` was tried
 again and still returns HTTP 403 "Resource not accessible by integration", so no
 workflow can be started for this branch; the workflows trigger on pushes to
 `master` or manual dispatch only, so a pull request would not run them either.
@@ -205,7 +205,7 @@ new source fixtures, not yet execution evidence or power-loss proof.
 
 Chunk-3 local results: 356 Python tests passed (12 skipped); static checks passed
 (795 Rust attributes). Pushed source checkpoint 7c3beea, then attempted Debian,
-Windows and Android workflow dispatches against arena/2d5de61e-linscp. All returned
+Windows and Android workflow dispatches against arena/2d5de61e-sshboss. All returned
 HTTP 403 Resource not accessible by integration; no run created. No local Rust
 or native/device/power-fault execution is available. **Chunk 3 remains blocked
 on authorized runtime execution**, with details in the linked acceptance record.
@@ -327,11 +327,11 @@ named module and to the residual risk that is accepted on purpose, and a
 lifecycle policy covering creation, use, expiry, revocation, persistence,
 retention, rotation, deletion, backup and incident response.
 
-The analysis is grounded in source review of `linscp-proto` (tunnel relays,
+The analysis is grounded in source review of `sshboss-proto` (tunnel relays,
 `direct-tcpip`, SOCKS5h relay password and 128-client cap, unauthenticated
-viewer forward with idle lease, S3 token header), `linscp-platform`
+viewer forward with idle lease, S3 token header), `sshboss-platform`
 (Argon2id/AES-256-GCM vault envelope, Android Keystore double wrap, private
-atomic file writes, `dlopen`/SSPI GSSAPI) and `linscp-service` (credential
+atomic file writes, `dlopen`/SSPI GSSAPI) and `sshboss-service` (credential
 redaction, S3 token save/export refusals, backup password policy, tab-close
 disposal of relays and sessions). It restates no capability as verified: every
 claim is labelled source, host test, fixture or not established, and the

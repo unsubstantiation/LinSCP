@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   XML Schema for the action log written by '-xmllog='. Its namespace is
-  urn:linscp:session:1.0, which names this writer: a log produced here says so,
+  urn:sshboss:session:1.0, which names this writer: a log produced here says so,
   and a log produced by another program is not claimed as ours.
 
   The schema's shape follows the action-log design this project descends from -
@@ -29,8 +29,8 @@
   is the documented example) is simply absent from the log.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
-           targetNamespace="urn:linscp:session:1.0"
-           xmlns="urn:linscp:session:1.0"
+           targetNamespace="urn:sshboss:session:1.0"
+           xmlns="urn:sshboss:session:1.0"
            elementFormDefault="qualified">
 
   <!-- A '<name value="..."/>' parameter; the value is absent when empty. -->

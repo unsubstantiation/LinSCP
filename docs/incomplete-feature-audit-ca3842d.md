@@ -1,7 +1,7 @@
 # Incomplete features after PR #187
 
 Baseline: `ca3842d34e1ff635c3b86f4a5b9ce20c736b7d1c` (master).
-Date: 2026-12-02. Branch: `arena/37ce5b67-linscp`.
+Date: 2026-12-02. Branch: `arena/37ce5b67-sshboss`.
 
 This bounded source audit supersedes the scheduling order, not the historical
 record, of [the previous audit](incomplete-feature-audit-1627f44.md). No local
@@ -58,11 +58,11 @@ decisions, not approved implementation work.
 ## Baseline CI snapshot
 
 All five workflows for **ca3842d** were in progress at initial inspection:
-[Debian 47077932016](https://github.com/unsubstantiation/LinSCP/actions/runs/47077932016),
-[Windows 47077931784](https://github.com/unsubstantiation/LinSCP/actions/runs/47077931784),
-[Android 47077931892](https://github.com/unsubstantiation/LinSCP/actions/runs/47077931892),
-[backup 47077932047](https://github.com/unsubstantiation/LinSCP/actions/runs/47077932047),
-[X2Go 47077931937](https://github.com/unsubstantiation/LinSCP/actions/runs/47077931937).
+[Debian 47077932016](https://github.com/unsubstantiation/SSHBoss/actions/runs/47077932016),
+[Windows 47077931784](https://github.com/unsubstantiation/SSHBoss/actions/runs/47077931784),
+[Android 47077931892](https://github.com/unsubstantiation/SSHBoss/actions/runs/47077931892),
+[backup 47077932047](https://github.com/unsubstantiation/SSHBoss/actions/runs/47077932047),
+[X2Go 47077931937](https://github.com/unsubstantiation/SSHBoss/actions/runs/47077931937).
 No result inferred; these runs do not exercise this branch's changes. Historical
 failures retain their baseline identity in the previous audit.
 
@@ -91,8 +91,8 @@ Added three Rust fixtures covering:
 The new Rust fixtures are uncompiled/unexecuted locally. Run on Linux/Windows:
 
 ```sh
-cargo test -p linscp-service retry_eligibility_tests -- --nocapture
-cargo test -p linscp-service queue_ -- --nocapture
+cargo test -p sshboss-service retry_eligibility_tests -- --nocapture
+cargo test -p sshboss-service queue_ -- --nocapture
 ```
 
 No frontend capability, retry request schema, transfer flags, cleanup behavior
@@ -121,6 +121,6 @@ source authentication; no content-identity guarantee is added.
 For this Rust-fixture-only follow-up, parity/report consistency, CI inventory,
 hygiene and whitespace checks pass. The full Python suite was not rerun; its
 previous 339-test result does not compile/run this Rust case. Required runtime:
-`cargo test -p linscp-service queue_failed_upload_keeps_staging -- --nocapture`,
+`cargo test -p sshboss-service queue_failed_upload_keeps_staging -- --nocapture`,
 plus the retry eligibility and full queue suites listed above. Rust execution
 remains pending because Cargo/rustc are unavailable locally.

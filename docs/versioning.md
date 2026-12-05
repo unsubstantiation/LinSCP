@@ -1,6 +1,6 @@
 # Versioning
 
-LinSCP's version is the **date of the build**. The arbitrary `0.1.0` (crate,
+SSHBoss's version is the **date of the build**. The arbitrary `0.1.0` (crate,
 frontend, CMake project) and `1.0-7` (Debian package) numbers are gone.
 
 ## What a user sees
@@ -9,7 +9,7 @@ The version shown in the app - the line in the Help dialog - is
 `VYYYY-MM-DD-HH-MM`, for example `V2026-11-16-11-38`: the build's Alaska
 Standard Time (UTC-9, fixed; AKST does not observe daylight saving), minutes
 precision, the minute the build ran. It is stamped into the frontend by
-`ui/scripts/build.mjs` (`window.LinSCPBuildVersion`), which is bundled into
+`ui/scripts/build.mjs` (`window.SSHBossBuildVersion`), which is bundled into
 every host of the page: the desktop window and the Android app.
 
 `SOURCE_DATE_EPOCH`, when set, pins the instant for reproducible builds;

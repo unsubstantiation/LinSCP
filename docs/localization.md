@@ -35,7 +35,7 @@ names and API enum values must never be translated.
 
 ## Backend locale selection
 
-The backend checks `LINSCP_LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, then `LANG`.
+The backend checks `SSHBOSS_LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, then `LANG`.
 Supported region variants fall back to their language; unknown locales and
 `C`/`POSIX` fall back to English. The internal interpreter accepts each
 catalog's confirmation letter and `y`/`Y`; noninteractive destructive actions
@@ -69,7 +69,7 @@ enumerations.
 2. Use named placeholders such as `{path}`. Preserve spelling and occurrence
    counts; translations may reorder them. Runtime values are substituted once
    and cannot become more placeholders or format directives.
-3. Use `linscp-i18n` translation helpers for internal engine messages and `t`
+3. Use `sshboss-i18n` translation helpers for internal engine messages and `t`
    for dynamic GUI messages. Use `tn(one, other, count, values)` for the GUI's
    current singular/other forms. Static page text and relevant attributes are
    translated before startup; runtime file/session data is not translated.
@@ -95,7 +95,7 @@ is escaped separately; ordinary translated text uses text nodes.
 Adding a language also requires reviewing plural rules (the browser's `tn`
 takes one singular and one plural form) and choosing the confirmation hint
 letters. The Rust backend explicitly embeds the supported catalog files in
-`crates/linscp-i18n/src/lib.rs`; adding a catalog also requires registering it
+`crates/sshboss-i18n/src/lib.rs`; adding a catalog also requires registering it
 there and testing selection. The current plural interface only models singular
 and other; languages with more categories need design and implementation work. These Linux catalogs
 are independent of upstream's Windows resource catalogs; they do not claim to

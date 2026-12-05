@@ -9,7 +9,7 @@ production acceptance record or a capability promotion: no ledger entry moves
 because of it, and every "verified" line below names bounded source, fixture or
 host evidence, never a live deployment.
 
-Reviewed source state: branch `arena/2d5de61e-linscp` after chunk 6 (`1f0351c`).
+Reviewed source state: branch `arena/2d5de61e-sshboss` after chunk 6 (`1f0351c`).
 Line-level anchors are deliberately avoided; file and function names are used
 because they survive edits.
 
@@ -36,12 +36,12 @@ who can impersonate one.
 
 | Component | Implementation | Boundary |
 | --- | --- | --- |
-| SSH destination transport | `crates/linscp-proto/src/ssh.rs`, `sftp.rs`, `scp.rs` | One SSH connection per tab; destination host key and jump host key are verified separately. |
-| SSH jump (`direct-tcpip`) | `crates/linscp-proto/src/tunnel.rs` (`SshJumpTunnel`) | The jump resolves and relays the destination; destination credentials are used only on the destination transport. |
+| SSH destination transport | `crates/sshboss-proto/src/ssh.rs`, `sftp.rs`, `scp.rs` | One SSH connection per tab; destination host key and jump host key are verified separately. |
+| SSH jump (`direct-tcpip`) | `crates/sshboss-proto/src/tunnel.rs` (`SshJumpTunnel`) | The jump resolves and relays the destination; destination credentials are used only on the destination transport. |
 | Loopback SOCKS5h relay for FTP/FTPS/WebDAV/S3 | `SshJumpTunnel::start_socks5_relay`, `handle_socks5_jump_client` | `127.0.0.1` only, one fresh 32-byte random password per relay, at most 128 concurrent client handshakes, every accepted `CONNECT` opens its own `direct-tcpip` channel. |
 | Explicit local listen (`-L`) | `start_local_listen_tunnel` | Binds loopback and accepts only the source endpoint the client reserved for itself. |
 | External remote-desktop viewer forward (RDP/VNC/SPICE) | `start_local_forward_relay` (`LocalForwardRelay`) | Ephemeral `127.0.0.1` port, **no authentication of its own**, idle lease, dials only the configured endpoint, and aborts every relayed stream when the relay closes. |
-| Built-in X2Go/KDrive viewer | `crates/linscp-proto/src/x2go_control.rs`, `kdrive_wire.rs` | In-process protocol handling; wire types redact cookies and channel payloads in `Debug`. |
+| Built-in X2Go/KDrive viewer | `crates/sshboss-proto/src/x2go_control.rs`, `kdrive_wire.rs` | In-process protocol handling; wire types redact cookies and channel payloads in `Debug`. |
 | X11 / Waypipe | — | Jump forwarding is not implemented and requests are refused; no silent direct fallback. |
 
 ### Threats
@@ -53,7 +53,7 @@ who can impersonate one.
 | T1.3 | Relay password guessing against the SOCKS5h relay | A1, A2 | Fixed user name plus a 32-byte `OsRng` password compared in constant time (`subtle::ConstantTimeEq`), a 10-second handshake timeout, a 128-connection cap, and a listener closed on shutdown with active clients aborted | Loopback reachability is the real boundary; the password stops unrelated local tooling, not an actor who can read process memory. |
 | T1.4 | A local process opens its own connection through an explicit `-L` port | A1, A2 | The client reserves its source endpoint; a different peer is refused | A same-user process can bind/imitate the reserved endpoint first; that is a denial of the user's own forward, not a path to another destination. |
 | T1.5 | Forwarding failure silently degrades to a direct connection | A5 | Forward failure is reported and the launch fails; no direct fallback exists for a configured jump | None observed; requires network-level testing to demonstrate for every protocol. |
-| T1.6 | Viewer passwords reach argv or logs | A1, A2, A6 | RDP/VNC/SPICE credentials are typed into the launched viewer, never placed in argv; `.rdp`/`.vv` files carry no password | Viewer applications may log or cache credentials themselves; that is outside LinSCP's control. |
+| T1.6 | Viewer passwords reach argv or logs | A1, A2, A6 | RDP/VNC/SPICE credentials are typed into the launched viewer, never placed in argv; `.rdp`/`.vv` files carry no password | Viewer applications may log or cache credentials themselves; that is outside SSHBoss's control. |
 | T1.7 | A tunneled SPICE session silently loses TLS because the separate TLS port cannot be carried | A5 | A tunneled SPICE target with a separate TLS port is refused | None; the refusal is the mitigation. |
 | T1.8 | Idle lease outlives the launch | A2 | The accept loop expires the lease when no client is connected; shutdown is signalled by `Drop` and by tab close | A client that stays connected keeps the lease alive by design; closing the tab is the user's revocation control. |
 | T1.9 | Jump host sees destination credentials | A4 | Destination transport authenticates separately; destination GSSAPI settings do not enable GSSAPI or delegation to the jump | The jump sees traffic metadata and, for unencrypted inner protocols behind a broken outer channel, plaintext. Keep end-to-end TLS inside tunnels where the protocol allows it. |
@@ -72,7 +72,7 @@ who can impersonate one.
   `/api/desktop/tunnel-close`.
 - **Revocation.** Closing the tab or the tunnel is the only revocation; there is
   no remote revocation channel. Closing the relay now terminates the connections
-  it carries, so the viewer's own session ends with it; LinSCP still cannot make
+  it carries, so the viewer's own session ends with it; SSHBoss still cannot make
   a viewer application discard what it already rendered or cached.
 - **Persistence.** No tunnel state, relay password or viewer command line is
   written to configuration. Reconnecting creates new relays and new passwords.
@@ -86,11 +86,11 @@ who can impersonate one.
 
 | Asset | Location | Protection |
 | --- | --- | --- |
-| Master key (32 bytes) | Memory only while unlocked (`Zeroizing`), sealed in `sessions.key` | Argon2id (m=64 MiB, t=3, p=1, 16-byte salt, v=0x13) wrapping key, AES-256-GCM envelope, `LSCPVLT1` magic. Source control in `crates/linscp-platform/src/password_vault.rs`. |
-| Android master-key envelope | `sessions.key` (`LSCPKST1`) | The Argon2id envelope is double-wrapped by an `AndroidKeyStore` AES-256-GCM key; hardware backing depends on device and configuration. Fixture: emulator tests. |
+| Master key (32 bytes) | Memory only while unlocked (`Zeroizing`), sealed in `sessions.key` | Argon2id (m=64 MiB, t=3, p=1, 16-byte salt, v=0x13) wrapping key, AES-256-GCM envelope, `SSHBOSSVLT1` magic. Source control in `crates/sshboss-platform/src/password_vault.rs`. |
+| Android master-key envelope | `sessions.key` (`SSHBOSSKST1`) | The Argon2id envelope is double-wrapped by an `AndroidKeyStore` AES-256-GCM key; hardware backing depends on device and configuration. Fixture: emulator tests. |
 | Vault password | Never stored | 6–1024 UTF-16 units, validated on setup, unlock and change. |
-| Stored session passwords, passphrases, proxy/tunnel passwords | Session store, encrypted per field with the session master key (`linscp_crypto::encrypt_password`) | On Android the whole INI can live in an authenticated container instead (`SecretVault::read_session_ini`/`write_session_ini`). |
-| Vault SSH/TLS key material (`vaultkey://`, `vaulttls://`) | Encrypted blobs in the config directory | Decrypted only into private temporary files for the duration of one connection (`crates/linscp-engine/src/vault_material.rs`). |
+| Stored session passwords, passphrases, proxy/tunnel passwords | Session store, encrypted per field with the session master key (`sshboss_crypto::encrypt_password`) | On Android the whole INI can live in an authenticated container instead (`SecretVault::read_session_ini`/`write_session_ini`). |
+| Vault SSH/TLS key material (`vaultkey://`, `vaulttls://`) | Encrypted blobs in the config directory | Decrypted only into private temporary files for the duration of one connection (`crates/sshboss-engine/src/vault_material.rs`). |
 | Backups | User-chosen file | `/api/backup/export` requires an unlocked vault plus an independent backup password (6–3072 bytes, matching the vault's 6-to-1024 UTF-16-unit policy, Argon2id with the same 64 MiB/three-pass parameters, AES-256-GCM with the header as AAD); plaintext key export is refused. |
 
 ### Threats
@@ -137,9 +137,9 @@ The delegated-credential brief lives in
 [gssapi-delegation-review.md](gssapi-delegation-review.md); this section adds the
 lifecycle view and does not restate its findings.
 
-| Asset | Where it lives | LinSCP's access |
+| Asset | Where it lives | SSHBoss's access |
 | --- | --- | --- |
-| User's Kerberos credentials (TGT) | OS credential cache (Linux MIT/Heimdal) or Windows logon session | Read through the system library only (`libgssapi_krb5.so.2` via `dlopen`, or SSPI); never stored, copied or exported by LinSCP |
+| User's Kerberos credentials (TGT) | OS credential cache (Linux MIT/Heimdal) or Windows logon session | Read through the system library only (`libgssapi_krb5.so.2` via `dlopen`, or SSPI); never stored, copied or exported by SSHBoss |
 | Delegated TGT at the destination | Destination server's credential cache | Only if the site sets `GSSAPIFwdTGT=1`; off by default |
 | Service principal name | Derived as `host@<service_host>` or from `LogicalHostName` | Chosen per connection |
 
@@ -155,17 +155,17 @@ lifecycle view and does not restate its findings.
 ### Lifecycle policy
 
 - **Acquisition.** The user obtains credentials with the OS (`kinit`, Windows
-  logon). LinSCP never prompts for a Kerberos password and never caches a TGT.
+  logon). SSHBoss never prompts for a Kerberos password and never caches a TGT.
 - **Use.** A GSSAPI context exists for one SSH connection; the service closes it
   on disconnect.
-- **Expiry.** TGT and ticket lifetimes are the KDC's. LinSCP has no refresh path:
+- **Expiry.** TGT and ticket lifetimes are the KDC's. SSHBoss has no refresh path:
   an expired ticket surfaces as an authentication failure, and re-authentication
   means a new connection.
 - **Delegation.** Off by default, per-site opt-in, never enabled by an importer
   and never enabled for the jump host by a destination setting. The delegated
   credential's lifetime is the destination server's responsibility; revoking it
   means waiting for expiry or destroying it at that server.
-- **Persistence.** No Kerberos material is written to LinSCP configuration,
+- **Persistence.** No Kerberos material is written to SSHBoss configuration,
   logs, backups or exports.
 - **Retention of evidence.** Production-KDC and AD acceptance, cross-realm
   behaviour, encryption-type coverage and an independent review remain open; this
@@ -182,10 +182,10 @@ a token because the interchange format has no field for one.
 
 | Stage | Behaviour | Source |
 | --- | --- | --- |
-| Entry | Supplied per connection in the session dialog or raw `S3SessionToken` setting; kept as `Zeroizing<String>` | `crates/linscp-proto/src/s3.rs`, `crates/linscp-engine/src/url_and_raw.rs` |
+| Entry | Supplied per connection in the session dialog or raw `S3SessionToken` setting; kept as `Zeroizing<String>` | `crates/sshboss-proto/src/s3.rs`, `crates/sshboss-engine/src/url_and_raw.rs` |
 | Use | Sent as the signed `x-amz-security-token` header on every S3 request, so it participates in Signature V4 | `S3Session::request` signing path |
-| Display | Stripped from session JSON before the page sees it (`tabs.rs` redaction and `has_s3_session_token` instead of the value) | `crates/linscp-service/src/tabs.rs` |
-| Save | Accepted on an S3 session, trimmed, at most 4096 bytes and free of control characters; an absent field keeps the stored token, an empty value clears it (the remember switch's rule) | `crates/linscp-service/src/lib.rs` (`/api/sessions/save`) |
+| Display | Stripped from session JSON before the page sees it (`tabs.rs` redaction and `has_s3_session_token` instead of the value) | `crates/sshboss-service/src/tabs.rs` |
+| Save | Accepted on an S3 session, trimmed, at most 4096 bytes and free of control characters; an absent field keeps the stored token, an empty value clears it (the remember switch's rule) | `crates/sshboss-service/src/lib.rs` (`/api/sessions/save`) |
 | Export | Refused: "the interchange format has no field for a saved S3 session token" | `/api/backup/export`/key export paths |
 | Memory lifetime | Zeroized on drop, but the token lives inside the `S3Session` for as long as the tab, a queued transfer, a retained upload capture or a pending conflict decision holds that session | `S3Config::session_token`, queue job `Arc<dyn RemoteSession>` |
 
@@ -194,16 +194,16 @@ a token because the interchange format has no field for one.
 | T4.1 | Token persisted to disk and outliving the credential's validity | A6 | Persistence is opt-in per saved site, the value lives only in the vault-sealed session store, export refuses it, and the remember switch clears it. An expired stored token fails authentication instead of being used | A saved token is as durable as the vault: a leaked vault password exposes it alongside every other stored secret. A crash dump or swap can still contain it; that is an OS-level exposure. |
 | T4.2 | Token leaked to the page, a log or argv | A1, A6 | Redacted from session JSON; supplied over IPC/in-process, not argv; `Zeroizing` on drop | Log redaction is not independently reviewed; treat action logs as sensitive. |
 | T4.3 | Token keeps working after the tab appears closed | A3, A6 | Closing the tab drops the session and cancels its queue work; queue cleanup removes retained captures | A pending conflict operation or a running transfer holds the session until it is decided or finishes; the token remains usable for that window. |
-| T4.4 | Expired token surfaces as a confusing failure | None | Requests fail with the server's authentication error; there is no silent refresh | Expected: LinSCP cannot refresh an STS token without the user's credential source. |
+| T4.4 | Expired token surfaces as a confusing failure | None | Requests fail with the server's authentication error; there is no silent refresh | Expected: SSHBoss cannot refresh an STS token without the user's credential source. |
 | T4.5 | A token reaches a different account or region than intended | A3, A6 | The signing scope is derived from TLS mode, host, port, region, path style and access-key identifier; upload operation state is bound to that scope | Nothing prevents a user from pasting another account's token; scope binding protects state ownership, not intent. |
 
 ### Lifecycle policy
 
-- **Acquisition.** Outside LinSCP (`aws sts assume-role` or an equivalent). LinSCP
+- **Acquisition.** Outside SSHBoss (`aws sts assume-role` or an equivalent). SSHBoss
   holds no refresh credential for it.
 - **Use.** Connect-time only, bound to one tab's session, signed into every
   request from that session.
-- **Expiry.** Governed by the STS policy. LinSCP does not track expiry and cannot
+- **Expiry.** Governed by the STS policy. SSHBoss does not track expiry and cannot
   extend it; an expired token produces authentication failures until the tab is
   reopened with a fresh token.
 - **Revocation.** Close the tab, cancel or let finish the queue work that holds

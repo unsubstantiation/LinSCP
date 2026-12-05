@@ -1,7 +1,7 @@
 # Incomplete-feature review — 2026-12-02
 
 Baseline: `c01fc508d1a53ba3663a224e6a88621cb141b945`, branch
-`arena/28ec0f2c-linscp`. This is a bounded source review and development plan,
+`arena/28ec0f2c-sshboss`. This is a bounded source review and development plan,
 not a feature certification. No application code changed. Cargo is not installed
 in this workspace; Rust, GUI, device and live-server tests were not run locally.
 Line references below refer to the baseline.
@@ -31,8 +31,8 @@ to stale conclusions. The older plan's A/B/C tables retain the row-level detail.
 | Pane replies are applied out of order | `index.html:3209–3234`, `3496–3525` serialize listings and check request generation and tab identity before application. |
 | Sync baseline failures silently become success | `lib.rs:3677` propagates loading errors; `queue.rs:1611–1645` loads fallibly and reports a baseline save failure after completed operations. |
 | Bookmark/workspace read errors become empty lists | `lib.rs:6985–7010`, `7188–7205` use fallible store readers; bookmark save checks the existing store before mutation. This is not an exhaustive storage failure-injection review. |
-| Android Keystore is only an interface | Implementations exist in `linscp-tauri/src/android.rs` (`AndroidState`, `MobileBridge`) and `android/LinSCPAndroidPlugin.kt:653–819`. Physical-device hardware backing and key invalidation remain acceptance questions, not proof of an absent implementation. |
-| Windows URL registration is absent | `linscp-platform/src/url_registration.rs` implements explicit per-user registration/removal, ownership checks and launcher quoting. It deliberately does not replace user-selected defaults. |
+| Android Keystore is only an interface | Implementations exist in `sshboss-tauri/src/android.rs` (`AndroidState`, `MobileBridge`) and `android/SSHBossAndroidPlugin.kt:653–819`. Physical-device hardware backing and key invalidation remain acceptance questions, not proof of an absent implementation. |
+| Windows URL registration is absent | `sshboss-platform/src/url_registration.rs` implements explicit per-user registration/removal, ownership checks and launcher quoting. It deliberately does not replace user-selected defaults. |
 | All backup/import paths are non-transactional | The newer [backup boundaries](backup-portability.md) distinguish desktop container transactions from Android/legacy journaled restore and selective merge. The older full-restore document is not a universal description of the desktop backend. |
 
 ## 2. Remaining development inventory
@@ -74,7 +74,7 @@ by this review; backend-negotiated capabilities and refusal tests would provide
 stronger evidence than user-agent defaults.
 
 Scheme handling also needs OS-level acceptance rather than an “absent handler”
-claim: Windows registration exists, and `linscp-tauri/src/lib.rs` has a bounded
+claim: Windows registration exists, and `sshboss-tauri/src/lib.rs` has a bounded
 URL enqueue path and tests rejecting an unsupported scheme and queue overflow.
 Those tests do not certify every untrusted URL or Android resolver path.
 
@@ -91,13 +91,13 @@ Latest listed master commit: `0f42bca0b428dfb1315da0d170544cb3c491615a`,
 which differs from this review's baseline. No claim that this branch introduced
 these failures is justified.
 
-- [Debian 46879969670](https://github.com/unsubstantiation/LinSCP/actions/runs/46879969670):
+- [Debian 46879969670](https://github.com/unsubstantiation/SSHBoss/actions/runs/46879969670):
   Linux checks/unit job succeeded; package job failed in **Exercise native session
   editing, backup, restore and rekey**. Annotation traceback points to
   `desktop_vault_lifecycle_smoke.py:126`, timeout waiting for file chooser close.
   UI dump reports a missing `/runner/work/_temp/.../home` path. Investigate chooser
   path/environment handling before labeling restore broken.
-- [Android 46879969702](https://github.com/unsubstantiation/LinSCP/actions/runs/46879969702):
+- [Android 46879969702](https://github.com/unsubstantiation/SSHBoss/actions/runs/46879969702):
   failed in **Exercise the WebView, Rust IPC and WebDAV transfers, then the signed
   APK**. Annotation identifies an app-process DevTools socket that disappears on
   force-stop, on an emulator with `ro.debuggable: 1`. APK/native-library hashes
@@ -123,7 +123,7 @@ these failures is justified.
 
 ## Chunk 1 implementation progress
 
-Implemented on `arena/28ec0f2c-linscp` (not yet exercised by native CI):
+Implemented on `arena/28ec0f2c-sshboss` (not yet exercised by native CI):
 
 - Native chooser fixture roots are canonicalized. The selected backup must be
   an existing regular file before each attempt. The bounded retry now dismisses,
@@ -168,8 +168,8 @@ execute, and the subsequent branch run listing was empty. No CI success is
 claimed. An authorized Actions operator can start validation with:
 
 ```sh
-gh workflow run debian-build.yml --ref arena/28ec0f2c-linscp
-gh workflow run android-build.yml --ref arena/28ec0f2c-linscp
+gh workflow run debian-build.yml --ref arena/28ec0f2c-sshboss
+gh workflow run android-build.yml --ref arena/28ec0f2c-sshboss
 ```
 
 Branch Android dispatch runs the unsigned check, not the master-only signed

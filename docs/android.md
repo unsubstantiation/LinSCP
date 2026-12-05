@@ -22,7 +22,7 @@ upload). Android support is incomplete:
   or other process termination; this is not a durable job queue. When the native
   Android Keystore bridge is registered, `PasswordVault` double-wraps the
   Argon2id-sealed master-key envelope inside an `AndroidKeyStore` AES-256-GCM
-  Android Keystore key (`LSCPKST1`), transparently upgrading existing `LSCPVLT1`
+  Android Keystore key (`SSHBOSSKST1`), transparently upgrading existing `SSHBOSSVLT1`
   vault envelopes when unlocked. Optional biometric unlock is available on
   supported devices; see [biometric vault unlock](android-biometric-unlock.md).
   Hardware-backed protection depends on the device and configuration.
@@ -37,7 +37,7 @@ upload). Android support is incomplete:
   Debian/Windows use native desktop viewers and OS file-drop events; Android
   uses document grants and share intents instead. Emulator tests use explicit
   intents; real share-sheet selection and other providers remain unverified. `hostDifferenceReason()`
-  explains unavailable integrations. `linscp-gui --install-shell-integration` is
+  explains unavailable integrations. `sshboss-gui --install-shell-integration` is
   one of those differences: it writes per-user file-manager menus into an XDG
   data directory, which Android has neither of, so the command refuses by name
   ("available on Linux and Windows only") rather than creating directories
@@ -70,8 +70,8 @@ upload). Android support is incomplete:
 
 ## Application ID and install directory
 
-The app is installed as **`com.fairuniversal.linscp`**, defined once in
-`crates/linscp-tauri/tauri.conf.json` (`identifier`). Tauri renders that into the
+The app is installed as **`com.fairuniversal.sshboss`**, defined once in
+`crates/sshboss-tauri/tauri.conf.json` (`identifier`). Tauri renders that into the
 Gradle `applicationId` of the generated project
 (`namespace`/`applicationId = "<identifier>"`, no `applicationIdSuffix` unless
 `bundle.android.debugApplicationIdSuffix` is configured — this repository does
@@ -79,16 +79,16 @@ not configure it) and into the `MainActivity` package directory. Android then
 places the installed app in the sandbox named after that `applicationId`:
 
 ```
-/data/user/0/com.fairuniversal.linscp         Activity.dataDir (`/data/data/...` is the same dir)
-/data/user/0/com.fairuniversal.linscp/config  linscp_platform::default_config_dir()
-/data/user/0/com.fairuniversal.linscp/cache   TMPDIR (Activity.cacheDir)
+/data/user/0/com.fairuniversal.sshboss         Activity.dataDir (`/data/data/...` is the same dir)
+/data/user/0/com.fairuniversal.sshboss/config  sshboss_platform::default_config_dir()
+/data/user/0/com.fairuniversal.sshboss/cache   TMPDIR (Activity.cacheDir)
 ```
 
 Tauri's `app_data_dir()` on Android is `Activity.dataDir` itself, not a
 `files/config` subdirectory: `PathPlugin.getDataDir()` resolves
 `activity.dataDir`, and `app.path().app_data_dir()` in
-`crates/linscp-tauri/src/lib.rs` is what the shell exports as
-`LINSCP_ANDROID_FILES_DIR`. The `App Storage` local root the page shows and the
+`crates/sshboss-tauri/src/lib.rs` is what the shell exports as
+`SSHBOSS_ANDROID_FILES_DIR`. The `App Storage` local root the page shows and the
 `config_root()` the service loads preferences and sessions from are therefore
 both inside the folder named after the application ID, with no `app >
 appDirectoriesOverride` in the configuration pointing anywhere else.
@@ -97,14 +97,14 @@ The emulator harness proves this on the device rather than assuming it. After
 the WebView smoke test writes a marker file through the Rust service,
 `tools/android_emulator_smoke.sh` asks the system package manager for the
 installed package, enters that package's sandbox (`adb shell run-as`), checks
-the sandbox is `/data/user/0/com.fairuniversal.linscp`, and looks for the marker
+the sandbox is `/data/user/0/com.fairuniversal.sshboss`, and looks for the marker
 there. A build installed under another name, or reading another package's
 storage, fails the run; nothing in that check comes from this repository's own
 configuration.
 
 Two consequences of a rename are worth stating: the new package installs
 *beside* an older build rather than updating it, and an older build's
-app-private settings and stored sessions live under `/data/user/0/io.linscp.commander`,
+app-private settings and stored sessions live under `/data/user/0/io.sshboss.commander`,
 so they are not carried over — re-import or re-enter the sites you need, then
 uninstall the old app. A generated `gen/android` project from before the rename
 must be regenerated (`tauri android init`) or the build stops with the mismatch
@@ -121,8 +121,8 @@ private key, and writes the two files Gradle needs into the generated (ignored)
 project:
 
 ```
-crates/linscp-tauri/gen/android/linscp-release.jks       the keystore, mode 0600
-crates/linscp-tauri/gen/android/app/keystore.properties  storeFile, storePassword, keyAlias, keyPassword
+crates/sshboss-tauri/gen/android/sshboss-release.jks       the keystore, mode 0600
+crates/sshboss-tauri/gen/android/app/keystore.properties  storeFile, storePassword, keyAlias, keyPassword
 ```
 
 It also patches `signingConfigs { create("release") { … } }` and
@@ -147,10 +147,10 @@ A maintainer creates the keystore once, outside the repository, and pastes its
 base64 into the environment secret:
 
 ```sh
-keytool -genkeypair -v -keystore linscp-release.jks -alias linscp \
+keytool -genkeypair -v -keystore sshboss-release.jks -alias sshboss \
   -keyalg RSA -keysize 4096 -validity 10000 \
-  -dname "CN=LinSCP, O=Fair Universal"
-base64 -w0 linscp-release.jks        # ANDROID_KEYSTORE_BASE64
+  -dname "CN=SSHBoss, O=Fair Universal"
+base64 -w0 sshboss-release.jks        # ANDROID_KEYSTORE_BASE64
 ```
 
 That file and its password are the only things that can sign an update an
@@ -163,7 +163,7 @@ are written into is ignored as a whole.
 `tools/verify_android_apk.py --build-type release` then checks the output
 against the keystore rather than trusting the build that produced it: the
 package is the configured application ID, each requested ABI carries an
-`index.html`-embedding `liblinscp_tauri.so`, the APK is **not**
+`index.html`-embedding `libsshboss_tauri.so`, the APK is **not**
 `application-debuggable`, `apksigner` accepts it under the v2 scheme, and the
 signing certificate's SHA-256 digest is the one `keytool` reports for the
 configured alias. An APK signed with the debug key, or with any other key, fails
@@ -179,12 +179,12 @@ NDK directories. From the repository root:
 rustup target add aarch64-linux-android x86_64-linux-android
 npm ci --prefix ui
 npm run build --prefix ui
-cd crates/linscp-tauri
+cd crates/sshboss-tauri
 npm run tauri -- android init --ci --skip-targets-install
 cd ../..
 python3 tools/prepare_android_project.py
 python3 tools/android_release_signing.py     # reads the signing environment above
-cd crates/linscp-tauri
+cd crates/sshboss-tauri
 npm run tauri -- android build --ci --apk true --aab false --target aarch64 x86_64 --features native-shell
 cd ../..
 python3 tools/verify_android_apk.py --build-type release
@@ -208,8 +208,8 @@ npm run tauri -- android build --ci --debug --apk true --aab false --target aarc
 The Android GitHub Actions workflow runs on every push to `master` - and by
 hand, from the Actions tab or `gh workflow run "Android build" --ref <branch>`,
 which is how a branch is built before it is merged - and builds, verifies and
-uploads `android-artifacts/linscp-android-release.apk` directly as an
-unarchived artifact named `linscp-android-release.apk`, and creates no release;
+uploads `android-artifacts/sshboss-android-release.apk` directly as an
+unarchived artifact named `sshboss-android-release.apk`, and creates no release;
 releases are managed by hand. It then builds an x86-64 debug APK, exercises
 the WebView, Rust IPC and WebDAV transfers on an emulator through the debug
 build's DevTools endpoint, and finally installs the release APK itself with
@@ -236,7 +236,7 @@ evidence comes from that one.
 ### What a granted folder is not
 
 A Storage Access Framework tree is not a directory, and the difference is not
-cosmetic. `crates/linscp-platform/src/android.rs` states the contract the Kotlin
+cosmetic. `crates/sshboss-platform/src/android.rs` states the contract the Kotlin
 adapter implements, and every caller has to hold it because none of it can be
 repaired in Rust:
 
@@ -271,9 +271,9 @@ repaired in Rust:
   rather than being invented for a properties row or a comparison.
 
 Two in-memory providers carry this into the host suites: one in
-`crates/linscp-platform` with opaque ids, two grants, revocation, a document
+`crates/sshboss-platform` with opaque ids, two grants, revocation, a document
 that is listed and then refused, a size that disagrees with its bytes, duplicate
-display names and a concurrent creator, and one in `crates/linscp-service` that
+display names and a concurrent creator, and one in `crates/sshboss-service` that
 resolves a name against its listing the way the adapter does. They are a model
 of the contract above, not a provider - no third-party `DocumentsProvider` and
 no physical device has been run against either.
@@ -296,8 +296,8 @@ the same device and the same permission produce the same result every time.
 
 ```sh
 adb devices                                    # one device, unlocked, trusted
-adb shell mkdir -p /sdcard/Documents/linscp-saf
-adb push some-file.txt /sdcard/Documents/linscp-saf/
+adb shell mkdir -p /sdcard/Documents/sshboss-saf
+adb push some-file.txt /sdcard/Documents/sshboss-saf/
 # launch the app, add that folder with the local-root switcher's system picker
 python3 tools/run_cargo_ci.py bash tools/android_saf_smoke.sh
 ```
@@ -310,7 +310,7 @@ back, the stale-mtime refusal, delete - which is what the four
 `platform.android-saf-*` rows describe.
 
 Three properties make it safe to run against a phone with your own files on it:
-it creates one folder named `linscp-saf-<timestamp>` and keeps every write
+it creates one folder named `sshboss-saf-<timestamp>` and keeps every write
 inside it; a device with no grant is a skip rather than a failure, because
 nobody granting a folder is a fact about the device and not a defect in the
 build; and it never clicks the picker, so it cannot wander into a folder you did
@@ -330,7 +330,7 @@ is the whole of the promise.
 
 * **A share is a grant, not a delivery.** `open_export` returns once the chooser
   is on screen; the receiving app reads the batch's URIs afterwards, at its own
-  pace, in its own process. Nothing in LinSCP learns whether it read anything,
+  pace, in its own process. Nothing in SSHBoss learns whether it read anything,
   so a multi-file share (`ACTION_SEND_MULTIPLE`) that a receiver abandoned after
   two files cannot be told from one it completed. The page can say the chooser
   opened. It cannot say the files arrived, and no test can make it able to.

@@ -36,7 +36,7 @@ The ledger records **117 capabilities: 72 verified, 41 partial and 4 missing**.
 “Verified” is scoped to cited checks and does not mean production-ready. The
 four missing rows all describe external automation intentionally absent from
 the GUI-only product, not four newly discovered regressions. Many partial rows
-need evidence or a product decision rather than a code change. LinSCP remains
+need evidence or a product decision rather than a code change. SSHBoss remains
 experimental and is not ready for production transfers.
 
 ## Recommended priorities

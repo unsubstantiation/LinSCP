@@ -5,7 +5,7 @@ source-review preparation are implemented; reviewed workspace lock adoption,
 locked builds and binary reproducibility remain pending. Earlier chunk numbers
 below refer to historical audit schedules.
 
-LinSCP distributes applications. The intended next step is a reviewed, tracked
+SSHBoss distributes applications. The intended next step is a reviewed, tracked
 workspace Cargo.lock and locked dependency resolution for tests and release
 builds, not an independently floating graph on every platform. No lockfile is
 fabricated in this change: Cargo/rustc are unavailable in the editing environment. Enabling --locked without a real generated lock

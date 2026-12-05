@@ -2,7 +2,7 @@
 
 **Reviewed baseline:** `6077dff79d1071fc72190e7d230b13d5e6f57acf` (master,
 PR #183). **Date:** 2026-12-02. **Working branch:**
-`arena/78e8aef8-linscp`.
+`arena/78e8aef8-sshboss`.
 
 This is a source-based backlog refresh, not exhaustive feature certification.
 It replaces the scheduling order of the [previous review](incomplete-feature-review-2026-12-02.md),
@@ -104,7 +104,7 @@ Validation after the foundation change: parity/report consistency, CI test
 inventory (753 Rust test attributes), repository hygiene, shared-frontend,
 platform-conversion and whitespace checks pass. Python suite: **330 tests,
 OK (12 skipped)**. Cargo remains unavailable. In a Rust-enabled environment run
-`cargo test -p linscp-engine material_reservation -- --nocapture` before treating
+`cargo test -p sshboss-engine material_reservation -- --nocapture` before treating
 these fixtures as evidence. This does not test power loss or every failed
 journal-publication boundary.
 
@@ -179,8 +179,8 @@ These results do not exercise the Rust crash fixtures. A focused Rust command
 for the new engine cases is:
 
 ```sh
-cargo test -p linscp-engine selective_ -- --nocapture
-cargo test -p linscp-service legacy_merge_hostkey_publication_failure -- --nocapture
+cargo test -p sshboss-engine selective_ -- --nocapture
+cargo test -p sshboss-service legacy_merge_hostkey_publication_failure -- --nocapture
 ```
 
 ### Reservation publication/barrier fault injection
@@ -251,16 +251,16 @@ validation is obtained.
 ## Runtime validation handoff
 
 Implementation and recovery fixtures were committed/pushed as `193074f` on
-`arena/78e8aef8-linscp`. The workspace has neither Cargo nor rustc. Both attempted
+`arena/78e8aef8-sshboss`. The workspace has neither Cargo nor rustc. Both attempted
 workflow dispatches below failed with HTTP 403, `Resource not accessible by
 integration`; neither command started a CI run. No compiled/runtime verdict is
 claimed for this implementation. An operator with Actions dispatch permission
 can run:
 
 ```sh
-gh workflow run debian-build.yml --ref arena/78e8aef8-linscp
-gh workflow run windows-build.yml --ref arena/78e8aef8-linscp
-gh workflow run android-build.yml --ref arena/78e8aef8-linscp
+gh workflow run debian-build.yml --ref arena/78e8aef8-sshboss
+gh workflow run windows-build.yml --ref arena/78e8aef8-sshboss
+gh workflow run android-build.yml --ref arena/78e8aef8-sshboss
 ```
 
 The Android command is a suggested next step, not an attempted dispatch in this
@@ -297,9 +297,9 @@ are not added by this chunk.
 absent. Run in a Rust-enabled environment:
 
 ```sh
-cargo test -p linscp-service unpublished_import_cleanup -- --nocapture
-cargo test -p linscp-service import_completion_only_cleans -- --nocapture
-cargo test -p linscp-service legacy_merge_conflict_removes_backfilled_existing_key_metadata -- --nocapture
+cargo test -p sshboss-service unpublished_import_cleanup -- --nocapture
+cargo test -p sshboss-service import_completion_only_cleans -- --nocapture
+cargo test -p sshboss-service legacy_merge_conflict_removes_backfilled_existing_key_metadata -- --nocapture
 ```
 
 The generated parity report is refreshed solely to move source-line links after

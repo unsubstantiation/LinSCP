@@ -1,11 +1,11 @@
 # Native parity audit — Windows, Debian, Android
 
-> **Historical report.** The browser server this audit refers to (`linscp-web` /
-> `crates/linscp-http`) and the Python GUI harness it cites have been removed;
-> LinSCP ships one native application. References to either are kept only as
+> **Historical report.** The browser server this audit refers to (`sshboss-web` /
+> `crates/sshboss-http`) and the Python GUI harness it cites have been removed;
+> SSHBoss ships one native application. References to either are kept only as
 > the record of that audit.
 
-**Date:** 2026-11-06 · **Branch:** `arena/a4f5fe10-linscp` · **Mode:** audit, then A1 fixed on request.
+**Date:** 2026-11-06 · **Branch:** `arena/a4f5fe10-sshboss` · **Mode:** audit, then A1 fixed on request.
 
 > **Update (same day):** A1, A2, A3, A4, A5, A6, A7(b), A7(a) slices 1, 2a, 2b and 2c, A8 and A9
 > below have been implemented, and the §3 suites have been triaged (B) — see their **Status**
@@ -14,9 +14,9 @@
 > finished boundary, not stale prose.
 
 **Question asked:** "Make sure we have full feature parity between the builds."
-**Scope, as confirmed:** the three native builds — `linscp-gui` on Windows (MSVC), `linscp-gui` on
+**Scope, as confirmed:** the three native builds — `sshboss-gui` on Windows (MSVC), `sshboss-gui` on
 Debian, and the Android APK. This audit was written while a browser server
-(`linscp-web` / `crates/linscp-http`) still existed; it has since been removed,
+(`sshboss-web` / `crates/sshboss-http`) still existed; it has since been removed,
 so every reference to it below is historical and no HTTP-vs-window asymmetry
 remains to be excluded.
 
@@ -36,7 +36,7 @@ they actually do. **No Rust toolchain exists in this sandbox** (`rustup` install
 `curl: (35) … SSL_ERROR_SYSCALL` against `static.rust-lang.org`), so every Rust statement below is a
 reading of the source with `file:line`, not a test result. Nothing was compiled or run under cargo.
 
-What *was* executed (all from the repo root, branch `arena/a4f5fe10-linscp`):
+What *was* executed (all from the repo root, branch `arena/a4f5fe10-sshboss`):
 
 ```
 python3 tools/check_upstream_parity.py            # exit 0 — inventory validates, no behavioural claim
@@ -55,20 +55,20 @@ The last three are the point of §3: they fail, they print an `evidence:` line, 
 ## 1. What is genuinely shared (so the report does not overstate the gap)
 
 One `CommanderService`, one service dispatch table, one `ui/dist` bundle, one page
-(`source/gui/web/index.html`, 5480 lines). The per-OS code is confined to `crates/linscp-platform`
+(`source/gui/web/index.html`, 5480 lines). The per-OS code is confined to `crates/sshboss-platform`
 (`sys` = `linux.rs` / `windows.rs` / `android.rs`) plus the Tauri/Android bridge. Measured:
 
-- `crates/linscp-engine`, `linscp-proto`, `linscp-http` contain **zero** `cfg(target_os = …)` branches.
-- `crates/linscp-service` contains **one**: `lib.rs:8225` (a test).
+- `crates/sshboss-engine`, `sshboss-proto`, `sshboss-http` contain **zero** `cfg(target_os = …)` branches.
+- `crates/sshboss-service` contains **one**: `lib.rs:8225` (a test).
 - All 81 distinct `/api/...` paths the page calls exist as routes in the service dispatch table
-  (checked mechanically: every path literal in the page is a quoted route in `linscp-service/src/lib.rs`).
-- All three hosts call the **async** dispatcher: `linscp-http/src/lib.rs:333,354`,
-  `linscp-tauri/src/lib.rs:59`. So the question "does the native window take a different service
+  (checked mechanically: every path literal in the page is a quoted route in `sshboss-service/src/lib.rs`).
+- All three hosts call the **async** dispatcher: `sshboss-http/src/lib.rs:333,354`,
+  `sshboss-tauri/src/lib.rs:59`. So the question "does the native window take a different service
   path than the browser?" answers **no**.
 
 **Checked and cleared** (do not spend effort here):
 
-- `/api/command/exec` sync-table stub returning 501 (`linscp-service/src/lib.rs:3223-3230`) is
+- `/api/command/exec` sync-table stub returning 501 (`sshboss-service/src/lib.rs:3223-3230`) is
   **unreachable from every shipped host**, because all three go through `dispatch_async`, whose table
   serves the real handler at `:258` → `exec_cli_command_async` (`:1411`). The stub is defensive only;
   the service test at `:4908` asserts exactly that an error, not a success, comes back.
@@ -88,7 +88,7 @@ another target. Ordered by user impact.
 
 ### A1. On Windows, remote-desktop launch can never start `mstsc.exe` — it always writes a ticket file
 **Platforms:** Windows ✗, Debian ✓, Android ✓ (by a different route — see below)
-**Evidence:** `crates/linscp-platform/src/desktop.rs:104-128` — `detect_desktop_session_kind()` decides
+**Evidence:** `crates/sshboss-platform/src/desktop.rs:104-128` — `detect_desktop_session_kind()` decides
 "Wayland / X11 / Headless", and on `#[cfg(not(target_os = "linux"))]` it returns `Headless` whenever
 `WAYLAND_DISPLAY` and `DISPLAY` are unset. Neither variable exists on Windows. `launch_remote_desktop`
 then takes `if force_file_ticket || is_headless || viewer_bin.is_none()` (`desktop.rs:258-259`), which
@@ -129,8 +129,8 @@ compile.
 **Platforms:** Windows ✗, Debian ✗, Android ✗ (all three)
 **Evidence:** the page's Run button posts `{action:'run'}` (`source/gui/web/index.html:4231-4233`).
 The handler answers **unconditionally** `400 "Not connected"`
-(`crates/linscp-service/src/lib.rs:3219`) — it never looks at the tab. The function that would do
-the work, `ops::execute_custom_command_template` (`crates/linscp-service/src/ops.rs:810` — since
+(`crates/sshboss-service/src/lib.rs:3219`) — it never looks at the tab. The function that would do
+the work, `ops::execute_custom_command_template` (`crates/sshboss-service/src/ops.rs:810` — since
 replaced, see the *Status: fixed* note below), has
 **no caller anywhere in `crates/`** (verified by `grep -rn`); neither does
 `ops::exec_raw_remote_or_local_command` (`ops.rs:872`). So `list`, `save`, `delete` work and `run`
@@ -150,10 +150,10 @@ an unexplained failure on the third). Fix both together; the correct pattern alr
 
 **Status: fixed.** The run path exists on all three builds, and the `sh` problem is gone by
 deletion rather than by a `cfg` split, because the split would have been the wrong fix. The dialog
-has always said a template "is quoted the way the LinSCP command line reads quotes, **never handed
+has always said a template "is quoted the way the SSHBoss command line reads quotes, **never handed
 to a shell**" (`index.html:968-971`), and the interpreter that reads that command line already
 exists on every build: `checksum`, `chmod`, `edit`, `lls`, `lcd`, `ls`, `call` and the rest are
-dispatched by `linscp-engine`. So a template is now expanded and handed to a fresh
+dispatched by `sshboss-engine`. So a template is now expanded and handed to a fresh
 `ScriptInterpreter` per file — `ops::execute_custom_command_template`, which finally has a caller —
 and nothing interpolated from a file name reaches a process. `exec_raw_remote_or_local_command` was
 replaced by `exec_raw_remote_command`, which *only* runs on a remote session shell and refuses a
@@ -176,7 +176,7 @@ Seven defects surfaced while wiring it, all inside the same gap:
   every shipped template starts with a command the interpreter knows and uses a placeholder
   something expands — so a fifth default cannot be added in a dialect nothing reads.
 * **Quoting was for the wrong reader.** The old expansion used `shell_quote_single`, which produces
-  POSIX `'…'''…'` — correct for a shell, wrong for the LinSCP tokenizer, which *drops* inner
+  POSIX `'…'''…'` — correct for a shell, wrong for the SSHBoss tokenizer, which *drops* inner
   quotes and treats backslash as an escape (so `'''` came out as `'`). `quote_operand` now quotes
   for that tokenizer and nothing else: a name with a space, a quote or a backslash stays one operand
   and the entry the user selected comes back byte for byte.
@@ -198,8 +198,8 @@ Seven defects surfaced while wiring it, all inside the same gap:
   started in the pane's own directory.
 * **The ledger cited tests that no longer exist.** `gui.explorer-custom-commands` cited seven
   `SecurityTest.py` cases for the *legacy Python* implementation (`gui.execute_custom_command`), which
-  is not in `source/gui/linscp_gui.py` at all — `python3 -m unittest tests.SecurityTest` errors with
-  `module 'linscp_gui' has no attribute 'quote_remote'`. Those citations are removed rather than
+  is not in `source/gui/sshboss_gui.py` at all — `python3 -m unittest tests.SecurityTest` errors with
+  `module 'sshboss_gui' has no attribute 'quote_remote'`. Those citations are removed rather than
   re-pointed: the behaviour they described is now covered by tests that run against the code that
   ships, and `desktop.shell-and-extensions` had four of the same dead citations removed too.
 
@@ -215,18 +215,18 @@ fails without the page change.
 
 ### A3. The whole shell-integration feature is unreachable — the shipped binary ignores its arguments
 **Platforms:** Windows ✗, Debian ✗, Android n/a
-**Evidence:** `crates/linscp-tauri/src/main.rs` is five lines —
-`fn main() { linscp_tauri::run_native_app(tauri::generate_context!()); }`. There is **no argv parsing**
-anywhere in `crates/linscp-tauri` (`grep -rn "env::args"` → only `linscp-http/src/main.rs:49` and
+**Evidence:** `crates/sshboss-tauri/src/main.rs` is five lines —
+`fn main() { sshboss_tauri::run_native_app(tauri::generate_context!()); }`. There is **no argv parsing**
+anywhere in `crates/sshboss-tauri` (`grep -rn "env::args"` → only `sshboss-http/src/main.rs:49` and
 `terminal.rs:734-811`). `gui_os::install_shell_integration` (`gui_os.rs:352`) and
 `uninstall_shell_integration` (`:424`) have **zero callers**. The page and `locales/en.json` contain
 no mention of Dolphin, Nautilus, Nemo, "Send To" or `--install-shell-integration` (0 hits), so there
 is no UI route either.
-**User-visible:** the documented Dolphin/GNOME Files/Nemo "Upload with LinSCP" actions and the Windows
+**User-visible:** the documented Dolphin/GNOME Files/Nemo "Upload with SSHBoss" actions and the Windows
 *Send To* shortcut cannot be installed by any shipped artifact. The definitions themselves are
 written correctly (`gui_os.rs:357-420`), and the receiving half of the protocol is fully implemented
 — `--shell-upload` manifest recording (`ops.rs:1039`), `/api/shell/pending` (`lib.rs:181`),
-`/api/shell/consume` (`:255`), and the Android share flow reusing it (`linscp-tauri/src/lib.rs:43-55`).
+`/api/shell/consume` (`:255`), and the Android share flow reusing it (`sshboss-tauri/src/lib.rs:43-55`).
 Only the entry point is missing.
 **Note:** `desktop.shell-and-extensions` is marked **verified** on all three platforms. It is not
 reachable on any of them. This is the largest single claim/reality gap in the tree.
@@ -245,16 +245,16 @@ out of it (n/a is the correct answer there, not an implementation).
 land before the next release note.
 
 **Status: fixed.** The argument surface is small enough to be one tested function, so it is:
-`crates/linscp-platform/src/cli_args.rs` turns `argv` into an `Action` — `OpenWindow`,
+`crates/sshboss-platform/src/cli_args.rs` turns `argv` into an `Action` — `OpenWindow`,
 `InstallShellIntegration`, `UninstallShellIntegration`, `ShellUpload(Vec<PathBuf>)` or `Help` — and
-carries the usage text that `--help` prints. `crates/linscp-tauri/src/main.rs` now parses before it
+carries the usage text that `--help` prints. `crates/sshboss-tauri/src/main.rs` now parses before it
 does anything else: a bare launch still reaches the single
 `run_native_app(tauri::generate_context!())` call, and every action runs, prints and exits **before**
 Tauri starts, so a right-click can no longer open a second window. The rule is that anything
 unrecognised opens the window (a desktop `Exec=` line and every existing launch path are unchanged);
 `--shell-upload` consumes all trailing arguments, flags included; two action flags at once is
 contradictory and opens the window rather than picking a winner; `--help` wins because it cannot do
-anything. Execution lives in `crates/linscp-service/src/cli_actions.rs` (`ActionOutcome` plus
+anything. Execution lives in `crates/sshboss-service/src/cli_actions.rs` (`ActionOutcome` plus
 install / uninstall / `shell_upload_from`), so it is tested without a display: `install` reports each
 manager's path and outcome, `uninstall` reports what it found, and a selection either becomes a
 manifest the running window already polls for or fails with the reason on stderr and a non-zero exit.
@@ -278,7 +278,7 @@ Five things surfaced while wiring it, all inside the same gap:
   versions that do pass arguments.
 * **A `windows_subsystem = "windows"` build says nothing.** The release GUI has no
   console, so `println!` in an action run from a terminal goes nowhere and the user
-  who typed `linscp-gui --shell-upload …` learns nothing. The process now attaches to
+  who typed `sshboss-gui --shell-upload …` learns nothing. The process now attaches to
   its parent's console (`AttachConsole(ATTACH_PARENT_PROCESS)`) and writes to
   `CONOUT$` rather than to a `stdout` nobody inherited — attaching alone is not enough,
   because the inherited handle still points at nothing.
@@ -298,7 +298,7 @@ becomes the manifest the window reads, a relative path resolves against the dire
 an empty or vanished selection is refused out loud, and an install that cannot be carried out reports
 the reason), and `gui-shell` / `gui` for the receiving half that was already there. Because a unit test of a parser
 is weak evidence that a *shipped binary* runs it, both desktop CI jobs now drive the installed
-`linscp-gui`: Debian installs into a scratch `XDG_DATA_HOME`, runs the GNOME Files script the way
+`sshboss-gui`: Debian installs into a scratch `XDG_DATA_HOME`, runs the GNOME Files script the way
 GNOME Files runs it with two awkward names, stages a selection and uninstalls; Windows redirects
 `APPDATA`, checks the Send To `.cmd`, runs it on a file and reads the manifest back. The parity gate
 learned three suites for this (`gui-cli`, `gui-shell-definitions`, `gui-shell-actions`), so
@@ -309,7 +309,7 @@ toolchain in this sandbox — nothing above has been compiled; the Debian job is
 **Platforms:** all three (the feature exists only for a *remote* pane)
 **Evidence:** the page only offers the remote form (`source/gui/web/index.html:5154-5175`,
 `promptRemoteLink`). If a local tab reaches the endpoint, `link_remote_async`
-(`crates/linscp-service/src/lib.rs:806`) sends `tab.is_local` to `handle_remote_link` (`:811`), which
+(`crates/sshboss-service/src/lib.rs:806`) sends `tab.is_local` to `handle_remote_link` (`:811`), which
 is a hard `501 "A symbolic link needs an SFTP session."` (declared `:3162`).
 `gui_os::create_local_symlink` (`gui_os.rs:131`, correct `std::os::unix::fs::symlink` +
 Windows dir/file probe) has exactly one caller: the local-copy queue's symlink preservation
@@ -332,16 +332,16 @@ tests. Reading-level for the Rust, as usual: CI compiles it first.
 
 ### A5. Vault is password-only on every build; the two hardware-backed wrappers are dead code
 **Platforms:** Windows ✗ (no DPAPI), Android ✗ (no Keystore), Debian n/a (no equivalent)
-**Evidence:** `NativeSecretVault::with_windows_dpapi` (`linscp-platform/src/lib.rs:723`) and
+**Evidence:** `NativeSecretVault::with_windows_dpapi` (`sshboss-platform/src/lib.rs:723`) and
 `with_android_keystore` (`:730`) have **zero call sites**; `AndroidState::set_keystore`
-(`linscp-tauri/src/android.rs:54`) has **zero call sites** and `LinSCPAndroidPlugin.kt` has **no
+(`sshboss-tauri/src/android.rs:54`) has **zero call sites** and `SSHBossAndroidPlugin.kt` has **no
 keystore `@Command`** (the 16 commands are SAF/share/external-uri/foreground only), so
 `wrap_key` always fails with *"Android Keystore bridge not registered"*.
 `decode_stored_master_key` (`lib.rs:737-791`) still accepts the dead `dpapi1$` and `aks1$` prefixes
 and produces a clear error for them, i.e. the read path exists and the write path never ran.
-**What actually protects `sessions.key` on all three builds:** `LSCPVLT1` — AES-256-GCM under an
+**What actually protects `sessions.key` on all three builds:** `SSHBOSSVLT1` — AES-256-GCM under an
 Argon2id key from `PasswordSecretVault::unlock_or_setup`
-(`crates/linscp-service/src/lib.rs:1696`). That is real and uniform.
+(`crates/sshboss-service/src/lib.rs:1696`). That is real and uniform.
 **User-visible:** on Windows and Android the master key is only password-protected; there is no
 "unlock with Windows Hello / device credential" behaviour that the docs suggest.
 **Docs contradicting the tree:** `docs/cross-platform-rust-migration.md:181,202,287` describe
@@ -361,25 +361,25 @@ passwordless unlock as a product feature instead. Removed: both constructors, th
 creation branches, the Windows DPAPI functions (plus the `Win32_Security_Cryptography` feature),
 the `KeystoreBridge` trait, the Tauri keystore state, and the stale backup and migration-guide
 claims, which now say the wrapping was removed or descoped; `android.md`'s honest wording stands.
-Ledger row `sessions.vault-password-only` is `partial`: the `LSCPVLT1` round-trip and the new
+Ledger row `sessions.vault-password-only` is `partial`: the `SSHBOSSVLT1` round-trip and the new
 retired-prefix rejection test run on Linux and Windows CI, while Android runs no Rust tests.
 Reading-level for the Rust, as usual: CI compiles it first.
 
 ### A6. On Windows the configuration directory is created without an owner-only DACL
 **Platforms:** Windows ✗
-**Evidence:** `crates/linscp-platform/src/windows.rs:112-115` —
+**Evidence:** `crates/sshboss-platform/src/windows.rs:112-115` —
 `ensure_private_dir` is `create_dir_all()` and nothing else. It is the function that guards the
-config root and the upload staging area (`linscp-platform/src/lib.rs:628`, `:677`).
+config root and the upload staging area (`sshboss-platform/src/lib.rs:628`, `:677`).
 `docs/cross-platform-rust-migration.md:181` claims an explicit `D:P(A;;FA;;;OW)` DACL there.
 `grep -rn "DACL\|SetNamedSecurityInfo\|SDDL"` over `crates/` → **no hits**. Linux applies `0700`
 (`linux.rs:81-86`); Android applies `0700` (`android.rs:131`). Windows inherits `%APPDATA%`'s ACL.
-**User-visible:** on a shared Windows machine, `%APPDATA%\LinSCP` (sessions, host keys, manifests,
+**User-visible:** on a shared Windows machine, `%APPDATA%\SSHBoss` (sessions, host keys, manifests,
 custom commands) is readable by any account that can traverse the profile — a genuine
 cross-user confidentiality difference, not a theoretical one. `sessions.ini` and host keys are the
 payload.
 **Fix:** create the directory, then apply the owner-only DACL with `SetNamedSecurityInfoW` /
 `SetFileSecurityW`, or set it via a `SECURITY_ATTRIBUTES` with
-`ConvertStringSecurityDescriptorToSecurityDescriptorW`. **Cost note:** `crates/linscp-platform/Cargo.toml:26-33`
+`ConvertStringSecurityDescriptorToSecurityDescriptorW`. **Cost note:** `crates/sshboss-platform/Cargo.toml:26-33`
 enables only `Win32_Foundation`, `Win32_Security_Cryptography`, `Win32_Storage_FileSystem`,
 `Win32_System_Console`, `Win32_System_Threading` — the authorization/SDDL features must be **added**,
 so this is not a one-liner. **Effort:** S–M.
@@ -393,7 +393,7 @@ creating the directory it calls the new `apply_owner_only_dacl`, which parses
 resulting DACL with `SetNamedSecurityInfoW` (`SE_FILE_OBJECT`, `DACL_SECURITY_INFORMATION`, owner /
 group / SACL untouched). The `windows-sys` features the audit's cost note predicted —
 `Win32_Security` and `Win32_Security_Authorization` — are added in
-`crates/linscp-platform/Cargo.toml`. The string differs from the documented `D:P(A;;FA;;;OW)` by the
+`crates/sshboss-platform/Cargo.toml`. The string differs from the documented `D:P(A;;FA;;;OW)` by the
 `OICI` inherit flags on purpose, and the document now says so: `SeChangeNotifyPrivilege` (bypass
 traverse checking) is held by everyone, so a file reached by direct path is governed by *its* DACL,
 not the directory's — without inheritance the lock would cover the directory listing while leaving
@@ -407,7 +407,7 @@ The DACL is applied on *every* call, not just on creation, so a config directory
 fix is locked down on next use; failures fail closed (an error, never a silently shared directory),
 matching Linux, where a `chmod` failure propagates. Three second-order defects went with it, all in
 the same payload class: the editor staging directory and the shell-manifests directory in
-`crates/linscp-service/src/ops.rs` were created with bare `create_dir_all` — the read-path staging
+`crates/sshboss-service/src/ops.rs` were created with bare `create_dir_all` — the read-path staging
 dir never even got a follow-up write that would have locked it — and all three now go through
 `create_private_dir`, the same call the `keys/` and `tmp/unlocked-keys/` paths already used; and
 `docs/cross-platform-rust-migration.md:181` claimed a DACL the code never applied, which is now true
@@ -431,7 +431,7 @@ new `windows-sys` features and both tests are reading-level; the Windows CI job 
 - SAF-aware, i.e. works on a granted tree: **list**, **new folder**, **delete**, **rename**
   (`handle_local_list`/`_mkdir`/`_delete`/`_rename` all go through `self.local_fs`, `lib.rs:1764`,
   `:2202`, `:2218-2219`, `:2240`) and the drop path (`:2541`). `LocalFs`'s own methods branch on
-  `content://` (`linscp-platform/src/lib.rs:446-540`); `resolve_contained` and
+  `content://` (`sshboss-platform/src/lib.rs:446-540`); `resolve_contained` and
   `check_local_pane_directory` have explicit SAF branches (`lib.rs:4608-4611`, `:4785-4788`).
 - **Also broken on SAF, and easy to miss because it looks like plain file I/O:** opening or saving a
   file in the built-in editor. `handle_local_edit_get`/`handle_local_save` (`lib.rs:1779`, `:2308`)
@@ -439,7 +439,7 @@ new `windows-sys` features and both tests are reading-level; the Windows CI job 
   `stat_extended(...)` — `std::fs` (`gui_os.rs:51-57`). Properties (`gui_os::stat_extended` at
   `lib.rs:3140`) and `chmod` (`:2292-2294`, `:3113-3121`) take the same bypass. For `chmod` the result
   is worse than a generic failure: the user gets a raw I/O error instead of the message
-  `LocalFs::set_permissions_mode` was written to give (`linscp-platform/src/lib.rs:586-590`,
+  `LocalFs::set_permissions_mode` was written to give (`sshboss-platform/src/lib.rs:586-590`,
   *"POSIX permissions do not exist on a granted Android folder."*) — and that method has **no caller**
   outside its own test (`:1030`), so the correct message is currently unreachable.
 - Not SAF-aware (fails): `SyncOptions` requires `Path::new(&local_root).is_absolute()`
@@ -447,9 +447,9 @@ new `windows-sys` features and both tests are reading-level; the Windows CI job 
   `/api/sync/run` and `/api/transfer/keepuptodate` all answer `400 "An absolute local directory is
   required."` even for a legitimately granted tree; `sync_run_async` additionally requires
   `local_root.is_dir()` (`:1103`); the planner walks with `std::fs::read_dir`
-  (`linscp-engine/src/sync_planner.rs:401`); uploads open with `std::fs::File::open`
-  (`linscp-engine/src/transfer.rs:990`) and downloads write with `std::fs`
-  (`transfer.rs:515-561`); local copy/move walks `std::fs` (`linscp-service/src/queue.rs:1190-1240`).
+  (`sshboss-engine/src/sync_planner.rs:401`); uploads open with `std::fs::File::open`
+  (`sshboss-engine/src/transfer.rs:990`) and downloads write with `std::fs`
+  (`transfer.rs:515-561`); local copy/move walks `std::fs` (`sshboss-service/src/queue.rs:1190-1240`).
 - Why the editor/save failure is *silent* rather than loud: `write_local_text_file` starts with
   `let existing = stat_extended(path).ok();` (`ops.rs:109`). On a `content://` string `std::fs`
   returns `NotFound`, so `.ok()` yields `None` and the function treats it as a **new** file and goes on
@@ -464,7 +464,7 @@ files can be created, renamed and deleted — but **opening one in the editor**,
 **chmod**, **Synchronize**, **Keep up to date**, **uploading/downloading out of it** and
 **copy/move inside it** all fail, while every one of those works on the same folder on Debian.
 **Fix:** two options. (a) Route the transfer and sync trees through `LocalFs` (large, touches
-`linscp-engine`). (b) Fail closed with a message that names the limitation ("Sync needs a folder in
+`sshboss-engine`). (b) Fail closed with a message that names the limitation ("Sync needs a folder in
 app storage, not a granted folder"), and stop *offering* those actions for SAF roots in the page via
 `hostCapabilities`. (b) is honest and small; (a) is the real parity fix. **Effort:** S (b) / L (a).
 **Ledger status:** `sync.*` and `transfer.*` rows are `verified` on all three platforms and cite
@@ -472,7 +472,7 @@ app storage, not a granted folder"), and stop *offering* those actions for SAF r
 
 **Status: fixed** (option (b), the honest refusal; the full `LocalFs` routing stays a separate
 decision). Every action of the audit's list now fails closed with a message that names the
-limitation, from one helper (`saf_unsupported` in `crates/linscp-service/src/lib.rs`): editing and
+limitation, from one helper (`saf_unsupported` in `crates/sshboss-service/src/lib.rs`): editing and
 saving (`handle_local_edit_get`, `handle_local_save`, plus the other pane's `handle_remote_edit_get`
 and `remote_save_async`), properties (a per-row refusal in `handle_remote_properties`, so the
 dialogue shows the reason beside the name), synchronization preview and run plus keep-up-to-date
@@ -573,17 +573,17 @@ for granted folders, and the new capability is `platform.android-saf-synchroniza
 option (a): what stays refused — chmod and symlink creation — is the option-(b) boundary the
 audit asked to keep, recorded by `platform.android-saf-refusals`. As before, no Rust toolchain
 here, so the new tests compile for the first time where a toolchain exists
-(`cargo test -p linscp-service saf_`).
+(`cargo test -p sshboss-service saf_`).
 
 ### A8. Kerberos/GSSAPI exists only on Linux; Windows has no SSPI backend at all
 **Platforms:** Windows ✗, Android ✗ (fail closed), Debian ✓
-**Evidence:** `crates/linscp-platform/src/gssapi_sys.rs` is `#[cfg(target_os = "linux")]` for the
+**Evidence:** `crates/sshboss-platform/src/gssapi_sys.rs` is `#[cfg(target_os = "linux")]` for the
 whole dlopen path (`:27`, `:31`, `:42`, `:47`, `:54`); engine refuses rather than silently downgrades
-(`linscp-engine/src/url_and_raw.rs:811,824,1390,1817-1829`).
+(`sshboss-engine/src/url_and_raw.rs:811,824,1390,1817-1829`).
 `docs/cross-platform-rust-migration.md:96` names an "optional `sspi` crate (or `secur32.dll`)"
 integration — `grep -rn sspi Cargo.toml crates/*/Cargo.toml` → **no dependency**.
 **User-visible:** an Active Directory environment — the *normal* Windows case — cannot authenticate
-with Kerberos through LinSCP on Windows, while the same site works from Debian. This is the single
+with Kerberos through SSHBoss on Windows, while the same site works from Debian. This is the single
 most Windows-specific functionality gap.
 **Status:** already tracked as `security.gssapi-and-tunnels` = `partial`, with **linux-only**
 `verified_on` (the only four rows in the ledger that are honest about being Linux-only — see §3).
@@ -606,7 +606,7 @@ Reading-level for the Rust, as usual: CI compiles it first.
 
 ### A9. SSH agent: two of three builds have one, Android has a hard `None`
 **Platforms:** Android ✗
-**Evidence:** `linscp-platform/src/android.rs:257-259` — `connect_ssh_agent` is `Ok(None)`.
+**Evidence:** `sshboss-platform/src/android.rs:257-259` — `connect_ssh_agent` is `Ok(None)`.
 Linux uses `SSH_AUTH_SOCK` (`linux.rs:179`), Windows the
 `\\.\pipe\openssh-ssh-agent` named pipe (`windows.rs:231-233`).
 **User-visible:** a site configured for agent authentication works on Debian and Windows and fails on
@@ -664,11 +664,11 @@ four `tools/tests` files: `test_android_application_id.py`, `test_android_releas
 |---|---|---|---|
 | `gui` (ClientTest.js) — 77 | **yes**, all 3 workflows (`npm --prefix ui test` → `node ../source/gui/tests/ClientTest.js dist/index.html`) | passes (part of `ui && npm test`, exit 0) | jsdom against the built page. Real, but it mocks `fetch` — it cannot see a platform. |
 | `gui-localization` (LocalizationTest.js) — ≤6 | **yes**, same command | passes | as above |
-| `service` (Rust tests in `linscp-service/src/lib.rs`) — 3 | linux: yes (`debian/rules:14` `cargo test --workspace --all-targets`), windows: yes (`windows-build.yml:42`), **android: no** | not run (no toolchain) | the only suite that tests the shared dispatch; genuinely runs on 2 of 3 platforms |
-| `service-commands` (Rust tests in `linscp-service/src/ops.rs`, added with A2) | same two workflows, same gap | not run (no toolchain) | `ops.rs` already had no `#[cfg(test)]` module, so this suite is new; Android still runs no Rust test |
-| `unit` (UnitTest.cpp) — 101 | **no** | no | no build target: `CMakeLists.txt:3` is `project(LinSCP VERSION 1.0 LANGUAGES NONE)`, `source/linux/Makefile` builds only cargo. It also needs `<libssh/libssh.h>` and `PathUtil.h` (neither vendored). Cited more than any other file in the repo and cannot be compiled. |
-| `script`, `live-sftp`, `live-scp`, `live-s3`, `live-dav`, `live-curl`, `live-tunnel`, `live-desktop` — 8 suites, cited by most transfer/protocol rows | **no** | no | all argv-driven: `BINARY = str(pathlib.Path(sys.argv.pop(1)).resolve())` (e.g. `ScriptTest.py:17`). There is **no `linscp` binary** — `crates/linscp-cli` does not exist and `tools/tests/test_gui_distribution.py:13-14` *forbids* it. `linscp-gui` parses no arguments (A3). `LiveDesktopTest.py:188` runs `[$BINARY, "--serve-http", …]`, which nothing accepts (`linscp-web` takes `--port/--print-token/--bind/--allow-host/--allow-remote`, `linscp-http/src/main.rs:52-77`). |
-| `gui-security`, `gui-local`, `gui-search`, `gui-browser-upload`, `gui-local-editor`, `gui-desktop-uri`, `gui-shell` — 7 Python suites | **no** | **fail en masse** (measured) | they import `source/gui/linscp_gui.py`, a 116-line docstring shim exporting four helpers and nothing else. Measured: `ShellIntegrationTest` 12 run / 12 failed; `LocalWorkspaceTest` 26 run / 26 errors + 8 skipped (`module 'linscp_gui' has no attribute validate_workspace_name`); `SecurityTest` 124 run / 123 failed. **All three exit 0 anyway**, and each prints `evidence: suite=… platform=linux ran=N failed=N` — a line that reads like evidence regardless of the numbers. |
+| `service` (Rust tests in `sshboss-service/src/lib.rs`) — 3 | linux: yes (`debian/rules:14` `cargo test --workspace --all-targets`), windows: yes (`windows-build.yml:42`), **android: no** | not run (no toolchain) | the only suite that tests the shared dispatch; genuinely runs on 2 of 3 platforms |
+| `service-commands` (Rust tests in `sshboss-service/src/ops.rs`, added with A2) | same two workflows, same gap | not run (no toolchain) | `ops.rs` already had no `#[cfg(test)]` module, so this suite is new; Android still runs no Rust test |
+| `unit` (UnitTest.cpp) — 101 | **no** | no | no build target: `CMakeLists.txt:3` is `project(SSHBoss VERSION 1.0 LANGUAGES NONE)`, `source/linux/Makefile` builds only cargo. It also needs `<libssh/libssh.h>` and `PathUtil.h` (neither vendored). Cited more than any other file in the repo and cannot be compiled. |
+| `script`, `live-sftp`, `live-scp`, `live-s3`, `live-dav`, `live-curl`, `live-tunnel`, `live-desktop` — 8 suites, cited by most transfer/protocol rows | **no** | no | all argv-driven: `BINARY = str(pathlib.Path(sys.argv.pop(1)).resolve())` (e.g. `ScriptTest.py:17`). There is **no `sshboss` binary** — `crates/sshboss-cli` does not exist and `tools/tests/test_gui_distribution.py:13-14` *forbids* it. `sshboss-gui` parses no arguments (A3). `LiveDesktopTest.py:188` runs `[$BINARY, "--serve-http", …]`, which nothing accepts (`sshboss-web` takes `--port/--print-token/--bind/--allow-host/--allow-remote`, `sshboss-http/src/main.rs:52-77`). |
+| `gui-security`, `gui-local`, `gui-search`, `gui-browser-upload`, `gui-local-editor`, `gui-desktop-uri`, `gui-shell` — 7 Python suites | **no** | **fail en masse** (measured) | they import `source/gui/sshboss_gui.py`, a 116-line docstring shim exporting four helpers and nothing else. Measured: `ShellIntegrationTest` 12 run / 12 failed; `LocalWorkspaceTest` 26 run / 26 errors + 8 skipped (`module 'sshboss_gui' has no attribute validate_workspace_name`); `SecurityTest` 124 run / 123 failed. **All three exit 0 anyway**, and each prints `evidence: suite=… platform=linux ran=N failed=N` — a line that reads like evidence regardless of the numbers. |
 | `platform-conversion`, `wayland-compatibility`, `translation-tests`, `backup` | **no** | **pass** (exit 0) | real, but Linux-shaped checks of repo state; `wayland-compatibility` cannot mean anything on Windows |
 | `ui-transport` (TransportAndPlatform.test.mjs) | **yes**, all 3 (`npm test`) | passes | real, host-agnostic unit tests of the bundle |
 | `powershell`, `dotnet` | — | — | Both keys pointed at files that **did not exist** (`automation/test_psmodule.py`, `automation/test_dotnet.py`). No capability cited them, so the checker stayed quiet; the keys are now dropped and a case fails if a key ever names a file outside the tree. |
@@ -685,15 +685,15 @@ whatsoever** — `android-build.yml` runs `npm run tauri -- android build` (a co
 shows only the tauri wrapper.
 
 **B4. The reproduce lines in the generated inventory are unrunnable.**
-`docs/linux-feature-inventory.md:342` says *"`cargo run -p linscp-cli --release` drives ScriptTest.py …
+`docs/linux-feature-inventory.md:342` says *"`cargo run -p sshboss-cli --release` drives ScriptTest.py …
 evidence lines … are emitted as CI annotations on Linux, Windows and Android"*, and `:370` repeats it
-for Windows. There is no `linscp-cli`, no `--serve-http`, and no workflow that runs any
+for Windows. There is no `sshboss-cli`, no `--serve-http`, and no workflow that runs any
 `source/*/tests/*.py`. The same text is embedded three times in `docs/upstream-parity.json`
 (`verification.platforms.*.how`), including for **android**, whose `how` claims an NDK cross-check on
 a *Linux runner*.
 
 **B5. One stale structural claim in the watcher.**
-`crates/linscp-platform/src/watcher.rs:1-3` says Android uses `PollWatcher`, "inotify on Linux,
+`crates/sshboss-platform/src/watcher.rs:1-3` says Android uses `PollWatcher`, "inotify on Linux,
 `ReadDirectoryChangesW` on Windows". `notify` 6.1.1 selects `INotifyWatcher` for
 `any(target_os = "linux", target_os = "android")`
 (`notify/src/lib.rs`, `RecommendedWatcher` cfg). The code is right either way (`RecommendedWatcher`
@@ -721,7 +721,7 @@ The numbers changed the way the audit said they would: 28 of 176 entries are ver
 capabilities, the `synchronize` command, the `terminal` addition), down from 162, and every one of
 the 28 cites only suites that run where they are cited. All 15 feature areas are `partial`, each with
 a gap naming its downgraded capabilities. The three reproduce lines were rewritten from the workflows
-that actually run — no `linscp-cli`, no `--serve-http` — and the evidence criterion is now an exit-0
+that actually run — no `sshboss-cli`, no `--serve-http` — and the evidence criterion is now an exit-0
 run with `failed=0`, not the `ran>0` the old lines accepted.
 
 Two corrections to the audit as written. First, the exit-0 claim was a mis-measurement: re-run on
@@ -764,14 +764,14 @@ evidence").
 
 | Integration | Implemented? | Evidence today |
 |---|---|---|
-| SAF picker + persisted grants | yes (`LinSCPAndroidPlugin.kt:pickTree/grantedTrees`, `android.rs` traits) | emulator smoke lists only app-private storage; no granted-tree run |
+| SAF picker + persisted grants | yes (`SSHBossAndroidPlugin.kt:pickTree/grantedTrees`, `android.rs` traits) | emulator smoke lists only app-private storage; no granted-tree run |
 | Share intents (`ACTION_SEND`/`SEND_MULTIPLE`) | yes (`stageUris`, `takePendingShares`) | intent filter is added by `tools/prepare_android_project.py:8-51` to a *generated* manifest — nothing in this tree can be inspected as the shipped filter; no test drives a real share |
-| Foreground service | yes (`LinSCPTransferService`, `foregroundStart/Update/Stop`) | smoke starts/updates/stops it; nobody verifies a transfer *survives backgrounding* |
-| `POST_NOTIFICATIONS` (Android 13+) | yes, requested at first queue (`LinSCPAndroidPlugin.kt:233-235`) | smoke pre-grants it via `pm grant` "to avoid an interactive prompt" (`tools/android_emulator_smoke.sh`), i.e. the request path is deliberately never exercised |
+| Foreground service | yes (`SSHBossTransferService`, `foregroundStart/Update/Stop`) | smoke starts/updates/stops it; nobody verifies a transfer *survives backgrounding* |
+| `POST_NOTIFICATIONS` (Android 13+) | yes, requested at first queue (`SSHBossAndroidPlugin.kt:233-235`) | smoke pre-grants it via `pm grant` "to avoid an interactive prompt" (`tools/android_emulator_smoke.sh`), i.e. the request path is deliberately never exercised |
 | Keystore | **no** (A5) | — |
-| Android application ID | `com.fairuniversal.linscp`, read from `tools/android_application_id.py`, asserted in `test_android_application_id.py:23` | consistent: `tauri.conf.json:5`, the Kotlin `package`, and `register_android_plugin("com.fairuniversal.linscp", …)` (`android.rs:331`). The Rust literal is *not* in the "defined once" list (`test_android_application_id.py` readers list only shell/mjs/py), so a rename in `tauri.conf.json` would leave a silent mismatch in `android.rs:331` — worth adding to that test's reader list. |
+| Android application ID | `com.fairuniversal.sshboss`, read from `tools/android_application_id.py`, asserted in `test_android_application_id.py:23` | consistent: `tauri.conf.json:5`, the Kotlin `package`, and `register_android_plugin("com.fairuniversal.sshboss", …)` (`android.rs:331`). The Rust literal is *not* in the "defined once" list (`test_android_application_id.py` readers list only shell/mjs/py), so a rename in `tauri.conf.json` would leave a silent mismatch in `android.rs:331` — worth adding to that test's reader list. |
 | Keep-up-to-date over SAF | **polls** — no watcher attaches to a `content://` tree (A7(a) slice 2c) | `platform.android-saf-synchronization` is `partial`; the run is mock-evidenced, the device run is the acceptance |
-| Windows file-drop into the window | yes (`linscp-tauri/src/lib.rs:209-224`) | `gui.native-path-drop` is `partial` and its own note admits jsdom cannot produce a WebKit drop |
+| Windows file-drop into the window | yes (`sshboss-tauri/src/lib.rs:209-224`) | `gui.native-path-drop` is `partial` and its own note admits jsdom cannot produce a WebKit drop |
 
 ---
 
@@ -842,12 +842,12 @@ evidence ledger records Linux-only suites as evidence for all three.*
 
 ## Appendix — files this report leans on
 
-`crates/linscp-platform/src/{desktop,windows,gui_os,terminal,android,lib,watcher}.rs`,
-`crates/linscp-service/src/{lib,ops,queue}.rs`,
-`crates/linscp-engine/src/{transfer,sync_planner,script}.rs`,
-`crates/linscp-tauri/src/{main,lib,android}.rs` + `android/LinSCPAndroidPlugin.kt`,
-`crates/linscp-http/src/main.rs`,
-`source/gui/web/index.html`, `source/gui/linscp_gui.py`,
+`crates/sshboss-platform/src/{desktop,windows,gui_os,terminal,android,lib,watcher}.rs`,
+`crates/sshboss-service/src/{lib,ops,queue}.rs`,
+`crates/sshboss-engine/src/{transfer,sync_planner,script}.rs`,
+`crates/sshboss-tauri/src/{main,lib,android}.rs` + `android/SSHBossAndroidPlugin.kt`,
+`crates/sshboss-http/src/main.rs`,
+`source/gui/web/index.html`, `source/gui/sshboss_gui.py`,
 `source/linux/tests/UnitTest.cpp`, `source/linux/tests/ScriptTest.py`,
 `.github/workflows/{windows,debian,android}-build.yml`, `debian/rules`, `CMakeLists.txt`,
 `tools/check_upstream_parity.py`, `tools/android_emulator_smoke.{sh,mjs}`,

@@ -1,7 +1,7 @@
 # Runtime acceptance: session-bound upload recovery
 
 Baseline: acfb38cb24223a89fa5289f13f738d0315136242 (PR #192).
-Branch: arena/2d5de61e-linscp. Date: 2026-12-02.
+Branch: arena/2d5de61e-sshboss. Date: 2026-12-02.
 This is an execution record/handoff, not a statement that the changed branch
 passes runtime acceptance. See incomplete-feature-audit-acfb38c.md, chunk 3.
 
@@ -67,11 +67,11 @@ No ignored fixture, signing/trigger relaxation or continue-on-error added.
 Use the exact branch SHA, not master success above. Example commands:
 
 ```sh
-python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::process_death_preserves_capture_and_publication_boundaries -- --exact --nocapture
-python3 tools/run_cargo_ci.py --require-one-test cargo test -p linscp-engine --lib upload_operation::tests::failed_directory_barrier_prevents_network_publication_and_recovers_unknown -- --exact --nocapture
-cargo test -p linscp-engine --lib
-cargo test -p linscp-service --lib -- --test-threads=1 --skip live_
-cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture
+python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --lib upload_operation::tests::process_death_preserves_capture_and_publication_boundaries -- --exact --nocapture
+python3 tools/run_cargo_ci.py --require-one-test cargo test -p sshboss-engine --lib upload_operation::tests::failed_directory_barrier_prevents_network_publication_and_recovers_unknown -- --exact --nocapture
+cargo test -p sshboss-engine --lib
+cargo test -p sshboss-service --lib -- --test-threads=1 --skip live_
+cargo test -p sshboss-proto --test webdav_and_s3 -- --nocapture
 ```
 
 Also execute Linux/Windows native recovery inspection controls and cancellation
@@ -87,7 +87,7 @@ gate. Branch dispatch results and local validation are recorded below when known
 ## Changed-branch validation and dispatch outcome
 
 Source checkpoint: 7c3beea (following b953fdb), pushed to
-arena/2d5de61e-linscp. Local Python suite: 356 passed, 12 skipped; parity/report,
+arena/2d5de61e-sshboss. Local Python suite: 356 passed, 12 skipped; parity/report,
 hygiene, CI inventory (795 Rust attributes) and whitespace checks passed. Ledger
 unchanged at 78/187 verified; no runtime promotion. No UI implementation changed
 in this increment; chunk 2's UI results remain separately recorded.

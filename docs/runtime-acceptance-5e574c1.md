@@ -1,6 +1,6 @@
 # Runtime acceptance handoff: 5e574c1 regression fix
 
-Branch: arena/cdd76a5f-linscp; PR #192. Baseline 5e574c1.
+Branch: arena/cdd76a5f-sshboss; PR #192. Baseline 5e574c1.
 This records chunk-2 execution preparation, not a passing runtime verdict.
 
 ## Baseline attribution
@@ -30,9 +30,9 @@ Workflow tests protect both OS commands, timeout and failure behavior.
 These commands are configured but **not yet executed for this fix**:
 
 ```sh
-cargo test -p linscp-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
-cargo test -p linscp-proto --test webdav_and_s3 s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture
-cargo test -p linscp-proto --test webdav_and_s3 -- --nocapture
+cargo test -p sshboss-proto --lib s3::cleanup_sampling_tests::vault_checkpoint_roundtrip_and_lock_failure -- --exact --nocapture
+cargo test -p sshboss-proto --test webdav_and_s3 s3_multipart_resumes_from_its_sidecar_and_refuses_a_hidden_completion_failure -- --exact --nocapture
+cargo test -p sshboss-proto --test webdav_and_s3 -- --nocapture
 ```
 
 No local Cargo/rustc/native GUI/emulator exists. Manual branch dispatch previously

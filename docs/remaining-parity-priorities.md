@@ -36,8 +36,8 @@ CI checks generated engine and real loopback WebDAV upload/download output
 against that XSD; the GUI service has separate interleaved queue/direct-action
 coverage. The Linux and Windows focused tests and Linux schema validation,
 including the loopback WebDAV test after this change, passed in [branch run
-46123944392](https://github.com/unsubstantiation/LinSCP/actions/runs/46123944392).
-The schema is this project's own (`urn:linscp:session:1.0`), so this is not
+46123944392](https://github.com/unsubstantiation/SSHBoss/actions/runs/46123944392).
+The schema is this project's own (`urn:sshboss:session:1.0`), so this is not
 certification against a foreign schema or a consumer built for another program,
 and it does not cover all protocols or operation types. Different
 operations and failure cases still need live tests. Logs can include paths and

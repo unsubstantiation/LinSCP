@@ -94,7 +94,7 @@ source capture, restart reconciliation or GUI capability enablement.
 
 ## Immutable capture building block (not GUI integration)
 
-`linscp_engine::upload_snapshot::UploadSnapshot` captures a reader through EOF
+`sshboss_engine::upload_snapshot::UploadSnapshot` captures a reader through EOF
 under a caller-selected limit capped at 16 MiB. It retains zeroizing bytes,
 computes SHA-256 over that captured sequence and exposes independent read-only
 cursors. Later changes to the original input do not change retry bytes. It

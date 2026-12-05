@@ -1,7 +1,7 @@
 # Incomplete features after PR #190
 
 Baseline: `3ac82830fee14c5bd98f5d1b8abdbb951832f20c`.
-Branch: `arena/e494ff0b-linscp`. Date: 2026-12-02.
+Branch: `arena/e494ff0b-sshboss`. Date: 2026-12-02.
 
 This bounded source audit supersedes scheduling in the
 [ac42a98 audit](incomplete-feature-audit-ac42a98.md), not its historical results.

@@ -1,7 +1,7 @@
 # Incomplete features after PR #185
 
 Reviewed baseline: `4caeb73e643f4efb3b47e700ffb1e1bf95e7ba0f` (master).
-Date: 2026-12-02. Working branch: `arena/87c4a944-linscp`.
+Date: 2026-12-02. Working branch: `arena/87c4a944-sshboss`.
 
 This is a bounded source audit and scheduling plan, not a full certification.
 The [previous audit](incomplete-feature-audit-57a45d3.md) remains historical.
@@ -114,12 +114,12 @@ No extra automatic retry and no xfail were added.
 ### Chunk 2a validation status
 
 Baseline **4caeb73**, not this branch: Debian run
-[47043932733](https://github.com/unsubstantiation/LinSCP/actions/runs/47043932733)
+[47043932733](https://github.com/unsubstantiation/SSHBoss/actions/runs/47043932733)
 has a successful Linux checks/unit job and a failed native vault-lifecycle
 package step. Windows run
-[47043932797](https://github.com/unsubstantiation/LinSCP/actions/runs/47043932797)
+[47043932797](https://github.com/unsubstantiation/SSHBoss/actions/runs/47043932797)
 succeeded. Android run
-[47043932549](https://github.com/unsubstantiation/LinSCP/actions/runs/47043932549)
+[47043932549](https://github.com/unsubstantiation/SSHBoss/actions/runs/47043932549)
 has a successful signed release job but failed in **Download the signed release
 APK** in the separate user-image job; do not label that a device-security or
 recovery test failure. Backup portability and X2Go also succeeded at baseline.
@@ -167,7 +167,7 @@ whitespace checks pass. **The new Rust fixture is uncompiled and unexecuted**:
 Cargo/rustc are unavailable locally. Required next command on Linux and Windows:
 
 ```sh
-cargo test -p linscp-service legacy_import_process_death -- --nocapture
+cargo test -p sshboss-service legacy_import_process_death -- --nocapture
 ```
 
 Follow with the full engine/service suites and packaged native/Android checks.

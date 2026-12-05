@@ -33,7 +33,7 @@ verdict:
 | 46801025045 | Windows build | **success** | First green Windows run since `7c603a7`. PR #171's sealed-store fix passes, and so does its `#[cfg(windows)]` destination-guard arm — the bet that Windows answers an invalid name with something other than `NotFound` held. |
 | 46801025164 | X2Go KDrive | **success** | A verdict at last, in 3m25s, after the 30m21s cancellation at `c2b47ce`. |
 | 46801025071 | Backup portability | **success** | Green at every commit since `7c603a7`. |
-| 46801025140 | Debian build | **failure** | The offline workspace tests (step 10) and CTest (step 16) pass, so the `.deb` builds again. Two checks the failures were masking both reproduce: the live protocol step (13) fails with `live_ftp_reconnect_close_race` FAILED and exit 101 while its thirteen neighbours pass, and the custom-prefix Make install (17) fails with `[make] the desktop selected '' for x-scheme-handler/sftp, not linscp.desktop`. Steps 18 to 21 — the CMake twin, the file-manager actions, upgrade and removal, the portable upload — are **skipped**, so the CMake prefix install has still never executed anywhere. |
+| 46801025140 | Debian build | **failure** | The offline workspace tests (step 10) and CTest (step 16) pass, so the `.deb` builds again. Two checks the failures were masking both reproduce: the live protocol step (13) fails with `live_ftp_reconnect_close_race` FAILED and exit 101 while its thirteen neighbours pass, and the custom-prefix Make install (17) fails with `[make] the desktop selected '' for x-scheme-handler/sftp, not sshboss.desktop`. Steps 18 to 21 — the CMake twin, the file-manager actions, upgrade and removal, the portable upload — are **skipped**, so the CMake prefix install has still never executed anywhere. |
 | 46801025028 | Android build | **failure** | The Rust workspace suites (step 10) pass and so does the release APK check (step 17), which is where the DevTools socket failure at `7c603a7` came from: **it did not reproduce**. The job is red one step later, at the emulator smoke (23), whose own assertions all passed — the log reports the smoke test passed and that the packaged app owns no TCP listener — and then dumps the same `Pixel Launcher isn't responding` dialog coordinates five times before exiting 1. |
 
 Two consequences for the chunks below. Chunk 2 is no longer waiting on anything:
@@ -97,7 +97,7 @@ drives it against `StatOnlySession`, a double this module added whose `stat`
 answers from a preset and whose other required methods panic. What remains a
 reading of the source is one match arm, not two.
 
-**Progress:** Implemented on this branch in `crates/linscp-service/src/queue.rs`
+**Progress:** Implemented on this branch in `crates/sshboss-service/src/queue.rs`
 alone. One verdict type (`NewerCheck`) and four readers (`newer_only_source`,
 `newer_only_local_destination`, `newer_only_remote_destination`,
 `newer_only_entry_side`) sit beside `destination_state`, and
@@ -131,7 +131,7 @@ compiled; only the test target failed, and it took four workflows down with it
 and Cross-OS backup portability, all reporting the same two errors), which is why
 the live step that was meant to judge chunk 2 never ran. All six bindings of that
 shape in the test module now name
-`Result<Option<linscp_types::FileEntry>, linscp_proto::ProtoError>` — the two that
+`Result<Option<sshboss_types::FileEntry>, sshboss_proto::ProtoError>` — the two that
 failed, the two identical ones this run happened not to report, and the two that
 were already annotated — so nothing depends on which of them a given rustc
 chooses to name. The generic parameter itself stays: production passes the
@@ -181,7 +181,7 @@ annotation is an excerpt: what the close was doing while the dial waited is stil
 a reading of `lib.rs:7305-7324` rather than an observation, and only the timing
 case this chunk adds can settle it.
 
-**Progress:** Implemented on this branch in `crates/linscp-service/src/lib.rs`
+**Progress:** Implemented on this branch in `crates/sshboss-service/src/lib.rs`
 alone — and the mechanism is not the one §1.2 hypothesised. The vault I/O under
 `handle_tabs_close`'s locks never runs for this tab, which was opened from an
 inline session and so has no saved site to clear an intention for. What makes a
@@ -217,7 +217,7 @@ under the permit, so what a close is exclusive against is unchanged.
 The timing case is `tabs_close_does_not_wait_for_a_parked_dial`. A
 `tokio::net::TcpListener` that accepts a connection and then says nothing parks
 an FTP dial opened with `connect_timeout: 15` exactly as the login gate does, so
-the case needs no server, no `LSCP_LIVE_FTP` and no POSIX error number, and it runs
+the case needs no server, no `SSHBOSS_LIVE_FTP` and no POSIX error number, and it runs
 in the offline service suite that the Debian, Windows and both Android jobs run
 (`--skip live_` in three of those four steps, and this case is not a `live_`
 case). It asserts that the close
@@ -292,7 +292,7 @@ product, and the third has now passed once without anything changing that could
 explain it. The Android release check ran at `656179b` and reported no DevTools
 socket; at `7c603a7` it reported one. Nothing in the tree enables a socket in a
 release build (`prepare_android_project.py:189-190` gates on `BuildConfig.DEBUG`
-and `crates/linscp-tauri/Cargo.toml` has no `devtools` feature), so one of the
+and `crates/sshboss-tauri/Cargo.toml` has no `devtools` feature), so one of the
 two observations was about something other than the app — the confounder named in
 §1.4 is the emulator smoke's `adb forward tcp:9222`, opened twice and never
 removed, while its sibling `android_saf_smoke.sh:91` traps the same forward on
@@ -368,7 +368,7 @@ A fifth check joined the list while this was being written. The X2Go job at
 `ff34541` (run `46815452200`) was **cancelled inside** its fixture install: the
 job ran 30m16s against `timeout-minutes: 30`
 (`.github/workflows/x2go-integration.yml:15`), step 5 ended `cancelled`, step 6 —
-`cargo test -p linscp-proto --test live_x2go` — was skipped, and the only verdict
+`cargo test -p sshboss-proto --test live_x2go` — was skipped, and the only verdict
 was a cancelled run. The step had no bound of its own and installed with
 `apt-get -qq`, so nothing in the log says whether apt was slow or hung, or which
 package it was on. The install now has `timeout-minutes: 12` and installs without
@@ -379,7 +379,7 @@ leave the cases their budget.
 
 - The CMake prefix smoke **executed for the first time in any run** and failed
   with the same sentence as the Make one: `[cmake] the desktop selected '' for
-  x-scheme-handler/sftp, not linscp.desktop`. Two installers, two prefix trees,
+  x-scheme-handler/sftp, not sshboss.desktop`. Two installers, two prefix trees,
   one identical failure — so whatever causes it is common to both, which is the
   script's own isolated XDG environment and the runner's `xdg-mime`, not a defect
   in either installer. That is the second of this chunk's "done when" conditions
@@ -447,7 +447,7 @@ above — went into the log and nowhere else. It now goes out as `::notice::` li
 on stdout, which the runner parses into annotations, and two cases in
 `tools/tests/test_desktop_uri_smoke.py` pin that: one drives the stub to the
 empty answer CI actually produced and requires the notices to separate "the list
-says `linscp.desktop`" from "the query answered nothing", and one requires the
+says `sshboss.desktop`" from "the query answered nothing", and one requires the
 same of a wrong answer.
 
 **Result at `4629b65`.** Both probes decided something on their first run, which is
@@ -455,7 +455,7 @@ the argument this chunk was making rather than a claim it was asking a reader to
 accept.
 
 The desktop smoke's notices said that the registration row, the prefix's cache row
-and `gio mime`'s resolution all named `linscp.desktop`, and that only `xdg-mime
+and `gio mime`'s resolution all named `sshboss.desktop`, and that only `xdg-mime
 query default` answered `''` — with the `XDG_DATA_DIRS` notice showing the prefix's
 `share` and nothing else, so no `shared-mime-info` database was in the search path
 for that query's backend to consult. Four commits had failed this step on that one
@@ -477,7 +477,7 @@ CI and becomes a defect in the shipped artifact, with the dependency reading tha
 follows recorded in §1.4's result paragraph and in §2's new P0 item. What this
 chunk adds to it is evidence rather than a fix, because the two candidates cannot
 be separated here: the build step now reports the digest and size of every library
-it packaged into `jniLibs`, of every `liblinscp_tauri.so` inside every APK it
+it packaged into `jniLibs`, of every `libsshboss_tauri.so` inside every APK it
 produced, of every one under `target/`, and of the resolved
 `tauri`/`tauri-runtime-wry`/`wry` versions in the `Cargo.lock` that build generates
 but the repository does not keep (`.github/workflows/android-build.yml:266-365`);
@@ -504,12 +504,12 @@ value in all three places, which retires the stale-debug-library candidate witho
 needing a device:
 
 ```
-packaged gen/android/app/src/main/jniLibs/x86_64/liblinscp_tauri.so: ee76d4e0542e6f63 44755240 bytes
-app-universal-release.apk packs lib/x86_64/liblinscp_tauri.so:      ee76d4e0542e6f63 44755240 bytes
-built ../../target/x86_64-linux-android/release/liblinscp_tauri.so: ee76d4e0542e6f63 44755240 bytes
-packaged gen/android/app/src/main/jniLibs/arm64-v8a/liblinscp_tauri.so: 47a6dab9b69a7cbc 44059168 bytes
-app-universal-release.apk packs lib/arm64-v8a/liblinscp_tauri.so:       47a6dab9b69a7cbc 44059168 bytes
-built ../../target/aarch64-linux-android/release/liblinscp_tauri.so:    47a6dab9b69a7cbc 44059168 bytes
+packaged gen/android/app/src/main/jniLibs/x86_64/libsshboss_tauri.so: ee76d4e0542e6f63 44755240 bytes
+app-universal-release.apk packs lib/x86_64/libsshboss_tauri.so:      ee76d4e0542e6f63 44755240 bytes
+built ../../target/x86_64-linux-android/release/libsshboss_tauri.so: ee76d4e0542e6f63 44755240 bytes
+packaged gen/android/app/src/main/jniLibs/arm64-v8a/libsshboss_tauri.so: 47a6dab9b69a7cbc 44059168 bytes
+app-universal-release.apk packs lib/arm64-v8a/libsshboss_tauri.so:       47a6dab9b69a7cbc 44059168 bytes
+built ../../target/aarch64-linux-android/release/libsshboss_tauri.so:    47a6dab9b69a7cbc 44059168 bytes
 ```
 
 with `resolved tauri 2.13.0` and `resolved tauri-runtime-wry 2.13.0` beside them.
@@ -557,13 +557,13 @@ ran, so the failure came through a path that emits no workflow command, and the 
 entire annotation was `Process completed with exit code 1`. The step runs through
 `tools/run_cargo_ci.py` now, the channel every cargo and unittest line in these
 workflows already uses. Re-reading the `4629b65` annotations beside the new ones also
-showed what that run's own dump could not: it listed a window named `LinSCP` and one
-named `linscp-gui` while reporting that no window had opened, because the dump was
+showed what that run's own dump could not: it listed a window named `SSHBoss` and one
+named `sshboss-gui` while reporting that no window had opened, because the dump was
 taken with `search --name ''` — no visibility condition and no pid condition, so a
 strictly wider set than the poll considered — and printed names only. The poll itself
-was `xdotool search --onlyvisible --pid "$app" --name "^LinSCP"`, which xdotool reads
+was `xdotool search --onlyvisible --pid "$app" --name "^SSHBoss"`, which xdotool reads
 as *viewable* AND (*this pid* OR *this name*), because it combines its tests with OR
-unless `--all` is given: any viewable window called LinSCP satisfied it whoever owned
+unless `--all` is given: any viewable window called SSHBoss satisfied it whoever owned
 it, while the listener check that follows audits the application's pid. The claim is
 two stages now — a viewable window of this process, then that window's title — and
 every window in the dump carries its id, its pid or `no _NET_WM_PID`, its `Map State`
@@ -711,7 +711,7 @@ and the page.
 
 *Evidence from the `9d2c62f` logs.* That caveat now has an instance, in a warning
 rather than in a hypothetical. Windows' `cargo test --workspace` reports
-`enqueue_launch_url` (`crates/linscp-tauri/src/lib.rs:95`) as never used, and in
+`enqueue_launch_url` (`crates/sshboss-tauri/src/lib.rs:95`) as never used, and in
 that configuration it is not used: its callers at `:630` and `:765` sit inside
 `#[cfg(feature = "native-shell")] fn build_native_app_with_bridge`, `native-shell`
 is not in `default = []`, and the same job's release step
@@ -780,7 +780,7 @@ surface in `lib.rs`.
 no ledger row could cite, because `CASE_SOURCES` maps suite keys to specific
 paths and 51 test files had no key. The tree has moved: the re-measured figure
 is 253 uncitable cases in 53 files, in python3 tools/uncitable_rust_cases.py — including `queue.rs` (21), `terminal.rs` (5),
-`vault_material.rs` (4) and `linscp-proto/src/s3.rs` (7), which is where the last
+`vault_material.rs` (4) and `sshboss-proto/src/s3.rs` (7), which is where the last
 three chunks' cases landed; by crate the uncitable cases are proto 73, engine 70,
 platform 35, service 34, crypto 14, tauri 7, i18n 6, types 3. Fourteen citations
 point at suites the ledger itself flags as not runnable on all three platforms, and
@@ -924,7 +924,7 @@ checker's, not a recount:
 
     $ python3 tools/check_upstream_parity.py | tail -2
     Evidence recorded per platform (android: 166, linux: 178, windows: 172); 78 of 187 entries verified.
-    Upstream 246bbd42342c4443bd9ff806e91dc0bca9f83869: 40 commands, 13 LinSCP-specific entries,
+    Upstream 246bbd42342c4443bd9ff806e91dc0bca9f83869: 40 commands, 13 SSHBoss-specific entries,
     15 feature areas, 62 broad gaps; 119 granular capabilities, 47 capability gaps.
 
 Of the 119 capability rows 72 are verified and **47 are not**. Their own triage
@@ -943,7 +943,7 @@ repository rather than of a capability.
 | `security.gssapi-and-tunnels` | Development + evidence | Windows SSPI has no fixture; cross-realm and expired credentials; Android system GSSAPI; GSSAPI key exchange; jump-host delegation; an independent review of delegation itself | audit §2 |
 | `desktop.scheme-handlers` | Development + evidence | delivery from a custom prefix now passes on both build systems (steps 17 and 18 at `6872e35`); still missing a session's own defaults, Android deep links, untrusted-URL validation and opt-in Windows registration | audit §1.3, §2 |
 | `platform.debian-package` | Investigation + evidence | the `.deb` job went green at `6872e35`, but there is no published artifact to upgrade from, so upgrade and removal are tested same-payload on ubuntu-24.04 only | audit §2 |
-| `desktop.remote` | Development + evidence | saved RDP passwords are not passed to viewers, tunneled SPICE with a separate TLS port is refused, every file operation on a desktop session answers `UnsupportedCapability` (`crates/linscp-proto/src/remote_desktop.rs:936-947`, by design and documented at `:932`), and no real server has been used — the nine `ui-*` suites assert against synthetic frames | audit §2 |
+| `desktop.remote` | Development + evidence | saved RDP passwords are not passed to viewers, tunneled SPICE with a separate TLS port is refused, every file operation on a desktop session answers `UnsupportedCapability` (`crates/sshboss-proto/src/remote_desktop.rs:936-947`, by design and documented at `:932`), and no real server has been used — the nine `ui-*` suites assert against synthetic frames | audit §2 |
 
 Three of the five need a product decision before code (is guarded-upload resume
 worth building; which remote-desktop combinations are supported; is delegation
@@ -1008,8 +1008,8 @@ for reasons this class does not describe: `scp.curl-file-transfer`,
 | D3 | The release-socket finding rests on images with `ro.debuggable=1`; the device-side branch passed once at `3729d1e`, but on such an image, and no run has observed it on a user build | chunk 3's *Still open*; audit §2 — **producible on this branch, still unobserved** | one Android run against `google_apis_playstore` reports the socket verdict with `ro.debuggable: 0` — the `user-build` job boots that image against the signed job's own uploaded APK, and the check now reads `ro.debuggable` before its socket branch rather than inside it, so the run that finds no socket says which kind of image found none; what is left is a master run |
 | D4 | Nine public functions in four `#![allow(dead_code)]` modules have no caller, three of them second implementations of shipping features, and `tabs.rs:158` panics on a vault answer that is not 32 bytes | chunk 4; audit §2 — **closed on this branch** for the nine, the pre-flight and the allows | each is deleted, wired or documented, and the four crate-level allows are narrowed so dead code warns again — met, except the census of what the narrowed headers now surface in `lib.rs`, which needs a toolchain |
 | D5 | `check_local_conflicts_and_overlap` ships tested and unreachable, so its tests pass while the behaviour they describe does not happen | chunk 4; audit §2 — **the hazard is closed on this branch; the conflict list is not reachable and says why; the `Ask` dialogue arrived in chunk 6 and now calls the pre-flight** | it is wired into the `Ask` policy's pre-flight, or deleted with the per-item guards left as the only answer — its two shape-independent decisions (`local_directory_into_itself`, `canonical_write_root`) are shared with `execute_local_item_with_flags`, so a directory copied into itself and a source landing on itself now refuse in the product; the conflict list keeps its many-sources-into-a-directory shape, which `QueueJob::LocalCopyOrMove` does not have, and forcing it there would refuse a legitimate `merge_directories` copy. Chunk 6 gave `Ask` its dialogue as retained pending operations, and `handle_conflict_decision` re-runs this pre-flight under `Overwrite`/`Rename` before queueing, so the function has a production caller for those two refusals; its per-name conflict list still waits for a multi-select local transfer into a folder |
-| D6 | 242 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 — **closed on this branch for the module this plan's own cases went into**: `service-queue` maps to `queue.rs`, is described in all three platforms' `suites` and named in all three `how` fields beside the same `cargo test -p linscp-service` step that runs `service-monitor`, is flagged not runnable nowhere, and four rows now cite fifteen of its nineteen case names | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has — the first branch, for one module: the validator names `queue.rs`, `test_the_queue_module_own_cases_are_cited_or_deliberately_left_out` pins its set complete so the four uncited names are recorded omissions with their reasons rather than oversights, and the uncitable count re-measured at **221 cases in 50 files** on that branch (`service`'s share 34 → 13, `CASE_SOURCES` 71 → 72 keys). The tree today reads **253 in 53 files** with 70 keys. Not met: the other 50 files stay prose-only, the generated plan still reports no per-crate count, and one class of cases has no row to be cited by — the 47 in `tools/tests/test_android_release_signing.py`, which run at `android-build.yml:100`, `:247` and `windows-build.yml:60` but pin workflow and script text, not a product behaviour. The dead-suite citations re-measure at **eleven** row-and-suite pairs (22 cases across `live-dav`, `live-s3`, `live-sftp`, `script` and `unit` - five of the eight suites flagged not runnable everywhere); this row was written with fourteen across six; the number is unchanged by this work, all fourteen were already marked as pointers in their citing rows' own text, and the two entries that used to cite nothing else now also cite `proto-dav-s3` and `proto-webdav` |
-| D7 | `crates/linscp-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 — **closed on this branch**: the four duplicate groups are five constants used at nine sites, the sixteen sentences that were written out at 40 sites are sixteen more, and one wording per refusal is a hygiene gate | one constant per refusal — met: 21 refusal constants hold every sentence the crate words twice, the re-measured census is 61 refusal-worded literals for 61 distinct sentences with none spelled two ways, and `check_repo_hygiene.py`'s `check_refusal_wording` fails a second spelling or a refusal written beside its constant, with six cases pinning both modes, the exclusions (comments, assertions, a *server's* `not supported` that `monitor.rs` parses) and the deliberate exception for the resume refusal's two forms. The locale clause is satisfied as far as it can be measured: no locale carries one refusal in two spellings, and these are API error text the four locale files do not carry. Not decided, and not this chunk's call: whether any refusal is the right answer (§5) |
+| D6 | 242 Rust cases in 51 files have no suite key, so a ledger row cannot cite them and a reader cannot tell an uncited row from an uncitable one; ten citations still name suites that run nowhere | chunk 5; audit §2 — **closed on this branch for the module this plan's own cases went into**: `service-queue` maps to `queue.rs`, is described in all three platforms' `suites` and named in all three `how` fields beside the same `cargo test -p sshboss-service` step that runs `service-monitor`, is flagged not runnable nowhere, and four rows now cite fifteen of its nineteen case names | the citation validator can name those modules, or the generated plan says how many uncited cases each crate has — the first branch, for one module: the validator names `queue.rs`, `test_the_queue_module_own_cases_are_cited_or_deliberately_left_out` pins its set complete so the four uncited names are recorded omissions with their reasons rather than oversights, and the uncitable count re-measured at **221 cases in 50 files** on that branch (`service`'s share 34 → 13, `CASE_SOURCES` 71 → 72 keys). The tree today reads **253 in 53 files** with 70 keys. Not met: the other 50 files stay prose-only, the generated plan still reports no per-crate count, and one class of cases has no row to be cited by — the 47 in `tools/tests/test_android_release_signing.py`, which run at `android-build.yml:100`, `:247` and `windows-build.yml:60` but pin workflow and script text, not a product behaviour. The dead-suite citations re-measure at **eleven** row-and-suite pairs (22 cases across `live-dav`, `live-s3`, `live-sftp`, `script` and `unit` - five of the eight suites flagged not runnable everywhere); this row was written with fourteen across six; the number is unchanged by this work, all fourteen were already marked as pointers in their citing rows' own text, and the two entries that used to cite nothing else now also cite `proto-dav-s3` and `proto-webdav` |
+| D7 | `crates/sshboss-service` carries 20 refusal literals for 17 distinct sentences, two of them duplicated with and without a terminating period and one duplicated in two modules | chunk 6 — **closed on this branch**: the four duplicate groups are five constants used at nine sites, the sixteen sentences that were written out at 40 sites are sixteen more, and one wording per refusal is a hygiene gate | one constant per refusal — met: 21 refusal constants hold every sentence the crate words twice, the re-measured census is 61 refusal-worded literals for 61 distinct sentences with none spelled two ways, and `check_repo_hygiene.py`'s `check_refusal_wording` fails a second spelling or a refusal written beside its constant, with six cases pinning both modes, the exclusions (comments, assertions, a *server's* `not supported` that `monitor.rs` parses) and the deliberate exception for the resume refusal's two forms. The locale clause is satisfied as far as it can be measured: no locale carries one refusal in two spellings, and these are API error text the four locale files do not carry. Not decided, and not this chunk's call: whether any refusal is the right answer (§5) |
 | D8 | Two broadcast channels exist and neither has a receiver: the queue's is dropped at `lib.rs:321` (so `queue.rs:1021`'s `receiver_count() > 0` guard skips building progress events) and `event_sender`'s at `lib.rs:4772`; wiring one does not fix the other, and the page polls instead | audit §2, P3 — **closed on this branch as a decision**: the page polls `/api/transfers`, and the senders plus the `receiver_count` guard stay as the cheap hook a future push listener would need, exactly as their code comments describe | both get a receiver and `RecvError::Lagged` is handled and said, or both senders and their documentation go — neither: recorded as a scope decision, wiring a push feed is a feature and not a repair |
 | D10 | Three checks pass silently: `tools/android_release_launch_check.sh` has no `::notice::` site at all, and the five sites in `tools/desktop_wayland_smoke.sh:49-53` and the five in `debian-build.yml:271-275` sit inside the dump each prints when it refuses, while `tools/run_cargo_ci.py` annotates only a nonzero exit — so a green run publishes nothing about what any of them saw | chunk 3's *Still open*; audit §1.6 and §2; **on this branch** each of the three emits one success notice saying what it decided, and the launch check names its refusal branch too | each of the three emits one notice on success saying what it decided, inside the ten-per-step budget a passing step leaves almost entirely free |
 | D11 | Three live suites refused on docs-only commits where the code is identical to the green runs around them — the X2Go fixture install at `ff5e3ff` (twelve-minute timeout, no output of its own), the Android launch check at `ff5e3ff` (socket census branch, unrecoverable which), the Debian vault-lifecycle smoke at `27f5bfa` (chooser-close budget) — and nothing retries or reruns them, so each refusal left master red until the next push | chunk 8; audit §1.7; **on this branch** the three suites carry one bounded retry each with a notice naming what was retried | three consecutive master runs in which every absorbed refusal carries a notice naming step, command and branch — or three clean runs |

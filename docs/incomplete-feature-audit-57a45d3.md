@@ -1,7 +1,7 @@
 # Incomplete features after PR #184
 
 Reviewed baseline: `57a45d386a62131452468ace233008fd6cac2a80` (master).
-Date: 2026-12-02. Branch: `arena/2377b03e-linscp`.
+Date: 2026-12-02. Branch: `arena/2377b03e-sshboss`.
 
 This bounded source audit supersedes the scheduling order, not the historical
 records, of [the PR #183 audit](incomplete-feature-audit-6077dff.md).
@@ -19,11 +19,11 @@ runtime acceptance are different claims.
   Exhaustive service crash boundaries, power-loss behavior and final platform
   acceptance remain open; desktop container transactions must stay intact.
 - On this review, five master workflows for **57a45d3** were in progress:
-  [Debian 47028540098](https://github.com/unsubstantiation/LinSCP/actions/runs/47028540098),
-  [Windows 47028540084](https://github.com/unsubstantiation/LinSCP/actions/runs/47028540084),
-  [Android 47028540134](https://github.com/unsubstantiation/LinSCP/actions/runs/47028540134),
-  [backup 47028540143](https://github.com/unsubstantiation/LinSCP/actions/runs/47028540143),
-  [X2Go 47028540130](https://github.com/unsubstantiation/LinSCP/actions/runs/47028540130).
+  [Debian 47028540098](https://github.com/unsubstantiation/SSHBoss/actions/runs/47028540098),
+  [Windows 47028540084](https://github.com/unsubstantiation/SSHBoss/actions/runs/47028540084),
+  [Android 47028540134](https://github.com/unsubstantiation/SSHBoss/actions/runs/47028540134),
+  [backup 47028540143](https://github.com/unsubstantiation/SSHBoss/actions/runs/47028540143),
+  [X2Go 47028540130](https://github.com/unsubstantiation/SSHBoss/actions/runs/47028540130).
   This is an observation, not a success verdict or validation of this branch.
 
 ## Remaining development, broken into reviewable chunks
@@ -119,7 +119,7 @@ This checks final observable state, not a remote call transcript or real server.
 
 Static parity/report, hygiene, CI inventory (762 attributes) and whitespace
 checks pass. This Rust fixture is uncompiled/unexecuted locally; run
-`cargo test -p linscp-service upload_resume_contract -- --nocapture` on a
+`cargo test -p sshboss-service upload_resume_contract -- --nocapture` on a
 Rust-capable runner. Baseline inventory numbers above remain baseline counts,
 not the post-fixture count. No runtime or parity status is promoted.
 

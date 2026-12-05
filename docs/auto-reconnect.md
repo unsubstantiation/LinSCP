@@ -5,7 +5,7 @@ Each saved remote session has an **Auto reconnect time (seconds)** and an
 whole seconds from 1 to 3600. Save the session to apply a change. Unsaved
 connections and local-to-local tabs are not restored automatically.
 
-When a saved session connects, LinSCP records its non-secret identity in a
+When a saved session connects, SSHBoss records its non-secret identity in a
 private `auto-reconnect.json` file. Closing the last tab for that site, deleting
 the site, or explicitly locking the vault removes its restore intention. On
 startup, after the vault is unlocked, enabled sites with matching recorded
@@ -24,5 +24,5 @@ operating-system background service. The application must be running and the
 vault unlocked. New or changed SSH host keys still require user verification.
 Authentication and private-key errors pause automatic retries until the user
 saves the session or connects manually. Connection results and errors appear in
-Logs. If the state file cannot be read or updated, LinSCP reports the error and
+Logs. If the state file cannot be read or updated, SSHBoss reports the error and
 does not silently discard it.
