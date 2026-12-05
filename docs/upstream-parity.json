@@ -3652,44 +3652,36 @@
           "test_gssapi_delegation_stays_off_unless_requested",
           "test_gssapi_cross_realm_trust_against_an_isolated_realm"
         ],
-        "live-tunnel": [
-          "test_sftp_transfer_and_exec_use_verified_jump",
-          "test_tunnel_local_port_number_binds_and_fails_when_taken",
-          "test_repeated_close_and_failed_open_release_threads_and_sockets",
-          "test_webdav_transfer_uses_the_jump_and_keeps_the_hostname",
-          "test_ftp_control_and_data_use_the_jump",
-          "test_s3_transfer_uses_the_jump_and_original_host",
-          "test_socks_tunnel_does_not_connect_directly_when_the_jump_refuses",
-          "test_socks_local_port_collision_is_reported"
-        ],
         "service-tabs": [
           "gui_session_spec_keeps_gssapi_settings",
           "gui_session_kerberos_refusal_names_linux"
         ],
-        "unit": [
-          "TestSshJumpSettings",
-          "TestSocks5Helpers"
-        ],
         "engine-kerberos": [
           "live_kerberos_authentication_and_delegation"
+        ],
+        "proto-tunnel": [
+          "tunnel_spec_parser_enforces_strict_ports_and_ipv6_brackets",
+          "local_forward_relay_streams_both_directions_and_shuts_down_on_drop",
+          "local_forward_relay_is_not_an_open_proxy"
         ]
       },
       "verified_on": {
         "linux": [
           "engine-kerberos",
-          "unit",
-          "live-tunnel",
           "engine-script",
           "live-sftp",
           "service-tabs",
-          "gui"
+          "gui",
+          "proto-tunnel"
         ],
         "windows": [
           "service-tabs",
-          "gui"
+          "gui",
+          "proto-tunnel"
         ],
         "android": [
-          "gui"
+          "gui",
+          "proto-tunnel"
         ]
       }
     },
@@ -6199,9 +6191,6 @@
         "ui/src/platform/kdrive-viewer-message.ts"
       ],
       "checks": {
-        "unit": [
-          "TestDesktopSessionDetection"
-        ],
         "service": [
           "s3_dav_x2go_and_desktop_tunnel_routes_validate_and_track_state",
           "desktop_requested_tunnels_do_not_fall_back_to_direct_connections"
@@ -6266,11 +6255,13 @@
           "bad or missed frames fail closed and notify once",
           "too many pending messages closes the session instead of dropping a delta",
           "service JSON reaches the renderer and malformed IPC closes the session"
+        ],
+        "platform-linux": [
+          "session_environment_classification"
         ]
       },
       "verified_on": {
         "linux": [
-          "unit",
           "service",
           "ui-transport",
           "gui",
@@ -6282,10 +6273,10 @@
           "ui-kdrive-input",
           "ui-kdrive-queue",
           "ui-kdrive-message",
-          "ui-kdrive-session"
+          "ui-kdrive-session",
+          "platform-linux"
         ],
         "windows": [
-          "unit",
           "service",
           "ui-transport",
           "gui",
@@ -6297,10 +6288,10 @@
           "ui-kdrive-input",
           "ui-kdrive-queue",
           "ui-kdrive-message",
-          "ui-kdrive-session"
+          "ui-kdrive-session",
+          "platform-linux"
         ],
         "android": [
-          "unit",
           "ui-transport",
           "gui",
           "android-emulator",
@@ -6312,7 +6303,8 @@
           "ui-kdrive-input",
           "ui-kdrive-queue",
           "ui-kdrive-message",
-          "ui-kdrive-session"
+          "ui-kdrive-session",
+          "platform-linux"
         ]
       },
       "gap": "The viewer's own rendering, wire encoding, input and lifecycle are asserted against synthetic frames and synthetic IPC by the bundle's suites in every job, and native viewer launching by the GUI and service cases; what none of them covers is a real server. The Ubuntu loopback KDrive fixture tests a narrow real-server lifecycle and keyboard path, not browser rendering or other server versions and client platforms. RDP, VNC, SPICE and X11/Waypipe interoperability, credential handling and lifecycle behavior remain unverified on target desktops. Android emulator coverage is limited to specific unsafe native URI refusals. The desktop help no longer advertises an unimplemented embedded RDP fallback; gateway responses are hints rather than a bundled viewer.",

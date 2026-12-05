@@ -1396,8 +1396,8 @@ Both now also cite runnable suites: `proto-dav-s3` drives LOCK, UNLOCK, dead
 properties, `ListObjectVersions`, delete markers and `?versionId=` against a mock
 server in every job, and `proto-webdav` pins the RFC 4918 `If` header and
 lock-token XML a later request carries the token in. Every one of those citations is
-marked as a pointer in the citing entry's own text - eleven entries across the
-commands, the additions and the capabilities - which
+marked as a pointer in the citing entry's own text - ten entries across the
+commands, the additions and the capabilities, 22 cases in all - which
 `test_a_suite_that_runs_nowhere_can_only_be_a_pointer` enforces by failing a row
 that names one of the eight dead suites without saying so. What still has no
 runnable evidence is the command wiring those two entries are about: `script.rs`'s
